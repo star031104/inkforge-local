@@ -227,6 +227,13 @@ def observe(data: str | dict) -> None:
         for choice in event.get("choices") or []:
             if choice.get("finish_reason"):
                 current["finish_reason"] = str(choice["finish_reason"])[:60]
+            # Hidden reasoning shares the output limit.  Providers that do not
+            # report ``reasoning_tokens`` still stream it, so count it here.
+            for part in (choice.get("delta"), choice.get("message")):
+                if isinstance(part, dict):
+                    reasoning = part.get("reasoning_content") or part.get("reasoning")
+                    if isinstance(reasoning, str) and reasoning:
+                        current["reasoning_chars"] = int(current.get("reasoning_chars", 0)) + len(reasoning)
     except (ValueError, TypeError, AttributeError):
         return
 
@@ -275,6 +282,7 @@ class Call:
     def finish(self, error: BaseException | None = None) -> None:
         self.data.update(duration_seconds=round(time.monotonic() - self.started, 3),
                          estimated_completion_tokens=estimate(self.output) if self.output else 0,
+                         estimated_reasoning_tokens=int(self.data.get("reasoning_chars", 0) or 0),
                          status="failed" if error else "completed",
                          error_type=type(error).__name__ if error else "")
         self.data["cost_usd"] = call_cost(self.data)
@@ -472,3 +480,86 @@ def report(limit: int = 100) -> dict[str, Any]:
             "provider_usage_calls": sum(c.get("token_source") in USAGE_SOURCES for c in calls),
             "cost": round(sum(costs), 6) if costs else None},
             "note": "仅统计最近调用；无供应商用量时显示估算，价目未知的模型不推算费用。"}
+
+
+# --- Adaptive output allowance -------------------------------------------
+#
+# A fixed ``max_tokens`` fits one model and starves another: models that
+# reason before answering, or write verbose JSON, hit the limit routinely
+# (observed: one flash model truncated 64% of memory-extraction calls at
+# 600-1100 tokens while another truncated 3%).  The recent call history of
+# the same model and workload decides whether to grant more room.
+
+ADAPTIVE_WINDOW = 50
+ADAPTIVE_MIN_CALLS = 8
+ADAPTIVE_TRIGGER_RATE = 0.10
+ADAPTIVE_MAX_FACTOR = 3.0
+_adaptive_cache: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+_ADAPTIVE_TTL = 60.0
+
+
+def output_profile(model: str, workload: str) -> dict[str, Any]:
+    """Truncation rate and output-size percentiles of recent calls."""
+    key = (str(model or ""), str(workload or ""), str(_path or ""))
+    cached = _adaptive_cache.get(key)
+    now = time.monotonic()
+    if cached and now - cached[0] < _ADAPTIVE_TTL:
+        return cached[1]
+    profile: dict[str, Any] = {"calls": 0, "truncation_rate": 0.0, "p90_output": 0}
+    if _path is not None and key[0]:
+        try:
+            with sqlite3.connect(_path, timeout=2) as db:
+                rows = db.execute(
+                    "SELECT payload FROM model_calls "
+                    "WHERE json_extract(payload, '$.model') = ? "
+                    "AND json_extract(payload, '$.workload') = ? "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (key[0], key[1], ADAPTIVE_WINDOW),
+                ).fetchall()
+        except sqlite3.Error:
+            rows = []
+        calls = []
+        for (payload,) in rows:
+            try:
+                calls.append(json.loads(payload))
+            except (TypeError, ValueError):
+                continue
+        calls = [call for call in calls if call.get("status") != "failed"]
+        if calls:
+            truncated = sum(
+                str(call.get("finish_reason", "")).lower() in TRUNCATION_REASONS
+                for call in calls
+            )
+            outputs = sorted(
+                int(call.get("completion_tokens") or call.get("estimated_completion_tokens") or 0)
+                for call in calls
+            )
+            index = min(len(outputs) - 1, max(0, int(round(0.9 * (len(outputs) - 1)))))
+            profile = {
+                "calls": len(calls),
+                "truncation_rate": round(truncated / len(calls), 3),
+                "p90_output": outputs[index],
+            }
+    _adaptive_cache[key] = (now, profile)
+    return profile
+
+
+def adaptive_output_tokens(model: str, workload: str, requested: int) -> int:
+    """Raise ``requested`` when this model routinely truncates this workload.
+
+    Never lowers the caller's allowance.  With at least eight recent calls
+    and a truncation rate above 10%, the allowance grows to 1.3x the 90th
+    percentile of observed outputs, and at least 1.6x the request when the
+    truncated outputs sat at the old limit; it is capped at three times the
+    request.  The context-window fit is still applied afterwards.
+    """
+    requested = max(1, int(requested))
+    profile = output_profile(model, workload)
+    if profile["calls"] < ADAPTIVE_MIN_CALLS or profile["truncation_rate"] <= ADAPTIVE_TRIGGER_RATE:
+        return requested
+    target = max(int(profile["p90_output"] * 1.3), int(requested * 1.6))
+    return int(min(requested * ADAPTIVE_MAX_FACTOR, max(requested, target)))
+
+
+def reset_adaptive_cache() -> None:
+    _adaptive_cache.clear()

@@ -4,13 +4,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from collections.abc import Callable
 from pathlib import Path
-import re
+
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
 from app.storage.project_store import ProjectStore
 from app.storage.backup_location import BackupLocation
+from app.storage.database_backup import is_backup_name, list_backup_files
 from app.storage.project_service import ProjectConflictError, save_project_versioned
 from app.writing.skills import available_writing_skills
 from app.storage.schema.writing_skills import normalize_writing_skill
@@ -41,7 +42,7 @@ def create_projects_router(
         )
 
     def backup_path(filename: str) -> Path:
-        if not re.fullmatch(r"inkforge-[A-Za-z0-9._-]+\.db", filename):
+        if not is_backup_name(filename):
             raise HTTPException(400, "备份文件名无效")
         root = backup_root().resolve()
         candidate = (root / filename).resolve()
@@ -67,8 +68,8 @@ def create_projects_router(
 
     @router.post("/api/backup")
     async def database_backup() -> dict[str, Any]:
-        path = store().backup(backup_root())
-        return {"ok": True, "filename": path.name}
+        path = store().backup(backup_root(), compress=True)
+        return {"ok": True, "filename": path.name if path else ""}
 
     @router.get("/api/backup-settings")
     async def database_backup_settings() -> dict[str, Any]:
@@ -101,7 +102,7 @@ def create_projects_router(
         directory.mkdir(parents=True, exist_ok=True)
         items = []
         for path in sorted(
-            directory.glob("inkforge-*.db"),
+            list_backup_files(directory),
             key=lambda item: item.stat().st_mtime,
             reverse=True,
         ):
@@ -115,6 +116,7 @@ def create_projects_router(
                     ).isoformat(),
                     "safety_backup": path.name.startswith("inkforge-before-restore-"),
                     "automatic": path.name.startswith("inkforge-auto-"),
+                    "compressed": path.name.endswith(".gz"),
                 }
             )
         return {"items": items, "keep": 12, "safety_keep": 5}
@@ -263,7 +265,7 @@ def create_projects_router(
         repository = store()
         if not repository.get(project_id):
             raise HTTPException(404, "项目不存在")
-        backup = repository.backup(backup_root())
+        backup = repository.backup(backup_root(), compress=True)
         repository.delete(project_id)
         return {"ok": True, "backup": backup.name}
 

@@ -15,6 +15,8 @@ import pytest
 _runtime = tempfile.TemporaryDirectory(prefix="inkforge-tests-")
 _RUNTIME_ROOT = Path(_runtime.name)
 os.environ["INKFORGE_DB_PATH"] = str(_RUNTIME_ROOT / "test.db")
+# Look-up tool calls before writing would reach real endpoints; tests opt in.
+os.environ["INKFORGE_LOOKBACK"] = "off"
 os.environ["INKFORGE_SECRET_PATH"] = str(_RUNTIME_ROOT / "test-secrets.db")
 os.environ["INKFORGE_BACKUP_PATH"] = str(_RUNTIME_ROOT / "backups")
 

@@ -522,6 +522,14 @@ def ensure_project_defaults(project: dict[str, Any]) -> dict[str, Any]:
         chapter["execution"].setdefault("revision_attempts", 0)
         chapter["execution"].setdefault("issues", [])
         chapter["execution"].setdefault("warnings", [])
+        if (
+            chapter.get("memory_status") == "quarantined"
+            and chapter["execution"].get("status") == "accepted"
+            and chapter["execution"].get("refined_by_ai")
+        ):
+            # Repaired by AI refinement (memory re-applied) before the status
+            # bookkeeping fix: the stale label is the only thing left over.
+            chapter["memory_status"] = "committed"
         if not isinstance(chapter.get("run_history"), list):
             chapter["run_history"] = []
         if "branches" in chapter and not isinstance(chapter.get("branches"), list):

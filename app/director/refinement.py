@@ -287,6 +287,9 @@ def install(ctx: DirectorContext) -> None:
                             memory_warnings = list(memory.get("warnings", [])) if isinstance(memory, dict) else []
                             _apply_director_memory(project, chapter, memory)
                             await _director_repair_memory(task, project, chapter)
+                            # A chapter quarantined by the writing pass is now accepted
+                            # and settled; without this it kept the "quarantined" label.
+                            chapter["memory_status"] = "committed"
                             _director_settle_hooks(task, project, chapter, chapter_index, draft, audit)
                         except Exception as exc:
                             chapter["memory_status"] = "pending_rebuild"

@@ -919,8 +919,20 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             min_chars=300,
         ),
         PromptSection(
+            "系列前作回顾（已发生，只作背景，不得改写）",
+            str((project.get("series") or {}).get("recap", "") if isinstance(project.get("series"), dict) else ""),
+            60,
+            min_chars=400,
+        ),
+        PromptSection(
             "对白演出素材",
             str(request.get("_rehearsal_material", "") or ""),
+            93,
+            min_chars=300,
+        ),
+        PromptSection(
+            "前文回查摘录（原文，仅用于核对前后一致，不得照抄）",
+            str(request.get("_lookback_material", "") or ""),
             93,
             min_chars=300,
         ),

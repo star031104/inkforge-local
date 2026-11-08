@@ -810,6 +810,116 @@ def terminal_metrics(
 
 
 # ---------------------------------------------------------------------------
+# Middle window and per-chapter degradation
+# ---------------------------------------------------------------------------
+
+MIDDLE_WINDOW = (0.4, 0.6)
+SIMILE_RE = re.compile(r"仿佛|宛如|宛若|犹如|如同|好似|好像|像是|似乎是|像[^。！？\n]{1,12}一样|像[^。！？\n]{1,12}一般")
+
+
+def middle_metrics(
+    rows: list[dict[str, Any]],
+    conflicts: list[dict[str, Any]],
+    issues: list[dict[str, Any]],
+    *,
+    window: tuple[float, float] = MIDDLE_WINDOW,
+) -> dict[str, Any]:
+    """Conflicts and ConStory issues located in the 40-60% stretch of the book.
+
+    ConStory-Bench (2026) found facts are introduced around 15-30% of a story
+    and contradicted around 40-60%; the middle is where drift first shows.
+    Like the terminal window, detection still uses the whole book and only
+    the location decides membership.
+    """
+    spans = chapter_spans(rows)
+    total = max((end for _start, end in spans.values()), default=0)
+    start, end = int(total * window[0]), int(total * window[1])
+    rows_by_number = {row["number"]: row for row in rows}
+
+    def overlaps(span: tuple[int, int] | None) -> bool:
+        return span is not None and span[0] < end and span[1] > start
+
+    inside = []
+    for item in conflicts:
+        if "offset" in item:
+            span = (int(item["offset"]), int(item.get("end", item["offset"])) + 1)
+        else:
+            number = int(item.get("chapter", 0) or 0)
+            span = spans.get(number) if number else None
+        if overlaps(span):
+            inside.append(item)
+    window_issues = [issue for issue in issues if overlaps(locate_issue(issue, rows_by_number, spans))]
+    constory = constory_counts(window_issues)
+    chars = max(0, end - start)
+    chapters = [number for number, (a, b) in sorted(spans.items()) if b > start and a < end and b > a]
+    return {
+        "window": list(window),
+        "window_chars": chars,
+        "from_chapter": chapters[0] if chapters else 0,
+        "to_chapter": chapters[-1] if chapters else 0,
+        "conflicts": len(inside),
+        "conflict_rate": _per_k(len(inside), chars),
+        "continuity_issues": constory["continuity_total"],
+        "constory_density": _per_k(constory["continuity_total"], chars),
+    }
+
+
+def _single_sentence_paragraph_ratio(text: str) -> float:
+    paragraphs = [item.strip() for item in re.split(r"\n+", text) if item.strip()]
+    if not paragraphs:
+        return 0.0
+    single = sum(1 for item in paragraphs if len(_sentences(item)) <= 1)
+    return round(single / len(paragraphs), 3)
+
+
+def chapter_curve(
+    project: dict[str, Any],
+    rows: list[dict[str, Any]],
+    conflicts: list[dict[str, Any]],
+    issues: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Per-chapter signals and how the last third compares with the first.
+
+    EQ-Bench's long-form board tracks chapter-by-chapter decline and penalises
+    forced similes and one-sentence paragraphs; the same signals are computed
+    deterministically here: cliché hits, simile density and one-sentence
+    paragraph share, plus located conflicts and audit issues per 1,000 chars.
+    """
+    written = [row for row in rows if row["content"].strip()]
+    phrases = list(TEMPLATE_PHRASES)
+    issue_counts: Counter[int] = Counter(
+        int(issue.get("chapter", 0) or 0)
+        for issue in issues
+        if classify_issue(issue) != "非一致性" and int(issue.get("chapter", 0) or 0)
+    )
+    conflict_counts: Counter[int] = Counter(int(item.get("chapter", 0) or 0) for item in conflicts if item.get("chapter"))
+    points = []
+    for row in written:
+        chars = char_count(row["content"])
+        slop = sum(count_phrase_hits(row["content"], phrases).values())
+        points.append({
+            "chapter": row["number"],
+            "chars": chars,
+            "slop_per_1k": _per_k(slop, chars),
+            "simile_per_1k": _per_k(len(SIMILE_RE.findall(row["content"])), chars),
+            "single_sentence_paragraphs": _single_sentence_paragraph_ratio(row["content"]),
+            "conflicts_per_1k": _per_k(conflict_counts.get(row["number"], 0), chars),
+            "issues_per_1k": _per_k(issue_counts.get(row["number"], 0), chars),
+        })
+    keys = ("slop_per_1k", "simile_per_1k", "single_sentence_paragraphs", "conflicts_per_1k", "issues_per_1k")
+    degradation: dict[str, Any] = {}
+    if len(points) >= 3:
+        third = max(1, len(points) // 3)
+        head, tail = points[:third], points[-third:]
+        for key in keys:
+            first = statistics.mean(point[key] for point in head)
+            last = statistics.mean(point[key] for point in tail)
+            degradation[key] = {"first_third": round(first, 4), "last_third": round(last, 4), "delta": round(last - first, 4)}
+    worsening = [key for key, value in degradation.items() if value["delta"] > 0 and value["last_third"] > value["first_third"] * 1.25]
+    return {"points": points, "degradation": degradation, "worsening": worsening}
+
+
+# ---------------------------------------------------------------------------
 # "机器味" statistical signals (deterministic, model-free)
 # ---------------------------------------------------------------------------
 
@@ -927,6 +1037,8 @@ def evaluate_project(
     style = style_metrics(rows)
     repetition = repetition_metrics(project)
     terminal = terminal_metrics(rows, conflicts, issues, terminal_chars=terminal_chars)
+    middle = middle_metrics(rows, conflicts, issues)
+    curve = chapter_curve(project, rows, conflicts, issues)
     constory["density"] = _per_k(constory["continuity_total"], chars)
     abandoned_count = len(abandoned)
     metrics = {
@@ -949,6 +1061,8 @@ def evaluate_project(
         "repetition": repetition,
         "constory": constory,
         "terminal": terminal,
+        "middle": middle,
+        "chapter_curve": curve,
         "normalized": {
             "conflicts_per_1k": _per_k(len(conflicts), chars),
             "continuity_issues_per_1k": constory["density"],
@@ -970,7 +1084,8 @@ def evaluate_project(
         "cards": summary_cards(metrics, chapters=len(written_rows), characters=chars),
         "notes": [
             "冲突率只统计可确定的矛盾（探针、已死人物/已毁物品、权威状态冲突），是下限而不是全部。",
-            "终局窗口只统计位于最后约一万字内的问题，但检测时仍对照全书前文。",
+            "终局窗口只统计位于最后约一万字内的问题，但检测时仍对照全书前文；中段窗口同理，取全书 40–60%。",
+            "逐章曲线比较后三分之一与前三分之一：套话、比喻密度、单句成段比例、冲突与审校问题。",
             "调用统计按作品活跃时间窗口近似归属，不含正文或提示词。",
             "机械指标不代表文学质量；文学偏好请使用两两盲评。",
         ],
@@ -996,6 +1111,14 @@ def summary_cards(metrics: dict[str, Any], *, chapters: int, characters: int) ->
             "terminal_constory_density", "终局一致性问题密度", terminal.get("constory_density"), "/千字",
             f"最后 {terminal.get('window_chars', 0)} 字内 {terminal.get('continuity_issues', 0)} 个",
         ),
+        card(
+            "middle_conflict_rate", "中段冲突率", (metrics.get("middle") or {}).get("conflict_rate"), "/千字",
+            f"全书 40–60% 区间 {(metrics.get('middle') or {}).get('conflicts', 0)} 处确定矛盾",
+        ),
+        card(
+            "middle_constory_density", "中段一致性问题密度", (metrics.get("middle") or {}).get("constory_density"), "/千字",
+            f"全书 40–60% 区间 {(metrics.get('middle') or {}).get('continuity_issues', 0)} 个",
+        ),
         card("slop_rate", "套话率", metrics["slop"]["slop_rate"], "/千字", f"命中 {metrics['slop']['hits']} 次"),
         card("abandoned_rate", "弃坑率", metrics["threads"]["abandoned_rate"], "", f"{metrics['threads']['abandoned']}/{metrics['threads']['total']} 条线索"),
         card("extraction_length_rate", "提取截断率", telemetry.get("extraction_length_rate"), "", "记忆提取因长度上限中断的比例"),
@@ -1018,6 +1141,8 @@ COMPARE_KEYS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
     ("终局冲突率", ("terminal", "conflict_rate"), True),
     ("一致性问题密度", ("constory", "density"), True),
     ("终局一致性问题密度", ("terminal", "constory_density"), True),
+    ("中段冲突率", ("middle", "conflict_rate"), True),
+    ("中段一致性问题密度", ("middle", "constory_density"), True),
     ("套话率", ("slop", "slop_rate"), True),
     ("弃坑率", ("threads", "abandoned_rate"), True),
     ("提取截断率", ("telemetry", "extraction_length_rate"), True),
@@ -1094,6 +1219,21 @@ def report_markdown(report: dict[str, Any], *, comparison: dict[str, Any] | None
         ]
         if terminal.get("unlocated_conflicts"):
             lines.append(f"\n另有 {terminal['unlocated_conflicts']} 处权威状态冲突没有章节位置，只计入全文。")
+    middle = metrics.get("middle")
+    if middle:
+        lines += [
+            "", f"中段窗口（全书 40–60%，第{middle.get('from_chapter')}–{middle.get('to_chapter')}章）："
+            f"确定矛盾 {middle.get('conflicts', 0)} 处，冲突率 {middle.get('conflict_rate')} /千字；"
+            f"一致性问题 {middle.get('continuity_issues', 0)} 个，密度 {middle.get('constory_density')} /千字。",
+        ]
+    curve = metrics.get("chapter_curve") or {}
+    if curve.get("degradation"):
+        labels = {"slop_per_1k": "套话 /千字", "simile_per_1k": "比喻 /千字",
+                  "single_sentence_paragraphs": "单句成段比例", "conflicts_per_1k": "冲突 /千字",
+                  "issues_per_1k": "审校问题 /千字"}
+        lines += ["", "| 逐章信号 | 前三分之一 | 后三分之一 | 变化 |", "| --- | --- | --- | --- |"]
+        for key, value in curve["degradation"].items():
+            lines.append(f"| {labels.get(key, key)} | {value['first_third']} | {value['last_third']} | {value['delta']:+} |")
     machine = metrics.get("machine")
     if machine:
         repeat = machine.get("ngram_repeat", {})

@@ -79,7 +79,8 @@ def scripted(full=None, verify=None, delta=None, fail_verify=False):
 
 
 FULL_ISSUES = {
-    "事实细节": [{"severity": "high", "message": "称谓前后不一", "suggestion": "统一称谓", "evidence_ids": ["P1-S3"]}],
+    "事实细节": [{"severity": "high", "message": "称谓前后不一", "suggestion": "统一称谓", "evidence_ids": ["P1-S3"],
+                 "authority_evidence": "人物卡：甲称乙为先生", "transition": "无"}],
     "世界规则与地理": [{"severity": "medium", "message": "夜间出城违反宵禁", "evidence_ids": ["P1-S5"]}],
 }
 

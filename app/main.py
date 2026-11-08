@@ -6,6 +6,7 @@ Process-wide singletons and the callbacks shared between routers live in
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -30,12 +31,26 @@ from app.api.routers.professional import create_professional_router
 from app.api.routers.projects import create_projects_router
 from app.api.routers.prompts import create_prompt_router
 from app.api.routers.research import create_research_router
+from app.api.routers.series import create_series_router
 from app.api.routers.story_graph import create_story_graph_router
 from app.api.routers.system import create_system_router
 from app.api.routers.usage import UsageScopeMiddleware, create_usage_router
 from app.api.routers.workspace import create_workspace_router
 from app.core.config import APP_VERSION, settings as app_settings
 from app.llm import telemetry as model_telemetry
+
+
+async def _compact_history_once() -> None:
+    """Compress history rows written by older versions, in the background."""
+    try:
+        await asyncio.sleep(30)
+        stats = await asyncio.to_thread(container.store.compact_history)
+        if stats.get("rows"):
+            logging.getLogger(__name__).info("compressed history rows: %s", stats)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logging.getLogger(__name__).exception("history compaction failed")
 
 
 @asynccontextmanager
@@ -45,12 +60,18 @@ async def application_lifespan(_app: FastAPI):
     backup_stop = asyncio.Event()
     backup_task = asyncio.create_task(container.automatic_backups.run(backup_stop))
     github_task = asyncio.create_task(container.github_backup.run(backup_stop))
+    compact_task = asyncio.create_task(_compact_history_once())
     try:
         yield
     finally:
         backup_stop.set()
         await backup_task
         await github_task
+        compact_task.cancel()
+        try:
+            await compact_task
+        except asyncio.CancelledError:
+            pass
         container.instance_lock.release()
 
 
@@ -67,6 +88,7 @@ def register_routers(app: FastAPI) -> None:
         )
     )
     app.include_router(create_research_router())
+    app.include_router(create_series_router(lambda: c.store))
     app.include_router(create_genre_templates_router())
     app.include_router(create_github_backup_router(lambda: c.github_backup))
     app.include_router(create_demo_router(lambda: c.store))

@@ -64,7 +64,9 @@ function calibrationSummary(data) {
       <div><b>${calibNumber(stats.bias, 1)}</b><small>AI 偏高(+)/偏低(−)</small></div>
       <div><b>${calibNumber(stats.pearson)}</b><small>Pearson 相关</small></div>
       <div><b>${calibNumber(stats.spearman)}</b><small>Spearman 相关</small></div>
+      <div><b>${stats.judge_reliability?.agreement==null?"—":Math.round(stats.judge_reliability.agreement*100)+"%"}</b><small>两章排序一致率（${stats.judge_reliability?.pairs||0} 组）</small></div>
     </div>
+    ${stats.judge_reliability?.reliable===false?'<div class="planning-status warning">AI 评分与你的排序一致率低于 60%，分数暂时只能当参考；可换一家规划审校模型或继续积累样本。</div>':""}
     ${fp.length ? `<div class="calib-fp"><b>误报最多的审校类别</b>${fp.map(row => `<span>${escapeHtml(row.category)} · 不认同 ${row.disagree}/${row.judged}（${Math.round((row.false_positive_rate || 0) * 100)}%）</span>`).join("")}</div>` : '<p class="muted">还没有足够的逐条标记来统计误报率。</p>'}
     <div class="calib-weights"><b>当前评分权重：</b>${custom ? "已应用校准权重" : "默认（高 18 / 中 8 / 低 3）"}
       ${suggestion ? (diff.length ? `<table class="calib-diff"><thead><tr><th>项目</th><th>当前</th><th>建议</th></tr></thead><tbody>${diff.map(row => `<tr><td>${escapeHtml(label(row))}</td><td>${calibNumber(row.before)}</td><td>${calibNumber(row.after)}</td></tr>`).join("")}</tbody></table><p class="muted">按建议权重重算后 MAE：${calibNumber(suggestion.mae_current, 1)} → ${calibNumber(suggestion.mae_suggested, 1)}（样本少时已向默认值收缩）。</p>` : `<p class="muted">${escapeHtml(stats.suggestion_note || "建议权重与当前一致")}</p>`) : `<p class="muted">${escapeHtml(stats.suggestion_note || "")}</p>`}

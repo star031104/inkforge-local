@@ -4,3 +4,6 @@
 .canon-card{background:var(--paper)}
 .canon-card summary{color:var(--accent-strong)}
 @media(max-width:720px){.knowledge-svg{min-height:220px}}
+.series-books{margin:8px 0 12px;padding-left:20px}
+.series-books li.current b{color:var(--accent)}
+.series-report{margin:8px 0;padding-left:18px}

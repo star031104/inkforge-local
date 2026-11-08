@@ -229,7 +229,9 @@ def test_welcome_offers_demo_wizard_import_and_model_settings():
 
 def test_startup_and_model_hooks_are_optional_calls():
     assert 'typeof maybeShowWelcome==="function"' in _read("static/js/bootstrap.js")
-    assert 'typeof renderOnboardingChecklist==="function"' in _read("static/js/core/project.js")
+    # Optional: onboarding subscribes to the chapter list instead of being called by it.
+    assert 'Inkforge.events.emit("chapters:rendered"' in _read("static/js/core/project.js")
+    assert 'Inkforge.events?.on("chapters:rendered"' in _read("static/js/features/onboarding/onboarding.js")
     generation = _read("static/js/features/writing/generation.js")
     for state in ("missing", "ready", "offline"):
         assert f'renderModelSetupHint("{state}")' in generation

@@ -13,6 +13,7 @@ from app.storage.search_index import (
     _sanitize_snapshot_value,
 )
 from app.core.clock import utc_now
+from app.storage.compression import pack_text, unpack_text
 
 
 class ContextSnapshotStoreMixin:
@@ -57,9 +58,9 @@ class ContextSnapshotStoreMixin:
                     chapter_id,
                     str(row["updated_at"]),
                     str(reason or "manual")[:80],
-                    request_json,
-                    messages_json,
-                    diagnostics_json,
+                    pack_text(request_json),
+                    pack_text(messages_json),
+                    pack_text(diagnostics_json),
                     prompt_hash,
                     now,
                 ),
@@ -123,9 +124,9 @@ class ContextSnapshotStoreMixin:
             "chapter_id": str(row["chapter_id"]),
             "project_updated_at": str(row["project_updated_at"]),
             "reason": str(row["reason"]),
-            "request": json.loads(row["request_json"]),
-            "messages": json.loads(row["messages_json"]),
-            "diagnostics": json.loads(row["diagnostics_json"]),
+            "request": json.loads(unpack_text(row["request_json"])),
+            "messages": json.loads(unpack_text(row["messages_json"])),
+            "diagnostics": json.loads(unpack_text(row["diagnostics_json"])),
             "prompt_hash": str(row["prompt_hash"]),
             "created_at": str(row["created_at"]),
         }
@@ -145,7 +146,7 @@ class ContextSnapshotStoreMixin:
             ).fetchall()
         result: list[dict[str, Any]] = []
         for row in rows:
-            diagnostics = json.loads(row["diagnostics_json"])
+            diagnostics = json.loads(unpack_text(row["diagnostics_json"]))
             result.append(
                 {
                     "id": str(row["id"]),

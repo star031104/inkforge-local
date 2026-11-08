@@ -205,3 +205,4 @@ Inkforge.register("wizard", {
   newBookWizard,
   renderWizardEmptyState,
 });
+Inkforge.events?.on("chapters:rendered",()=>renderWizardEmptyState());

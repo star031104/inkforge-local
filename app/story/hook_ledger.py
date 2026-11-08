@@ -191,6 +191,9 @@ def record_chapter_hook(
         "window": max(1, int(window)),
         "evaluations": {},
     }
+    admission = evaluate_hook_admission(project, int(number), text)
+    if admission["duplicate_of"]:
+        record["duplicate_of"] = admission["duplicate_of"]["id"]
     ledger.append(record)
     del ledger[:-LEDGER_LIMIT]
     return record
@@ -291,14 +294,74 @@ def render_hooks_for_audit(hooks: list[dict[str, Any]]) -> str:
     )
 
 
+DEBT_ADMISSION_LIMIT = 3
+DUPLICATE_HOOK_OVERLAP = 0.45
+
+
+def _jaccard(first: str, second: str) -> float:
+    a, b = _bigrams(first), _bigrams(second)
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def evaluate_hook_admission(project: dict[str, Any], number: int, text: str) -> dict[str, Any]:
+    """Should chapter ``number`` open the new ending hook ``text``?
+
+    Borrowed from InkOS's hook admission: a hook that repeats an unanswered
+    one (bigram Jaccard ≥ 0.45) only re-promises the same thing, and while
+    ``DEBT_ADMISSION_LIMIT`` or more debts are outstanding the chapter should
+    pay old promises before making new ones.  Advisory only: callers turn
+    the result into warnings and prompt guidance, never into a hard block.
+    """
+    text = str(text or "").strip()
+    result: dict[str, Any] = {"admit": True, "duplicate_of": None, "open_debts": 0, "reasons": []}
+    if not text:
+        return result
+    positions = _positions(project)
+    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
+    best: tuple[float, dict[str, Any]] | None = None
+    for record in memory.get("hook_ledger", []) or []:
+        if not isinstance(record, dict):
+            continue
+        origin = _origin(record, positions)
+        if origin is None or origin >= number:
+            continue
+        state = hook_state(record, number, positions)
+        if state["status"] not in {"open", "debt"}:
+            continue
+        overlap = _jaccard(text, str(record.get("text", "")))
+        if overlap >= DUPLICATE_HOOK_OVERLAP and (best is None or overlap > best[0]):
+            best = (overlap, state)
+    debts = [item for item in due_hooks(project, number) if item["status"] == "debt"]
+    result["open_debts"] = len(debts)
+    if best is not None:
+        state = best[1]
+        result["duplicate_of"] = {
+            "id": state["id"], "text": state["text"], "origin_chapter": state["origin_chapter"],
+            "overlap": round(best[0], 2),
+        }
+        result["reasons"].append(
+            f"章末钩子与第{state['origin_chapter']}章尚未回收的钩子重复：{state['text'][:40]}"
+        )
+    if len(debts) >= DEBT_ADMISSION_LIMIT:
+        result["reasons"].append(f"已有 {len(debts)} 条钩子欠账，建议本章先兑现或推进旧钩子，少埋新悬念")
+    result["admit"] = not result["reasons"]
+    return result
+
+
 def render_hook_debts_for_prompt(project: dict[str, Any], number: int) -> str:
     debts = outstanding_debts(project, number)
     if not debts:
         return ""
+    total = sum(1 for item in due_hooks(project, number) if item["status"] == "debt")
+    pressure = (
+        f"\n旧钩子欠账已有 {total} 条：本章结尾不要再开新的悬念，优先兑现或推进上面这些。"
+        if total >= DEBT_ADMISSION_LIMIT else ""
+    )
     return (
         "以下前文章末钩子已多章未承接，读者仍在等待；本章应择其相关者自然推进或兑现，"
         "不得生硬罗列，也不得违背本章路线：\n"
         + "\n".join(f"- 第{item['origin_chapter']}章：{item['text']}" for item in debts)
+        + pressure
     )
 
 

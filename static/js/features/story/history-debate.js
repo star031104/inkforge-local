@@ -100,6 +100,40 @@ function eraTermsModal() {
   $("#modal").showModal();
 }
 
+/* Web-novel realm ladder (governance.power_system) and characters' starting levels. */
+function powerSystemModal() {
+  collect();
+  const projectId = project.id;
+  project.governance = asObject(project.governance);
+  const ps = asObject(project.governance.power_system);
+  const levels = asArray(ps.levels).join("\n");
+  const starts = asArray(project.characters).filter(c => c && c.name).map(c => `${c.name} | ${c.power_level || ""}`).join("\n");
+  $("#modalTitle").textContent = "等级体系与爽点节奏";
+  $("#modalBody").innerHTML = `<p class="workspace-intro">填写本书自己的等级阶梯（从低到高，每行一级）。审计会按已接受章节推算人物当前等级：无交代的倒退标为高严重度，一次跨越过多等级标为中严重度；连续多章没有兑现或爽点时给出提示。留空即关闭。</p>
+    <div class="form-grid compact-grid">
+      <label>体系名称<input id="psName" value="${escapeAttr(ps.name || "境界")}" placeholder="境界 / 等级 / 段位"></label>
+      <label>单次最多跨几级<input id="psJump" type="number" min="1" max="9" value="${escapeAttr(String(ps.max_jump || 1))}"></label>
+      <label>爽点间隔提示（章，0 关闭）<input id="psGap" type="number" min="0" max="20" value="${escapeAttr(String(ps.payoff_gap ?? 3))}"></label>
+      <label class="check-field"><input id="psRegression" type="checkbox" ${ps.allow_regression ? "checked" : ""}> 允许无交代的倒退</label>
+      <label class="span-two">等级阶梯（低 → 高）<textarea id="psLevels" rows="6" placeholder="炼气&#10;筑基&#10;金丹&#10;元婴">${escapeHtml(levels)}</textarea></label>
+      <label class="span-two">人物初始等级（人物 | 等级）<textarea id="psStarts" rows="5">${escapeHtml(starts)}</textarea></label>
+    </div>
+    <div class="audit-actions"><button type="button" id="psSave">保存</button></div>`;
+  $("#psSave").onclick = () => {
+    if (project.id !== projectId) return toast("作品已切换，未保存", 5000);
+    const list = $("#psLevels").value.split("\n").map(item => item.trim()).filter(Boolean);
+    project.governance = asObject(project.governance);
+    project.governance.power_system = {enabled: list.length > 0, name: $("#psName").value.trim() || "境界", levels: list,
+      max_jump: Math.max(1, parseInt($("#psJump").value, 10) || 1), payoff_gap: Math.max(0, parseInt($("#psGap").value, 10) || 0),
+      allow_regression: $("#psRegression").checked};
+    const starts = new Map($("#psStarts").value.split("\n").map(line => line.split(/[|｜]/).map(part => part.trim())).filter(parts => parts[0]).map(([name, level]) => [name, level || ""]));
+    for (const c of asArray(project.characters)) if (c && starts.has(c.name)) c.power_level = starts.get(c.name);
+    dirty(); $("#modal").close();
+    toast(list.length ? `已保存 ${list.length} 级${project.governance.power_system.name}` : "已关闭等级体系检查");
+  };
+  $("#modal").showModal();
+}
+
 /* Progress of a verification re-audit (audit_mode "verify"), shown in the audit card. */
 function auditVerificationNotice(r) {
   if (r?.audit_mode !== "verify") return "";
@@ -112,10 +146,12 @@ function auditVerificationNotice(r) {
 
 if ($("#debateWorkbenchBtn")) $("#debateWorkbenchBtn").onclick = debateModal;
 if ($("#eraTermsBtn")) $("#eraTermsBtn").onclick = eraTermsModal;
+if ($("#powerSystemBtn")) $("#powerSystemBtn").onclick = powerSystemModal;
 
 Inkforge.register("historyDebate", {
   debateModal,
   eraTermsModal,
+  powerSystemModal,
   auditVerificationNotice,
   currentChapterDebate,
   hasDebateContent,

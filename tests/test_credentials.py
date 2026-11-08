@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from app.storage.compression import unpack_text
 from app.storage.project_store import ProjectStore
 
 
 def _payloads(path):
     with sqlite3.connect(path) as db:
-        projects = [row[0] for row in db.execute("SELECT payload FROM projects")]
-        revisions = [row[0] for row in db.execute("SELECT payload FROM revisions")]
+        projects = [unpack_text(row[0]) for row in db.execute("SELECT payload FROM projects")]
+        revisions = [unpack_text(row[0]) for row in db.execute("SELECT payload FROM revisions")]
     return projects + revisions
 
 

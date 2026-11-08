@@ -341,6 +341,34 @@ def weights_diff(current: dict[str, Any], suggested: dict[str, Any]) -> list[dic
     return rows
 
 
+JUDGE_RELIABILITY_MIN_PAIRS = 10
+JUDGE_RELIABILITY_FLOOR = 0.6
+
+
+def pair_agreement(samples: list[dict[str, Any]], margin: float = 3.0) -> dict[str, Any]:
+    """How often the AI score orders two chapters the way the author did.
+
+    Only pairs the author separated by more than ``margin`` points count.
+    LitBench (2025) found off-the-shelf judges agree with people 56-73% of
+    the time on creative writing; below 60% the scores are treated as noise.
+    """
+    pairs = agree = 0
+    for i, first in enumerate(samples):
+        for second in samples[i + 1:]:
+            human_gap = float(first["human_score"]) - float(second["human_score"])
+            if abs(human_gap) <= margin:
+                continue
+            ai_gap = float(first["ai_score"]) - float(second["ai_score"])
+            pairs += 1
+            agree += (human_gap > 0) == (ai_gap > 0) and ai_gap != 0
+    rate = round(agree / pairs, 3) if pairs else None
+    return {
+        "pairs": pairs,
+        "agreement": rate,
+        "reliable": None if pairs < JUDGE_RELIABILITY_MIN_PAIRS else rate >= JUDGE_RELIABILITY_FLOOR,
+    }
+
+
 def calibration_stats(
     samples: Iterable[dict[str, Any]], current_weights: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -361,6 +389,7 @@ def calibration_stats(
         "bias": bias,
         "pearson": _pearson(ai, human),
         "spearman": _spearman(ai, human),
+        "judge_reliability": pair_agreement(scored),
         "categories": categories,
         "top_false_positive": [
             row for row in categories

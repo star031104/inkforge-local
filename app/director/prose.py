@@ -43,6 +43,8 @@ from app.writing.antislop import apply_antislop, prose_stream_options
 from app.writing.candidate_selection import candidate_count_for, select_best_candidate
 from app.writing.craft_settings import craft_setting
 from app.writing.dialogue_rehearsal import rehearse_dialogue, should_rehearse
+from app.writing.lookback import run_lookback, should_lookback
+from app.llm.client import chat_with_tools
 from app.review.editorial_policy import _targeted_refinement_findings
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
@@ -68,6 +70,7 @@ def install(ctx: DirectorContext) -> None:
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any],
         *, mode: str = "instruction", instruction: str = "", selection: str = "",
         rehearsal: str = "",
+        lookback: str = "",
     ) -> str:
         config = task["config"]
         # Generation may need a much larger output window than the saved everyday
@@ -368,6 +371,7 @@ def install(ctx: DirectorContext) -> None:
     {chr(10).join(lore_lines) or '无额外条目；不得自行补造制度与前史。'}
     
     {('【对白演出素材（仅作参考，只取与本段相关部分）】' + chr(10) + rehearsal[:1500] + chr(10)) if rehearsal else ''}
+    {('【前文回查摘录（原文，仅用于核对，不得照抄）】' + chr(10) + lookback[:1800] + chr(10)) if lookback else ''}
     {('【待承接的章末钩子】' + chr(10) + hook_debt_text + chr(10)) if hook_debt_text else ''}
     {('【审校经验提示（主动规避）】' + chr(10) + chr(10).join('- ' + item for item in experience_lines) + chr(10)) if experience_lines else ''}
     【前文最后接续锚点】
@@ -521,6 +525,7 @@ def install(ctx: DirectorContext) -> None:
             "instruction": instruction, "selection": selection,
             "target_words": prompt_target,
             "_rehearsal_material": rehearsal,
+            "_lookback_material": lookback,
             "_experience_hints": experience_lines,
         }
         if mode == "rewrite" and selection.strip():
@@ -552,6 +557,44 @@ def install(ctx: DirectorContext) -> None:
         if _prose_char_count(text) < 100:
             raise ValueError("模型返回的正文不足 100 字")
         return text
+
+    async def _chapter_lookback(
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any],
+        mode: str, instruction: str,
+    ) -> str:
+        """Read-only look-ups of earlier chapters, cached per chapter in the task."""
+        index = next(
+            (number for number, item in enumerate(project.get("chapters", []))
+             if item.get("id") == chapter.get("id")),
+            -1,
+        )
+        if index < 0 or not should_lookback(project, index, mode, task.get("config")):
+            return ""
+        cached = task.get("lookback_cache", {})
+        if isinstance(cached, dict) and cached.get("chapter_id") == chapter.get("id"):
+            return str(cached.get("material", ""))
+        report = await run_lookback(
+            project, index, chat_tools=chat_with_tools, instruction=instruction,
+            settings=settings_for_workload(project.get("settings", {}), "prose"),
+        )
+        latest = store.get_director_task(task["id"]) or task
+        latest["lookback_cache"] = {
+            "chapter_id": chapter.get("id", ""),
+            "material": report.get("material", ""),
+            "calls": report.get("calls", [])[:8],
+        }
+        if report.get("calls"):
+            _director_event(
+                latest,
+                f"前文回查：{len(report['calls'])} 次（"
+                + "、".join(dict.fromkeys(str(item.get('tool', '')) for item in report["calls"]))
+                + "）",
+                "info",
+            )
+        saved = store.save_director_task(task["id"], latest)
+        task.clear()
+        task.update(saved)
+        return str(report.get("material", ""))
 
     async def _chapter_rehearsal(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any]
@@ -597,14 +640,19 @@ def install(ctx: DirectorContext) -> None:
     ) -> str:
         """Generate prose, then remove AI clichés sentence-by-sentence."""
         rehearsal = ""
+        lookback = ""
         if mode != "rewrite":
             try:
                 rehearsal = await _chapter_rehearsal(task, project, chapter)
             except Exception as exc:  # noqa: BLE001 - rehearsal is optional
                 _record_task_event(task, f"对白演出跳过：{planning_exception_detail(exc)}", "warning")
+            try:
+                lookback = await _chapter_lookback(task, project, chapter, mode, instruction)
+            except Exception as exc:  # noqa: BLE001 - look-ups are optional
+                _record_task_event(task, f"前文回查跳过：{planning_exception_detail(exc)}", "warning")
         text = await _director_generate_prose_raw(
             task, project, chapter, mode=mode, instruction=instruction,
-            selection=selection, rehearsal=rehearsal,
+            selection=selection, rehearsal=rehearsal, lookback=lookback,
         )
         try:
             revised, report = await apply_antislop(
@@ -777,6 +825,7 @@ def install(ctx: DirectorContext) -> None:
     ctx.register(
         _director_generate_prose_raw,
         _chapter_rehearsal,
+        _chapter_lookback,
         _director_generate_prose,
         _director_initial_draft,
         _director_patch_refinement_excerpts,

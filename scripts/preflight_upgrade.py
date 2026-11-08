@@ -48,9 +48,15 @@ def backup_database(source_path: Path) -> Path | None:
         integrity = str(source.execute("PRAGMA integrity_check").fetchone()[0])
         if integrity.lower() != "ok":
             raise RuntimeError(f"作品数据库完整性检查失败：{integrity}")
-        with closing(sqlite3.connect(destination)) as target:
-            source.backup(target)
-            target.commit()
+        try:
+            # VACUUM INTO drops free pages, so the rollback copy is smaller
+            # than the live file while staying a plain SQLite database.
+            source.execute("VACUUM INTO ?", (str(destination),))
+        except sqlite3.OperationalError:
+            destination.unlink(missing_ok=True)
+            with closing(sqlite3.connect(destination)) as target:
+                source.backup(target)
+                target.commit()
     backups = sorted(destination_dir.glob("inkforge-before-upgrade-*.db"), reverse=True)
     for old in backups[5:]:
         old.unlink(missing_ok=True)

@@ -25,6 +25,7 @@ from app.story.evidence import (
     PENALTIES,
     _parse_ids,
     _resolve_ids,
+    apply_contradiction_conditions,
     bind_evidence,
     downgrade_self_cleared,
     penalty_total,
@@ -96,10 +97,11 @@ CHECKER_SYSTEM = """你是长篇小说一致性审计组的成员。每次只负
 只报告你确认存在的问题：若分析后认为并不矛盾、只是可以更好、或只想提醒后文注意，就不要输出该条。
 穿越、重生题材中，穿越者本人随身带来的现代衣物器物、口音、知识和内心里的现代概念不是时代错误；只有当时的人或叙述把现代事物写成当时常见之物时才算。
 严重度：high=与权威事实明确矛盾或泄露被禁止的真相；medium=有较强证据表明可能断裂；low=轻微问题。
+判定“矛盾”须同时满足三条：前文或设定明确说过（写进 authority_evidence）；本稿对同一人物/物件在同一时间点说法相反（用 evidence_ids 指出）；本稿没有交代变化的过渡叙述（transition 写“无”；若有，写出那句过渡并改报 low 或不报）。成长、揭秘、伤愈等有交代的变化不是矛盾。
 候选草稿每句前有编号，如 [P3-S2]。每个问题必须在 evidence_ids 里给出 1-3 个真实存在的句子编号（连续多句写 "P3-S2~P3-S4"）；evidence 只可选填不超过30字的逐字摘录。
 单一类别最多返回3个问题，多类别合并审计最多6个；message 不超过60字，suggestion 不超过40字。没有问题就返回空数组。
 多类别合并审计时每个问题须用 checker 字段写明类别代号。若最后一条消息列出了带编号的章末钩子，用 hook_status 逐条给出 paid/advanced/ignored；没有钩子就省略。
-只输出 JSON：{"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}]}"""
+只输出 JSON：{"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","transition":"无/过渡句","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}]}"""
 
 BLOCK_LABELS = {
     "characters": "人物状态",
@@ -628,6 +630,7 @@ def _sort_and_score(
     order = {"high": 0, "medium": 1, "low": 2}
     for item in issues:
         if isinstance(item, dict):
+            apply_contradiction_conditions(item)
             downgrade_self_cleared(item)
     issues.sort(key=lambda item: order.get(str(item.get("severity", "medium")).lower(), 1))
     score = max(0, 100 - penalty_total(issues, weights))

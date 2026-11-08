@@ -62,7 +62,7 @@ def _issue_completion(by_scope, fail=()):
 
 def test_escalated_merged_issue_survives_when_its_checker_fails():
     high = [{"checker": "character", "severity": "high", "message": "林远说出了不该知道的密信内容",
-             "evidence_ids": ["P1-S1"]}]
+             "evidence_ids": ["P1-S1"], "authority_evidence": "知情账本：密信只有沈鸢读过"}]
     completion, calls = _issue_completion(
         {"merged": high, "merged:hooks": [{"id": "Habc", "status": "paid"}]}, fail=("人物记忆与能力",),
     )

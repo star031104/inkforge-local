@@ -20,6 +20,8 @@ Keys (settings):
     hook_window             int   – chapters a hook may wait before it becomes a debt (default 2)
     experience_bank         bool  – inject cross-book audit lessons into writing (default True)
     volume_review           bool  – director runs a whole-volume review after a volume's last chapter (default True)
+    lookback_tools          str   – "auto" (cloud endpoints), "always" or "off": let the writer
+                                    search/re-read earlier chapters through read-only tools first
 Keys (governance):
     banned_phrases          list  – author-defined phrases that must never appear
 """
@@ -43,6 +45,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "hook_window": 2,
     "experience_bank": True,
     "volume_review": True,
+    "lookback_tools": "auto",
 }
 
 

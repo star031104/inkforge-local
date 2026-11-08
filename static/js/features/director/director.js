@@ -36,6 +36,7 @@ function directorProgress(task){
 }
 function setDirectorTask(task){
   activeDirectorTask=task?.status==="none"?null:task;
+  Inkforge.events.emit("director:task",{task:activeDirectorTask});
   const button=$("#directorStatusBtn"),running=["queued","running"].includes(task?.status)&&task?.task_type!=="incubation";
   document.body.classList.toggle("director-running",running&&task?.project_id===project?.id);
   button.classList.toggle("hidden",!activeDirectorTask);
@@ -251,7 +252,7 @@ function renderDirectorProgress(task){
   if(task.release_status==="needs_author")bindNeedsAuthor(asArray(task.config?.chapter_ids),{scope:task.config?.scope||"all",instruction:task.config?.instruction||"",quality_threshold:+task.config?.quality_threshold||82,max_revision_attempts:+task.config?.max_revision_attempts||3});
   if($("#directorPause"))$("#directorPause").onclick=()=>controlDirector(task.id,"pause");
   if($("#directorResume"))$("#directorResume").onclick=()=>controlDirector(task.id,"resume");
-  $$(".open-debt-chapter").forEach(button=>button.onclick=async()=>{$("#modal").close();await loadProject(task.project_id);if(chapterById(button.dataset.id)){activeChapterId=button.dataset.id;renderChapters();renderCurrent();toast("已打开待精修章节",4000)}});
+  $$(".open-debt-chapter").forEach(button=>button.onclick=async()=>{$("#modal").close();await loadProject(task.project_id);if(Inkforge.store.selectChapter(button.dataset.id))toast("已打开待精修章节",4000)});
   $("#directorRefreshProject").onclick=async()=>{await loadProject(task.project_id);toast("已刷新自动导演写入的最新内容")};
   if($("#directorHealth"))$("#directorHealth").onclick=()=>projectHealthModal();
   if($("#directorRefineAgain"))$("#directorRefineAgain").onclick=()=>{const ids=debts.map(x=>x.chapter_id).filter(Boolean);$("#modal").close();autoRefineModal(ids)};

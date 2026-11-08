@@ -277,7 +277,11 @@ class SqliteSchemaMixin:
                 "UPDATE projects SET payload = ? WHERE id = ?",
                 (json.dumps(payload, ensure_ascii=False), row["id"]),
             )
-        revision_rows = db.execute("SELECT id, payload FROM revisions").fetchall()
+        # Compressed (BLOB) history rows were written by versions that already
+        # strip credentials before saving, so only legacy TEXT rows are scanned.
+        revision_rows = db.execute(
+            "SELECT id, payload FROM revisions WHERE typeof(payload) = 'text'"
+        ).fetchall()
         for row in revision_rows:
             payload = json.loads(row["payload"])
             if not extract_project_secrets(payload):

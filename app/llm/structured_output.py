@@ -15,6 +15,7 @@ import httpx
 from app.llm.client import ModelContentFilteredError, chat_once
 from app.llm.budget import ContextBudgetError, fit_output_tokens
 from app.llm.completion import ModelOutputTruncatedError
+from app.llm import telemetry as model_telemetry
 from app.llm.providers import PayloadOptions, resolve_capabilities, settings_for_workload
 from app.core.schema_validation import Validator, require_fields, require_schema
 
@@ -129,9 +130,18 @@ async def structured_completion(
     if resolve_capabilities(routed).server == "modelscope":
         max_tokens = min(4096, max(2400, max_tokens))
         token_ceiling = min(4608, max(int(token_ceiling or 0), max_tokens + 512))
+    warnings = []
+    adapted = model_telemetry.adaptive_output_tokens(
+        str(routed.get("model", "")), workload, max_tokens
+    )
+    if adapted > max_tokens:
+        warnings.append(
+            f"该模型近期在此类任务上经常输出截断，本次输出预算由 {max_tokens} 提高到 {adapted} tokens"
+        )
+        token_ceiling = max(int(token_ceiling or 0), adapted + 512) if token_ceiling else None
+        max_tokens = adapted
     requested_tokens = max_tokens
     max_tokens = fit_output_tokens(routed, messages, max_tokens)
-    warnings = []
     schema_state = {"options": options}
 
     async def ask(call_messages: list[dict[str, str]], **kwargs: Any) -> str:

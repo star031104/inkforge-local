@@ -15,3 +15,5 @@
 .evaluation-machine b{font-size:18px;color:var(--ink)}
 .evaluation-machine small{color:var(--ink);font-size:12px}
 .evaluation-machine em{color:var(--muted);font-size:11px;font-style:normal}
+.eval-spark{display:block;color:var(--accent,currentColor);opacity:.85}
+.evaluation-table tr.eval-worse td{color:var(--danger,inherit);font-weight:600}

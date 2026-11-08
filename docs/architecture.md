@@ -98,6 +98,10 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 
 分场紧凑提示词与主正文提示词使用同一组渲染函数：本章 `debate` 交锋结构（`render_debate_for_prompt`），以及有 `story_date` 时的故事内时间（`app.story.history.render_story_date`）。两者中的明确数量计入本段允许使用的数字。普通章节两者都为空，提示词不变。
 
+### 服务与 HTTP 绑定
+
+章节审校、记忆结算与规划是自动导演和 HTTP 共用的业务流程，放在功能包里：`app/review/audit_service.py`、`app/review/memory_service.py`、`app/planning/service.py`。它们用 `app/core/routing.py` 的 `RouteTable` 声明路径，用 `ServiceError(status, detail)` 表达调用方可见的失败，不导入 FastAPI；`app/api/routers/binding.py` 把路由表绑定到 FastAPI，并把 `ServiceError` 转成 `HTTPException`。新增此类流程时同样先写服务，再在 `api/routers` 里绑定。
+
 ## 前端目录
 
 | 路径 | 职责 |
@@ -125,6 +129,8 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 脚本使用经典浏览器全局作用域以保持无构建工具运行，加载顺序由 `static/index.html` 明确规定。样式顺序为 `base/tokens → base/layout → 工作区功能样式 → base/components → 较新的功能样式`，与重构前的层叠顺序一致；新增功能样式放在 `base/components.css` 之后。所有 `/assets/...` 地址都带 `?v=<APP_VERSION>`。
 
 ### 前端命名空间约定
+
+`static/js/core/events.js` 在命名空间之后加载，提供 `Inkforge.events`（on/off/once/emit）与 `Inkforge.store`。核心代码在共享状态变化处发事件：`project:loaded`、`project:changed`、`project:saved`、`chapters:rendered`、`chapter:selected`、`director:task`。功能模块需要随这些变化刷新时，订阅事件而不是被核心直接调用；切换章节统一用 `Inkforge.store.selectChapter(id)`。
 
 - 不改为 ES 模块，也不引入打包工具。`static/js/core/namespace.js` 是第一个加载的脚本，定义 `window.Inkforge` 和 `Inkforge.register(name, api)`。`register` 会合并到同名条目，并返回该条目。
 - 功能文件在末尾注册自己的公开函数：`Inkforge.director`、`Inkforge.planning`、`Inkforge.wizard`、`Inkforge.historyDebate`、`Inkforge.usage`。原有全局函数和 `window.inkforgeUsage` 继续保留，以兼容现有调用。

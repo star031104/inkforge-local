@@ -393,6 +393,7 @@ async def judge_branches(
             "left": left["id"], "right": right["id"], "winner": winner,
             "reasons": verdict.get("reasons", []), "scores": verdict.get("scores", {}),
             "orders_judged": verdict.get("orders_judged", 0),
+            "length_ratio": verdict.get("length_ratio"), "judge_warnings": verdict.get("judge_warnings", []),
         })
         if on_match:
             on_match()

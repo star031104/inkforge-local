@@ -4,11 +4,16 @@ Mixed into :class:`app.storage.project_store.ProjectStore`; methods rely on
 the store's ``path``, ``lock``, ``secret_store`` and ``_connect``."""
 from __future__ import annotations
 
+import gzip
 import json
+import os
 import re
 import hashlib
+import shutil
 import sqlite3
-from contextlib import closing
+import tempfile
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,28 +21,202 @@ from typing import Any
 from app.storage.sqlite_schema import DATABASE_SCHEMA_VERSION
 
 
+BACKUP_NAME_RE = re.compile(r"inkforge-[A-Za-z0-9._-]+\.db(?:\.gz)?")
+BACKUP_INDEX_NAME = ".inkforge-backup-index.json"
+_STAMP_RE = re.compile(r"-(\d{8}-\d{6}-\d{6})\.db(?:\.gz)?$")
+
+
+def is_backup_name(name: str) -> bool:
+    return bool(BACKUP_NAME_RE.fullmatch(name))
+
+
+def list_backup_files(directory: Path, prefix: str = "inkforge") -> list[Path]:
+    """Plain (``.db``) and compressed (``.db.gz``) backups with ``prefix``."""
+    if not directory.is_dir():
+        return []
+    found = [
+        path
+        for pattern in (f"{prefix}-*.db", f"{prefix}-*.db.gz")
+        for path in directory.glob(pattern)
+        if path.is_file() and is_backup_name(path.name)
+    ]
+    return sorted(set(found), key=lambda item: item.name, reverse=True)
+
+
+def backup_timestamp(path: Path) -> float:
+    """Creation time from the file name; falls back to the modification time."""
+    match = _STAMP_RE.search(path.name)
+    if match:
+        try:
+            return datetime.strptime(match.group(1), "%Y%m%d-%H%M%S-%f").timestamp()
+        except ValueError:
+            pass
+    return path.stat().st_mtime
+
+
+def tiered_keep(
+    items: list[tuple[Path, float]],
+    now: float,
+    *,
+    hourly: int = 24,
+    daily: int = 14,
+    weekly: int = 8,
+) -> set[Path]:
+    """Grandfather-father-son retention.
+
+    The newest backup is always kept.  Within the last ``hourly`` hours one
+    backup per hour survives, then one per day for ``daily`` days, then one
+    per ISO week for ``weekly`` weeks; anything older is dropped.
+    """
+    ordered = sorted(items, key=lambda item: item[1], reverse=True)
+    keep: set[Path] = set()
+    seen: set[tuple[str, object]] = set()
+    for index, (path, stamp) in enumerate(ordered):
+        if index == 0:
+            keep.add(path)
+            seen.add(("h", int(stamp // 3600)))
+            continue
+        age = max(0.0, now - stamp)
+        moment = datetime.fromtimestamp(stamp)
+        if age < hourly * 3600:
+            bucket: tuple[str, object] = ("h", int(stamp // 3600))
+        elif age < daily * 86400:
+            bucket = ("d", moment.date().isoformat())
+        elif age < weekly * 7 * 86400:
+            iso = moment.isocalendar()
+            bucket = ("w", f"{iso[0]}-{iso[1]}")
+        else:
+            continue
+        if bucket not in seen:
+            seen.add(bucket)
+            keep.add(path)
+    return keep
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_index(directory: Path) -> dict[str, Any]:
+    try:
+        value = json.loads((directory / BACKUP_INDEX_NAME).read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_index(directory: Path, index: dict[str, Any]) -> None:
+    target = directory / BACKUP_INDEX_NAME
+    temporary = target.with_suffix(".tmp")
+    try:
+        temporary.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, target)
+    except OSError:
+        pass
+
+
+@contextmanager
+def materialized_backup(path: Path) -> Iterator[Path]:
+    """Yield a plain SQLite file for ``path``, decompressing ``.db.gz`` to a temp file."""
+    if not path.name.endswith(".gz"):
+        yield path
+        return
+    with tempfile.TemporaryDirectory(prefix="inkforge-backup-") as directory:
+        plain = Path(directory) / path.name[: -len(".gz")]
+        with gzip.open(path, "rb") as source, plain.open("wb") as target:
+            shutil.copyfileobj(source, target, 1024 * 1024)
+        yield plain
+
+
 class DatabaseBackupMixin:
     def backup(
-        self, directory: Path, keep: int = 12, *, prefix: str = "inkforge"
-    ) -> Path:
+        self,
+        directory: Path,
+        keep: int = 12,
+        *,
+        prefix: str = "inkforge",
+        compress: bool = False,
+        skip_unchanged: bool = False,
+        retention: str = "count",
+        now: float | None = None,
+    ) -> Path | None:
+        """Write a compacted copy of the database into ``directory``.
+
+        The copy is produced with ``VACUUM INTO`` so free pages are not
+        carried over.  ``compress`` stores it as ``.db.gz``.  With
+        ``skip_unchanged`` the copy is discarded (and ``None`` returned) when
+        its content hash equals the newest backup of the same prefix.
+        ``retention`` is ``"count"`` (keep the newest ``keep`` files) or
+        ``"tiered"`` (hourly/daily/weekly, ``keep`` hourly slots).
+        """
         if not re.fullmatch(r"inkforge(?:-[a-z]+)?", prefix):
             raise ValueError("Invalid backup prefix")
         directory.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        destination = directory / f"{prefix}-{stamp}.db"
-        with self.lock:
-            self._backup_to(destination)
-        backups = sorted(
-            (
-                path
-                for path in directory.glob(f"{prefix}-*.db")
-                if not path.name.startswith("inkforge-before-restore-")
-            ),
-            reverse=True,
-        )
-        for old_backup in backups[max(1, keep):]:
-            old_backup.unlink(missing_ok=True)
+        destination = directory / f"{prefix}-{stamp}.db{'.gz' if compress else ''}"
+        index = _read_index(directory)
+        with tempfile.TemporaryDirectory(prefix="inkforge-vacuum-", dir=directory) as work:
+            compact = Path(work) / "snapshot.db"
+            with self.lock:
+                self._vacuum_to(compact)
+            content_hash = _sha256_file(compact)
+            previous = index.get(prefix) if isinstance(index.get(prefix), dict) else {}
+            if (
+                skip_unchanged
+                and previous.get("sha256") == content_hash
+                and (directory / str(previous.get("filename", ""))).is_file()
+            ):
+                return None
+            if compress:
+                partial = destination.with_name(destination.name + ".part")
+                with compact.open("rb") as source, gzip.open(partial, "wb", compresslevel=6) as target:
+                    shutil.copyfileobj(source, target, 1024 * 1024)
+                os.replace(partial, destination)
+            else:
+                os.replace(compact, destination)
+        index[prefix] = {"sha256": content_hash, "filename": destination.name}
+        _write_index(directory, index)
+        backups = [
+            path
+            for path in list_backup_files(directory, prefix)
+            if not path.name.startswith("inkforge-before-restore-")
+        ]
+        if retention == "tiered":
+            moment = datetime.now().timestamp() if now is None else now
+            survivors = tiered_keep(
+                [(path, backup_timestamp(path)) for path in backups],
+                moment,
+                hourly=max(1, keep),
+            )
+            survivors.add(destination)
+            for old_backup in backups:
+                if old_backup not in survivors:
+                    old_backup.unlink(missing_ok=True)
+        else:
+            for old_backup in backups[max(1, keep):]:
+                if old_backup != destination:
+                    old_backup.unlink(missing_ok=True)
         return destination
+
+    def _vacuum_to(self, destination: Path) -> None:
+        """Compact consistent copy via ``VACUUM INTO`` (falls back to the backup API)."""
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.unlink(missing_ok=True)
+        connection = sqlite3.connect(self.path, timeout=10)
+        try:
+            connection.execute("PRAGMA busy_timeout = 10000")
+            try:
+                connection.execute("VACUUM INTO ?", (str(destination),))
+                return
+            except sqlite3.OperationalError:
+                destination.unlink(missing_ok=True)
+        finally:
+            connection.close()
+        self._backup_to(destination)
 
     def _backup_to(self, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -78,11 +257,16 @@ class DatabaseBackupMixin:
             "supported_schema_version": DATABASE_SCHEMA_VERSION,
             "migration_required": False,
         }
-        digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        result["sha256"] = digest.hexdigest()
+        result["sha256"] = _sha256_file(path)
+        result["compressed"] = path.name.endswith(".gz")
+        try:
+            with materialized_backup(path) as plain:
+                self._inspect_sqlite(plain, result)
+        except (OSError, EOFError, gzip.BadGzipFile) as exc:
+            result["warnings"].append(f"无法解压备份：{exc}")
+        return result
+
+    def _inspect_sqlite(self, path: Path, result: dict[str, Any]) -> None:
         try:
             with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as db:
                 db.row_factory = sqlite3.Row
@@ -110,7 +294,7 @@ class DatabaseBackupMixin:
                     result["warnings"].append(
                         "缺少必要数据表：" + "、".join(missing)
                     )
-                    return result
+                    return
                 projects = []
                 invalid_payloads = 0
                 for row in db.execute(
@@ -167,7 +351,6 @@ class DatabaseBackupMixin:
                 )
         except sqlite3.DatabaseError as exc:
             result["warnings"].append(f"无法读取 SQLite 备份：{exc}")
-        return result
 
     def restore_database_backup(
         self, source_path: Path, safety_directory: Path
@@ -185,7 +368,8 @@ class DatabaseBackupMixin:
         with self.lock:
             self._backup_to(safety_path)
             try:
-                self._replace_database(source_path, self.path)
+                with materialized_backup(source_path) as plain:
+                    self._replace_database(plain, self.path)
                 self._init()
                 restored = self.inspect_backup(self.path)
                 if not restored.get("compatible"):

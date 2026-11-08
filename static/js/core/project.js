@@ -33,6 +33,7 @@ function dirty() {
   collect(); editVersion+=1; $("#saveState").textContent = "有未保存更改";
   clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200);
   renderWordCount();
+  Inkforge.events.emit("project:changed",{project,version:editVersion});
 }
 function save(reason="autosave") {
   if (!project) return Promise.resolve(null);
@@ -59,6 +60,7 @@ function save(reason="autosave") {
       $("#saveState").textContent="已保存";
       renderChapters();
       updateSelectedProjectOption();
+      Inkforge.events.emit("project:saved",{project,reason});
     }
     return saved;
   }).catch(e=>{
@@ -106,6 +108,7 @@ async function loadProject(id) {
   serverProjectUpdatedAt=String(loaded.updated_at||"");
   savedVersion=editVersion;
   activeChapterId = project.chapters[0]?.id;
+  Inkforge.store.resetSelection();
   $("#titleInput").value = project.title || "";
   $("#genreInput").value = project.genre || "";
   $("#storyMode").value = project.story_mode || "long";
@@ -122,6 +125,7 @@ async function loadProject(id) {
   renderChapters(); renderCurrent(); updateCounts(); checkModel();
   $("#saveState").textContent = "已保存";
   syncDirectorTaskForProject();
+  Inkforge.events.emit("project:loaded",{project});
 }
 const ISSUE_SEVERITY_RANK={critical:4,blocker:4,high:3,medium:2,low:1};
 const ISSUE_SEVERITY_LABEL={critical:"严重",blocker:"严重",high:"高",medium:"中",low:"低"};
@@ -171,13 +175,12 @@ function renderChapters() {
   $("#chapterListSummary").textContent=`显示 ${rows.length} / ${project.chapters.length} 章`;
   $("#chapterList").innerHTML = rows.length?rows.map(({c,i,q}) => `<button type="button" class="chapter-item ${c.id===activeChapterId?"active":""}" data-id="${escapeHtml(c.id)}" title="${escapeAttr(chapterItemTitle(c,q))}"><span class="chapter-item-main"><em>${String(i+1).padStart(2,"0")}</em><span>${escapeHtml(c.title || `第${i+1}章`)}</span></span><span class="chapter-item-side"><small>${String(c.content||"").replace(/\s/g,"").length.toLocaleString()}字</small>${chapterScoreBadge(c,q)}<i class="quality-dot ${q.tone}" title="${escapeHtml(q.label)}"></i></span></button>`).join(""):'<div class="empty-state compact">没有符合条件的章节</div>';
   $$(".chapter-item").forEach(el => {
-    el.onclick = () => { collect(); activeChapterId=el.dataset.id; renderChapters(); renderCurrent(); };
+    el.onclick = () => Inkforge.store.selectChapter(el.dataset.id);
     el.onmouseenter = el.onfocus = () => loadChapterCost(el);
   });
   updateSelectedProjectOption();
   updateProjectStage();
-  if(typeof renderWizardEmptyState==="function")renderWizardEmptyState();
-  if(typeof renderOnboardingChecklist==="function")renderOnboardingChecklist();
+  Inkforge.events.emit("chapters:rendered",{project});
 }
 function renderCurrent() {
   const c = chapter(); if (!c) return;
@@ -199,6 +202,7 @@ function renderCurrent() {
   updateModeHelp();
   syncDraftTargetState();
   updateNextAction();
+  Inkforge.store.noteChapterShown();
 }
 function renderWordCount() {
   const count=$("#editor").value.replace(/\s/g,"").length,target=Math.max(100,+project?.settings?.target_words||1200);
@@ -207,7 +211,7 @@ function renderWordCount() {
 }
 function moveChapter(offset){
   collect();const index=project.chapters.findIndex(c=>c.id===activeChapterId),next=project.chapters[index+offset];
-  if(!next)return;activeChapterId=next.id;renderChapters();renderCurrent();
+  if(!next)return;Inkforge.store.selectChapter(next.id);
 }
 function updateModeHelp(){
   const hasProse=!!($("#editor")?.value||"").trim();

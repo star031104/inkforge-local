@@ -44,6 +44,30 @@ function evaluationTerminalTable(metrics) {
     </tbody></table></section>`;
 }
 
+// Middle window (40-60%) and first-third vs last-third chapter signals.
+const EVAL_CURVE_LABELS={slop_per_1k:"套话 /千字",simile_per_1k:"比喻 /千字",single_sentence_paragraphs:"单句成段比例",conflicts_per_1k:"冲突 /千字",issues_per_1k:"审校问题 /千字"};
+function evaluationSparkline(points,key){
+  const values=asArray(points).map(point=>+point[key]||0);
+  if(values.length<2)return "";
+  const max=Math.max(...values)||1,width=140,height=28,step=width/(values.length-1);
+  const path=values.map((value,index)=>`${index?"L":"M"}${(index*step).toFixed(1)} ${(height-2-(value/max)*(height-4)).toFixed(1)}`).join("");
+  return `<svg class="eval-spark" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeAttr(EVAL_CURVE_LABELS[key]||key)} 逐章走势"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>`;
+}
+function evaluationMiddleAndCurve(metrics){
+  const middle=metrics.middle,curve=metrics.chapter_curve||{};
+  const degradation=curve.degradation||{};
+  const rows=Object.entries(degradation).map(([key,value])=>{
+    const worse=asArray(curve.worsening).includes(key);
+    return `<tr${worse?' class="eval-worse"':""}><td>${escapeHtml(EVAL_CURVE_LABELS[key]||key)}</td><td>${evaluationNumber(value.first_third)}</td><td>${evaluationNumber(value.last_third)}</td><td>${value.delta>0?"+":""}${evaluationNumber(value.delta)}${worse?" ↑":""}</td><td>${evaluationSparkline(curve.points,key)}</td></tr>`;
+  }).join("");
+  if(!middle&&!rows)return "";
+  return `<section class="entry-card evaluation-terminal">
+    <h4>中段窗口与逐章走势</h4>
+    ${middle?`<p class="muted">中段（全书 40–60%，第 ${evaluationNumber(middle.from_chapter)}–${evaluationNumber(middle.to_chapter)} 章）：确定矛盾 ${evaluationNumber(middle.conflicts)} 处（${evaluationNumber(middle.conflict_rate)} /千字），一致性问题 ${evaluationNumber(middle.continuity_issues)} 个（${evaluationNumber(middle.constory_density)} /千字）。长篇的矛盾多在中段首次出现。</p>`:""}
+    ${rows?`<table class="evaluation-table"><thead><tr><th>逐章信号</th><th>前三分之一</th><th>后三分之一</th><th>变化</th><th>走势</th></tr></thead><tbody>${rows}</tbody></table><p class="muted">后三分之一比前三分之一高出 25% 以上的信号标 ↑，提示写到后面质量在下滑。</p>`:'<p class="muted">至少写完 3 章才计算逐章走势。</p>'}
+  </section>`;
+}
+
 function evaluationMachinePanel(metrics) {
   const machine = metrics.machine;
   if (!machine) return "";
@@ -129,6 +153,7 @@ async function qualityEvaluationModal() {
       <p class="workspace-intro">确定性指标用于比较不同提示词或模型设置的稳定性，不代表文学质量。${report.chapters} 章 · ${report.characters} 字。</p>
       ${evaluationCards(report.cards)}
       ${evaluationTerminalTable(report.metrics || {})}
+      ${evaluationMiddleAndCurve(report.metrics || {})}
       ${evaluationMachinePanel(report.metrics || {})}
       ${evaluationDetails(report.metrics || {})}
       <details class="settings-section"><summary>两两盲评</summary>

@@ -1,5 +1,5 @@
 // 人物关系图与时间线：纯 SVG 实现，离线可用，不依赖外部库。
-const storyGraphState = {asOf: 0, data: null, positions: new Map(), view: "graph", selected: "", timer: null};
+const storyGraphState = {asOf: 0, data: null, positions: new Map(), view: "graph", selected: "", timer: null, matrixKind: "characters"};
 
 function svgEl(tag, attrs = {}, text = "") {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -180,9 +180,43 @@ function renderStoryTimeline(container, data) {
   container.appendChild(svg);
 }
 
+/* Chapter × character / thread matrix: who or what has been absent too long. */
+const MATRIX_LABELS = {written: "出场", planned: "路线计划", planted: "埋下", advanced: "推进", resolved: "回收"};
+function renderPlanningMatrix(container, data) {
+  const chapters = asArray(data.chapters);
+  const head = `<tr><th class="pm-name">${storyGraphState.matrixKind === "threads" ? "线索" : "人物"}</th>${chapters.map(c => `<th class="${c.written ? "" : "pm-unwritten"}" title="${escapeAttr(c.title)}${c.hook ? "\n章末钩子：" + escapeAttr(c.hook) : ""}">${c.number}</th>`).join("")}<th>提示</th></tr>`;
+  const items = storyGraphState.matrixKind === "threads" ? asArray(data.threads) : asArray(data.characters);
+  const rows = items.map(item => {
+    const label = item.name || item.title;
+    const cells = chapters.map(c => {const state = asObject(item.cells)[String(c.number)] || ""; return `<td class="pm-cell ${state}" title="${escapeAttr(label)} · 第${c.number}章${state ? " · " + (MATRIX_LABELS[state] || state) : ""}"></td>`}).join("");
+    const note = storyGraphState.matrixKind === "threads"
+      ? (item.alert ? `已沉寂 ${item.silent_chapters} 章` : item.status || "")
+      : (item.alert ? `已缺席 ${item.absent_chapters} 章` : `出场 ${item.appearances} 章`);
+    return `<tr class="${item.alert ? "pm-alert" : ""}"><th class="pm-name">${escapeHtml(label)}</th>${cells}<td class="pm-note">${escapeHtml(note)}</td></tr>`;
+  }).join("");
+  container.innerHTML = items.length
+    ? `<div class="pm-scroll"><table class="pm-table"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`
+    : '<p class="muted">还没有可显示的人物或线索。</p>';
+}
+
+async function loadPlanningMatrix(body) {
+  const data = await api(`/api/projects/${project.id}/planning-matrix`);
+  const alerts = asObject(data.alerts);
+  $("#storyGraphAsOf").textContent = `已写到第 ${data.written_upto} 章`;
+  $("#storyGraphStats").innerHTML = `<span><b>${asArray(data.characters).length}</b> 人物</span><span><b>${asArray(data.threads).length}</b> 条线索</span><span class="${asArray(alerts.characters).length ? "warn" : ""}"><b>${asArray(alerts.characters).length}</b> 位主要人物缺席过久</span><span class="${asArray(alerts.threads).length ? "warn" : ""}"><b>${asArray(alerts.threads).length}</b> 条线索沉寂过久</span>`;
+  body.innerHTML = `<div class="sg-switch pm-kind"><button type="button" class="ghost ${storyGraphState.matrixKind !== "threads" ? "active" : ""}" data-pm-kind="characters">人物 × 章节</button><button type="button" class="ghost ${storyGraphState.matrixKind === "threads" ? "active" : ""}" data-pm-kind="threads">线索 × 章节</button></div><div id="planningMatrixCanvas"></div><div class="sg-legend pm-legend"><span class="written">已在正文出场/推进</span><span class="planned">路线已计划</span><span class="planted">埋下</span><span class="resolved">回收</span></div>`;
+  renderPlanningMatrix($("#planningMatrixCanvas"), data);
+  $$("[data-pm-kind]").forEach(button => button.onclick = () => {storyGraphState.matrixKind = button.dataset.pmKind; loadPlanningMatrix(body)});
+}
+
 async function loadStoryGraph() {
   const body = $("#storyGraphBody");
   if (!body || !project?.id) return;
+  if (storyGraphState.view === "matrix") {
+    try { $("#storyGraphSlider").disabled = true; await loadPlanningMatrix(body); }
+    catch (error) { body.innerHTML = `<div class="planning-status error">${escapeHtml(error.message)}</div>`; }
+    return;
+  }
   try {
     const query = storyGraphState.asOf ? `?as_of=${storyGraphState.asOf}` : "";
     const data = await api(`/api/projects/${project.id}/story-graph${query}`);
@@ -214,7 +248,7 @@ async function storyGraphModal() {
   storyGraphState.positions = new Map();
   $("#modalTitle").textContent = "人物关系图与时间线";
   $("#modalBody").innerHTML = `<div class="sg-toolbar">
-      <div class="sg-switch" role="tablist"><button type="button" class="ghost active" data-sg-view="graph">关系图</button><button type="button" class="ghost" data-sg-view="timeline">时间线与伏笔</button></div>
+      <div class="sg-switch" role="tablist"><button type="button" class="ghost active" data-sg-view="graph">关系图</button><button type="button" class="ghost" data-sg-view="timeline">时间线与伏笔</button><button type="button" class="ghost" data-sg-view="matrix">规划矩阵</button></div>
       <label class="sg-slider">时间点<input id="storyGraphSlider" type="range" min="1" max="1" value="1"><span id="storyGraphAsOf" class="muted"></span></label>
     </div>
     <div id="storyGraphStats" class="sg-stats"></div>

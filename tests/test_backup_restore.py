@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sqlite3
 
@@ -201,3 +202,30 @@ def test_backup_location_can_be_changed_and_persisted(tmp_path: Path):
         tmp_path / "data" / "backups", database, settings_file
     )
     assert reloaded.path == destination.resolve()
+
+
+def test_history_rows_are_compressed_and_legacy_rows_still_read(tmp_path: Path):
+    from app.storage.compression import MAGIC
+
+    store = ProjectStore(tmp_path / "projects.db", tmp_path / "secrets.db")
+    project = store.create("压缩历史")
+    project["world"] = {"notes": "长设定" * 3000} if isinstance(project.get("world"), dict) else project.get("world")
+    project = _save_title(store, project, "第一版")
+    project = _save_title(store, project, "第二版")
+    with sqlite3.connect(tmp_path / "projects.db") as db:
+        kinds = [row[0] for row in db.execute("SELECT typeof(payload) FROM revisions")]
+        legacy = json.dumps({**project, "title": "旧版文本行"}, ensure_ascii=False)
+        db.execute(
+            "INSERT INTO revisions(project_id, payload, created_at, reason) VALUES (?,?,?,?)",
+            (project["id"], legacy + " " * 4096, "2026-01-01T00:00:00+00:00", "legacy"),
+        )
+    assert "blob" in kinds
+    titles = [item["title"] for item in store.revisions(project["id"])]
+    assert "旧版文本行" in titles
+    stats = store.compact_history()
+    assert stats["rows"] >= 1 and stats["bytes_after"] < stats["bytes_before"]
+    with sqlite3.connect(tmp_path / "projects.db") as db:
+        payloads = [row[0] for row in db.execute("SELECT payload FROM revisions")]
+    assert all(isinstance(value, bytes) and value.startswith(MAGIC) for value in payloads)
+    legacy_id = [item["id"] for item in store.revisions(project["id"]) if item["title"] == "旧版文本行"][0]
+    assert store.restore(project["id"], legacy_id)["title"] == "旧版文本行"

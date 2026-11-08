@@ -117,7 +117,7 @@ def test_focused_critics_score_with_settings_weights():
 
 
 def test_audit_route_threads_project_weights():
-    source = (ROOT / "app/api/routers/editorial_audit.py").read_text(encoding="utf-8")
+    source = (ROOT / "app/review/audit_service.py").read_text(encoding="utf-8")
     assert "weights=audit_weights" in source
     assert "penalty_total(raw_issues, audit_weights)" in source
 

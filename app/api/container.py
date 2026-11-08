@@ -11,6 +11,7 @@ factory and router registration live in :mod:`app.main`.
 from __future__ import annotations
 
 import hashlib
+import logging
 import json
 import re
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from app.director.service import DirectorDependencies, create_director_runtime
 from app.io.github_backup import GitHubBackupService
 from app.llm import telemetry as model_telemetry
 from app.llm.budget import request_budget
+from app.llm.embeddings import embed_texts, embedding_model
 from app.llm.client import validate_context_budget
 from app.llm.errors import bounded_excerpt, planning_exception_detail
 from app.llm.structured_output import structured_completion as run_structured_completion
@@ -35,6 +37,7 @@ from app.storage.backup_location import BackupLocation
 from app.storage.instance_lock import ApplicationInstanceLock
 from app.storage.project_service import ProjectConflictError
 from app.storage.project_store import ProjectStore
+from app.storage.semantic_index import reciprocal_rank_fusion
 from app.storage.schema.project import ensure_project_defaults
 from app.story.memory_integrity import get_memory_commit
 from app.writing.chapter_session import add_turn, new_session, prepare_messages
@@ -250,12 +253,31 @@ def _indexed_retrieval_hits(
     project_id = str(project.get("id", ""))
     if not project_id or not store.get(project_id):
         return []
-    return store.search_project(
+    lexical = store.search_project(
         project_id,
         query,
         current_chapter_number=max(1, current_index + 1),
         limit=max(limit, limit * 2),
     )
+    settings = project.get("settings", {}) if isinstance(project.get("settings"), dict) else {}
+    model = embedding_model(settings)
+    if not model:
+        return lexical
+    try:
+        current = max(1, current_index + 1)
+        missing = store.missing_embeddings(project_id, model, current, limit=64)
+        if missing:
+            store.store_embeddings(
+                project_id, model, missing, embed_texts(settings, [item["text"] for item in missing])
+            )
+        query_vector = embed_texts(settings, [query])[0]
+        semantic = store.semantic_search(
+            project_id, query_vector, model, current, limit=max(limit, limit * 2)
+        )
+    except Exception as exc:  # noqa: BLE001 - semantic recall is optional
+        logging.getLogger(__name__).warning("semantic recall skipped: %s", exc)
+        return lexical
+    return reciprocal_rank_fusion(lexical, semantic, max(limit, limit * 2))
 
 
 def _attach_indexed_retrieval(

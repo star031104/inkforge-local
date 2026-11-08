@@ -562,3 +562,48 @@ async def chat_stream(
         raise
     finally:
         call.finish(error)
+
+
+async def chat_with_tools(
+    settings: dict[str, Any],
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    max_tokens: int = 600,
+    temperature: float = 0.2,
+    timeout_seconds: float = 90,
+) -> dict[str, Any]:
+    """One non-streaming OpenAI ``tools`` round; returns ``choices[0].message``.
+
+    Used for optional read-only look-ups before writing.  Callers must treat
+    any failure (including an endpoint that rejects ``tools``) as "no tools".
+    """
+    validate_context_budget(settings, messages, max_tokens)
+    profile = provider_profile(settings)
+    _require_endpoint(profile)
+    payload = build_chat_payload(
+        settings, messages, stream=False, temperature=temperature, max_tokens=max_tokens
+    )
+    payload["tools"] = tools
+    payload["tool_choice"] = "auto"
+    call = Call(settings, messages)
+    error: BaseException | None = None
+    try:
+        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+            response = await client.post(
+                f"{profile.base_url}/chat/completions", json=payload, headers=auth_headers(settings)
+            )
+            response.raise_for_status()
+            body = response.json()
+        observe(body)
+        _raise_if_content_filtered(body)
+        message = body["choices"][0]["message"]
+        if not isinstance(message, dict):
+            raise ValueError("模型返回缺少 choices[0].message")
+        call.output = str(message.get("content") or "")
+        return message
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        call.finish(error)

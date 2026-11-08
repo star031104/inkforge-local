@@ -58,6 +58,45 @@ def downgrade_self_cleared(issue: dict[str, Any]) -> dict[str, Any]:
     return issue
 
 
+CONTRADICTION_CHECKERS = frozenset({"character", "facts", "timeline", "world"})
+_NO_TRANSITION = {"", "无", "没有", "无过渡", "未交代", "none", "no", "n/a"}
+
+
+def apply_contradiction_conditions(issue: dict[str, Any]) -> dict[str, Any]:
+    """A consistency finding counts only when all three conditions hold.
+
+    Following WSE-bench (2026), a contradiction needs (1) an earlier assertion
+    that states or entails a fact, (2) the draft asserting something
+    incompatible about the same entity at the same time, and (3) no
+    transition in the draft explaining the change.  (2) is the evidence-ID
+    gate; this enforces (1) via ``authority_evidence`` and (3) via
+    ``transition``.  A failing high/medium finding is kept as a low,
+    "待复核" note instead of being scored as an error, so legitimate change —
+    growth, a reveal, a recovered injury — is not punished.
+    """
+    if str(issue.get("checker", "")) not in CONTRADICTION_CHECKERS:
+        return issue
+    if str(issue.get("severity", "")).lower() not in {"high", "medium"}:
+        return issue
+    prior = str(issue.get("authority_evidence", "") or "").strip()
+    transition = str(issue.get("transition", "") or "").strip().lower().rstrip("。.")
+    if transition not in _NO_TRANSITION:
+        # The checker itself quotes a bridging sentence: a change, not a conflict.
+        issue["original_severity"] = issue.get("severity")
+        issue["severity"] = "low"
+        issue["needs_review"] = True
+        issue["note"] = "正文已有过渡交代，不满足矛盾第三条件，降为待复核提示"
+    elif len(prior) < 4:
+        # No earlier assertion was named: keep the finding, but never as a
+        # high-severity certainty, and route it to the author for review.
+        issue["needs_review"] = True
+        if str(issue.get("severity", "")).lower() == "high":
+            issue["original_severity"] = "high"
+            issue["severity"] = "medium"
+            issue["note"] = "未写明前文或设定依据（矛盾第一条件），由高降为中并待复核"
+    return issue
+
+
 PENALTY_LIMITS = {"high": 40.0, "medium": 25.0, "low": 10.0}
 MULTIPLIER_RANGE = (0.0, 3.0)
 

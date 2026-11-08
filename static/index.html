@@ -29,6 +29,7 @@
   <link rel="stylesheet" href="/assets/css/features/onboarding.css?v=0.37.0">
   <link rel="stylesheet" href="/assets/css/features/preflight.css?v=0.37.0">
   <script src="/assets/js/core/namespace.js?v=0.37.0"></script>
+  <script src="/assets/js/core/events.js?v=0.37.0"></script>
   <script src="/assets/js/core/theme.js?v=0.37.0"></script>
 </head>
 <body>
@@ -64,6 +65,7 @@
         <button class="icon" id="renameProjectBtn" type="button" aria-label="重命名作品" title="重命名作品">✎</button>
         <button class="icon danger-icon" id="deleteProjectBtn" type="button" aria-label="删除作品" title="删除作品">⌫</button>
         <button class="icon" id="importManuscriptBtn" type="button" aria-label="导入旧稿续写" title="导入旧稿续写">⇪</button>
+        <button class="icon" id="seriesBtn" type="button" aria-label="系列与续作" title="系列与续作">⧉</button>
         <button class="icon" id="newProjectBtn" type="button" aria-label="新建作品" title="新建作品">＋</button>
       </div></div>
       <select id="projectSelect"></select>
@@ -155,7 +157,7 @@
 
     <section class="editor-panel">
       <div class="chapter-head">
-        <div class="chapter-heading"><input id="chapterTitle" class="chapter-title" value="第一章"><div class="chapter-meta"><span id="chapterQualityBadge" class="quality-pill neutral">未审计</span><span id="wordCount" class="muted">0 字</span><span class="story-date-group" title="故事内时间：用于历史时间线检查"><input id="chapterStoryDate" class="chapter-story-date" placeholder="故事内时间，如 秦王政元年秋" maxlength="60" aria-label="故事内时间"><input id="chapterStoryYear" class="chapter-story-year" type="number" step="1" placeholder="年份(前为负)" aria-label="故事年份，公元前写负数"><button type="button" class="ghost compact era-terms-btn" id="eraTermsBtn" title="设置称谓与官制的有效年代">称谓年代</button></span></div></div>
+        <div class="chapter-heading"><input id="chapterTitle" class="chapter-title" value="第一章"><div class="chapter-meta"><span id="chapterQualityBadge" class="quality-pill neutral">未审计</span><span id="wordCount" class="muted">0 字</span><span class="story-date-group" title="故事内时间：用于历史时间线检查"><input id="chapterStoryDate" class="chapter-story-date" placeholder="故事内时间，如 秦王政元年秋" maxlength="60" aria-label="故事内时间"><input id="chapterStoryYear" class="chapter-story-year" type="number" step="1" placeholder="年份(前为负)" aria-label="故事年份，公元前写负数"><button type="button" class="ghost compact era-terms-btn" id="eraTermsBtn" title="设置称谓与官制的有效年代">称谓年代</button><button type="button" class="ghost compact era-terms-btn" id="powerSystemBtn" title="网文等级体系与爽点节奏检查">等级体系</button></span></div></div>
         <div class="editor-nav">
           <button class="icon compact" id="prevChapterBtn" type="button" aria-label="上一章" title="上一章">‹</button>
           <button class="icon compact" id="nextChapterBtn" type="button" aria-label="下一章" title="下一章">›</button>
@@ -249,6 +251,7 @@
   <script src="/assets/js/features/io/github-backup.js?v=0.37.0"></script>
   <script src="/assets/js/features/onboarding/onboarding.js?v=0.37.0"></script>
   <script src="/assets/js/features/writing/workspace.js?v=0.37.0"></script>
+  <script src="/assets/js/features/series/series.js?v=0.37.0"></script>
   <script src="/assets/js/bootstrap.js?v=0.37.0"></script>
 </body>
 </html>

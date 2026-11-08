@@ -36,7 +36,7 @@ function onboardingRunStep(key){
   if(key==="planning")return planningModal();
   const tab=key==="review"?"review":"chapters";
   $(`.tabs button[data-tab="${tab}"]`)?.click();
-  if(key==="write"){const first=asArray(project?.chapters)[0];if(first&&first.id!==activeChapterId){collect();activeChapterId=first.id;renderChapters();renderCurrent()}$(String(first?.content||"").trim()?"#editor":"#autoChapterBtn")?.focus()}
+  if(key==="write"){const first=asArray(project?.chapters)[0];if(first&&first.id!==activeChapterId)Inkforge.store.selectChapter(first.id);$(String(first?.content||"").trim()?"#editor":"#autoChapterBtn")?.focus()}
   else $("#autoRefineBtn")?.focus();
 }
 
@@ -157,6 +157,7 @@ function bindOnboarding(){
   $(".ai-panel")?.addEventListener("click",e=>{if(e.target.closest("button.generate,#autoChapterBtn,#planBtn,#ideasBtn")&&onboardingModelState&&onboardingModelState!=="ready")flashModelSetupHint()},true);
 }
 bindOnboarding();
+Inkforge.events?.on("chapters:rendered",()=>renderOnboardingChecklist());
 
 Inkforge.register("onboarding", {
   welcomeModal,

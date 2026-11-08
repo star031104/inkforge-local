@@ -203,7 +203,9 @@ def test_new_project_button_offers_wizard_or_blank():
     assert "_expected_updated_at=target.updated_at" in wizard
     assert "wizardProjectHasWork(origin)&&!wizardProjectHasWork(project)" in wizard
     assert "newBookWizard({useCurrent:true})" in wizard  # planning-tab empty state
-    assert "renderWizardEmptyState" in _read("js/core/project.js")
+    # The chapter list announces itself; the wizard empty state subscribes.
+    assert 'Inkforge.events.emit("chapters:rendered"' in _read("js/core/project.js")
+    assert 'on("chapters:rendered",()=>renderWizardEmptyState())' in wizard
 
 
 def test_director_chip_follows_poll_without_opening_modal():

@@ -30,6 +30,8 @@ from app.review.experience_bank import experience_hints
 from app.llm.providers import settings_for_workload
 from app.llm.structured_output import structured_completion
 from app.writing.context_builder import build_prompt
+from app.writing.lookback import run_lookback, should_lookback
+from app.llm.client import chat_with_tools
 from app.api.schemas import GenerateRequest
 
 
@@ -49,7 +51,7 @@ def create_generation_router(
     async def generate(body: GenerateRequest) -> StreamingResponse:
         store = store_provider()
         project = ensure_project_defaults(body.project)
-        _, active_chapter = find_chapter(project, body.chapter_id)
+        active_index, active_chapter = find_chapter(project, body.chapter_id)
         begin_stage(active_chapter, "generate", body.model_dump(exclude={"project"}))
         target_chars = _resolved_prose_target(project, body)
         prose_settings = _effective_prose_settings(
@@ -67,6 +69,17 @@ def create_generation_router(
                 project, str(settings_for_workload(project.get("settings", {}), "prose").get("model", ""))
             )
         attach_indexed_retrieval(prompt_project, request)
+        if should_lookback(project, active_index, body.mode):
+            try:
+                lookback = await run_lookback(
+                    project, active_index, chat_tools=chat_with_tools,
+                    instruction=body.instruction,
+                    settings=settings_for_workload(project.get("settings", {}), "prose"),
+                )
+                request["_lookback_material"] = lookback.get("material", "")
+                request["_lookback_calls"] = lookback.get("calls", [])
+            except Exception:  # noqa: BLE001 - look-ups are optional
+                request["_lookback_material"] = ""
         try:
             build = build_prompt(prompt_project, request)
             stable_prefix = prepare_prose_build(build, prompt_project, active_chapter)

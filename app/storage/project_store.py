@@ -25,14 +25,24 @@ from app.storage.secret_store import (
 )
 from app.storage.schema.project import default_project, ensure_project_defaults
 from app.core.clock import utc_now
+from app.storage.compression import MIN_COMPRESS_BYTES, pack_text, unpack_text
 from app.storage.database_backup import DatabaseBackupMixin
 from app.storage.director_tasks import DirectorTaskStoreMixin
 from app.storage.project_search import ProjectSearchMixin
+from app.storage.semantic_index import SemanticIndexMixin
 from app.storage.snapshots import ContextSnapshotStoreMixin
 from app.storage.sqlite_schema import SqliteSchemaMixin
 
 
+def _revision_title(payload: Any) -> str:
+    try:
+        return str(json.loads(unpack_text(payload)).get("title", "未命名故事"))
+    except (ValueError, TypeError, AttributeError):
+        return "未命名故事"
+
+
 class ProjectStore(
+    SemanticIndexMixin,
     SqliteSchemaMixin,
     DirectorTaskStoreMixin,
     ContextSnapshotStoreMixin,
@@ -197,7 +207,7 @@ class ProjectStore(
                     "VALUES (?, ?, ?, ?)",
                     (
                         project_id,
-                        json.dumps(existing_stored, ensure_ascii=False),
+                        pack_text(json.dumps(existing_stored, ensure_ascii=False)),
                         utc_now(),
                         reason,
                     ),
@@ -279,6 +289,10 @@ class ProjectStore(
             db.execute("DELETE FROM context_snapshots WHERE project_id = ?", (project_id,))
             db.execute("DELETE FROM chapter_sessions WHERE project_id = ?", (project_id,))
             try:
+                db.execute("DELETE FROM search_embeddings WHERE project_id = ?", (project_id,))
+            except sqlite3.OperationalError:
+                pass
+            try:
                 db.execute("DELETE FROM project_extensions WHERE project_id = ?", (project_id,))
             except sqlite3.OperationalError:
                 pass
@@ -294,6 +308,56 @@ class ProjectStore(
         return cursor.rowcount > 0
 
 
+    def compact_history(self, batch: int = 20) -> dict[str, int]:
+        """Compress legacy TEXT history rows in small transactions.
+
+        Freed pages are reused by later writes; ``scripts/compact_database.py``
+        additionally runs ``VACUUM`` to shrink the file itself.
+        """
+        targets = (
+            ("revisions", "id", ("payload",)),
+            ("context_snapshots", "id", ("request_json", "messages_json", "diagnostics_json")),
+        )
+        result = {"rows": 0, "bytes_before": 0, "bytes_after": 0}
+        for table, key, columns in targets:
+            condition = " OR ".join(
+                f"(typeof({column}) = 'text' AND length(CAST({column} AS BLOB)) >= ?)"
+                for column in columns
+            )
+            last: Any = None
+            while True:
+                with self.lock, self._connect() as db:
+                    rows = db.execute(
+                        f"SELECT {key}, {', '.join(columns)} FROM {table} "
+                        f"WHERE ({condition}) AND (? IS NULL OR {key} > ?) "
+                        f"ORDER BY {key} LIMIT ?",
+                        (*([MIN_COMPRESS_BYTES] * len(columns)), last, last, batch),
+                    ).fetchall()
+                    if rows:
+                        last = rows[-1][key]
+                    changed = 0
+                    for row in rows:
+                        updates = {}
+                        for column in columns:
+                            value = row[column]
+                            if isinstance(value, str):
+                                packed = pack_text(value)
+                                if isinstance(packed, bytes):
+                                    result["bytes_before"] += len(value.encode("utf-8"))
+                                    result["bytes_after"] += len(packed)
+                                    updates[column] = packed
+                        if updates:
+                            assignments = ", ".join(f"{column} = ?" for column in updates)
+                            db.execute(
+                                f"UPDATE {table} SET {assignments} WHERE {key} = ?",
+                                (*updates.values(), row[key]),
+                            )
+                            changed += 1
+                    result["rows"] += changed
+                if not rows:
+                    break
+        return result
+
     def revisions(self, project_id: str) -> list[dict[str, Any]]:
         with self._connect() as db:
             rows = db.execute(
@@ -306,7 +370,7 @@ class ProjectStore(
                 "id": row["id"],
                 "created_at": row["created_at"],
                 "reason": row["reason"],
-                "title": json.loads(row["payload"]).get("title", "未命名故事"),
+                "title": _revision_title(row["payload"]),
             }
             for row in rows
         ]
@@ -320,7 +384,7 @@ class ProjectStore(
         if not row:
             raise KeyError(revision_id)
         restored = apply_project_secrets(
-            json.loads(row["payload"]), self.secret_store.get(project_id)
+            json.loads(unpack_text(row["payload"])), self.secret_store.get(project_id)
         )
         return self.save(project_id, restored, reason=f"restore:{revision_id}")
 

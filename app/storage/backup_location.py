@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from app.storage.database_backup import list_backup_files
+
 
 class BackupLocation:
     def __init__(self, default_path: Path, database_path: Path, settings_path: Path):
@@ -72,7 +74,7 @@ class BackupLocation:
             else self._path.anchor == self.database_path.anchor
         )
         backups = sorted(
-            self._path.glob("inkforge-*.db") if self._path.is_dir() else [],
+            list_backup_files(self._path),
             key=lambda item: item.stat().st_mtime,
             reverse=True,
         )

@@ -24,6 +24,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
+from app.story.world_rules import render_world_rules, world_rules
 from app.core.text import bounded_excerpt
 from app.planning.route_validation import route_era_conflicts, route_story_year
 from app.story.history import character_names, extract_years, format_year
@@ -334,6 +335,30 @@ def inactive_character_conflicts(project: dict[str, Any], volume: dict[str, Any]
     return issues
 
 
+def world_rule_conflicts(project: dict[str, Any], volumes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Routes that pair a rule's trigger with its forbidden condition."""
+    issues: list[dict[str, Any]] = []
+    rules = world_rules(project)
+    if not rules:
+        return issues
+    for volume in volumes:
+        for route in volume.get("chapters", []) or []:
+            if not isinstance(route, dict):
+                continue
+            text = _route_text(route)
+            for rule in rules:
+                if not any(term in text for term in rule["trigger"]):
+                    continue
+                clash = [term for term in rule["forbidden"] if term in text]
+                if clash:
+                    issues.append(_conflict(
+                        "high", "rule", f"第{int(route.get('number', 0) or 0)}章路线",
+                        f"路线让「{rule['title']}」在禁止条件下发生（{'、'.join(clash)}）。",
+                        "改写路线避开禁止条件，或修改世界书中的规则。", "route",
+                    ))
+    return issues
+
+
 def deterministic_conflicts(project: dict[str, Any], volume_id: str | None = None) -> list[dict[str, Any]]:
     volume = select_volume(project, volume_id)
     scope = [volume] if volume_id and volume else _volumes(project)
@@ -341,6 +366,7 @@ def deterministic_conflicts(project: dict[str, Any], volume_id: str | None = Non
         chronology_conflicts(project, volume)
         + route_conflicts(project, scope)
         + inactive_character_conflicts(project, volume)
+        + world_rule_conflicts(project, scope)
     )
 
 
@@ -374,6 +400,8 @@ def build_preflight_messages(project: dict[str, Any], volume: dict[str, Any] | N
 {bounded_excerpt(str(project.get('book_rules', '')), 2000) or '（空）'}
 【常驻世界书】
 {bounded_excerpt(json.dumps(world, ensure_ascii=False), 6000)}
+【可执行世界规则】
+{bounded_excerpt(render_world_rules(project), 3000) or '（无）'}
 【人物卡】
 {bounded_excerpt(json.dumps(cards, ensure_ascii=False), 6000)}
 【{(volume or {}).get('title', '本卷')}逐章路线】

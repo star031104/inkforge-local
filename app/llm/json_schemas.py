@@ -24,6 +24,7 @@ _ISSUE = {
         "evidence_ids": _STRINGS,
         "evidence": _STRINGS,
         "authority_evidence": _STRING,
+        "transition": _STRING,
         "reason": _STRING,
     },
     "required": ["severity", "message"],

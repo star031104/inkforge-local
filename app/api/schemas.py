@@ -9,6 +9,18 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.planning.requests import ApplyVolumeRequest, PlanningRequest  # noqa: F401 - public surface
+from app.review.requests import (  # noqa: F401 - public surface
+    AcceptChapterRequest,
+    ApplyMemoryRequest,
+    ContractScanRequest,
+    ManuscriptHealthRequest,
+    MemoryCommitStatusRequest,
+    ProjectRequest,
+    RepairStatusRequest,
+    WorkflowStageRequest,
+)
+
 
 class CreateProject(BaseModel):
     title: str = Field(default="未命名故事", max_length=120)
@@ -38,51 +50,10 @@ class StyleRequest(BaseModel):
     sample: str = Field(min_length=100, max_length=100_000)
 
 
-class ApplyMemoryRequest(BaseModel):
-    project: dict[str, Any]
-    chapter_id: str
-    result: dict[str, Any]
-    commit_id: str = ""
-
-
-class AcceptChapterRequest(BaseModel):
-    project: dict[str, Any]
-    chapter_id: str
-    lock: bool = True
-    force: bool = False
-    audit: dict[str, Any] = Field(default_factory=dict)
-    contract_scan: dict[str, Any] = Field(default_factory=dict)
-
-
-class WorkflowStageRequest(BaseModel):
-    project: dict[str, Any]
-    chapter_id: str
-    stage: str
-
-
-class ContractScanRequest(BaseModel):
-    project: dict[str, Any]
-    chapter_id: str
-    draft: str = ""
-
-
-class RepairStatusRequest(BaseModel):
-    project: dict[str, Any]
-    task_id: str
-    status: str
-
-
 class SessionRequest(BaseModel):
     project: dict[str, Any]
     chapter_id: str
     checkpoint_id: str = ""
-
-
-class MemoryCommitStatusRequest(BaseModel):
-    project: dict[str, Any]
-    chapter_id: str
-    commit_id: str
-    error: str = ""
 
 
 class IdeasRequest(BaseModel):
@@ -99,28 +70,9 @@ class IncubatorRequest(BaseModel):
     target_chapters: int = 30
 
 
-class PlanningRequest(BaseModel):
-    project: dict[str, Any]
-    instruction: str = ""
-    volume_id: str = ""
-
-
-class ApplyVolumeRequest(BaseModel):
-    project: dict[str, Any]
-    volume_id: str
-
-
-class ManuscriptHealthRequest(BaseModel):
-    project: dict[str, Any]
-
-
 class ReferenceParseRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     content_base64: str = Field(min_length=8, max_length=30_000_000)
-
-
-class ProjectRequest(BaseModel):
-    project: dict[str, Any]
 
 
 class ProjectSearchRequest(BaseModel):

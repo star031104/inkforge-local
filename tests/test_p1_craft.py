@@ -298,7 +298,7 @@ def test_focused_critics_merge_categories_and_share_prefix():
         seen.append(messages)
         focus = messages[-1]["content"]
         if "世界规则" in focus:
-            return {"issues": [{"severity": "high", "message": "死者复活", "evidence_ids": ["P1-S1"]}]}, []
+            return {"issues": [{"severity": "high", "message": "死者复活", "evidence_ids": ["P1-S1"], "authority_evidence": "第3章：老周已死"}]}, []
         return {"issues": []}, []
 
     result, _warnings = run(run_focused_critics({}, blocks, "[P1-S1]他活了。", completion=completion))
@@ -317,7 +317,7 @@ def test_focused_critics_verify_prior_issues_on_a_revision():
         focus = messages[-1]["content"]
         calls.append(focus)
         if "世界规则" in focus and len(calls) < 6:
-            return {"issues": [{"severity": "high", "message": "死者复活", "evidence_ids": ["P1-S1"]}]}, []
+            return {"issues": [{"severity": "high", "message": "死者复活", "evidence_ids": ["P1-S1"], "authority_evidence": "第3章：老周已死"}]}, []
         return {"issues": []}, []
 
     draft = "周砚推开仓门，焦黑的梁木还在冒烟。" * 20

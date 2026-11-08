@@ -53,7 +53,7 @@ def install(ctx: DirectorContext) -> None:
 
     async def director_start(body: AutoDirectorStartRequest) -> dict[str, Any]:
         source = ensure_project_defaults(body.source_project)
-        store.backup(_backup_directory())
+        store.backup(_backup_directory(), compress=True)
         created = store.create("AI 自动导演新作")
         created["settings"] = json.loads(json.dumps(source.get("settings", {}), ensure_ascii=False))
         created["style"] = json.loads(json.dumps(source.get("style", {}), ensure_ascii=False))
@@ -136,7 +136,7 @@ def install(ctx: DirectorContext) -> None:
                     },
                 )
 
-        store.backup(_backup_directory())
+        store.backup(_backup_directory(), compress=True)
         for volume in volumes:
             project = ensure_project_defaults(
                 apply_volume_routes(project, str(volume.get("id", "")))
@@ -250,7 +250,7 @@ def install(ctx: DirectorContext) -> None:
         targets = list(dict.fromkeys(targets))
         if not targets:
             raise DirectorControlError(400, "没有可自动精修的章节；可选择检查全部已有正文")
-        store.backup(_backup_directory())
+        store.backup(_backup_directory(), compress=True)
         project = store.save(project_id, project, reason="auto-refine-start")
         queue_by_chapter: dict[str, list[dict[str, Any]]] = {}
         for item in project.get("repair_queue", []):

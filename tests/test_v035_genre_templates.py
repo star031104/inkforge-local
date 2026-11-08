@@ -149,7 +149,7 @@ def test_prompt_constants_have_no_book_specific_nouns():
 def test_planning_prompt_builders_have_no_book_specific_text():
     for relative in (
         "app/planning/director_planning.py",
-        "app/api/routers/planning.py",
+        "app/planning/service.py",
         "app/planning/narrative_policy.py",
         "app/planning/genre_profiles.py",
         "app/planning/model.py",

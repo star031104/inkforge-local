@@ -85,12 +85,39 @@ def judge_excerpt(text: str, limit: int = JUDGE_EXCERPT_CHARS) -> str:
     return text[:head] + "\n……（中段省略）……\n" + text[-(limit - head):]
 
 
+def _visible_chars(text: str) -> int:
+    return len(re.sub(r"\s+", "", str(text or "")))
+
+
+def equal_length_excerpts(first: str, second: str, limit: int = JUDGE_EXCERPT_CHARS) -> tuple[str, str]:
+    """Show both drafts at the same length.
+
+    LLM judges prefer the longer story even when length is not the merit
+    (LitBench, 2025: without length control accuracy saturates and the judge
+    favours long texts).  Both excerpts are cut to the shorter draft's size
+    (head + tail), so length alone cannot win.
+    """
+    shared = min(limit, max(200, min(len(str(first or "")), len(str(second or "")))))
+    return judge_excerpt(first, shared), judge_excerpt(second, shared)
+
+
+def model_family_name(model: str) -> str:
+    """``deepseek-v4-flash`` → ``deepseek``; used to flag self-judging."""
+    name = str(model or "").strip().lower().rsplit("/", 1)[-1]
+    match = re.match(r"[a-z]+", name)
+    return match.group(0) if match else name
+
+
 async def _judge_once(
     first: str, second: str, plan_brief: str, settings: dict[str, Any], completion: Completion,
 ) -> dict[str, Any]:
+    shown_first, shown_second = equal_length_excerpts(first, second)
     user = (
-        f"【本章计划】\n{plan_brief or '未提供'}\n\n【候选A】\n{judge_excerpt(first)}"
-        f"\n\n【候选B】\n{judge_excerpt(second)}"
+        f"【本章计划】\n{plan_brief or '未提供'}\n\n"
+        f"【篇幅】A 全文约 {_visible_chars(first)} 字，B 全文约 {_visible_chars(second)} 字；"
+        "以下两份已截成相同长度展示，篇幅差异不是评判依据。\n\n"
+        f"【候选A】\n{shown_first}"
+        f"\n\n【候选B】\n{shown_second}"
     )
     result, _warnings = await completion(
         settings,
@@ -167,12 +194,25 @@ async def pairwise_judge(
     for key, values in collected.items():
         numbers = [value for value in values if isinstance(value, (int, float)) and not isinstance(value, bool)]
         scores[key] = (sum(numbers) / len(numbers)) if len(numbers) == len(values) else values[-1]
+    longer = "left" if _visible_chars(left) > _visible_chars(right) else "right"
+    length_ratio = round(
+        max(_visible_chars(left), _visible_chars(right)) / max(1, min(_visible_chars(left), _visible_chars(right))), 2
+    )
+    warnings: list[str] = []
+    writer = model_family_name(str(settings.get("model", "")))
+    judge = model_family_name(str(settings.get("planning_model") or settings.get("model", "")))
+    if writer and writer == judge:
+        warnings.append("评委与写作模型同一家族，可能偏向自己的写法；建议规划审校模型换一家")
+    if winner == longer and length_ratio >= 1.25:
+        warnings.append(f"胜出稿明显更长（{length_ratio} 倍），已按等长摘录评审，仍建议人工复核")
     return {
         "winner": winner,
         "reasons": reasons[:3],
         "scores": scores,
         "orders_judged": len(verdicts),
         "errors": errors,
+        "length_ratio": length_ratio,
+        "judge_warnings": warnings,
     }
 
 
@@ -225,6 +265,7 @@ async def select_best_candidate(
             "left": champion["index"], "right": challenger["index"],
             "winner": winner["index"], "reasons": verdict["reasons"], "scores": verdict["scores"],
             "tie": verdict["winner"] == "tie", "orders_judged": verdict["orders_judged"],
+            "length_ratio": verdict.get("length_ratio"), "judge_warnings": verdict.get("judge_warnings", []),
         })
         champion = winner
     report["selected"] = champion["index"]
