@@ -72,10 +72,20 @@ async function professionalModal(){
   }catch(e){toast(e.message,7000)}
 }
 
+let lastThreadRepair=null;
+function threadRepairReportHtml(result){
+  if(!result||!result.report)return "";
+  const r=result.report,row=(items,label)=>asArray(items).length?`<details><summary>${label} · ${asArray(items).length}</summary>${asArray(items).map(x=>`<p><b>${escapeHtml(x.title||x.id)}</b>${x.chapter?` · 第${+x.chapter}章`:""}${x.payoff?`<br>回收：${escapeHtml(x.payoff)}`:""}${x.latest?`<br>进展：${escapeHtml(x.latest)}`:""}${x.quote?`<br><small class="muted">证据：“${escapeHtml(x.quote)}”</small>`:""}${x.reason?`<br><small class="muted">理由：${escapeHtml(x.reason)}</small>`:""}${x.downgraded?`<br><small class="warning-text">${escapeHtml(x.downgraded)}</small>`:""}${x.suggestion?`<br><small>建议：${escapeHtml(x.suggestion)}</small>`:""}</p>`).join("")}</details>`:"";
+  return `<h3>上次 AI 线索维修</h3><div class="entry-card"><p>${escapeHtml(result.summary||"")}；健康分 ${+result.health_before||0} → ${+result.health_after||0}</p>
+    ${row(r.resolved,"已回收（有原文证据）")}${row(r.advanced,"已推进（有原文证据）")}${row(r.deferred,"有意延后")}${row(r.dropped,"撤出账本的次要线索")}${row(r.open,"仍需正文回收")}
+    ${asArray(r.warnings).length?`<p class="warning-text">${asArray(r.warnings).map(escapeHtml).join("；")}</p>`:""}
+    ${r.closing_brief?`<p><b>收束指令</b>（交给“AI 分层规划”新增收束章/收束卷，或在自动导演里续写）：</p><textarea rows="6" readonly>${escapeHtml(r.closing_brief)}</textarea><div class="row"><button type="button" class="ghost" id="copyClosingBrief">复制收束指令</button><button type="button" class="ghost" id="closingBriefToPlanning">带入 AI 分层规划</button></div>${asArray(r.closing_items).length?`<button type="button" class="wide" id="createClosingChapters">按收束指令新建 ${Math.ceil(asArray(r.closing_items).length/4)} 个收束章（每章回收约 4 条线索）</button><p class="muted">新章会写好本章目标和作者备注；逐章点“AI 自动规划并写本章”，满意后“插入并更新记忆”，最后再点一次“AI 维修线索”核对。</p>`:""}`:""}</div>`;
+}
 async function projectHealthModal(){
   collect();
   let manuscriptReport=null;
   try{manuscriptReport=await api("/api/project/manuscript-health",{method:"POST",body:JSON.stringify({project})})}catch(error){toast(`全稿深度体检未完成：${error.message}`,7000)}
+  const threadIssueCount=asArray(manuscriptReport?.memory_integrity_issues).filter(x=>["线索债务","线索回收缺口","线索契约不完整"].includes(x.category)).length;
   const contentGroups=new Map();
   project.chapters.forEach((c,index)=>{
     const content=String(c.content||"").trim();
@@ -103,7 +113,8 @@ async function projectHealthModal(){
     ${asArray(manuscriptReport.fatigued_phrases).length?`<p><b>全书疲劳词：</b>${asArray(manuscriptReport.fatigued_phrases).slice(0,15).map(x=>`${escapeHtml(x.phrase)}×${+x.count}`).join("；")}</p>`:""}
     ${asArray(manuscriptReport.modern_jargon).length?`<p><b>现代抽象术语：</b>${asArray(manuscriptReport.modern_jargon).slice(0,15).map(x=>`${escapeHtml(x.term)}×${+x.count}`).join("；")}</p>`:""}
     ${asArray(manuscriptReport.volume_progression_issues).length?`<p class="warning-text"><b>分卷未形成阶段推进：</b>${asArray(manuscriptReport.volume_progression_issues).slice(0,8).map(x=>escapeHtml(x.message)).join("；")}</p>`:""}
-    ${asArray(manuscriptReport.memory_integrity_issues).length?`<details open><summary><b>记忆与线索完整性 · ${asArray(manuscriptReport.memory_integrity_issues).length} 项</b></summary>${asArray(manuscriptReport.memory_integrity_issues).slice(0,20).map(x=>`<p class="${x.severity==="high"||x.severity==="medium"?"warning-text":""}">[${escapeHtml(x.category||"记忆")}] ${escapeHtml(x.message||"")}</p>`).join("")}</details>`:""}
+    ${asArray(manuscriptReport.memory_integrity_issues).length?`<details open><summary><b>记忆与线索完整性 · ${asArray(manuscriptReport.memory_integrity_issues).length} 项</b></summary>${asArray(manuscriptReport.memory_integrity_issues).slice(0,20).map(x=>`<p class="${x.severity==="high"||x.severity==="medium"?"warning-text":""}">[${escapeHtml(x.category||"记忆")}] ${escapeHtml(x.message||"")}</p>`).join("")}${threadIssueCount?`<button type="button" class="wide" id="aiThreadRepairBtn">AI 维修线索（${threadIssueCount} 项）</button><p class="muted">AI 会对照正文逐条核对：能在原文中找到逐字证据的才会自动标为已回收/已推进；正文从未兑现的线索会保留并生成收束指令。</p>`:""}</details>`:""}
+    ${threadRepairReportHtml(lastThreadRepair)}
     ${asArray(manuscriptReport.recommendations).map(x=>`<p>• ${escapeHtml(x)}</p>`).join("")}
     <p class="muted">深度体检不会自动删除或覆盖正文；它会把重复词和已用句段送入后续生成的禁复用上下文。</p></div>`:"";
   $("#modalTitle").textContent=`项目体检 · ${project.title}`;
@@ -113,6 +124,37 @@ async function projectHealthModal(){
     <h3>创作完整度</h3><div class="entry-card"><p>已有正文但缺摘要：${missingSummaries.length} 章；尚未生成单章执行计划：${unrefined.length} 章；自动导演质量债务：${qualityDebts.length} 章。</p><p>重复章名：${repeatedTitles.length?repeatedTitles.slice(0,8).map(([title,count])=>`${escapeHtml(title)} × ${count}`).join("；"):"无"}。</p><p>未回收线索：${openThreads.length} 条；连续性备注：${openNotes.length} 条；状态回写警告：${memoryWarnings.length} 章。</p>${qualityDebts.length?`<p class="warning-text">待复审：${qualityDebts.slice(0,12).map(c=>`${escapeHtml(c.title)}（${+c.execution.audit_score||0}分）`).join("；")}</p>`:""}<p class="muted">重复章名不一定是错误，但大量模板章名通常说明该卷使用了备用路线，建议逐卷重新执行 AI 拆解。长篇进入后段前，应优先清理质量债务、未回收线索与连续性备注。</p></div>${(unrefined.length||repeatedTitles.length)?'<button type="button" class="wide ghost" id="healthOpenPlanning">打开 AI 分层规划修复结构</button>':""}`;
   $("#modal").showModal();
   if($("#healthOpenPlanning"))$("#healthOpenPlanning").onclick=()=>planningModal();
+  if($("#aiThreadRepairBtn"))$("#aiThreadRepairBtn").onclick=async()=>{
+    const btn=$("#aiThreadRepairBtn");btn.disabled=true;btn.textContent="AI 正在对照正文核对线索…（约 1–3 分钟）";
+    const targetProjectId=project.id;
+    try{
+      const r=await api("/api/project/threads/repair",{method:"POST",body:JSON.stringify({project})});
+      if(project.id!==targetProjectId)return;
+      project=normalizeProject(r.project);lastThreadRepair=r;
+      updateCounts();renderChapters();renderCurrent();
+      toast(`${r.summary}；全稿健康分 ${r.health_before} → ${r.health_after}`,9000);
+      projectHealthModal();
+    }catch(e){btn.disabled=false;btn.textContent="AI 维修线索（重试）";toast(e.message,8000)}
+  };
+  if($("#copyClosingBrief"))$("#copyClosingBrief").onclick=()=>{navigator.clipboard?.writeText(lastThreadRepair?.report?.closing_brief||"");toast("收束指令已复制")};
+  if($("#createClosingChapters"))$("#createClosingChapters").onclick=async()=>{
+    const items=asArray(lastThreadRepair?.report?.closing_items);if(!items.length)return;
+    const groups=[];for(let i=0;i<items.length;i+=4)groups.push(items.slice(i,i+4));
+    if(!confirm(`将在书末新建 ${groups.length} 个收束章，用来回收 ${items.length} 条线索。继续吗？`))return;
+    collect();let first=null;
+    groups.forEach((group,gi)=>{
+      const n=project.chapters.length+1;
+      const c={id:uid(),title:`第${n}章`,summary:"",content:"",
+        scene_goal:`收束章${groups.length>1?`（${gi+1}/${groups.length}）`:""}：在一章内用具体场面回收——${group.map(x=>x.title).join("；")}`,
+        author_note:"本章是全书收束章，必须让读者看到以下线索的明确结果，不要只在心理活动里提一句：\n"+group.map((x,i)=>`${i+1}. ${x.title}——应兑现：${x.expected_payoff}${x.condition?`（回收条件：${x.condition}）`:""}${x.stakeholders.length?`；相关人物：${x.stakeholders.join("、")}`:""}${x.suggestion?`；建议：${x.suggestion}`:""}`).join("\n")};
+      project.chapters.push(c);if(!first)first=c;
+    });
+    if(project.narrative&&+project.narrative.target_chapters<project.chapters.length)project.narrative.target_chapters=project.chapters.length;
+    activeChapterId=first.id;editVersion+=1;renderChapters();renderCurrent();
+    const saved=await save("closing-chapters-from-thread-repair");
+    if(saved){$("#modal").close();toast(`已新建 ${groups.length} 个收束章，已切到第一个；点“AI 自动规划并写本章”开始`,9000)}
+  };
+  if($("#closingBriefToPlanning"))$("#closingBriefToPlanning").onclick=()=>{planningInstructionDraft=lastThreadRepair?.report?.closing_brief||"";planningModal()};
   if($("#cleanDuplicatesBtn"))$("#cleanDuplicatesBtn").onclick=async()=>{
     const ids=$$(".duplicate-clean:checked").map(box=>box.value);
     if(!ids.length)return toast("请先勾选要清理的副本");

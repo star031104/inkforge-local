@@ -23,6 +23,7 @@ from app.review.editorial_workflow import (
 from app.story.evidence import draft_hash
 from app.story.memory_extraction import local_memory_result
 from app.review.manuscript_quality import manuscript_health_report
+from app.review.thread_repair import repair_plot_threads, summarize_thread_repair
 from app.story.memory import normalize_thread_status
 from app.story.memory_integrity import (
     begin_memory_commit,
@@ -461,6 +462,28 @@ def install_memory_state_routes(ctx: Any) -> None:
     async def project_manuscript_health(body: ManuscriptHealthRequest) -> dict[str, Any]:
         """Deterministic whole-book checks; no model call and safe for unsaved projects."""
         return manuscript_health_report(ensure_project_defaults(body.project))
+
+    @router.post("/api/project/threads/repair")
+    async def project_threads_repair(body: ProjectRequest) -> dict[str, Any]:
+        """Let the model reconcile stale plot threads with the prose, applying only quoted evidence."""
+        project = ensure_project_defaults(body.project)
+        before = manuscript_health_report(project)
+        try:
+            repaired, report = await repair_plot_threads(
+                project, before.get("memory_integrity_issues", []), ctx.structured_completion
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise ServiceError(502, f"线索维修失败：{planning_exception_detail(exc)}") from exc
+        repaired, persisted = _persist_managed_project(repaired, "ai-thread-repair")
+        after = manuscript_health_report(repaired)
+        return {
+            "project": ensure_project_defaults(repaired),
+            "report": report,
+            "summary": summarize_thread_repair(report),
+            "health_before": int(before.get("score", 0) or 0),
+            "health_after": int(after.get("score", 0) or 0),
+            "persisted": persisted,
+        }
 
 
     @router.post("/api/chapter/memory/apply")

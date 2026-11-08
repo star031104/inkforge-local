@@ -14,6 +14,7 @@ from app.writing.prose import (
 )
 from app.review.editorial_workflow import enqueue_repair, lock_chapter
 from app.review.manuscript_quality import manuscript_health_report
+from app.review.thread_repair import REPAIR_CATEGORIES, repair_plot_threads, summarize_thread_repair
 from app.llm.telemetry import usage_scope
 from app.review.contracts import scan_contracts
 from app.review.editorial_policy import (
@@ -46,6 +47,7 @@ def install(ctx: DirectorContext) -> None:
     _director_settle_hooks = ctx._director_settle_hooks
     _director_generate_prose = ctx._director_generate_prose
     _director_patch_refinement_excerpts = ctx._director_patch_refinement_excerpts
+    run_structured_completion = ctx.run_structured_completion
 
     async def _run_auto_refinement(
         task: dict[str, Any], project: dict[str, Any]
@@ -371,6 +373,11 @@ def install(ctx: DirectorContext) -> None:
 
         project = store.get(task["project_id"])
         final_health = manuscript_health_report(project)
+        if config.get("auto_thread_repair", True) and any(
+            str(item.get("category", "")) in REPAIR_CATEGORIES
+            for item in final_health.get("memory_integrity_issues", [])
+        ):
+            project, final_health = await _repair_threads_before_release(task, project, final_health)
         release_failures = _director_manuscript_gate_failures(
             final_health, final=True, genre=str(project.get("genre", ""))
         )
@@ -396,6 +403,23 @@ def install(ctx: DirectorContext) -> None:
             ),
             "success" if task["release_ready"] else "warning",
         )
+
+    async def _repair_threads_before_release(
+        task: dict[str, Any], project: dict[str, Any], health: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Reconcile stale plot threads with the prose before the release gate."""
+        _save_director_task(task, "正在用 AI 核对线索账本与正文，自动回收已兑现的伏笔", "info")
+        try:
+            repaired, report = await repair_plot_threads(
+                project, health.get("memory_integrity_issues", []), run_structured_completion
+            )
+        except Exception as exc:  # noqa: BLE001 - repair is best-effort, the gate still runs
+            _save_director_task(task, f"线索自动维修未完成：{planning_exception_detail(exc)}", "warning")
+            return project, health
+        project = store.save(project["id"], repaired, reason="auto-refine-thread-repair")
+        task["thread_repair"] = {key: value for key, value in report.items() if key != "warnings"}
+        _save_director_task(task, summarize_thread_repair(report), "success" if not report["open"] else "warning")
+        return project, manuscript_health_report(project)
 
     def _refinement_history(project_id: str, exclude_id: str = "") -> list[dict[str, Any]]:
         """Earlier completed whole-book refinement rounds, oldest first."""
@@ -428,6 +452,7 @@ def install(ctx: DirectorContext) -> None:
 
     ctx.register(
         _run_auto_refinement,
+        _repair_threads_before_release,
         _refinement_history,
         _refinement_convergence_for,
     )

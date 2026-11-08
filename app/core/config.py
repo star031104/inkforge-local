@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 
-APP_VERSION = "0.37.0"
+APP_VERSION = "0.38.1"
 API_SCHEMA_VERSION = 56
 
 

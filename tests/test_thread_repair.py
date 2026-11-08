@@ -1,0 +1,177 @@
+import asyncio
+
+from app.review.manuscript_quality import manuscript_health_report
+from app.review.thread_repair import repair_plot_threads, thread_repair_targets
+from app.storage.schema.project import ensure_project_defaults
+
+
+def _project(target=30):
+    chapters = []
+    for number in range(1, 21):
+        body = f"第{number}章里，众人赶路议事。" * 20
+        if number == 15:
+            body += "\n韩青终于打开那只青铜匣，匣中正是失踪多年的兵符，旧案的真相由此水落石出。"
+        if number == 18:
+            body += "\n赵衍在灯下重读密信，确认写信人就在宫中，却还不知是谁。"
+        chapters.append({"id": f"c{number}", "title": f"第{number}章", "content": body, "summary": f"梗概{number}"})
+    project = ensure_project_defaults({
+        "id": "p1",
+        "title": "测试书",
+        "chapters": chapters,
+        "narrative": {"target_chapters": target},
+        "memory": {"plot_threads": [
+            {"id": "t-box", "title": "青铜匣里的兵符", "status": "open", "target_window": "near",
+             "expected_payoff": "揭示青铜匣中藏着兵符与旧案真相", "stakeholders": ["韩青"], "last_advanced_chapter": 2},
+            {"id": "t-letter", "title": "密信的写信人", "status": "open", "target_window": "near",
+             "expected_payoff": "查明宫中密信的写信人", "stakeholders": ["赵衍"], "last_advanced_chapter": 2},
+            {"id": "t-ghost", "title": "北山鬼火", "status": "open", "target_window": "near",
+             "expected_payoff": "", "last_advanced_chapter": 2},
+            {"id": "t-done", "title": "已了结", "status": "closed", "payoff": "第3章兑现"},
+        ]},
+    })
+    return project
+
+
+def _fake(answers, calls):
+    async def completion(settings, messages, **kwargs):
+        calls.append({"messages": messages, **kwargs})
+        kwargs["validate"]({"threads": answers})
+        return {"threads": answers}, []
+    return completion
+
+
+def test_targets_come_from_integrity_issues():
+    project = _project()
+    issues = manuscript_health_report(project)["memory_integrity_issues"]
+    ids = [item["id"] for item in thread_repair_targets(project, issues)]
+    assert set(ids) == {"t-box", "t-letter", "t-ghost"}
+
+
+def test_only_verbatim_evidence_is_applied():
+    project = _project()
+    issues = manuscript_health_report(project)["memory_integrity_issues"]
+    calls = []
+    answers = [
+        {"id": "t-box", "verdict": "resolved", "chapter": 15, "quote": "匣中正是失踪多年的兵符", "payoff": "第15章开匣得兵符"},
+        {"id": "t-letter", "verdict": "advanced", "chapter": 18, "quote": "确认写信人就在宫中", "latest": "确认写信人在宫中"},
+        {"id": "t-ghost", "verdict": "resolved", "chapter": 19, "quote": "鬼火原来是磷光闪烁", "expected_payoff": "解释北山鬼火"},
+    ]
+    repaired, report = asyncio.run(repair_plot_threads(project, issues, _fake(answers, calls)))
+    threads = {t["id"]: t for t in repaired["memory"]["plot_threads"]}
+    assert threads["t-box"]["status"] == "closed" and threads["t-box"]["payoff_chapter"] == 15
+    assert threads["t-letter"]["status"] == "progressing" and threads["t-letter"]["last_advanced_chapter"] == 18
+    # fabricated quote is rejected and the thread stays open, but the missing contract is filled
+    assert threads["t-ghost"]["status"] == "open"
+    assert threads["t-ghost"]["expected_payoff"] == "解释北山鬼火"
+    assert [x["id"] for x in report["open"]] == ["t-ghost"]
+    assert "北山鬼火" in report["closing_brief"]
+    # original project untouched
+    assert project["memory"]["plot_threads"][0]["status"] == "open"
+    # evidence paragraphs were shown to the model
+    assert "匣中正是失踪多年的兵符" in calls[0]["messages"][1]["content"]
+    after = manuscript_health_report(repaired)
+    debts = [x for x in after["memory_integrity_issues"] if x["category"] == "线索债务"]
+    assert {x["source_id"] for x in debts} == {"t-ghost"}
+
+
+def test_deferral_is_refused_when_the_book_is_finished():
+    finished = _project(target=20)
+    issues = manuscript_health_report(finished)["memory_integrity_issues"]
+    answers = [{"id": "t-ghost", "verdict": "deferred", "reason": "留到下一卷"}]
+    repaired, report = asyncio.run(repair_plot_threads(finished, issues, _fake(answers, [])))
+    ghost = next(t for t in repaired["memory"]["plot_threads"] if t["id"] == "t-ghost")
+    assert ghost["status"] == "open"
+    assert any(x.get("downgraded") for x in report["open"])
+
+    ongoing = _project(target=60)
+    issues = manuscript_health_report(ongoing)["memory_integrity_issues"]
+    repaired, report = asyncio.run(repair_plot_threads(ongoing, issues, _fake(answers, [])))
+    ghost = next(t for t in repaired["memory"]["plot_threads"] if t["id"] == "t-ghost")
+    assert ghost["status"] == "deferred" and ghost["deferred_reason"] == "留到下一卷"
+
+
+def test_failed_batch_keeps_threads_open():
+    project = _project()
+    issues = manuscript_health_report(project)["memory_integrity_issues"]
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("timeout")
+
+    repaired, report = asyncio.run(repair_plot_threads(project, issues, broken))
+    assert len(report["open"]) == 3 and report["warnings"]
+    assert all(t["status"] in {"open", "closed"} for t in repaired["memory"]["plot_threads"])
+
+
+def test_thread_repair_endpoint_persists_verified_changes(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+    from app.api import container
+    from app.storage.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "repair.db")
+    monkeypatch.setattr(container, "store", store)
+    created = store.create("测试书")
+    project = _project()
+    project["id"] = created["id"]
+    store.save(created["id"], project, reason="seed")
+    answers = [{"id": "t-box", "verdict": "resolved", "chapter": 15, "quote": "匣中正是失踪多年的兵符"}]
+
+    async def fake(settings, messages, **kwargs):
+        return {"threads": answers}, []
+
+    monkeypatch.setattr(container, "run_structured_completion", fake)
+    with TestClient(main.app) as client:
+        response = client.post("/api/project/threads/repair", json={"project": store.get(created["id"])})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["persisted"] is True
+    assert len(body["report"]["resolved"]) == 1
+    saved = {t["id"]: t for t in store.get(created["id"])["memory"]["plot_threads"]}
+    assert saved["t-box"]["status"] == "closed"
+    assert body["health_after"] >= body["health_before"]
+
+
+def test_refinement_repairs_threads_before_release_gate(tmp_path):
+    from app.director import refinement
+    from app.director.context import DirectorContext
+    from app.storage.project_store import ProjectStore
+
+    store = ProjectStore(tmp_path / "refine.db")
+    created = store.create("测试书")
+    project = _project()
+    project["id"] = created["id"]
+    project = store.save(created["id"], project, reason="seed")
+    events = []
+
+    async def fake(settings, messages, **kwargs):
+        return {"threads": [{"id": "t-box", "verdict": "resolved", "chapter": 15, "quote": "匣中正是失踪多年的兵符"}]}, []
+
+    names = ["chapter_audit", "chapter_memory", "find_chapter", "_director_candidate_gate_failures",
+             "_quality_debt_index", "_remove_quality_debt", "_director_repair_memory", "_director_after_audit",
+             "_director_settle_hooks", "_director_generate_prose", "_director_patch_refinement_excerpts"]
+    ctx = DirectorContext(
+        store=store,
+        run_structured_completion=fake,
+        _save_director_task=lambda task, message=None, kind="info": events.append((message, kind)) or task,
+        **{name: None for name in names},
+    )
+    refinement.install(ctx)
+    health = manuscript_health_report(project)
+    task = {"id": "task", "project_id": created["id"], "config": {}}
+    repaired, after = asyncio.run(ctx._repair_threads_before_release(task, project, health))
+    assert next(t for t in repaired["memory"]["plot_threads"] if t["id"] == "t-box")["status"] == "closed"
+    assert len(task["thread_repair"]["resolved"]) == 1
+    assert any("线索维修" in str(message) for message, _ in events)
+    assert after["score"] >= health["score"]
+
+
+def test_old_evidence_is_not_new_progress():
+    from app.review.thread_repair import _apply_verdict, _rows
+
+    project = _project()
+    thread = {"id": "t-letter", "title": "密信", "status": "open", "last_advanced_chapter": 18}
+    verdict = {"id": "t-letter", "verdict": "advanced", "chapter": 18, "quote": "确认写信人就在宫中"}
+    kind, record = _apply_verdict(thread, verdict, _rows(project), book_finished=False)
+    assert kind == "open" and thread["status"] == "open"
+    assert "不算新进展" in record["downgraded"]

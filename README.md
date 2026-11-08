@@ -7,7 +7,7 @@
 从一句灵感，到故事圣经、分卷规划、逐章创作、连续性审计与长期记忆——<br>
 让本地模型真正参与一部长篇作品的完整生产，而不只是续写下一段文字。
 
-[![Version](https://img.shields.io/badge/version-0.37.0-c2410c?style=for-the-badge)](https://github.com/star031104/inkforge-local)
+[![Version](https://img.shields.io/badge/version-0.38.1-c2410c?style=for-the-badge)](https://github.com/star031104/inkforge-local)
 [![CI](https://img.shields.io/github/actions/workflow/status/star031104/inkforge-local/tests.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/star031104/inkforge-local/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/star031104/inkforge-local?style=for-the-badge&label=release)](https://github.com/star031104/inkforge-local/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
@@ -432,6 +432,14 @@ inkforge-local/
 - 系列与续作：以本书结尾创建续作，继承人物最终状态、世界书、仍有效的事实、未回收线索与全书规则（作为开篇前已发生的设定），并附前作梗概；可随时从前作同步人物稳定特征和设定，续作里改过的条目不会被覆盖（作品栏“⧉”按钮）。
 - 可执行世界规则：世界书条目可填写触发词、代价、代价词、失败条件和禁止同句出现的词；审计逐句检查违规与缺少代价，开写前预检检查路线，规则同时提供给世界规则审校器。
 - 规划矩阵：人物关系图新增“规划矩阵”视图，按章节显示人物出场与线索埋下/推进/回收，标出缺席或沉寂过久的主要人物和线索。
+
+### v0.38.1 更新
+
+- 项目体检的“记忆与线索完整性”新增“AI 维修线索”：模型对照正文逐条核对静默线索、缺少回收结果的已结线索和缺预期回收的线索。只有能在所引章节中逐字找到原文的“已回收 / 已推进”才会自动写回账本（附证据与章号）；编造或找不到的引文一律不应用。
+- 全书未写完时，可判为“有意延后”；全书已写完则不允许延后。规划阶段从未向读者承诺的次要线索可撤出账本（终局线索除外）。正文确实没兑现的线索保留为未结，并生成一段“收束指令”，可复制或一键带入 AI 分层规划，用来新增收束章/收束卷。
+- 引文必须晚于账本里的最近推进章节才算“新进展”。维修后仍不达标的线索（含推进过但仍静默太久的）都会进入收束指令；可一键“按收束指令新建收束章”，每章写好本章目标和作者备注，约 4 条线索一章。
+- AI 自动精修结束、计算定稿门禁前会自动跑一次线索维修（任务配置 `auto_thread_repair: false` 可关闭），结果记录在任务的 `thread_repair` 里。
+- 修复：AI 精修重写过的章节不再停留在“记忆隔离”状态；“故事记忆”里的线索新增“实际回收结果 / 延后理由”输入框，标为已回收时不再因缺少回收结果被门禁拦下。
 
 ### v0.37.1 更新
 
