@@ -29,6 +29,7 @@ from app.planning.repeats import Pair, Verdict, alike, judge_pairs, likeness
 from app.planning.rolling_replan import route_is_locked
 from app.planning.route_validation import _audit_route_checkpoint_prefix, _director_routes_before_volume
 from app.planning.validation import _chinese_bigrams, character_name_bigrams
+from app.planning.written import standing, volume_text, written_events
 from app.story.clock import clock_problems
 from app.story.day_count import day_slips
 from app.story.deadlines import countdown_doubts
@@ -36,9 +37,12 @@ from app.story.deadlines import countdown_doubts
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 Row = tuple[str, str, str]
 
+# The beat a route was made from is read along with it, or the two would part.
+BEAT_FIELDS = (("scene", "现场"), ("event", "要发生的事"))
 ROUTE_FIELDS = (("title", "章名"), ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末"))
 ROUNDS = 2
 MAX_DOUBTS = 14
+OLDER_LENGTH = 80
 # A rewritten chapter has to share this much less with its twin.
 LESS_ALIKE = 0.8
 READ_SCHEMA = object_schema({
@@ -71,6 +75,10 @@ def route_rows(routes: list[dict[str, Any]]) -> list[Row]:
     rows = []
     for item in routes:
         date = f"（{item['story_date']}）" if item.get("story_date") else ""
+        rows += [
+            (f"{item['number']}.{key}", f"第{item['number']}章{label}{date}", str(item[key]).strip())
+            for key, label in BEAT_FIELDS if str(item.get(key, "") or "").strip()
+        ]
         rows += [
             (f"{item['number']}.{key}", f"第{item['number']}章{label}{date}", str(item[key]).strip())
             for key, label in ROUTE_FIELDS if str(item.get(key, "") or "").strip()
@@ -335,10 +343,26 @@ def _told_routes(routes: Iterable[dict[str, Any]]) -> list[tuple[int, str]]:
     ]
 
 
+def _told_before(project: dict[str, Any], volume: dict[str, Any]) -> list[tuple[int, str]]:
+    """The chapters ahead of a volume: what their text tells, or else what they are planned to tell.
+
+    The volume right in front is told in full, older ones in a few words.
+    """
+    start = int(volume["chapter_start"])
+    written = written_events(project, start)
+    volumes = project.get("planning", {}).get("volumes", [])
+    near = max((int(item.get("chapter_start", 0) or 0) for item in volumes if int(item.get("chapter_end", 0) or 0) < start), default=1)
+    return [
+        (number, text if number >= near else f"{text[:OLDER_LENGTH]}…" if len(text) > OLDER_LENGTH else text)
+        for number, planned in _told_routes(_director_routes_before_volume(project, volume))
+        if (text := written.get(number, planned))
+    ]
+
+
 async def read_routes(
     project: dict[str, Any], volume: dict[str, Any], routes: list[dict[str, Any]], completion: Completion
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """The routes of one volume after a reading from its first to its last chapter.
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """``(routes, beats, notes)`` of one volume after a reading from its first to its last chapter.
 
     A chapter that is written, or whose route the author locked, is read but
     never rewritten.
@@ -351,12 +375,28 @@ async def read_routes(
             or (chapters[number - 1].get("route") and route_is_locked(project, chapters[number - 1]))
         )
     )
-    earlier = _told_routes(_director_routes_before_volume(project, volume))
-    bound = _told_routes(item for item in routes if int(item["number"]) in kept)
-    return await read_through(project, routes, Reading(
+    end = int(volume["chapter_end"])
+    earlier, written = _told_before(project, volume), written_events(project, end + 1)
+    bound = [(number, written.get(number, text)) for number, text in _told_routes(item for item in routes if int(item["number"]) in kept)]
+    beats = {int(item["number"]): item for item in volume.get("beats") or []}
+    items = [{**item, **{key: beats.get(int(item["number"]), {}).get(key, "") for key, _label in BEAT_FIELDS}} for item in routes]
+
+    def plain(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{key: value for key, value in row.items() if key not in dict(BEAT_FIELDS)} for row in rows]
+
+    items, notes = await read_through(project, items, Reading(
         what=f"第 {volume.get('number', '')} 卷的逐章路线",
         rows=route_rows,
-        faults=lambda rows: owed_route_cut(rows, routes, volume) - _audit_route_checkpoint_prefix(project, volume, rows)[0],
-        before="\n".join(f"第{number}章：{text}" for number, text in [*earlier, *bound]),
+        faults=lambda rows: owed_route_cut(rows, routes, volume) - _audit_route_checkpoint_prefix(project, volume, plain(rows))[0],
+        before="\n".join(part for part in (
+            *(f"第{number}章：{text}" for number, text in [*earlier, *bound]),
+            standing(project, end + 1, volume_text(volume)),
+        ) if part),
         earlier=tuple(earlier), kept=kept,
     ), completion)
+    read = {int(item["number"]): item for item in items}
+    settled = [
+        {**beat, **{key: read[number][key] for key, _label in BEAT_FIELDS if read[number][key]}} if (number := int(beat["number"])) in read
+        else beat for beat in volume.get("beats") or []
+    ]
+    return plain(items), settled, notes

@@ -64,6 +64,7 @@ from app.planning.beats import (
     numbered_volumes,
     plan_volume_beats,
     render_beats,
+    told_before,
     volume_ledger,
 )
 from app.planning.core_facts import settle_bible
@@ -73,6 +74,7 @@ from app.planning.retelling import trim_retelling, without_retelling
 from app.planning.reveals import move_reveals, schedule_text
 from app.planning.schedule import consequences, told_too_early
 from app.planning.sides import names_of
+from app.planning.written import standing, volume_text
 from app.planning.volume_checks import CONTRACT_TEXTS, DETAIL_LISTS, record_notes, revise_step, volume_scope
 from app.planning.prompts import (
     DIRECTOR_CHAPTER_ROUTE_PROMPT,
@@ -594,7 +596,7 @@ def create_director_planning_service(
 
     async def director_read_routes(
         project: dict[str, Any], volume: dict[str, Any], routes: list[dict[str, Any]]
-    ) -> tuple[list[dict[str, Any]], list[str]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
         return await read_routes(project, volume, routes, structured_completion)
 
 
@@ -725,7 +727,8 @@ def create_director_planning_service(
     如果“本章承载转折”给出了具体事件，title、goal、conflict 或 turning_point 中必须直接保留该事件至少两个具体对象或动作（如地名、人物、器物或行动），不得换回前卷已经用过的事件。
     {ending_note}
     【前面各卷已经发生（只能承接后果；不得再发现、再揭穿或再争一次，也不得把当时的地点和物件搬回来当主要事件）】
-    {volume_ledger(previous_volumes, 2600) or '这是第一卷，前面没有内容。'}
+    {told_before(project, volume, 2600) or '这是第一卷，前面没有内容。'}
+    {standing(project, end + 1, volume_text(volume))}
     【可用人物】
     {json.dumps(characters, ensure_ascii=False)}
     以上是当前可用人物，facts 里的身份、伤残、识字与否和数字不得改写。临时配角应符合本书题材和时代；未列出的原作或历史实名人物不得擅自加入或改写身份。

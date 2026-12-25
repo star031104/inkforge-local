@@ -36,6 +36,7 @@ from app.planning.reveals import known_words, leaks, reveal_duty, split_answers
 from app.planning.route_validation import volume_beat
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
+from app.planning.written import standing, volume_text, written_events
 from app.story.calendar import StoryDate, gap_days, parse_story_dates
 from app.story.chapter_moves import move_kind
 from app.story.memory import lexical_similarity, terms
@@ -51,6 +52,7 @@ LATER_LIMIT = 30
 # A later event is close to a chapter when this much of its wording is on stage.
 RESERVED_WORDS, RESERVED_SHARE = 5, 0.3
 MAX_RESERVED = 3
+WRITTEN_LENGTH = 260
 
 BEATS_SCHEMA = object_schema({
     "beats": {"type": "array", "items": object_schema(
@@ -88,25 +90,42 @@ def _chapter_event(volume: dict[str, Any], number: int) -> str:
     return str((beat or {}).get("event", "")).strip()
 
 
-def volume_ledger(volumes: list[dict[str, Any]], limit: int = 3200, *, chapters: bool = True) -> str:
-    """What earlier volumes already told: the last one in detail, the rest in brief."""
+def volume_ledger(
+    volumes: list[dict[str, Any]], limit: int = 3200, *, chapters: bool = True, written: dict[int, str] | None = None,
+) -> str:
+    """What earlier volumes already told: the last one in detail, the rest in brief.
+
+    ``written`` are the summaries of chapters that have prose; they replace
+    what the plan had meant those chapters to do.
+    """
+    told = written or {}
     lines: list[str] = []
     for offset, volume in enumerate(volumes):
         last = offset == len(volumes) - 1
+        # A finished volume is told by its chapters; what it was planned to end on may have come out differently.
+        finished = last and chapters and volume.get("chapter_start") and _span(volume)[1] in told
         turns = "；".join(str(item) for item in volume.get("turning_points", []) if str(item).strip())
         lines.append(
             f"第{volume.get('number', offset + 1)}卷《{volume.get('title', '')}》"
-            f"（{volume.get('time_span', '') or '时间未写明'}）：{turns if last or len(volumes) <= 3 else ''}"
-            f"｜卷末：{volume.get('ending_state', '')}"
+            f"（{volume.get('time_span', '') or '时间未写明'}）："
+            + ("已经写完，各章真正写到的是" if finished else
+               f"{turns if last or len(volumes) <= 3 else ''}｜卷末：{volume.get('ending_state', '')}")
         )
         if last and chapters and volume.get("chapter_start"):
             start, end = _span(volume)
             lines.extend(
-                f"  第{number}章：{event[:90]}"
-                for number in range(start, end + 1) if (event := _chapter_event(volume, number))
+                f"  第{number}章：{event}" for number in range(start, end + 1)
+                if (event := told[number][:WRITTEN_LENGTH] if number in told else _chapter_event(volume, number)[:90])
             )
     text = "\n".join(lines)
     return text if len(text) <= limit else bounded_excerpt(text, limit)
+
+
+def told_before(project: dict[str, Any], volume: dict[str, Any], limit: int = 3200) -> str:
+    """``volume_ledger`` of the volumes ahead of this one, by their text where it exists."""
+    written = written_events(project, _span(volume)[0])
+    roomy = written and not is_local_endpoint(project.get("settings", {}))
+    return volume_ledger(earlier_volumes(project, volume), limit * 2 if roomy else limit, written=written)
 
 
 def numbered_volumes(expanded: list[dict[str, Any]], contracts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -409,7 +428,7 @@ def beats_context(
         for item in project.get("characters", [])[:16] if item.get("active", True) is not False
     )
     following = volumes[index + 1] if index + 1 < total else None
-    ledger = volume_ledger(volumes[:index])
+    ledger, now = told_before(project, volume), standing(project, end + 1, volume_text(volume))
     listed = "\n".join(f"- {item['code']}：{item['text']}" for item in duties)
     settled = "\n".join(f"第{number}章：{text}" for number in numbers if (text := settled_event(project, volume, number)))
     earlier_rows = "\n".join(f"第{item['number']}章 {item['date']}：{item['event']}" for item in done)
@@ -426,7 +445,7 @@ def beats_context(
 {bounded_excerpt(project.get('book_rules', ''), 1600)}
 【前面已经发生（只能承接后果，不得再写一遍）】
 {ledger or '这是第一卷，前面没有内容。'}
-【本卷】
+{f"{now}{chr(10)}" if now else ''}【本卷】
 第 {index + 1}/{total} 卷《{volume.get('title', '')}》，第 {start}-{end} 章{'；这是最后一卷' if index == total - 1 else ''}
 时间跨度：{volume.get('time_span', '')}
 主要场域：{volume.get('primary_arena', '')}
@@ -524,7 +543,7 @@ async def plan_volume_beats(
             scenes=scenes, finale=finale,
         )) + owed_cut(rows, laid, duties, peak),
         before="\n".join(part for part in (
-            volume_ledger(earlier_volumes(project, volume), 6000),
+            told_before(project, volume, 6000), standing(project, end + 1, volume_text(volume)),
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),
         ) if part),
         earlier=tuple(scenes), kept=bound,

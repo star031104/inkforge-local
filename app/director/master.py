@@ -307,10 +307,10 @@ def install(ctx: DirectorContext) -> None:
                     "success",
                 )
             task = _save_director_task(task, f"第 {index + 1} 卷路线已排完，正在从头到尾通读一遍")
-            routes, notes = await director_read_routes(project, volume, routes)
+            routes, beats, notes = await director_read_routes(project, volume, routes)
             for note in notes:
                 _director_event(task, note, "success" if note.startswith("通读") else "warning")
-            project["planning"]["volumes"][index]["chapters"] = routes
+            project["planning"]["volumes"][index].update(chapters=routes, beats=beats)
             project = ensure_project_defaults(apply_volume_routes(project, volume["id"]))
             project = store.save(project["id"], project, reason=f"director-volume-{index + 1}")
             checkpoints.pop(volume["id"], None)

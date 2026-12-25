@@ -291,9 +291,9 @@ def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, exp
     assert "1. 渡口浮桥被春汛冲断，使者的马落进水里（逼他当众求人）" in beat_calls[0]
     assert all(f"第{call['numbers'][0]}章（五月初" in call["user"] for call in calls)
     assert "留给它们，本批不得写到" in calls[0]["user"] and "留给它们" not in calls[-1]["user"]
-    # A cloud model reads the sheet and then all the routes from the first to the last chapter.
-    assert ["[7.event]" in text for text in readings] == ([True, False] if readings else [])
-    assert bool(readings) == ("deepseek" in base_url) and ("[7.goal]" in readings[-1] if readings else True)
+    # A cloud model reads the sheet, and then all the routes next to their beats, from the first to the last chapter.
+    assert ["[7.goal]" in text for text in readings] == ([False, True] if readings else [])
+    assert bool(readings) == ("deepseek" in base_url) and all("[7.event]" in text for text in readings)
     profile = PROFILES["history_transmigration"]
     first = calls[0]["user"]
     assert "穿越/历史" in first

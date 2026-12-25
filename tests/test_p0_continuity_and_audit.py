@@ -9,6 +9,7 @@ import pytest
 import app.director.service as director_runtime
 from app.api import container
 from app.director.draft_choice import confirm_revision_audit, revision_is_better
+from app.planning.model import apply_volume_routes
 from app.review.editorial_policy import (
     _refinement_candidate_passes,
     _refinement_candidate_rank,
@@ -138,6 +139,70 @@ def test_unapproved_chapter_is_remembered_and_routes_follow_it(book):
     assert replanned == [1, 2]
     assert [item["chapter_id"] for item in task["quality_debts"]] == ["c2"]
     assert any("综合 40 分，低于及格线 78 分" in str(e.get("message")) for e in task["events"])
+
+
+def _route(number: int, goal: str) -> dict:
+    return {
+        "id": f"r{number}", "number": number, "title": f"第{number}章", "goal": goal, "conflict": f"第{number}章的阻力",
+        "turning_point": f"第{number}章的转折", "ending_hook": f"第{number}章的钩子", "must_keep": [], "must_avoid": [],
+    }
+
+
+def test_a_later_volume_is_read_next_to_the_written_text_before_its_first_chapter(book, monkeypatch):
+    store, project, _replanned, _seen = book
+    project["planning"]["volumes"] = [
+        {"id": f"v{n}", "number": n, "title": f"第{n}卷", "chapter_start": first, "chapter_end": last,
+         "chapters": [_route(k, f"找到第{k}张潮汐表") for k in range(first, last + 1)],
+         "beats": [{"number": k, "date": "", "event": f"找到第{k}张潮汐表", "turns": [], "duties": []} for k in range(first, last + 1)]}
+        for n, first, last in ((1, 1, 2), (2, 3, 3))
+    ]
+    project = store.save(project["id"], project, reason="volumes")
+    for volume in project["planning"]["volumes"]:
+        project = apply_volume_routes(project, volume["id"])
+    project = store.save(project["id"], project, reason="routes")
+    read = []
+
+    async def read_routes(current, volume, routes):
+        read.append((volume["id"], [chapter.get("summary", "") for chapter in current["chapters"]]))
+        changed = [{**routes[0], "goal": "去找被潮水卷走的第3张潮汐表"}]
+        return changed, [{**volume["beats"][0], "event": "第3张潮汐表被潮水卷走"}], ["通读第 2 卷的逐章路线，改正 1 处"]
+
+    monkeypatch.setattr(container, "director_read_routes", read_routes)
+    task, saved = _run(store, project), store.get(project["id"])
+    assert read == [("v2", ["许澄找到第1张潮汐表。", "许澄找到第2张潮汐表。", ""])], "once, when both chapters in front of it exist"
+    assert saved["chapters"][2]["route"]["goal"] == "去找被潮水卷走的第3张潮汐表" and saved["chapters"][2]["content"]
+    assert saved["planning"]["volumes"][1]["beats"][0]["event"] == "第3张潮汐表被潮水卷走"
+    assert task["opened_volumes"] == ["v2"] and any("改正 1 处" in str(event.get("message")) for event in task["events"])
+
+
+def test_a_volume_that_cannot_be_read_again_is_written_as_planned(book, monkeypatch):
+    store, project, _replanned, _seen = book
+    project["planning"]["volumes"] = [
+        {"id": "v1", "number": 1, "title": "上", "chapter_start": 1, "chapter_end": 1, "chapters": [_route(1, "找表")]},
+        {"id": "v2", "number": 2, "title": "下", "chapter_start": 2, "chapter_end": 3, "chapters": [_route(2, "修船"), _route(3, "出海")]},
+    ]
+    project = store.save(project["id"], project, reason="volumes")
+
+    async def broken(*_args):
+        raise RuntimeError("模拟超时")
+
+    monkeypatch.setattr(container, "director_read_routes", broken)
+    task, saved = _run(store, project), store.get(project["id"])
+    assert all(chapter["content"] for chapter in saved["chapters"])
+    assert any("《下》的规划没有重新核对，照原计划继续" in str(event.get("message")) for event in task["events"])
+    calls = []
+
+    async def counted(*args):
+        calls.append(args)
+        return [], [], []
+
+    monkeypatch.setattr(container, "director_read_routes", counted)
+    fresh = store.create("另一本")
+    fresh.update(settings={**fresh["settings"], "target_words": 900, "rolling_replan": False}, planning=project["planning"], chapters=[
+        {**chapter, "content": "", "summary": "", "route": {"goal": "找表"}} for chapter in project["chapters"]
+    ])
+    _run(store, store.save(fresh["id"], fresh, reason="fixture"))
+    assert calls == [], "the author switched off changing plans on the way"
 
 
 def test_memory_failure_never_stops_writing_and_is_retried(book, monkeypatch):

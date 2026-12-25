@@ -34,12 +34,11 @@ from app.writing.craft_study import render_structure_hints
 from app.writing.craft_settings import craft_setting
 from app.planning.beats import (
     chapter_beat_text,
-    earlier_volumes,
     later_events,
     plan_volume_beats,
     render_batch_beats,
     reserved_notes,
-    volume_ledger,
+    told_before,
 )
 from app.planning.core_facts import settle_bible
 from app.planning.opening import author_block
@@ -47,6 +46,7 @@ from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
 from app.planning.read_through import read_routes
 from app.planning.route_validation import volume_beat
+from app.planning.written import standing, volume_text
 from app.planning.genre_profiles import (
     batch_slot_roles,
     custom_structure,
@@ -575,7 +575,8 @@ def build_planning_handlers(
     【时间线与人物登场硬约束（逐章路线不得违反）】
     {planning_constraints(project) or '无'}
     【前面各卷已经发生（只能承接后果，不得再写一遍）】
-    {volume_ledger(earlier_volumes(project, volume), 2600) or '这是第一卷，前面没有内容。'}
+    {told_before(project, volume, 2600) or '这是第一卷，前面没有内容。'}
+    {standing(project, end + 1, volume_text(volume))}
     【已有正文状态】
     {json.dumps(written, ensure_ascii=False)}
     【全书滚动进展与未结线索】
@@ -724,7 +725,7 @@ def build_planning_handlers(
                 }
             for offset, item in enumerate(batch_result["chapters"]):
                 routes.append(normalize_route(item, batch_start + offset))
-        routes, notes = await read_routes(
+        routes, beats, notes = await read_routes(
             project, volume, routes, partial(structured_completion, workload="planning")
         )
         retry_warnings.extend(notes)

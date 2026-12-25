@@ -389,7 +389,7 @@ def test_written_and_locked_chapters_are_read_but_not_rewritten():
             "code": "5.goal", "quote": "宋九做第5件事", "fact": "宋九做第4件事", "rewrite": "宋九带豆子去看宇字塘",
         }] if len(asked) == 1 else []}, []
 
-    fixed, notes = asyncio.run(read_routes(project, volume, routes, model))
+    fixed, _beats, notes = asyncio.run(read_routes(project, volume, routes, model))
     assert "[1.goal]" not in asked[0] and "[2.goal]" not in asked[0] and "[3.goal]" in asked[0]
     assert "第1章：宋九做第1件事" in asked[0] and fixed[4]["goal"] == "宋九带豆子去看宇字塘" and "逐章路线" in notes[0]
     assert with_line(routes, "2.keep1", "新的底线")[1]["must_keep"] == ["新的底线"] and routes[1]["must_keep"] == ["右手两指不能使力"]

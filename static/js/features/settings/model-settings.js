@@ -45,7 +45,7 @@ function settingsModal() {
     <section class="quality-group"><h4>审校与路线</h4><p>分类小审校器各看各的上下文，引用以句子编号定位。</p><div class="quality-grid">
       <label>审校方式<select id="qCritic"><option value="focused" ${s.critic_mode!=="single"?"selected":""}>分类小审校器（推荐）</option><option value="single" ${s.critic_mode==="single"?"selected":""}>单次综合审校</option></select></label>
       <label>滚动调整章数<input id="qReplanWindow" type="number" min="1" max="5" value="${s.rolling_replan_window??3}"></label>
-      <label class="toggle-row span-two"><input id="qReplan" type="checkbox" ${s.rolling_replan!==false?"checked":""}><span>每章完成后滚动调整后续路线<small>只调整未写、未锁定的章节；卷契约不变，改动记入导演日志</small></span></label>
+      <label class="toggle-row span-two"><input id="qReplan" type="checkbox" ${s.rolling_replan!==false?"checked":""}><span>每章完成后滚动调整后续路线<small>只调整未写、未锁定的章节；每卷动笔前再对着已写正文核对一遍整卷规划；卷契约不变，改动记入导演日志</small></span></label>
       <label>审校预算<select id="qCriticBudget">${[["auto","自动（按风险）"],["full","全量（5 项分审）"],["light","轻量（合并一次）"]].map(([v,t])=>`<option value="${v}" ${(["auto","full","light"].includes(s.critic_budget)?s.critic_budget:"auto")===v?"selected":""}>${t}</option>`).join("")}</select><span class="phrase-hint">自动：低风险章节合并审校，高风险章节逐项细审；开着“核对时先想再答”的 DeepSeek 和智谱合并审一次就够细，花费约为逐项细审的一半。</span></label>
       <label>钩子承接窗口<input id="qHookWindow" type="number" min="1" max="5" value="${Math.max(1,Math.min(5,parseInt(s.hook_window,10)||2))}"><span class="phrase-hint">章末钩子须在之后几章内承接，超出记为钩子欠账。</span></label>
       <label class="toggle-row span-two"><input id="qPlanReview" type="checkbox" ${s.plan_review!==false?"checked":""}><span>写前检查章节计划<small>发现重复、过满或缺少人物选择时，先调整一次场景安排再写</small></span></label>

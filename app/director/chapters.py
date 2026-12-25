@@ -38,6 +38,7 @@ from app.director.arc_upkeep import run_arc_upkeep
 from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
 from app.director.final_fixes import correct_passed_draft, correction_event
+from app.planning.model import apply_volume_routes
 from app.planning.plan_facts import plan_facts_events, route_changes
 from app.planning.rolling_replan import apply_replan_changes
 from app.director.draft_choice import (
@@ -95,6 +96,7 @@ def install(ctx: DirectorContext) -> None:
     _director_after_audit = ctx._director_after_audit
     _director_settle_hooks = ctx._director_settle_hooks
     _director_rolling_replan = ctx._director_rolling_replan
+    director_read_routes = ctx.director_read_routes
     _director_chapter_memory = ctx._director_chapter_memory
     _director_generate_prose = ctx._director_generate_prose
     _director_initial_draft = ctx._director_initial_draft
@@ -248,6 +250,47 @@ def install(ctx: DirectorContext) -> None:
         chapter["memory_status"] = "provisional"
         return ["本章未过审，内容以暂定记忆保存，精修通过后会重新提取", *warnings]
 
+    async def _open_volume(task: dict[str, Any], project: dict[str, Any], index: int) -> dict[str, Any]:
+        """Read a volume once more before its first chapter, now next to the text in front of it.
+
+        It was planned before that text existed.  Never stops the run.
+        """
+        volume = next(
+            (
+                item for item in project.get("planning", {}).get("volumes", [])
+                if int(item.get("chapter_start", 0) or 0) == index + 1 and item.get("chapters")
+            ),
+            None,
+        )
+        opened = task.setdefault("opened_volumes", [])
+        if not index or volume is None or volume["id"] in opened or not craft_setting(project, "rolling_replan", task.get("config")):
+            return project
+        title = str(volume.get("title", "")) or f"第{volume.get('number', '')}卷"
+        _save_director_task(task, f"《{title}》动笔之前，对着已经写好的正文再读一遍这一卷的规划")
+        opened.append(volume["id"])
+        try:
+            routes, beats, notes = await director_read_routes(project, volume, volume["chapters"])
+        except TaskStoppedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the plan stays as it is
+            _director_event(task, f"《{title}》的规划没有重新核对，照原计划继续：{planning_exception_detail(exc)}", "warning")
+            return project
+        for note in notes or [f"《{title}》的规划和已经写好的正文对得上"]:
+            _director_event(task, note, "success" if notes == [] or note.startswith("通读") else "warning")
+        if routes == volume["chapters"] and beats == (volume.get("beats") or []):
+            return project
+        updated = deepcopy(project)
+        planned = next(item for item in updated["planning"]["volumes"] if item["id"] == volume["id"])
+        planned.update(chapters=routes, beats=beats)
+        try:
+            return store.save(
+                project["id"], apply_volume_routes(updated, volume["id"]), reason=f"director-volume-opened-{index + 1}",
+                expected_updated_at=str(project.get("updated_at", "")) or None,
+            )
+        except ProjectConflictError:
+            _director_event(task, f"核对《{title}》的规划期间作品已被修改，这次核对已放弃", "warning")
+            return store.get(project["id"]) or project
+
     async def _fill_memory_gaps(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
         """Settle written chapters the memory missed, before writing after them."""
         count = len(project.get("chapters", []))
@@ -325,6 +368,8 @@ def install(ctx: DirectorContext) -> None:
                     task["chapter_index"] = index + 1
                     task = _save_director_task(task, "检测到已有正文，本章保持不变并跳过", "warning")
                     continue
+                project = await _open_volume(task, project, index)
+                chapter = project["chapters"][index]
                 plan = await chapter_plan(
                     ChapterActionRequest(project=project, chapter_id=chapter["id"], instruction="自动导演模式：服从上层路线和已发生事实，只规划本章。",
                                          config={"target_words": int(config["target_words"])})

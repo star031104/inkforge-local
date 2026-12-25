@@ -12,7 +12,8 @@ Keys (settings):
     candidate_scope         str   – "key" (openings/climaxes/plan-flagged) or "all"
     dialogue_rehearsal      str   – "auto" (director only), "always" or "off"
     critic_mode             str   – "focused" (category checkers) or "single"
-    rolling_replan          bool  – re-plan the next chapters after each settlement (default True)
+    rolling_replan          bool  – re-plan the next chapters after each settlement, and read a volume's
+                                    plan again next to the text before its first chapter (default True)
     rolling_replan_window   int   – how many following chapters to re-plan (default 3)
     critic_budget           str   – "auto" (1 merged checker where it can reason first, else risk-gated),
                                     "full" (5 checkers) or "light" (1 merged)

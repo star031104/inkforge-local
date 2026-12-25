@@ -252,7 +252,10 @@ def owed_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], duties: li
 
 
 def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], volume: dict[str, Any]) -> int:
-    """The same for finished routes: what the beat sheet binds a chapter to has to survive a correction."""
+    """The same for finished routes: what the beat sheet binds a chapter to has to survive a correction.
+
+    A route read together with its beat carries the ``event``, which is held to the same.
+    """
     def told(route: dict[str, Any]) -> str:
         return "；".join(str(route.get(key, "")) for key in ("goal", "conflict", "turning_point", "ending_hook"))
 
@@ -261,10 +264,14 @@ def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], vol
     for route in routes:
         number = int(route["number"])
         beat = next((item for item in volume.get("beats") or [] if int(item.get("number", 0) or 0) == number), {})
+        event = str(beat.get("event", ""))
         bound = [*beat.get("turns", []), *(str(text) for text in beat.get("duties", []) if str(text).startswith("揭开谜团"))]
         if beat.get("climax"):
-            bound.append(str(beat.get("event", "")))
-        cut += bool(bound) and _robbed(told(route), before.get(number, ""), _chinese_bigrams("；".join(bound)))
+            bound.append(event)
+        owed = _chinese_bigrams("；".join(bound))
+        cut += bool(bound) and (
+            _robbed(told(route), before.get(number, ""), owed) or _robbed(str(route.get("event", event)), event, owed)
+        )
     return CUT * cut
 
 
