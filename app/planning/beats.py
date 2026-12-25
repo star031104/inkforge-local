@@ -407,6 +407,16 @@ def _share(duties: list[dict[str, str]], batch: int, batches: int) -> list[dict[
     return share
 
 
+def settled_event(project: dict[str, Any], volume: dict[str, Any], number: int) -> str:
+    """What this chapter is already bound to: the author's own chapter seed, or the chapter as written."""
+    seed = _director_chapter_seed(project, int(volume.get("number", 0) or 0), number)
+    if seed:
+        return str(seed)[:300]
+    chapters = project.get("chapters", [])
+    chapter = chapters[number - 1] if number <= len(chapters) else {}
+    return str(chapter.get("summary", ""))[:300] if str(chapter.get("content", "")).strip() else ""
+
+
 def beats_context(
     project: dict[str, Any], volume: dict[str, Any], duties: list[dict[str, str]],
     numbers: list[int], done: list[dict[str, Any]],
@@ -422,10 +432,7 @@ def beats_context(
     following = volumes[index + 1] if index + 1 < total else None
     ledger = volume_ledger(volumes[:index])
     listed = "\n".join(f"- {item['code']}：{item['text']}" for item in duties)
-    seeds = "\n".join(
-        f"第{number}章：{str(seed)[:300]}" for number in numbers
-        if (seed := _director_chapter_seed(project, int(volume.get("number", 0) or 0), number))
-    )
+    settled = "\n".join(f"第{number}章：{text}" for number in numbers if (text := settled_event(project, volume, number)))
     earlier_rows = "\n".join(f"第{item['number']}章 {item['date']}：{item['event']}" for item in done)
     return f"""{author_block(project, project.get('production_spec', ''), 5000, 1500)}
 【全书方向】
@@ -449,7 +456,7 @@ def beats_context(
 {f"《{following.get('title', '')}》：{str(following.get('goal', ''))[:160]}" if following else '没有下一卷'}
 【必排事项】
 {listed or '无'}
-{f"【作者已经写定的章，event 照它写】{chr(10)}{seeds}{chr(10)}" if seeds else ''}【本次要排的章】
+{f"【已经写定的章，event 照它写】{chr(10)}{settled}{chr(10)}" if settled else ''}【本次要排的章】
 第 {numbers[0]}-{numbers[-1]} 章，共 {len(numbers)} 行{f'。前面各章已经排好：{chr(10)}{earlier_rows}' if done else ''}"""
 
 
@@ -519,8 +526,7 @@ async def plan_volume_beats(
             )
         done.extend(rows)
     for item in done:
-        seed = _director_chapter_seed(project, int(volume.get("number", 0) or 0), item["number"])
-        item["event"] = str(seed)[:300] if seed else item["event"]
+        item["event"] = settled_event(project, volume, item["number"]) or item["event"]
     settle_climax(done, span=(start, end), final=final)
     fixed = project.get("planning", {}).get("fixed_dates", [])
     carry_year(done, _year_prefix(before, volume.get("time_span"), *(item.get("date") for item in fixed)))
@@ -567,6 +573,28 @@ def render_beats(volume: dict[str, Any], number: int) -> str:
     if following:
         text += ["【后两章的安排（留给它们，本章不得写到）】", *following]
     return "\n".join(text)
+
+
+def render_batch_beats(volume: dict[str, Any], numbers: list[int]) -> str:
+    """The rows of several chapters planned in one call, and what stays for later ones."""
+    rows = {int(item["number"]): item for item in volume.get("beats", [])}
+    own = [
+        f"第{number}章（{item['date'] or '承接上一章'}）：{item['event']}"
+        + "".join(f"；必须写到：{duty}" for duty in item.get("duties", []))
+        + (f"；读者要弄明白：{item['reader_learns']}" if item.get("reader_learns") else "")
+        + ("；这是全书高潮" if item.get("climax") else "")
+        for number in numbers if (item := rows.get(number)) and item.get("event")
+    ]
+    if not own:
+        return ""
+    later = [
+        f"第{number}章（{item['date'] or '日期未定'}）：{item['event'][:60]}"
+        for number in (numbers[-1] + 1, numbers[-1] + 2) if (item := rows.get(number)) and item.get("event")
+    ]
+    return "\n".join([
+        "【本批各章的节拍（按它设计，日期和事件不可改）】", *own,
+        *(["【之后两章的安排（留给它们，本批不得写到）】", *later] if later else []),
+    ])
 
 
 def chapter_beat_text(project: dict[str, Any], beat: dict[str, Any]) -> str:

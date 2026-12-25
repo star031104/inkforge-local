@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Callable
 
 from app.core.routing import RouteTable, ServiceError
@@ -27,7 +28,14 @@ from app.story.thread_ledger import open_threads
 from app.review.literary_review import literary_advice
 from app.writing.craft_study import render_structure_hints
 from app.writing.craft_settings import craft_setting
-from app.planning.beats import chapter_beat_text
+from app.planning.beats import (
+    chapter_beat_text,
+    earlier_volumes,
+    plan_volume_beats,
+    render_batch_beats,
+    volume_ledger,
+)
+from app.planning.opening import author_block
 from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
 from app.planning.route_validation import volume_beat
@@ -341,7 +349,8 @@ def build_planning_handlers(
         outline = str(project.get("outline", ""))
         if len(outline) > 4800:
             outline = outline[:3200] + "\n[…保留总纲结尾…]\n" + outline[-1600:]
-        context = f"""【作品信息】
+        context = f"""{author_block(project, project.get('production_spec', ''), 6000, 1800)}
+    【作品信息】
     书名：{project.get('title', '')}
     题材：{project.get('genre', '')}
     形态：{project.get('story_mode', 'long')}
@@ -506,7 +515,12 @@ def build_planning_handlers(
             and (chapter.get("summary") or chapter.get("content"))
         ]
         master = project.get("planning", {}).get("master", {})
-        base_context = f"""【全书详细总纲】
+        beats, retry_warnings = await plan_volume_beats(
+            project, volume, partial(structured_completion, workload="planning")
+        )
+        volume["beats"] = beats
+        base_context = f"""{author_block(project, project.get('production_spec', ''), 4000, 900)}
+    【全书详细总纲】
     {str(master.get('full_outline') or project.get('outline', ''))[:7000]}
     【全书主线、人物弧与主题递进】
     主线：{master.get('main_plot', '')}
@@ -527,6 +541,8 @@ def build_planning_handlers(
     本卷必须避免：{json.dumps(volume.get('must_avoid', []), ensure_ascii=False)}
     【时间线与人物登场硬约束（逐章路线不得违反）】
     {planning_constraints(project) or '无'}
+    【前面各卷已经发生（只能承接后果，不得再写一遍）】
+    {volume_ledger(earlier_volumes(project, volume), 2600) or '这是第一卷，前面没有内容。'}
     【已有正文状态】
     {json.dumps(written, ensure_ascii=False)}
     【全书滚动进展与未结线索】
@@ -537,7 +553,6 @@ def build_planning_handlers(
     【作者补充】
     {body.instruction or '让每章承担不同的具体事件功能，连续造成可验证的新状态。'}"""
         routes: list[dict[str, Any]] = []
-        retry_warnings: list[str] = []
         profile = genre_profile(project)
         author_structure = custom_structure(project)
         # Three chapters per call is a better reliability/latency balance for
@@ -588,6 +603,7 @@ def build_planning_handlers(
     【本批次在整卷中的职责】
     第 {batch_number}/{total_batches} 批，阶段：{phase}
     本批应承载的转折：{json.dumps(assigned_turns, ensure_ascii=False)}
+    {render_batch_beats(volume, expected_numbers)}
     本批每章不可互换的剧情岗位{'（作者自定义结构优先，岗位仅作参考）' if author_structure else ''}：
     {slot_contract}
     {"这是最终批次，必须到最后一章才兑现卷目标和卷末状态。" if is_final_batch else f"这不是最终批次。严禁提前兑现卷目标“{volume.get('goal', '')}”、卷末状态“{volume.get('ending_state', '')}”或下一卷桥梁；本批结尾只能形成通向下一阶段的{profile.batch_pressure}。"}
@@ -668,6 +684,7 @@ def build_planning_handlers(
         return {
             "volume_id": volume["id"],
             "chapters": routes,
+            "beats": beats,
             "warnings": retry_warnings,
             "complete": len(routes) == end - start + 1,
             "fallback": False,

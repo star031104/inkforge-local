@@ -263,6 +263,24 @@ def test_volume_beats_are_dated_and_survive_a_bad_model():
     assert len(beats) == 10 and warnings and {turn for item in beats for turn in item["turns"]} == {"说出私潮", "大潮早到"}
 
 
+def test_splitting_a_volume_again_keeps_what_is_written():
+    project = _book()
+    volume = project["planning"]["volumes"][1]
+    project["chapters"] = [
+        {"id": f"c{number}", "title": f"章{number}", "content": "正文。" * 60 if number < 6 else "",
+         "summary": "四娘把半份抄本还给宋九。" if number == 5 else ""} for number in range(1, 9)
+    ]
+    asked = []
+
+    async def model(_settings, messages, **_options):
+        asked.append(messages[1]["content"])
+        return {"beats": [_beat(number, "七月初一", EVENTS[number - 5]) for number in range(5, 15)]}, []
+
+    beats, _warnings = asyncio.run(plan_volume_beats(project, volume, model))
+    assert "第5章：四娘把半份抄本还给宋九。" in asked[0]
+    assert beats[0]["event"] == "四娘把半份抄本还给宋九。" and beats[1]["event"] == EVENTS[1]
+
+
 def test_only_the_planner_sees_the_truth_and_the_chapter_sees_its_neighbours():
     project = _book()
     volume = project["planning"]["volumes"][1]

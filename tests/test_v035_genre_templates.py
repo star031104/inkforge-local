@@ -246,9 +246,16 @@ def _project(base_url: str) -> dict:
 )
 def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, expected_batches):
     calls: list[dict] = []
+    beat_calls: list[str] = []
 
     async def fake(settings, messages, **kwargs):
         user = messages[-1]["content"]
+        if "beats" in (kwargs.get("schema") or {}).get("properties", {}):
+            beat_calls.append(user)
+            return {"beats": [
+                {"number": number, "date": f"五月初{'一二三四五六七'[number - 1]}", "event": f"使者在第{number}处渡口拒收第{number}份盟书"}
+                for number in range(1, 8)
+            ]}, []
         numbers = [
             number for number in range(1, 8)
             if f"- 第 {number} 章：" in user
@@ -271,6 +278,10 @@ def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, exp
     assert payload["complete"] is True and payload["fallback"] is False
     assert [route["number"] for route in payload["chapters"]] == list(range(1, 8))
     assert [call["numbers"] for call in calls] == expected_batches
+    # The dated beat sheet comes first, reaches every batch and is returned for saving.
+    assert beat_calls and [item["number"] for item in payload["beats"]] == list(range(1, 8))
+    assert all(f"第{call['numbers'][0]}章（五月初" in call["user"] for call in calls)
+    assert "留给它们，本批不得写到" in calls[0]["user"] and "留给它们" not in calls[-1]["user"]
     profile = PROFILES["history_transmigration"]
     first = calls[0]["user"]
     assert "穿越/历史" in first

@@ -227,7 +227,7 @@ async function splitVolume(vi){
       setPlanningStatus(`${currentVolume.title}未通过完整性/重复度检查：${warning} 原有路线保持不变。`,"error");
       planningModal();$("#modalBody").scrollTop=0;return toast("本次拆解未通过质量检查，旧路线未被替换",8000);
     }
-    currentVolume.chapters=asArray(result.chapters);const saved=await save("volume-planning");
+    currentVolume.chapters=asArray(result.chapters);if(asArray(result.beats).length)currentVolume.beats=result.beats;const saved=await save("volume-planning");
     const fallback=!!result.fallback, warning=asArray(result.warnings).join("；");
     setPlanningStatus(fallback?`${warning} 已生成 ${currentVolume.chapters.length} 条可编辑路线。`:result.complete?`${currentVolume.title}已生成 ${currentVolume.chapters.length} 条路线${saved?"并保存":", 但自动保存失败"}。`:`${currentVolume.title}返回不完整：${warning}`,fallback||!result.complete||!saved?"warning":"success");
     planningModal();$("#modalBody").scrollTop=0;
