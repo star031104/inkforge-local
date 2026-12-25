@@ -12,6 +12,7 @@ with prefix caching reuse it across the checkers.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from collections import OrderedDict
@@ -732,35 +733,25 @@ def _roomy(settings: dict[str, Any]) -> bool:
     return bool(settings.get("base_url")) and not is_local_endpoint(settings)
 
 
-async def _run_checkers(
-    settings: dict[str, Any],
-    blocks: dict[str, str],
-    numbered_draft: str,
-    *,
-    completion: Completion,
-    prepare: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None,
-    only: set[str] | None,
-) -> dict[str, Any]:
-    issues: list[dict[str, Any]] = []
-    warnings: list[str] = []
-    report: list[dict[str, Any]] = []
-    hook_status: list[dict[str, str]] = []
-    contract_status: list[dict[str, Any]] = []
-    failures = 0
-    ran = 0
-    for checker in active_checkers(blocks):
-        if only is not None and checker.key not in only:
-            report.append({"checker": checker.key, "status": "carried", "issues": 0})
-            continue
-        messages = checker_messages(checker, blocks, numbered_draft, roomy=_roomy(settings))
-        if messages is None:
-            report.append({"checker": checker.key, "status": "skipped"})
-            continue
-        if prepare is not None:
-            messages = prepare(messages)
-        ran += 1
+@dataclass(frozen=True)
+class NoAnswer:
+    """A checker whose call failed for good although the endpoint works."""
+
+    reason: str
+
+
+async def _ask_checkers(
+    settings: dict[str, Any], jobs: list[tuple[Checker, list[dict[str, str]]]], completion: Completion
+) -> list[tuple[dict[str, Any], list[str]] | NoAnswer]:
+    """The answer of every checker, in order.
+
+    All of them read the same draft first.  A cloud endpoint answers one
+    checker alone, which puts that text into its cache, and the rest at once;
+    a local model has one slot and takes them in turn.
+    """
+    async def ask(checker: Checker, messages: list[dict[str, str]]) -> tuple[dict[str, Any], list[str]] | NoAnswer:
         try:
-            result, checker_warnings = await completion(
+            return await completion(
                 settings,
                 messages,
                 temperature=0.1,
@@ -776,10 +767,48 @@ async def _run_checkers(
 
             if not recoverable_model_error(exc):
                 raise
+            return NoAnswer(str(exc))
+
+    first = [await ask(*job) for job in jobs[:1]]
+    if not _roomy(settings):
+        return first + [await ask(*job) for job in jobs[1:]]
+    # All calls end before an error goes on, so none is left running behind it.
+    others = await asyncio.gather(*(ask(*job) for job in jobs[1:]), return_exceptions=True)
+    for answer in others:
+        if isinstance(answer, BaseException):
+            raise answer
+    return first + others
+
+
+async def _run_checkers(
+    settings: dict[str, Any],
+    blocks: dict[str, str],
+    numbered_draft: str,
+    *,
+    completion: Completion,
+    prepare: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None,
+    only: set[str] | None,
+) -> dict[str, Any]:
+    jobs: list[tuple[Checker, list[dict[str, str]]]] = []
+    states: dict[str, dict[str, Any]] = {}
+    for checker in active_checkers(blocks):
+        states[checker.key] = {"checker": checker.key, "status": "skipped"}
+        if only is not None and checker.key not in only:
+            states[checker.key] = {"checker": checker.key, "status": "carried", "issues": 0}
+        elif (messages := checker_messages(checker, blocks, numbered_draft, roomy=_roomy(settings))) is not None:
+            jobs.append((checker, prepare(messages) if prepare is not None else messages))
+    issues: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    hook_status: list[dict[str, str]] = []
+    contract_status: list[dict[str, Any]] = []
+    failures = 0
+    for (checker, _messages), answer in zip(jobs, await _ask_checkers(settings, jobs, completion), strict=True):
+        if isinstance(answer, NoAnswer):
             failures += 1
-            warnings.append(f"“{checker.label}”审计未完成：{exc}")
-            report.append({"checker": checker.key, "status": "failed"})
+            warnings.append(f"“{checker.label}”审计未完成：{answer.reason}")
+            states[checker.key] = {"checker": checker.key, "status": "failed"}
             continue
+        result, checker_warnings = answer
         warnings.extend(f"{checker.label}：{item}" for item in checker_warnings)
         if checker.key == "timeline":
             hook_status = _hook_status(result)
@@ -795,9 +824,9 @@ async def _run_checkers(
             item["checker"] = checker.key
             issues.append(item)
             found += 1
-        report.append({"checker": checker.key, "status": "completed", "issues": found})
+        states[checker.key] = {"checker": checker.key, "status": "completed", "issues": found}
     return {
-        "issues": issues, "warnings": warnings, "report": report, "ran": ran,
+        "issues": issues, "warnings": warnings, "report": list(states.values()), "ran": len(jobs),
         "failures": failures, "hook_status": hook_status, "contract_status": contract_status,
     }
 
