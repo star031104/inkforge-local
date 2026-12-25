@@ -43,10 +43,10 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 | `app/core` | 配置、版本与运行路径、日志、文本与类型转换、时钟、通用 JSON Schema 校验 | `config` `logging` `text` `coercion` `clock` `schema_validation` |
 | `app/llm` | 单一 OpenAI 兼容接口与能力门控、HTTP/SSE 客户端、结构化输出与有界修复、调用记录与用量、模型错误分类、请求预算、完成回执、约束解码 Schema | `providers` `client` `structured_output` `telemetry` `errors` `budget` `completion` `json_schemas` |
 | `app/storage` | SQLite 仓储（`ProjectStore` 及其混入：结构迁移、导演任务、快照与会话、全文检索、数据库备份）、项目文档 Schema 与兼容迁移、凭据、检索文档编译、附属记录、自动备份、备份位置、实例锁 | `project_store` `sqlite_schema` `director_tasks` `snapshots` `project_search` `database_backup` `schema/` `secret_store` `search_index` `extension_store` `automatic_backup` `backup_location` `instance_lock` `project_service` |
-| `app/story` | 故事事实层：长期记忆与完整性、分阶段记忆提取、知识层、世界书、同人 Canon、参考资料、章节时间边界、道具伤势状态机、人物知情边界、权威版本与考据、钩子账本、关系图投影、交锋结构、历史时间与称谓、审校证据定位 | `memory` `memory_integrity` `memory_extraction` `knowledge` `lore` `canon` `references` `temporal_context` `continuity_state` `epistemics` `story_systems` `hook_ledger` `story_graph` `debate` `history` `evidence` `thread_board` |
-| `app/planning` | 规划提示词、规划模型与本地降级规划、题材画像与新书模板、叙事策略、规划与路线校验、开写前设定预检、滚动重规划、导演开书规划、本地灵感方向 | `prompts` `model` `genre_profiles` `genre_templates` `narrative_policy` `validation` `route_validation` `preflight` `rolling_replan` `director_planning` `ideas` `plot_paths` |
-| `app/writing` | 正文提示词与分层上下文编排、任务提示策略、章节会话、正文规则与续补恢复、去套话、对白演出、多候选选稿、分支试写、文风引擎、写作 Skills、场景卡与作者偏好、写作开关、章节动作参数 | `prompts` `context_builder` `prompt_policy` `chapter_session` `prose` `prose_recovery` `antislop` `dialogue_rehearsal` `candidate_selection` `branch_trials` `style_engine` `skills` `workspace` `craft_settings` `requests` `context_report` `craft_study` |
-| `app/review` | 审计提示词、本地质检、全稿质量分析、分项审校、评分校准、整卷回顾、审校门禁与精修策略、编辑工作流（接纳、修复队列、锁定）、硬契约、模型经验库、证据绑定的章节记忆结算 | `prompts` `local_quality` `manuscript_quality` `focused_critics` `calibration` `volume_review` `editorial_policy` `editorial_workflow` `contracts` `experience_bank` `memory_settlement` `small_issues` `audit_votes` `judge_samples` |
+| `app/story` | 故事事实层：长期记忆与完整性、分阶段记忆提取、知识层、世界书、同人 Canon、参考资料、章节时间边界、道具伤势状态机、人物知情边界、权威版本与考据、钩子账本、关系图投影、交锋结构、历史时间与称谓、故事内日期换算、给规划和审校看的设定原文、读者提醒、审校证据定位 | `memory` `memory_integrity` `memory_extraction` `knowledge` `lore` `canon` `references` `temporal_context` `continuity_state` `epistemics` `story_systems` `hook_ledger` `story_graph` `debate` `history` `evidence` `thread_board` `authority_text` `calendar` `anchors` `chapter_contract` `chapter_moves` |
+| `app/planning` | 规划提示词、规划模型与本地降级规划、作者原话整理与开书步骤、带日期的分卷节拍表、写前核对、题材画像与新书模板、叙事策略、规划与路线校验、开写前设定预检、滚动重规划、导演开书规划、本地灵感方向 | `prompts` `model` `genre_profiles` `genre_templates` `narrative_policy` `validation` `route_validation` `preflight` `rolling_replan` `director_planning` `ideas` `plot_paths` `author_facts` `opening` `beats` `plan_facts` `plan_review` |
+| `app/writing` | 正文提示词与分层上下文编排、任务提示策略、章节会话、正文规则与续补恢复、去套话、对白演出、多候选选稿、分支试写、文风引擎、写作 Skills、场景卡与作者偏好、写作开关、章节动作参数 | `prompts` `context_builder` `prompt_policy` `chapter_session` `prose` `prose_recovery` `antislop` `dialogue_rehearsal` `candidate_selection` `branch_trials` `style_engine` `skills` `workspace` `craft_settings` `requests` `context_report` `craft_study` `worn_words` |
+| `app/review` | 审计提示词、本地质检、全稿质量分析、分项审校、评分校准、整卷回顾、审校门禁与精修策略、编辑工作流（接纳、修复队列、锁定）、硬契约、模型经验库、证据绑定的章节记忆结算 | `prompts` `local_quality` `manuscript_quality` `focused_critics` `calibration` `volume_review` `editorial_policy` `editorial_workflow` `contracts` `experience_bank` `memory_settlement` `small_issues` `audit_votes` `judge_samples` `second_look` |
 | `app/evaluation` | 候选稿机械评测与提示词回归、长篇评测指标、终局窗口、机器味信号与成对盲评 | `candidates` `longform` `flow_trial` |
 | `app/director` | 自动导演运行时，见下文“自动导演模块” | `service` `runtime` `chapters` … |
 | `app/io` | 旧稿导入、参考与旧稿文件解析、TXT / EPUB / DOCX 正文导出、导出前清理、GitHub 私人仓库备份 | `manuscript_import` `file_parsing` `export_formats` `export_cleanup` `github_backup` `github_backup_layout` `github_client` `adaptation` |
@@ -67,8 +67,8 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 ### 请求流程：自动导演
 
 1. `features/director/director.js` → `POST /api/director/start`（`api/routers/director.py`，请求契约 `director.requests.AutoDirectorStartRequest`）→ `director.control` 创建任务（`storage.director_tasks`）→ `container._launch_director` 在后台启动 `director.runner`。
-2. `director.runner` 持有任务租约，按阶段分派：`incubator`（`planning.director_planning` 开书骨架、人物卡、世界书）→ `master`（全书圣经、分卷契约、分卷蓝图）→ `volumes`（逐章路线，`planning.route_validation` 校验）→ `chapters`。
-3. `director.chapters` 逐章循环：`container.chapter_plan` → `director.prose`（分场提示词、`writing.dialogue_rehearsal`、`writing.candidate_selection`、`writing.antislop`，模型调用经 `director.service.chat_stream` 延迟解析）→ `container.chapter_audit` → 修订 → 锁定 → `container.chapter_memory` + `review.memory_settlement` → `planning.rolling_replan` 微调后续路线；每步写检查点，可暂停 / 恢复。
+2. `director.runner` 持有任务租约，按阶段分派：`incubator`（`planning.director_planning` 开书骨架、人物卡、世界书）→ `master`（全书圣经、分卷契约、分卷蓝图）→ `volumes`（先由 `planning.beats` 排好每章的日期和事件，再逐章生成路线，`planning.route_validation` 校验）→ `chapters`。
+3. `director.chapters` 逐章循环：`container.chapter_plan`（末尾由 `planning.plan_facts` 对照前文核对计划）→ `director.prose`（分场提示词、`writing.dialogue_rehearsal`、`writing.candidate_selection`、`writing.antislop`，模型调用经 `director.service.chat_stream` 延迟解析）→ `container.chapter_audit`（严重问题经 `review.second_look` 复判）→ 修订 → `director.final_fixes` 改正过审稿里剩下的矛盾 → 锁定 → `container.chapter_memory` + `review.memory_settlement` → `planning.rolling_replan` 微调后续路线；每步写检查点，可暂停 / 恢复。
 4. 全书完成后 `director.refinement` 按定稿门禁（`review.editorial_policy`、`review.manuscript_quality`）逐章精修，收敛停滞时以 `needs_author` 停下。前端轮询 `GET /api/director/tasks/{id}` 显示进度。
 
 ### 自动导演模块
@@ -176,6 +176,16 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 29. 钩子欠账（`app/story/hook_ledger.py`）：章节接纳时把计划中的 `ending_hook` 记入 `memory.hook_ledger`，记录按章节 ID 保存，位置由当前章节顺序重新推导；后续章节的评价同样以章节 ID 为键，因此插入或删除章节不会错位。旧版以章号为键的评价在首次读写时，按记录缓存的 `origin_chapter` 与当前位置之差平移后迁移为章节 ID，超出全书范围的丢弃。超过 `hook_window` 仍未处理的钩子成为钩子债注入下一章，超过若干窗口自动过期。
 30. 模型经验库（`app/review/experience_bank.py`）：只统计证据已核验或本地检测出的问题，`count` 为出现过的不同章节数（`chapter_ids`），同章反复审校不累计；权重按新章节衰减。缺少 `chapter_ids` 的旧记录按原 `count` 补入 `#legacy1…N` 占位 ID（不超过窗口），服务端与浏览器端合并结果一致。提示词只使用固定模板，模型原文只在界面展示。
 31. 审校预算：`critic_budget` 为 `auto` 时按风险信号评分，低风险合并为一次审校、高风险运行五个分项审校器，合并审校发现需升级的问题时自动改为全量；`full` / `light` 固定预算。一键创作启动请求可带可选的 `critic_budget`，写入任务 `config` 后仅对本次运行生效。
+
+32. 作者原话优先（`app/planning/author_facts.py`、`app/planning/opening.py`）：开书时把作者写的设定逐句编号，模型只负责归类（人物、世界、规则、日期、谜团），落进作品的文字由程序从原文抄回；模型补充的内容可以增加，不能改写或顶掉原话。之后每个规划步骤都直接带作者原文，不靠上一步的转述。
+33. 分卷节拍表（`app/planning/beats.py`）：拆章之前先用一次调用排出每章的日期、事件、必须写到的支线或谜团、读者要弄明白的事和高潮位置，存在 `volume.beats`。程序检查日期倒退、与前卷重复、漏排和高潮挤在最后一章，缺的由程序补进合适的章。自动导演和“重新拆解本卷”用同一张表；已经写好的章按正文摘要固定，不会重排。
+34. 设定原文（`app/story/authority_text.py`）：规划、写前核对和审校拿到的人物卡、关系、世界书和前情都按“和本场戏有关、离现在近”挑选，整条给出，不从中间截断。
+35. 写前核对（`app/planning/plan_facts.py`，开关 `plan_facts`）：章节计划定稿前，把计划逐行和已经发生的事、物品台账、日期、伤势对照一次。模型指出的冲突必须同时抄出计划原句和前文原句才算数，然后就地改写那一行；作者锁定的路线只提醒，不改动。结果存在 `plan.review.facts` / `facts_locked`。
+36. 严重问题复判（`app/review/second_look.py`，开关 `critic_second_look`）：审校报出的高、中严重度问题，连同它引用的依据和章节合同再判一次；撤回的进 `dismissed_issues`，不扣分。确认的矛盾带着依据进入修订。
+37. 过审后的改正（`app/director/final_fixes.py`）：分数已经达标的稿子里如果还有确认过的矛盾，只改那几句再审一次；改后仍达标且矛盾更少才采用。
+38. 物品台账（`continuity_state` 的 `place` / `access`）：除了在谁手里，还记放在哪、要怎样才拿得到；规划、写前核对、写作和审校看同一份，和本章有关的排在最前。
+39. 读者提醒（`app/story/anchors.py`）：开书时定下几条读者不能忘的事（主角来历、期限、危险），连续三章没提到就提醒写手顺手带一笔；没写到不算缺失。
+40. 用滥的动作（`app/writing/worn_words.py`）：最近三章里出现过密的手势和沉默，按次数列给写手，要求换一种写法。
 
 新增行为与 DeepWrite 的对照、验证范围和后续优先级见 [长篇稳定性与创作质量优化报告](deepwrite-optimization.md)。
 
