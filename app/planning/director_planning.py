@@ -917,8 +917,7 @@ def create_director_planning_service(
         option["target_chapters"] = target
         asset_context = f"""【已经确定的候选方向；不得改写】
     {json.dumps(option, ensure_ascii=False)}
-    【作者原始灵感】
-    {bounded_excerpt(seed, 3500)}
+    {author_block(project, seed, 6000, 2600)}
     【作者偏好与禁区】
     {bounded_excerpt(preferences, 3500) or '没有额外补充。'}
 

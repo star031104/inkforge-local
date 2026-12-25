@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main
 from app.api import container
+from app.planning.author_facts import author_units, normalize_author_facts
 from app.storage.project_store import ProjectStore
 
 
@@ -107,6 +108,62 @@ def test_incubation_runner_checkpoints_and_persists_options(
         "方案乙",
     ]
     assert any("第 1 套完整方案已保存" in item["message"] for item in completed["events"])
+
+
+SEED = """【人物】
+宋九：二十三岁，潮房书手，右手食指和中指压碎，只能用左手写字。
+钟四娘：宇字塘段长，二十九岁，不识字，记事靠绳结。
+【世界规矩】
+私自推算潮时叫“私潮”，杖八十，刺配。白天用鼓报潮，涨三平一落两；夜里不敲鼓，升红灯，落白灯。
+【旧事】
+定波四年八月十七，宇字塘决口，官报死三十一人，实死一百一十八人。潮簿那三页是谁撕的，至今没有人知道。
+"""
+
+
+def test_the_chosen_proposal_keeps_what_the_author_wrote(monkeypatch, tmp_path):
+    """Two proposals may differ in direction, not in the author's people, rules and demands."""
+    store = ProjectStore(tmp_path / "incubation-author.db")
+    monkeypatch.setattr(container, "store", store)
+    project = store.create("后台孵化")
+    config = {"seed": SEED, "preferences": "不要系统和金手指\n手伤要慢慢好", "story_mode": "long", "target_chapters": 30}
+    task = store.create_director_task(
+        project["id"],
+        {"task_type": "incubation", "phase": "incubation", "message": "等待启动", "events": [], "warnings": [], "config": config},
+    )
+
+    async def fake_core(*_args, **_kwargs):
+        return [_core("方案甲"), _core("方案乙")], []
+
+    async def fake_facts(*_args):
+        units = author_units(SEED)
+        mystery = next(item["id"] for item in units if "谁撕的" in item["text"])
+        breach = next(item["id"] for item in units if "决口" in item["text"])
+        return normalize_author_facts({
+            "mysteries": [{"question": "潮簿那三页是谁撕的", "ids": [mystery]}],
+            "dates": [{"date": "定波四年八月十七", "event": "宇字塘决口", "ids": [breach]}],
+        }, units), []
+
+    async def fake_assets(_project, raw_option, **_kwargs):
+        characters = [{"name": "宋九", "description": "二十六岁的书手。写得一手好字。"}, {"name": "甲"}, {"name": "乙"}]
+        world = [{"title": "潮房", "content": "潮房建在望潮台下，屋里常年一股潮气。", "keys": ["潮房"]}]
+        return {**raw_option, "characters": characters, "world_entries": world}, []
+
+    monkeypatch.setattr(container, "_generate_incubator_core", fake_core)
+    monkeypatch.setattr(container, "director_author_facts", fake_facts)
+    monkeypatch.setattr(container, "_complete_incubator_option", fake_assets)
+    asyncio.run(container._run_auto_director(task["id"]))
+    completed = store.get_director_task(task["id"])
+    assert completed["status"] == "completed", completed.get("error")
+    for option in completed["result"]["options"]:
+        cards = {item["name"]: item for item in option["characters"]}
+        assert cards["宋九"]["description"].startswith("二十三岁，潮房书手") and "二十六岁" not in cards["宋九"]["description"]
+        assert "不识字，记事靠绳结" in cards["钟四娘"]["description"]
+        assert any("私自推算潮时叫“私潮”" in item["content"] and item["source"] == "author" for item in option["world_entries"])
+        assert any(item["title"] == "潮房" for item in option["world_entries"])
+        assert option["book_rules"][:2] == ["不要系统和金手指", "手伤要慢慢好"] and "规则5" in option["book_rules"]
+        assert option["production_spec"] == SEED.strip()
+        assert option["fixed_dates"] == [{"date": "定波四年八月十七", "event": "宇字塘决口"}]
+        assert [item["title"] for item in option["plot_threads"]] == ["潮簿那三页是谁撕的"]
 
 
 def test_planned_routes_can_start_continuous_writing(monkeypatch, tmp_path):

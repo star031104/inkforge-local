@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -182,6 +183,30 @@ def merge_book_rules(preferences: Any, model_rules: Any, limit: int = 2400) -> s
         rules.append(text)
         size += len(text)
     return "\n".join(rules)
+
+
+def with_author_words(option: dict[str, Any], facts: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """One of the two opening proposals, with what the author wrote put in word for word."""
+    known = str(config.get("seed", "")).strip()
+    cards = []
+    for item in align_cast([card for card in option.get("characters", []) if isinstance(card, dict)], facts):
+        person = person_for(facts, item["name"])
+        public, hidden = person_lines(facts, person)
+        if person:
+            item["aliases"] = list(dict.fromkeys([*person["aliases"], *(item.get("aliases") or [])]))[:6]
+            item["description"] = merge_author_text(public, item.get("description"), 460, known)
+            item["secrets"] = merge_author_text(hidden, item.get("secrets"), 360, known)
+        cards.append(item)
+    cards += [card_from_author(facts, person) for person in missing_people(cards, facts)]
+    return {
+        **option,
+        "characters": cards[:MAX_CAST],
+        "world_entries": merge_world_entries(rule_entries(facts), option.get("world_entries", []), known),
+        "book_rules": merge_book_rules(config.get("preferences", ""), option.get("book_rules", [])).splitlines(),
+        "production_spec": known,
+        "fixed_dates": fixed_dates(facts),
+        "plot_threads": mystery_threads(facts, lambda: str(uuid.uuid4())),
+    }
 
 
 def create_opening_steps(structured_completion: Callable[..., Any]) -> OpeningSteps:
@@ -430,6 +455,10 @@ def author_anchors(value: Any, project: dict[str, Any]) -> list[dict[str, Any]]:
         return anchors
     kept = [{**item, "words": [word for word in item["words"] if word in text]} for item in anchors]
     return [item for item in kept if item["words"]]
+
+
+def fixed_dates(facts: dict[str, Any]) -> list[dict[str, str]]:
+    return [{"date": item["date"], "event": item["event"]} for item in facts.get("dates", [])]
 
 
 def mystery_threads(facts: dict[str, Any], make_id: Callable[[], str]) -> list[dict[str, Any]]:

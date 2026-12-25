@@ -5,7 +5,7 @@ import uuid
 from typing import Any
 
 from app.storage.schema.project import ensure_project_defaults
-from app.planning.opening import merge_book_rules, mystery_threads
+from app.planning.opening import fixed_dates, merge_book_rules, mystery_threads, with_author_words
 from app.planning.validation import validate_incubator_result
 from app.director.context import DirectorContext
 
@@ -126,9 +126,7 @@ def _director_project_from_option(
     ]
     project["planning"] = {
         "version": 1, "master": {}, "volumes": [],
-        "fixed_dates": [
-            {"date": item["date"], "event": item["event"]} for item in facts.get("dates", [])
-        ],
+        "fixed_dates": fixed_dates(facts),
     }
     project["memory"] = {
         "state_version": 4,
@@ -184,6 +182,15 @@ def install(ctx: DirectorContext) -> None:
                 task, "两套故事方向已保存；开始完善第一套人物和世界设定", "success"
             )
 
+        facts = task.get("seed_facts")
+        if not isinstance(facts, dict):
+            facts, warnings = await director_author_facts(project, config)
+            task["seed_facts"] = facts
+            task.setdefault("warnings", []).extend(warnings)
+            task = _save_director_task(
+                task, "已把你写明的人物、规则、谜团和日期归类，选定方案后会原句写进作品", "success"
+            )
+
         options = task.get("incubation_options")
         if not isinstance(options, list):
             options = []
@@ -214,6 +221,7 @@ def install(ctx: DirectorContext) -> None:
         validate_incubator_result(
             result, target_chapters=target, story_mode=story_mode
         )
+        options = [with_author_words(item, facts, config) for item in options]
         task["incubation_options"] = options
         task["result"] = {
             "options": options,
