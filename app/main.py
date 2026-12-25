@@ -8,8 +8,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.api import container
@@ -186,11 +187,25 @@ def register_routers(app: FastAPI) -> None:
     )
 
 
+class RevalidatedStaticFiles(StaticFiles):
+    """Let the browser ask before it reuses a script or stylesheet.
+
+    ``?v=`` only changes with a release.  Between two releases a browser may
+    keep an old script for days and show an interface the server has outgrown;
+    asking a local server first costs nothing.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="InkForge Local API", version=APP_VERSION, lifespan=application_lifespan
     )
-    app.mount("/assets", StaticFiles(directory=app_settings.static_path), name="assets")
+    app.mount("/assets", RevalidatedStaticFiles(directory=app_settings.static_path), name="assets")
     app.add_middleware(UsageScopeMiddleware)
     register_routers(app)
     return app

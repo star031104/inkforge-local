@@ -57,3 +57,15 @@ def test_every_asset_is_cache_busted_with_the_app_version():
     assert len(urls) >= 20
     for url in urls:  # a release bump must change every asset URL, planning.js included
         assert url.endswith(f"?v={APP_VERSION}"), f"{url} still served with an old cache key"
+
+
+def test_the_browser_asks_before_it_reuses_an_asset():
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    answer = TestClient(create_app()).get("/assets/js/core/state.js")
+    assert answer.status_code == 200
+    assert answer.headers["cache-control"] == "no-cache" and answer.headers["etag"]
+    again = TestClient(create_app()).get("/assets/js/core/state.js", headers={"If-None-Match": answer.headers["etag"]})
+    assert again.status_code == 304
