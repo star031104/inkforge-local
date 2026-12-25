@@ -28,11 +28,16 @@ from app.review.editorial_policy import (
 from app.writing.craft_settings import craft_setting
 from app.review.memory_settlement import _apply_director_memory
 from app.review.volume_review import run_volume_review, volume_ending_at
+from app.review.literary_review import DIMENSIONS, review_chapter
+from app.storage.project_service import ProjectConflictError
+from app.story.chapter_contract import unfinished_items
+from app.director.arc_upkeep import run_arc_upkeep
 from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
 from app.director.draft_choice import (
     chapter_plan_brief,
     confirm_revision_audit,
+    keep_first_draft,
     retry_note,
     revision_is_better,
 )
@@ -110,6 +115,53 @@ def install(ctx: DirectorContext) -> None:
         except Exception as exc:  # noqa: BLE001 - a review failure must not stop the director
             _director_event(task, f"《{title}》整卷回顾未完成（不影响继续写作）：{str(exc)[:200]}", "warning")
         return project
+
+    async def _after_chapter(
+        task: dict[str, Any], project: dict[str, Any], index: int
+    ) -> dict[str, Any]:
+        """Literary note and end-of-arc upkeep; neither can stop the run."""
+        config = task.get("config", {})
+        completion = ctx.run_structured_completion
+        updated = project
+        if craft_setting(project, "literary_review", config):
+            try:
+                review = await review_chapter(
+                    project["chapters"][index], project.get("settings", {}), completion
+                )
+                updated = deepcopy(updated)
+                updated["chapters"][index]["literary_review"] = review
+                _director_event(
+                    task,
+                    f"第 {index + 1} 章文学评审（只作参考）："
+                    + "、".join(f"{label}{review['scores'][key]}" for key, label in DIMENSIONS.items()),
+                    "info",
+                )
+            except TaskStoppedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - an opinion is optional
+                _director_event(task, f"第 {index + 1} 章文学评审跳过：{str(exc)[:160]}", "info")
+        if craft_setting(project, "story_upkeep", config):
+            try:
+                updated, notes = await run_arc_upkeep(updated, index, completion)
+                for level, message in notes:
+                    _director_event(task, message, level)
+            except TaskStoppedError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - upkeep is retried after the next chapter
+                _director_event(task, f"故事弧整理未完成（不影响继续写作）：{str(exc)[:160]}", "warning")
+        if updated == project:
+            return project
+        try:
+            saved = store.save(
+                project["id"], updated, reason=f"director-after-chapter-{index + 1}",
+                expected_updated_at=str(project.get("updated_at", "")) or None,
+            )
+        except ProjectConflictError:
+            # The author saved meanwhile.  These notes are optional; theirs are not.
+            _director_event(task, f"第 {index + 1} 章收尾整理期间作品已被修改，本次整理已放弃", "warning")
+            return store.get(project["id"]) or project
+        _save_director_task(task, f"第 {index + 1} 章收尾整理完成")
+        return saved
 
     async def _settle_written(
         task: dict[str, Any], project: dict[str, Any], index: int, audit: dict[str, Any],
@@ -236,7 +288,8 @@ def install(ctx: DirectorContext) -> None:
                     task = _save_director_task(task, "检测到已有正文，本章保持不变并跳过", "warning")
                     continue
                 plan = await chapter_plan(
-                    ChapterActionRequest(project=project, chapter_id=chapter["id"], instruction="自动导演模式：服从上层路线和已发生事实，只规划本章。")
+                    ChapterActionRequest(project=project, chapter_id=chapter["id"], instruction="自动导演模式：服从上层路线和已发生事实，只规划本章。",
+                                         config={"target_words": int(config["target_words"])})
                 )
                 if plan.get("fallback"):
                     issues = [str(item) for item in plan.get("warnings", []) if str(item).strip()]
@@ -256,6 +309,16 @@ def install(ctx: DirectorContext) -> None:
                     )
                 chapter["plan"] = plan
                 chapter.pop("plan_stale", None)
+                plan_review = plan.get("review") if isinstance(plan.get("review"), dict) else {}
+                if plan_review.get("revised") or plan_review.get("findings"):
+                    _director_event(
+                        task,
+                        f"第 {index + 1} 章写前检查："
+                        + (f"已调整场景安排，解决 {plan_review['resolved']} 处问题" if plan_review.get("revised") else "")
+                        + ("；" if plan_review.get("revised") and plan_review.get("findings") else "")
+                        + "；".join(item["message"] for item in plan_review.get("findings", [])[:3]),
+                        "warning" if plan_review.get("findings") else "success",
+                    )
                 chapter["scene_goal"] = plan.get("goal", chapter.get("scene_goal", ""))
                 project = store.save(project["id"], project, reason=f"director-chapter-{index + 1}-plan")
                 chapter = project["chapters"][index]
@@ -370,6 +433,13 @@ def install(ctx: DirectorContext) -> None:
                             draft, audit, contract_result, threshold, int(config["target_words"])
                         ),
                     }
+                    checkpoint = task.get("chapter_draft_checkpoint") or {}
+                    if attempt == 0 and not int(checkpoint.get("revision_attempt", 0) or 0):
+                        # Kept in the task so a resumed run still knows it.
+                        task["chapter_first_draft"] = {
+                            "chapter_id": chapter.get("id", ""), "draft": draft[:30000],
+                            "score": int(audit.get("score", 0) or 0),
+                        }
                     if not best:
                         best = candidate
                     else:
@@ -425,6 +495,9 @@ def install(ctx: DirectorContext) -> None:
                         f"{number}. [{item.get('category', '问题')}] {item.get('message', '')}；建议：{item.get('suggestion', '')}"
                         for number, item in enumerate(issues, start=1)
                     ) or str(audit.get("revision_brief", "修复审计发现的问题"))
+                    unfinished = unfinished_items(audit.get("contract_report"))
+                    if unfinished:
+                        requirements += "\n章节合同里还没写到位的：\n- " + "\n- ".join(unfinished)
                     requirements += retry_note(attempt + 1, best["attempt"])
                     task = _save_director_task(
                         task,
@@ -557,6 +630,12 @@ def install(ctx: DirectorContext) -> None:
                         "error",
                     )
                     return
+                first_draft = task.pop("chapter_first_draft", None) or {}
+                if first_draft.get("chapter_id") == chapter.get("id"):
+                    keep_first_draft(
+                        chapter, str(first_draft["draft"]), int(first_draft.get("score", 0)),
+                        draft, int(audit.get("score", 0) or 0),
+                    )
                 chapter["content"] = draft
                 chapter["authority_state"] = "reviewed" if not passed else "accepted"
                 memory: dict[str, Any] = {}
@@ -680,6 +759,7 @@ def install(ctx: DirectorContext) -> None:
                     ),
                     "success" if passed else "warning",
                 )
+                project = await _after_chapter(task, project, index)
                 if index + 1 < len(chapters):
                     project = await _director_rolling_replan(task, project, index)
                 if craft_setting(project, "volume_review", config):

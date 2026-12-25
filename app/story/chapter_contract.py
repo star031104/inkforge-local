@@ -1,0 +1,129 @@
+"""One chapter contract shared by the planner, the writer and the critics.
+
+The writer used to read the plan while the critics read the raw route, so a
+chapter could follow its instructions and still fail.  Both now read the same
+numbered items; the critics answer for the items marked as tasks.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from app.story.memory import normalize_thread_status
+
+CORE_KEYS = ("goal", "conflict", "turning_point", "ending_hook")
+STATUS_LABELS = {"done": "完成", "partial": "部分完成", "missing": "未完成"}
+
+
+def _strings(value: Any, limit: int) -> list[str]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(str(item).strip() for item in value if str(item).strip()))[:limit]
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def contract_threads(project: dict[str, Any], chapter: dict[str, Any]) -> list[dict[str, Any]]:
+    """Open threads named (by id or title) in the plan's thread actions."""
+    actions = _strings(_dict(chapter.get("plan")).get("thread_actions"), 5)
+    found = []
+    for thread in project.get("memory", {}).get("plot_threads", []):
+        if not isinstance(thread, dict) or normalize_thread_status(thread.get("status")) == "closed":
+            continue
+        thread_id, title = str(thread.get("id", "")), str(thread.get("title", "")).strip()
+        if any((thread_id and thread_id in action) or (title and title in action) for action in actions):
+            found.append(thread)
+    return found
+
+
+def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
+    """Structured contract from the chapter's plan and route.
+
+    The plan wins, because it is built from the route and is what the author
+    edits.  Once later re-planning has marked the plan stale, the newer route
+    wins instead.
+    """
+    plan, route = _dict(chapter.get("plan")), _dict(chapter.get("route"))
+    order = (route, plan) if chapter.get("plan_stale") else (plan, route)
+
+    def first(key: str) -> Any:
+        return next((source[key] for source in order if source.get(key) not in (None, "", [])), "")
+
+    core = {key: str(first(key) or "").strip() for key in CORE_KEYS}
+    core["goal"] = core["goal"] or str(chapter.get("scene_goal", "") or "").strip()
+    tasks: list[dict[str, str]] = []
+
+    def task(kind: str, text: str) -> None:
+        if text and all(text != item["text"] for item in tasks):
+            tasks.append({"id": f"C{len(tasks) + 1}", "kind": kind, "text": text})
+
+    task("目标", core["goal"])
+    task("关键选择", str(plan.get("key_choice", "") or "").strip())
+    task("转折", core["turning_point"])
+    task("章末结果", core["ending_hook"])
+    for action in _strings(plan.get("thread_actions"), 3):
+        task("伏笔", action)
+    return {
+        "tasks": tasks,
+        "conflict": core["conflict"],
+        "keep": _strings(first("must_keep"), 8),
+        "facts": _strings(plan.get("hard_facts"), 6),
+        "knowledge": _strings(plan.get("knowledge_limits"), 4),
+        "forbid": _strings(first("must_avoid"), 8),
+        "defer": _strings(plan.get("may_defer"), 3),
+    }
+
+
+def render_contract(chapter: dict[str, Any]) -> str:
+    """The text both the writer and the critics receive."""
+    contract = build_contract(chapter)
+    lines: list[str] = []
+    if contract["tasks"]:
+        lines.append("要完成的事（评审会逐项核对）：")
+        lines.extend(f"{item['id']} {item['kind']}：{item['text']}" for item in contract["tasks"])
+    if contract["conflict"]:
+        lines.append(f"主要阻力：{contract['conflict']}")
+    for key, label in (
+        ("keep", "必须保持的事实"),
+        ("facts", "不能写错的时间、数字和物品归属"),
+        ("knowledge", "谁还不知道什么"),
+        ("forbid", "本章不能发生"),
+        ("defer", "可以留到后面（没写到不算缺失）"),
+    ):
+        if contract[key]:
+            lines.append(f"{label}：\n- " + "\n- ".join(contract[key]))
+    if not lines:
+        return ""
+    lines.append(
+        "说明：章末结果里写明的动作，在最后一场发生就是正确交付，即使“不能发生”里限制了它的提前出现。"
+        "合同只规定结果，怎样写到这个结果由正文决定。"
+    )
+    return "\n".join(lines)
+
+
+def contract_report(chapter: dict[str, Any], statuses: Any) -> list[dict[str, Any]]:
+    """Critics' answers matched to the contract; unknown ids are ignored."""
+    answers = {
+        str(item.get("id", "")).strip().upper(): item
+        for item in (statuses if isinstance(statuses, list) else [])
+        if isinstance(item, dict)
+    }
+    report = []
+    for task in build_contract(chapter)["tasks"]:
+        answer = answers.get(task["id"])
+        status = str((answer or {}).get("status", "")).strip().lower()
+        if status in STATUS_LABELS:
+            report.append({**task, "status": status, "quote": str((answer or {}).get("quote", ""))[:120]})
+    return report
+
+
+def unfinished_items(report: Any) -> list[str]:
+    """Revision instructions for contract items that are not done."""
+    return [
+        f"{item.get('kind', '')}“{item.get('text', '')}”{STATUS_LABELS[item['status']]}，请在正文里写出来"
+        for item in (report if isinstance(report, list) else [])
+        if isinstance(item, dict) and item.get("status") in {"partial", "missing"}
+    ]

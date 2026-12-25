@@ -5,6 +5,7 @@ from copy import deepcopy
 from typing import Any, Awaitable, Callable
 
 from app.review.editorial_policy import _refinement_candidate_passes
+from app.story.memory_integrity import chapter_content_hash
 from app.writing.candidate_selection import pairwise_judge
 from app.writing.requests import ChapterActionRequest
 
@@ -91,3 +92,20 @@ def chapter_plan_brief(chapter: dict[str, Any]) -> str:
         )
         if route.get(key) or plan.get(key)
     )
+
+
+def keep_first_draft(chapter: dict[str, Any], first: str, first_score: int, final: str, final_score: int) -> None:
+    """Remember the untouched first draft so the author can compare blind.
+
+    Only the author's choice can show whether revising made the chapter better;
+    scores from the same critics cannot.
+    """
+    if not first.strip() or first.strip() == final.strip():
+        return
+    earlier = chapter.get("blind_trial")
+    if isinstance(earlier, dict) and str(earlier.get("first", "")).strip():
+        first, first_score = earlier["first"], int(earlier.get("first_score", 0) or 0)
+    chapter["blind_trial"] = {
+        "first": first[:30000], "first_score": first_score, "final_score": final_score,
+        "final_hash": chapter_content_hash(final), "choice": "",
+    }

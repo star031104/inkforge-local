@@ -36,7 +36,7 @@ from app.story.memory_extraction import CHAPTER_MEMORY_COMPACT_PROMPT
 from app.writing.craft_settings import craft_setting
 from app.review.editorial_policy import _audit_issues
 from app.story.hook_ledger import record_chapter_hook, settle_hooks
-from app.story.memory_extraction import extract_staged_memory, memory_time_budget
+from app.story.memory_extraction import extract_staged_memory, memory_time_budget, thread_state_block
 from app.review.memory_settlement import _apply_director_memory, _chapter_number
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.story.temporal_context import chapter_context
@@ -366,9 +366,7 @@ def install_memory_routes(ctx: Any) -> None:
             "facts": "【章前权威事实（更新事实时保留来源，替换时填写 supersedes_id）】\n" + bounded_excerpt(
                 json.dumps(memory.get('facts', [])[-80:], ensure_ascii=False), 7000
             ),
-            "plot_threads": "【章前开放线索（更新时必须复用 id，不得换名复制）】\n" + bounded_excerpt(
-                json.dumps(active_threads[-50:], ensure_ascii=False), 9000
-            ),
+            "plot_threads": thread_state_block(active_threads),
             "relationships": "【章前动态关系】\n" + bounded_excerpt(
                 json.dumps(memory.get('relationships', [])[-50:], ensure_ascii=False), 5000
             ),

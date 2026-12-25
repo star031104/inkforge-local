@@ -14,6 +14,8 @@ from copy import deepcopy
 from typing import Any
 
 from app.core.clock import utc_now
+from app.planning.genre_profiles import is_period_setting
+from app.planning.plan_review import normalize_scenes, scene_beat
 from app.story.debate import render_debate_for_prompt
 from app.writing.prose import (
     _clean_repair_continuation,
@@ -51,6 +53,25 @@ from app.review.memory_settlement import _chapter_number
 from app.llm.errors import bounded_excerpt, planning_exception_detail
 from app.writing.prose_recovery import receive_prose
 from app.director.context import DirectorContext
+
+
+def _planned_scenes(chapter: dict[str, Any]) -> list[dict[str, str]]:
+    plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
+    return normalize_scenes(plan.get("scenes"))
+
+
+def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: int) -> str:
+    """What to write now, and where to stop."""
+    lines = [
+        instruction,
+        f"本章分场写作，现在只写第 {number}/{len(scenes)} 场：{scene_beat(scenes[number - 1])}",
+        "这一场必须让读者看到人物怎样选择，以及选择带来的结果；不要用概述带过。",
+    ]
+    if number < len(scenes):
+        lines.append("写到这一场的结果为止。后面的场次、章末结果和结尾类型都还没轮到，不要提前写，也不要收束全章。")
+    else:
+        lines.append("这是最后一场，写到章节合同的章末结果就停。")
+    return "\n".join(line for line in lines if line)
 
 
 def install(ctx: DirectorContext) -> None:
@@ -159,6 +180,13 @@ def install(ctx: DirectorContext) -> None:
                 prose_settings, messages, stream=stream,
                 checkpoint=checkpoint, save_checkpoint=save_checkpoint,
                 is_running=is_running, notify=notify,
+            )
+
+        planned_scenes = _planned_scenes(chapter)
+        if mode != "rewrite" and len(planned_scenes) >= 2 and craft_setting(project, "scene_writing", config):
+            return await _write_scene_by_scene(
+                project, chapter, planned_scenes, target_chars, receive,
+                instruction=instruction, rehearsal=rehearsal, lookback=lookback, experience_lines=experience_lines,
             )
 
         if project.get("settings", {}).get("director_scene_generation", False):
@@ -343,9 +371,11 @@ def install(ctx: DirectorContext) -> None:
                     item for item in (scene_authority, story_date_line, debate_text) if item
                 )
                 compact_system = (
-                    "你是严谨的中文历史小说作者，只续写当前分场正文。禁止解释任务、输出标题或规划标签。"
+                    f"你是严谨的中文小说作者（题材：{project.get('genre') or '未注明'}），只续写当前分场正文。禁止解释任务、输出标题或规划标签。"
                     "只写眼前可观察的动作、物件、对话和判断；禁止用‘想起、记得、曾经、上次、"
-                    "昨日见过’凭空制造往事。禁止现代技术/管理术语、全知剧透和无来源新人物。"
+                    "昨日见过’凭空制造往事。禁止"
+                    + ("现代技术/管理术语、" if is_period_setting(project) else "")
+                    + "全知剧透和无来源新人物。"
                     "不得复述已经完成的动作、证据、问答或结论。路线中的所有数字必须逐字保持，"
                     "不得缩写、换算、改成近似数或另造数字。禁用目光如炬、指节发白、空气凝固、"
                     "命运齿轮、无人知道、更大的风暴。第三人称限知必须服从人物知情边界。"
@@ -557,6 +587,43 @@ def install(ctx: DirectorContext) -> None:
         if _prose_char_count(text) < 100:
             raise ValueError("模型返回的正文不足 100 字")
         return text
+
+    async def _write_scene_by_scene(
+        project: dict[str, Any], chapter: dict[str, Any], scenes: list[dict[str, str]],
+        target_chars: int, receive: Any, *,
+        instruction: str, rehearsal: str, lookback: str, experience_lines: list[str],
+    ) -> str:
+        """Write each planned scene with the full chapter context.
+
+        Every scene sees the prose before it, so a scene starts from what was
+        really written instead of from the plan's version of it.
+        """
+        share = max(320, math.ceil(target_chars / len(scenes)))
+        written = ""
+        for number, scene in enumerate(scenes, start=1):
+            working = deepcopy(project)
+            current = next(item for item in working["chapters"] if item.get("id") == chapter.get("id"))
+            current["content"] = written
+            request = {
+                "project": working, "chapter_id": chapter["id"],
+                "mode": "continue" if written else "instruction",
+                "instruction": scene_instruction(instruction, scenes, number),
+                "selection": "", "target_words": share,
+                "_rehearsal_material": rehearsal,
+                "_lookback_material": lookback,
+                "_experience_hints": experience_lines,
+            }
+            _attach_indexed_retrieval(working, request)
+            build = build_prompt(working, request)
+            _persist_context_snapshot(working, request, build, reason=f"director_scene_{number}")
+            text = await asyncio.wait_for(receive(working["settings"], build.messages), timeout=900)
+            text, _notes = _sanitize_generated_prose(text)
+            text, _repair = _trim_incomplete_prose_tail(text)
+            text = _clean_repair_continuation(written, text).strip() if written else text.strip()
+            if _prose_char_count(text) < 80:
+                raise ValueError(f"第 {number} 场正文不足 80 字")
+            written = f"{written}\n\n{text}".strip()
+        return _dedupe_exact_paragraphs(written)
 
     async def _chapter_lookback(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any],

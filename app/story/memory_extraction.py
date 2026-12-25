@@ -33,6 +33,7 @@ from app.story.continuity_state import render_continuity_state
 from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
 from app.story.memory import normalize_thread_status
+from app.story.thread_ledger import new_thread_allowance
 from app.llm.errors import planning_exception_detail, recoverable_model_error
 
 MEMORY_STAGE_SYSTEM_PROMPT = """你是长篇小说的状态观察员。只根据“本章正文”输出本章造成的增量，不得推测未来，不得把修辞、计划或人物猜测当成客观事实。
@@ -61,12 +62,12 @@ MEMORY_STAGES: tuple[MemoryStage, ...] = (
         schema="""{{
   "summary":"120-220字因果摘要，包含关键选择、结果和结尾状态",
   "story_so_far":"在已有全书进展基础上更新成300-500字滚动摘要",
-  "scene_settlement":{{"goal_achieved":"yes/partial/no","irreversible_changes":["最多{notes}条"],"open_questions":["最多{notes}条"],"closing_state":"不超过60字"}},
+  "scene_settlement":{{"goal_achieved":"yes/partial/no","irreversible_changes":["最多{notes}条"],"open_questions":["最多{notes}条"],"closing_state":"不超过60字","moves":{{"scene":"主要场景","obstacle":"主要阻力","means":"主角靠什么手段推进","new_info":"读者新知道的事","result":"造成的结果"}}}},
   "continuity_notes":["可能需要作者确认的矛盾，最多{notes}条"]
 }}""",
         caps={"notes": 3},
         state_keys=("story_so_far",),
-        max_tokens=900,
+        max_tokens=1100,
         required=True,
     ),
     MemoryStage(
@@ -87,7 +88,7 @@ facts 最多{facts}项，description_updates 最多{descriptions}项；importanc
         label="人物章末状态与知情",
         fields=("character_updates",),
         schema="""{{
-  "character_updates":[{{"name":"人物名","state":"章末新状态，不超过35字","location":"章末位置","knowledge_gains":[{{"text":"此人新知道的原子信息","learned_how":"亲历/被告知/推断","certainty":"confirmed或suspected","evidence":"正文连续原句8-30字"}}],"items":"获得、失去或仍持有的重要道具","emotion":"结束时情绪","appearance_state":"仅记录衣着/伤势/伪装等可变外观","evidence":"能证明状态变化的正文连续原句8-30字"}}]
+  "character_updates":[{{"name":"人物名","state":"章末新状态，不超过35字","goal":"仅当本章改变了此人的当前目标时填写新目标，不超过40字","location":"章末位置","knowledge_gains":[{{"text":"此人新知道的原子信息","learned_how":"亲历/被告知/推断","certainty":"confirmed或suspected","evidence":"正文连续原句8-30字"}}],"items":"获得、失去或仍持有的重要道具","emotion":"结束时情绪","appearance_state":"仅记录衣着/伤势/伪装等可变外观","evidence":"能证明状态变化的正文连续原句8-30字"}}]
 }}
 character_updates 最多{characters}项，每人 knowledge_gains 最多{gains}项；只写本章真正发生变化的人物。""",
         caps={"characters": 4, "gains": 2},
@@ -99,10 +100,12 @@ character_updates 最多{characters}项，每人 knowledge_gains 最多{gains}�
         label="伏笔与事件时间线",
         fields=("plot_threads", "timeline"),
         schema="""{{
-  "plot_threads":[{{"thread_id":"更新既有线索时必须使用输入中的ID；新线索留空","title":"稳定线索名","type":"mystery/promise/threat/relationship/goal","status":"open/progressing/deferred/ready/closed","latest":"本章推进","expected_payoff":"最终要回答或兑现什么","payoff_condition":"满足什么正文条件才可回收","target_window":"immediate/near/mid/slow/endgame","stakeholders":["相关人物"],"knowledge_holders":["当前真正知情者"],"payoff":"仅closed时写实际回收结果","evidence":"正文连续原句8-30字"}}],
+  "plot_threads":[{{"thread_id":"更新既有线索时必须使用输入中的ID；新线索留空","title":"稳定线索名","type":"mystery/promise/threat/relationship/goal","tier":"main或minor","status":"open/progressing/deferred/ready/closed","latest":"本章推进","expected_payoff":"最终要回答或兑现什么","payoff_condition":"满足什么正文条件才可回收","target_window":"immediate/near/mid/slow/endgame","stakeholders":["相关人物"],"knowledge_holders":["当前真正知情者"],"payoff":"仅closed时写实际回收结果","evidence":"正文连续原句8-30字"}}],
   "timeline":[{{"time":"故事内时间或相对时间","event":"可验证事件","participants":["亲历人物"],"location":"地点","causes":["直接前因"],"effects":["已发生后果"],"evidence":"正文连续原句8-30字"}}]
 }}
-plot_threads 最多{threads}项，timeline 最多{timeline}项。既有线索只更新，不得换名复制；只有正文已经兑现 expected_payoff 且满足 payoff_condition 才能 closed。""",
+plot_threads 最多{threads}项，timeline 最多{timeline}项。既有线索只更新，不得换名复制；换了说法但问的是同一件事，就填旧线索的 ID。
+新线索须是读者会期待答案的问题，且不超过输入里写明的名额；场景内的小障碍、一次性文书往来不算线索。tier 为 main 表示影响全书或本卷走向。
+每条输入线索都要检查：expected_payoff 所问的事如果本章正文已经给出答案，必须改为 closed 并写明 payoff。只有正文已经兑现 expected_payoff 且满足 payoff_condition 才能 closed。""",
         caps={"threads": 4, "timeline": 4},
         state_keys=("plot_threads",),
         max_tokens=1100,
@@ -341,6 +344,17 @@ async def extract_staged_memory(
     return merged
 
 
+def thread_state_block(active_threads: list[dict[str, Any]]) -> str:
+    """Open threads for the extractor, with how many new ones this chapter may add."""
+    keys = ("id", "title", "tier", "status", "latest", "expected_payoff", "payoff_condition", "stakeholders")
+    compact = [{key: item[key] for key in keys if item.get(key)} for item in active_threads[-50:]]
+    return (
+        "【章前开放线索（更新时必须复用 id，不得换名复制）】\n"
+        + bounded_excerpt(json.dumps(compact, ensure_ascii=False), 9000)
+        + f"\n当前有 {len(active_threads)} 条未回收线索，本章最多新增 {new_thread_allowance(len(active_threads))} 条。"
+    )
+
+
 def build_stage_inputs(
     project: dict[str, Any], chapter_index: int, content: str
 ) -> tuple[str, dict[str, str]]:
@@ -377,9 +391,7 @@ def build_stage_inputs(
         "facts": "【章前权威事实（更新事实时保留来源，替换时填写 supersedes_id）】\n" + bounded_excerpt(
             json.dumps(memory.get("facts", [])[-80:], ensure_ascii=False), 7000
         ),
-        "plot_threads": "【章前开放线索（更新时必须复用 id，不得换名复制）】\n" + bounded_excerpt(
-            json.dumps(active_threads[-50:], ensure_ascii=False), 9000
-        ),
+        "plot_threads": thread_state_block(active_threads),
         "relationships": "【章前动态关系】\n" + bounded_excerpt(
             json.dumps(memory.get("relationships", [])[-50:], ensure_ascii=False), 5000
         ),

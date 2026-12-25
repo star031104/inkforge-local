@@ -496,7 +496,14 @@ def find_planning_for_chapter(
     return None, None
 
 
-def render_planning_context(project: dict[str, Any], chapter_index: int) -> str:
+def render_planning_context(
+    project: dict[str, Any], chapter_index: int, *, writer: bool = False
+) -> str:
+    """Strategy for one chapter.
+
+    ``writer`` leaves out the volume goals and the route card: the writer gets
+    them once, from the stage section and the chapter contract.
+    """
     planning = ensure_planning_defaults(project.get("planning"))
     master = planning["master"]
     volume, route = find_planning_for_chapter(project, chapter_index)
@@ -510,7 +517,13 @@ def render_planning_context(project: dict[str, Any], chapter_index: int) -> str:
         # machine-generated outline. Long master outlines and plot chains
         # contain future names/turns that smaller models copy prematurely.
     ]
-    if volume:
+    if volume and writer:
+        limits = [
+            f"本卷必须保持：{'；'.join(volume.get('must_keep', []))}",
+            f"本卷禁止跑偏：{'；'.join(volume.get('must_avoid', []))}",
+        ]
+        parts.extend(item for item in limits if item.split("：", 1)[1])
+    elif volume:
         parts.extend(
             [
                 "【当前分卷战略】",
@@ -524,7 +537,7 @@ def render_planning_context(project: dict[str, Any], chapter_index: int) -> str:
                 f"本卷禁止跑偏：{'；'.join(volume.get('must_avoid', []))}",
             ]
         )
-    if route:
+    if route and not writer:
         parts.extend(
             [
                 "【当前章路线卡（战略意图）】",
@@ -538,8 +551,8 @@ def render_planning_context(project: dict[str, Any], chapter_index: int) -> str:
             ]
         )
     parts.append(
-        "治理规则：路线卡是尚未写作的战略意图；已接受正文、故事记忆、人物状态和"
-        "时间线是权威事实。若二者冲突，保留已发生事实，并对本章路线做最小适配。"
+        "治理规则：规划是尚未写作的意图；已接受正文、故事记忆、人物状态和"
+        "时间线是权威事实。若二者冲突，保留已发生事实，并对本章做最小适配。"
     )
     return "\n".join(parts)
 

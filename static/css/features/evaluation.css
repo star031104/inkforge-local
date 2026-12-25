@@ -17,3 +17,8 @@
 .evaluation-machine em{color:var(--muted);font-size:11px;font-style:normal}
 .eval-spark{display:block;color:var(--accent,currentColor);opacity:.85}
 .evaluation-table tr.eval-worse td{color:var(--danger,inherit);font-weight:600}
+.blind-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.blind-pair h4{margin:0 0 6px}
+.blind-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0}
+.blind-text{white-space:pre-wrap;max-height:55vh;overflow:auto;line-height:1.8}
+@media (max-width:760px){.blind-pair{grid-template-columns:1fr}}

@@ -124,6 +124,66 @@ function evaluationHistoryList(items) {
   }).join("") || '<p class="empty-state">还没有记录。点击“记录本次结果”保存快照，便于版本间对比。</p>';
 }
 
+// First draft vs adopted draft, chosen by the author without knowing which is which.
+function blindTrials() {
+  return asArray(project?.chapters).map((chapter, index) => ({chapter, index, trial: asObject(chapter.blind_trial)}))
+    .filter(item => item.trial.first && item.chapter.content && item.trial.first.trim() !== item.chapter.content.trim());
+}
+
+function blindTrialSummary(trials) {
+  const count = choice => trials.filter(item => item.trial.choice === choice).length;
+  const judged = count("first") + count("final") + count("tie");
+  return judged ? `已选 ${judged} 章：选中初稿 ${count("first")}，选中终稿 ${count("final")}，差不多 ${count("tie")}。` : "还没有选过。";
+}
+
+function blindTrialSection() {
+  const trials = blindTrials();
+  const pending = trials.filter(item => !item.trial.choice).length;
+  return `<details class="settings-section" open><summary>初稿与终稿盲选</summary>
+    <p class="muted">自动写作会留下改稿前的初稿。先不看分数，只选更想读下去的一稿，就能知道审核和改稿有没有让文章变好。</p>
+    <p>${trials.length ? escapeHtml(blindTrialSummary(trials)) : "暂无可比较的章节：初稿没有被改动过，或章节是在这项功能之前写的。"}</p>
+    ${pending ? `<button type="button" class="wide" id="blindTrialBtn">开始盲选（还有 ${pending} 章）</button>` : ""}
+  </details>`;
+}
+
+function blindTrialModal(onDone) {
+  const next = blindTrials().find(item => !item.trial.choice);
+  if (!next) return onDone();
+  const projectId = project.id, chapterId = next.chapter.id;
+  const firstOnLeft = Math.random() < 0.5;
+  const [left, right] = firstOnLeft ? [next.trial.first, next.chapter.content] : [next.chapter.content, next.trial.first];
+  $("#modalTitle").textContent = `盲选 · 第 ${next.index + 1} 章`;
+  $("#modalBody").innerHTML = `<p class="workspace-intro">两稿顺序随机。只问自己一件事：更想继续读哪一稿？</p>
+    <div class="blind-pair"><article class="entry-card"><h4>甲稿</h4><div class="blind-text">${escapeHtml(left)}</div></article><article class="entry-card"><h4>乙稿</h4><div class="blind-text">${escapeHtml(right)}</div></article></div>
+    <div class="blind-actions"><button type="button" data-blind="left">选甲稿</button><button type="button" class="ghost" data-blind="tie">差不多</button><button type="button" data-blind="right">选乙稿</button></div>
+    <button type="button" class="ghost" id="blindBack">返回</button>`;
+  $("#blindBack").onclick = onDone;
+  $$("[data-blind]").forEach(button => button.onclick = workspaceGuard(async () => {
+    if (project?.id !== projectId) throw new Error("作品已切换，请重新打开评测");
+    const side = button.dataset.blind;
+    const choice = side === "tie" ? "tie" : (side === "left") === firstOnLeft ? "first" : "final";
+    const target = asArray(project.chapters).find(item => item.id === chapterId);
+    if (!target?.blind_trial) throw new Error("这一章已经变化，请重新打开评测");
+    target.blind_trial.choice = choice;
+    if (!await save("blind-choice")) throw new Error("选择没有保存，请先解决保存冲突");
+    toast(choice === "tie" ? "已记录：差不多" : `已记录：你选的是${choice === "first" ? "初稿" : "终稿"}`);
+    blindTrialModal(onDone);
+  }));
+}
+
+function literaryReviewSection() {
+  const labels = {character: "人物", tension: "张力", rhythm: "节奏", freshness: "新鲜感"};
+  const rows = asArray(project?.chapters).map((chapter, index) => ({chapter, index, review: asObject(chapter.literary_review)}))
+    .filter(item => item.review.scores);
+  return `<details class="settings-section"><summary>文学评审 ${rows.length}</summary>
+    <p class="muted">只作参考，不影响章节是否通过。每项 1–5 分，3 分为合格；看多章的走势，不要纠结单章高低。</p>
+    ${rows.map(({chapter, index, review}) => `<article class="entry-card"><b>第 ${index + 1} 章 ${escapeHtml(chapter.title || "")}</b>
+      <p>${Object.entries(labels).map(([key, label]) => `${label} ${evaluationNumber(review.scores[key])}`).join(" · ")}</p>
+      ${review.best ? `<p>亮点：${escapeHtml(review.best)}</p>` : ""}
+      ${asArray(review.notes).map(note => `<p><span class="badge">${escapeHtml(note.dimension)}</span> “${escapeHtml(note.quote)}”<br>${escapeHtml(note.problem)}${note.next_time ? `；${escapeHtml(note.next_time)}` : ""}</p>`).join("")}</article>`).join("") || '<p class="empty-state">自动写作完成一章后会在这里留下评语。</p>'}
+  </details>`;
+}
+
 async function qualityEvaluationModal() {
   if (!project?.id) return;
   collect();
@@ -151,6 +211,8 @@ async function qualityEvaluationModal() {
       .map((chapter, index) => `<option value="${escapeHtml(chapter.id)}">${index + 1}. ${escapeHtml(chapter.title || "未命名章节")}</option>`).join("");
     $("#modalBody").innerHTML = `
       <p class="workspace-intro">确定性指标用于比较不同提示词或模型设置的稳定性，不代表文学质量。${report.chapters} 章 · ${report.characters} 字。</p>
+      ${blindTrialSection()}
+      ${literaryReviewSection()}
       ${evaluationCards(report.cards)}
       ${evaluationTerminalTable(report.metrics || {})}
       ${evaluationMiddleAndCurve(report.metrics || {})}
@@ -180,6 +242,7 @@ async function qualityEvaluationModal() {
       </details>
       <details class="settings-section" open><summary>历史记录</summary>${evaluationHistoryList(history)}</details>
       <div class="settings-actions"><button type="button" class="ghost" id="evalRefreshBtn">重新计算</button><button type="button" id="evalRecordBtn">记录本次结果</button></div>`;
+    if ($("#blindTrialBtn")) $("#blindTrialBtn").onclick = () => blindTrialModal(() => { qualityEvaluationModal(); });
     const select = $("#evalLeftChapter");
     if (select && activeChapterId) select.value = activeChapterId;
     const readPrices = () => {

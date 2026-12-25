@@ -91,6 +91,11 @@ CHAPTER_PLAN_SCHEMA = {
         "must_avoid": _STRINGS,
         "turning_point": _STRING,
         "ending_hook": _STRING,
+        "key_choice": _STRING,
+        "scenes": _OBJECTS,
+        "hard_facts": _STRINGS,
+        "knowledge_limits": _STRINGS,
+        "may_defer": _STRINGS,
         # Optional: only debate / court-council chapters fill it.
         "debate": {
             "type": "object",

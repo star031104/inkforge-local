@@ -368,6 +368,28 @@ def verify_quote(text: str, quote: Any, threshold: float = FUZZY_THRESHOLD) -> d
     return {"quote": raw[:240], "verified": False, "start": -1, "match": "none", "ratio": ratio}
 
 
+def resolve_status_quotes(text: str, statuses: Any) -> list[dict[str, Any]]:
+    """Attach the cited sentence to each contract answer.
+
+    "Done" without a sentence that shows it is only a claim, so it counts as
+    partial.
+    """
+    resolved = []
+    for item in statuses if isinstance(statuses, list) else []:
+        if not isinstance(item, dict):
+            continue
+        found = next(
+            (entry for entry in _resolve_ids(text, _parse_ids(item.get("evidence_ids"))) if entry.get("verified")), None
+        )
+        status = str(item.get("status", ""))
+        resolved.append({
+            **item,
+            "status": "partial" if status == "done" and found is None else status,
+            "quote": str((found or {}).get("quote", "")),
+        })
+    return resolved
+
+
 def _evidence_values(issue: dict[str, Any]) -> list[str]:
     value = issue.get("evidence", issue.get("quote", []))
     if isinstance(value, str):

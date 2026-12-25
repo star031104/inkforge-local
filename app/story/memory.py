@@ -150,13 +150,27 @@ def thread_lifecycle(
     }
 
 
+MAX_AGENDA_THREADS = 8
+MINOR_DORMANT_LIMIT = 12
+
+
 def select_thread_agenda(
     project: dict[str, Any],
     query: str,
     current_chapter_index: int,
-    limit: int = 8,
+    limit: int = MAX_AGENDA_THREADS,
+    required: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Select relevant hooks plus overdue debt without injecting every open hook."""
+    """Select relevant hooks plus overdue debt without injecting every open hook.
+
+    ``required`` threads (the ones in the chapter contract) always come first
+    and are marked ``_task``; the others are background.  Renamed duplicates
+    are shown once.
+    """
+    from app.story.thread_ledger import same_thread, thread_tier  # local: avoids an import cycle
+
+    limit = max(1, min(limit, MAX_AGENDA_THREADS))
+    required_ids = [str(item.get("id", "")) for item in required or []]
     ranked: list[tuple[float, dict[str, Any]]] = []
     for raw in project.get("memory", {}).get("plot_threads", []):
         if not isinstance(raw, dict):
@@ -177,21 +191,36 @@ def select_thread_agenda(
             )
         ) + " " + " ".join(str(item) for item in raw.get("stakeholders", []))
         related = relevance(query, text)
+        tier = thread_tier(raw)
+        entry = {**raw, "_lifecycle": lifecycle, "_relevance": related, "_tier": tier}
+        if str(raw.get("id", "")) in required_ids:
+            entry["_task"] = True
+            ranked.append((float("inf"), entry))
+            continue
         if lifecycle["status"] == "deferred" and related <= 0:
             continue
         if related <= 0 and not lifecycle["stale"] and lifecycle["dormancy"] > 4:
             continue
-        ranked.append(
-            (
-                float(lifecycle["pressure"]) + related * 3,
-                {**raw, "_lifecycle": lifecycle, "_relevance": related},
-            )
-        )
+        if tier == "minor" and lifecycle["dormancy"] > MINOR_DORMANT_LIMIT:
+            continue  # stays in the ledger; the end-of-arc check settles it
+        ranked.append((float(lifecycle["pressure"]) + related * 3 + (6 if tier == "main" else 0), entry))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    return [item for _, item in ranked[: max(1, limit)]]
+    selected: list[dict[str, Any]] = []
+    for _, entry in ranked:
+        if len(selected) >= limit:
+            break
+        if not entry.get("_task") and any(same_thread(entry, chosen) for chosen in selected):
+            continue
+        selected.append(entry)
+    return selected
 
 
-def render_thread_agenda(threads: list[dict[str, Any]]) -> str:
+def render_thread_agenda(threads: list[dict[str, Any]], *, planning: bool = False) -> str:
+    """Render the agenda for the writer and critics, or for the planner.
+
+    Only threads in the chapter contract are tasks.  The planner instead sees
+    which overdue threads to consider first and decides what enters the contract.
+    """
     if not threads:
         return ""
     timing_labels = {
@@ -201,14 +230,20 @@ def render_thread_agenda(threads: list[dict[str, Any]]) -> str:
         "slow": "慢烧",
         "endgame": "终局",
     }
-    action_labels = {
-        "must_advance": "本章必须推进、合理延后或给出不推进的可见原因",
-        "eligible_resolve": "已具备回收条件，但只能用正文因果完成回收",
-        "hold_or_advance": "可保持或小幅推进，不得凭空回收",
-    }
-    lines: list[str] = []
+    lines = ["标为“背景”的伏笔没写到不算遗漏，也不得提前回收。"]
+    suggested = 0
     for thread in threads:
         lifecycle = thread.get("_lifecycle", {})
+        action = str(lifecycle.get("action", ""))
+        if thread.get("_task"):
+            guidance = "本章任务，按章节合同处理"
+        elif planning and action in {"must_advance", "eligible_resolve"} and suggested < 2:
+            suggested += 1
+            guidance = (
+                "优先考虑：已具备回收条件" if action == "eligible_resolve" else "优先考虑：搁置较久，可推进或明确延后"
+            )
+        else:
+            guidance = "背景，本章不必处理"
         stakeholders = "、".join(str(item) for item in thread.get("stakeholders", []))
         holders = "、".join(str(item) for item in thread.get("knowledge_holders", []))
         lines.append(
@@ -216,14 +251,14 @@ def render_thread_agenda(threads: list[dict[str, Any]]) -> str:
             f"{timing_labels.get(str(lifecycle.get('timing', 'mid')), '中程')}｜"
             f"静默{lifecycle.get('dormancy', 0)}章] {thread.get('title', '未命名线索')}"
         )
-        detail = [
-            f"最近推进：{thread.get('latest', thread.get('setup', ''))}",
-            f"预期回收：{thread.get('expected_payoff', thread.get('payoff', ''))}",
-            f"回收条件：{thread.get('payoff_condition', '')}",
-            f"本章治理：{action_labels.get(str(lifecycle.get('action')), '谨慎处理')}",
-        ]
-        if stakeholders:
-            detail.append(f"相关人物：{stakeholders}")
+        detail = [f"最近推进：{thread.get('latest', thread.get('setup', ''))}", f"处理方式：{guidance}"]
+        if planning or thread.get("_task"):
+            detail[1:1] = [
+                f"预期回收：{thread.get('expected_payoff', thread.get('payoff', ''))}",
+                f"回收条件：{thread.get('payoff_condition', '')}",
+            ]
+            if stakeholders:
+                detail.append(f"相关人物：{stakeholders}")
         if holders:
             detail.append(f"当前知情者：{holders}")
         lines.append("  " + "；".join(item for item in detail if item.split("：", 1)[-1]))
@@ -489,7 +524,14 @@ def retrieve_memories(
     return result
 
 
-def render_memories(hits: list[MemoryHit]) -> str:
+def render_memories(hits: list[MemoryHit], max_chars: int = 0) -> str:
+    """One line per hit; ``max_chars`` shortens long passages, never facts."""
     if not hits:
         return ""
-    return "\n".join(f"- [{hit.kind}] {hit.title}：{hit.content}" for hit in hits)
+
+    def shown(hit: MemoryHit) -> str:
+        if max_chars and hit.kind != "fact" and len(hit.content) > max_chars:
+            return hit.content[:max_chars].rstrip() + "……"
+        return hit.content
+
+    return "\n".join(f"- [{hit.kind}] {hit.title}：{shown(hit)}" for hit in hits)

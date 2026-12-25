@@ -19,7 +19,7 @@ function settingsModal() {
     <section class="model-step"><div class="model-step-head"><span class="model-step-no">2</span><div><b>选择模型</b><small>测试连通后从列表选择；服务不提供列表时可手动填写模型 ID</small></div></div>
       <div class="form-grid compact-grid">
         <label class="span-two">写作模型 <small class="field-hint">正文、续写与修订</small><select id="mModelSelect"></select><input id="mModelManual" class="hidden" value="" placeholder="手动输入模型 ID" spellcheck="false"></label>
-        <label class="check-field span-two"><input id="mSplit" type="checkbox" ${s.planning_model&&s.planning_model!==s.model?"checked":""}> 规划、审校与记忆提取使用另一个模型</label>
+        <label class="check-field span-two"><input id="mSplit" type="checkbox" ${s.planning_model&&s.planning_model!==s.model?"checked":""}> 规划、审校与记忆提取使用另一个模型 <small class="field-hint">建议勾选：同一个模型审自己写的稿子容易偏袒</small></label>
         <label class="span-two" id="mPlanningWrap">规划审校模型 <small class="field-hint">规划、审校、记忆提取与资料研究</small><select id="mPlanningSelect"></select><input id="mPlanningManual" class="hidden" value="" placeholder="手动输入模型 ID" spellcheck="false"></label>
         <label class="span-two">语义检索模型（可选）<small class="field-hint">同一接口的 /embeddings 模型 ID，例如 bge-m3；留空只用关键词检索</small><input id="mEmbeddingModel" value="${escapeAttr(s.embedding_model||"")}" placeholder="留空则关闭" spellcheck="false"></label>
       </div>
@@ -40,6 +40,7 @@ function settingsModal() {
       <label>候选稿适用范围<select id="qCandidateScope"><option value="key" ${s.candidate_scope!=="all"?"selected":""}>开篇、高潮等关键章</option><option value="all" ${s.candidate_scope==="all"?"selected":""}>全部章节</option></select></label>
       <label>对白演出<select id="qRehearsal"><option value="auto" ${(s.dialogue_rehearsal??"auto")==="auto"?"selected":""}>自动导演时启用</option><option value="always" ${s.dialogue_rehearsal==="always"?"selected":""}>始终</option><option value="off" ${s.dialogue_rehearsal==="off"?"selected":""}>关闭</option></select></label>
       <label title="写正文前让模型用只读工具检索、重读前文和查人物状态，只把原文摘录放进提示词">前文回查<select id="qLookback"><option value="auto" ${(s.lookback_tools??"auto")==="auto"?"selected":""}>云端模型自动</option><option value="always" ${s.lookback_tools==="always"?"selected":""}>始终</option><option value="off" ${s.lookback_tools==="off"?"selected":""}>关闭</option></select></label>
+      <label class="toggle-row span-two"><input id="qSceneWriting" type="checkbox" ${s.scene_writing===true?"checked":""}><span>自动写作时逐场写<small>按计划一场一场写，每场都能看到前面的正文；输入费用约为场数倍，建议先试一两章</small></span></label>
     </div></section>
     <section class="quality-group"><h4>审校与路线</h4><p>分类小审校器各看各的上下文，引用以句子编号定位。</p><div class="quality-grid">
       <label>审校方式<select id="qCritic"><option value="focused" ${s.critic_mode!=="single"?"selected":""}>分类小审校器（推荐）</option><option value="single" ${s.critic_mode==="single"?"selected":""}>单次综合审校</option></select></label>
@@ -47,6 +48,9 @@ function settingsModal() {
       <label class="toggle-row span-two"><input id="qReplan" type="checkbox" ${s.rolling_replan!==false?"checked":""}><span>每章完成后滚动调整后续路线<small>只调整未写、未锁定的章节；卷契约不变，改动记入导演日志</small></span></label>
       <label>审校预算<select id="qCriticBudget">${[["auto","自动（按风险）"],["full","全量（5 项分审）"],["light","轻量（合并一次）"]].map(([v,t])=>`<option value="${v}" ${(["auto","full","light"].includes(s.critic_budget)?s.critic_budget:"auto")===v?"selected":""}>${t}</option>`).join("")}</select><span class="phrase-hint">自动：低风险章节合并审校，高风险章节逐项细审。</span></label>
       <label>钩子承接窗口<input id="qHookWindow" type="number" min="1" max="5" value="${Math.max(1,Math.min(5,parseInt(s.hook_window,10)||2))}"><span class="phrase-hint">章末钩子须在之后几章内承接，超出记为钩子欠账。</span></label>
+      <label class="toggle-row span-two"><input id="qPlanReview" type="checkbox" ${s.plan_review!==false?"checked":""}><span>写前检查章节计划<small>发现重复、过满或缺少人物选择时，先调整一次场景安排再写</small></span></label>
+      <label class="toggle-row span-two"><input id="qLiteraryReview" type="checkbox" ${s.literary_review!==false?"checked":""}><span>文学评审<small>自动写作每章多一次调用，只看人物、张力、节奏和新鲜感；不影响通过，评语供下一章规划参考</small></span></label>
+      <label class="toggle-row span-two"><input id="qStoryUpkeep" type="checkbox" ${s.story_upkeep!==false?"checked":""}><span>故事弧整理<small>约每 10 章整理一次剧情概要，并合并、关闭旧伏笔</small></span></label>
       <label class="toggle-row span-two"><input id="qExperienceBank" type="checkbox" ${s.experience_bank!==false?"checked":""}><span>模型经验库提示<small>把审校中反复出现的问题归纳成提示，写作前提醒模型避开</small></span></label>
     </div></section>
     <section class="quality-group"><h4>时代用语门禁</h4><p>历史题材会统计“数据、算法”等现代术语；穿越或重生主角可放宽叙述部分。</p><div class="quality-grid">
@@ -175,7 +179,7 @@ function settingsModal() {
     const baseChanged=finalBase.replace(/\/+$/,"")!==String(s.base_url||"").replace(/\/+$/,"");
     const capabilities=tested&&probe.ok?asObject(probe.capabilities):baseChanged?{}:asObject(s.capabilities);
     Object.assign(s,{provider:"openai_compatible",base_url:finalBase,api_key:currentKey(),model,planning_model:planning&&planning!==model?planning:"",capabilities,temperature:+$("#mTemp").value,top_p:+$("#mTopP").value,top_k:+$("#mTopK").value,min_p:+$("#mMinP").value,repeat_penalty:+$("#mRepeat").value,enable_thinking:$("#mThinking").checked,max_tokens:+$("#mMax").value,context_budget:+$("#mCtx").value,memory_items:+$("#mMemory").value,lore_budget:+$("#mLoreBudget").value,lore_recursion_steps:+$("#mLoreSteps").value,embedding_model:String($("#mEmbeddingModel")?.value||"").trim()});
-    Object.assign(s,{antislop_enabled:$("#qAntislop").checked,antislop_max_rewrites:+$("#qAntislopMax").value,candidate_count:+(document.querySelector('input[name="qCandidates"]:checked')?.value||1),antislop_logit_bias:$("#qLogitBias").checked,candidate_scope:$("#qCandidateScope").value,dialogue_rehearsal:$("#qRehearsal").value,lookback_tools:$("#qLookback")?.value||"auto",critic_mode:$("#qCritic").value,rolling_replan:$("#qReplan").checked,rolling_replan_window:+$("#qReplanWindow").value,critic_budget:$("#qCriticBudget").value,experience_bank:$("#qExperienceBank").checked,hook_window:Math.max(1,Math.min(5,parseInt($("#qHookWindow").value,10)||2))});
+    Object.assign(s,{antislop_enabled:$("#qAntislop").checked,antislop_max_rewrites:+$("#qAntislopMax").value,candidate_count:+(document.querySelector('input[name="qCandidates"]:checked')?.value||1),antislop_logit_bias:$("#qLogitBias").checked,candidate_scope:$("#qCandidateScope").value,dialogue_rehearsal:$("#qRehearsal").value,lookback_tools:$("#qLookback")?.value||"auto",critic_mode:$("#qCritic").value,rolling_replan:$("#qReplan").checked,rolling_replan_window:+$("#qReplanWindow").value,critic_budget:$("#qCriticBudget").value,experience_bank:$("#qExperienceBank").checked,plan_review:$("#qPlanReview").checked,literary_review:$("#qLiteraryReview").checked,story_upkeep:$("#qStoryUpkeep").checked,scene_writing:$("#qSceneWriting").checked,hook_window:Math.max(1,Math.min(5,parseInt($("#qHookWindow").value,10)||2))});
     project.governance=asObject(project.governance);
     project.governance.banned_phrases=$("#qBanned").value.split(/[,，\n]/).map(x=>x.trim()).filter(x=>x.length>=2);
     project.governance.term_allowlist=$("#qTermAllow").value.split(/[,，、\n]/).map(x=>x.trim()).filter(Boolean);

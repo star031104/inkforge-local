@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.story.canon import render_canon_context
+from app.story.chapter_contract import contract_threads, render_contract
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
     previous_closing_state,
@@ -16,6 +17,7 @@ from app.story.chapter_boundary import (
 from app.llm.budget import estimate_tokens, safety_margin
 from app.story.debate import render_debate_for_prompt
 from app.story.continuity_state import render_continuity_state
+from app.story.focus import active_guidance
 from app.story.history import render_story_date
 from app.story.knowledge import render_knowledge_context
 from app.story.lore import activate_lore
@@ -36,6 +38,7 @@ from app.writing.craft_settings import craft_setting
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.story.story_systems import render_professional_context
 from app.writing.style_engine import render_fingerprint, render_style_context
+from app.story.story_digest import render_story_digest
 from app.story.temporal_context import chapter_context
 from app.writing.skills import (
     WRITING_SKILL_BOUNDARY,
@@ -139,31 +142,15 @@ def _budget_lore(
 
 
 def _render_plan(current: dict[str, Any]) -> str:
+    """How to stage the chapter; what it must deliver is in the contract."""
     plan = current.get("plan", {}) if isinstance(current.get("plan"), dict) else {}
-    route = current.get("route", {}) if isinstance(current.get("route"), dict) else {}
-
-    def value(key: str, fallback: object = "") -> object:
-        planned = plan.get(key)
-        if planned not in (None, "", []):
-            return planned
-        routed = route.get(key)
-        return routed if routed not in (None, "", []) else fallback
-
     values = [
-        f"目标：{value('goal', current.get('scene_goal', ''))}",
-        f"冲突：{value('conflict')}",
-        "必须保留：\n- " + "\n- ".join(value("must_keep", [])),
-        "必须避免：\n- " + "\n- ".join(value("must_avoid", [])),
-        f"转折：{value('turning_point')}",
-        f"结尾钩子：{value('ending_hook')}",
         f"章节功能：{plan.get('chapter_type', '')}",
         f"视角人物：{plan.get('pov_character', '')}",
         f"时间地点：{plan.get('time_location', '')}",
         f"开篇第一拍：{plan.get('opening_beat', '')}",
-        "场景因果拍：\n- " + "\n- ".join(plan.get("scene_beats", [])),
+        "场景安排（每场都要有不同的选择和结果）：\n- " + "\n- ".join(plan.get("scene_beats", [])),
         f"情绪转向：{plan.get('emotional_turn', '')}",
-        "线索动作：\n- " + "\n- ".join(plan.get("thread_actions", [])),
-        f"章末新状态：{plan.get('exit_state', '')}",
         f"结尾类型：{plan.get('ending_type', '')}",
         render_story_date(current),
     ]
@@ -175,7 +162,6 @@ def _render_plan(current: dict[str, Any]) -> str:
 def _chapter_boundary_contract(project: dict[str, Any], current_index: int) -> str:
     chapters = project.get("chapters", [])
     current = chapters[current_index] if current_index < len(chapters) else {}
-    plan = current.get("plan", {}) if isinstance(current.get("plan"), dict) else {}
     target = max(1, int(project.get("narrative", {}).get("target_chapters", 30) or 30))
     number = current_index + 1
     final_chapter = number >= target
@@ -199,8 +185,6 @@ def _chapter_boundary_contract(project: dict[str, Any], current_index: int) -> s
     return (
         f"章节位置：第{number}/{target}章{'（计划终章）' if final_chapter else ''}\n"
         f"上一章交付状态：{previous_ending}\n"
-        f"计划开篇：{plan.get('opening_beat', '')}\n"
-        f"计划章末：{plan.get('exit_state', '') or plan.get('goal', '')}\n"
         f"开头规则：{opening_rule}\n"
         f"中段规则：场景之间应存在因果或体验上的联系；具体节奏遵循所选叙事策略。\n"
         f"结尾规则：{ending_rule}"
@@ -247,6 +231,10 @@ def _narrative_contract(project: dict[str, Any], current_index: int) -> str:
     mode = project.get("story_mode", "long")
     target = max(1, int(narrative.get("target_chapters", 30)))
     progress = min(1, (current_index + 1) / target)
+    # With planned volumes, the stage section already names the current one; the
+    # free-text arc was written for the opening and is never updated.
+    planned = bool(project.get("planning", {}).get("volumes"))
+    current_arc = "" if planned else active_guidance(narrative.get("current_arc", ""), current_index + 1)
     base = (
         f"作品形态：{'短篇/中短篇' if mode == 'short' else '长篇/连载'}\n"
         f"叙事视角：{narrative.get('pov', 'auto')}\n"
@@ -254,8 +242,8 @@ def _narrative_contract(project: dict[str, Any], current_index: int) -> str:
         f"总体气质：{narrative.get('tone', '')}\n"
         f"核心问题：{narrative.get('central_question', '')}\n"
         f"结局方向：{narrative.get('ending_direction', '')}\n"
-        f"当前故事弧：{narrative.get('current_arc', '')}\n"
-        f"计划篇幅：约 {target} 章；当前进度约 {progress:.0%}。"
+        + (f"当前故事弧：{current_arc}\n" if current_arc else "")
+        +         f"计划篇幅：约 {target} 章；当前进度约 {progress:.0%}。"
     )
     if mode == "short":
         if progress >= 0.7:
@@ -306,6 +294,22 @@ def _stage_progression_guard(project: dict[str, Any], current_index: int) -> str
     )
 
 
+OPENING_CHAPTERS = 10
+
+
+def _goal_line(character: dict[str, Any], chapter_number: int | None) -> str:
+    reached = [
+        item for item in character.get("goal_history", []) or []
+        if isinstance(item, dict) and str(item.get("text", "")).strip()
+        and (chapter_number is None or int(item.get("chapter_number", 0) or 0) < chapter_number)
+    ]
+    if reached:
+        return f"当前目标（第{reached[-1].get('chapter_number')}章起）：{reached[-1]['text']}"
+    if chapter_number is not None and chapter_number > OPENING_CHAPTERS and character.get("goal"):
+        return f"开篇设定的目标（可能已经实现或改变，以当前状态和已发生事件为准）：{character['goal']}"
+    return f"当前目标：{character.get('goal', '')}"
+
+
 def _character_core(
     character: dict[str, Any], current_chapter_number: int | None = None
 ) -> str:
@@ -339,7 +343,7 @@ def _character_core(
         f"习惯动作：{character.get('mannerisms', '')}\n"
         f"绝不可写偏：{character.get('hard_limits', '')}\n"
         f"关系视角：{character.get('relationships', '')}\n"
-        f"当前目标：{character.get('goal', '')}\n"
+        f"{_goal_line(character, current_chapter_number)}\n"
         f"当前状态：{character.get('state', '')}\n"
         f"所在位置：{character.get('location', '')}\n"
         f"开篇/人工维护的知情边界：{character.get('knowledge_baseline', character.get('knowledge', ''))}\n"
@@ -585,6 +589,33 @@ def _fit_sections(
     return sections, warnings
 
 
+MEMORY_HIT_CHARS = 420
+MAX_CONTINUITY_NOTES = 8
+
+
+def _earlier_story(project: dict[str, Any], current_index: int) -> str:
+    """Recap up to where the recent-summaries section starts."""
+    earlier = project.get("chapters", [])[: max(0, current_index - 5)]
+    recap = render_story_digest({**project, "chapters": earlier})
+    if recap or any(str(item.get("summary", "")).strip() for item in project.get("chapters", [])[:current_index]):
+        return recap
+    return str(project.get("memory", {}).get("story_so_far", ""))
+
+
+def _open_continuity_notes(project: dict[str, Any]) -> str:
+    """Latest unresolved contradictions, without notes about failed extraction."""
+    lines = []
+    for item in project.get("memory", {}).get("continuity_notes", []):
+        if not isinstance(item, dict) or item.get("resolved", False):
+            continue
+        text = str(item.get("text", "")).strip()
+        if not text or text.startswith("AI记忆提取未完成"):
+            continue
+        title = str(item.get("chapter_title", "")).strip()
+        lines.append(f"- {title + '：' if title else ''}{text}")
+    return "\n".join(dict.fromkeys(lines[-MAX_CONTINUITY_NOTES:]))
+
+
 def build_retrieval_query(project: dict[str, Any], request: dict[str, Any]) -> str:
     """Compile the same retrieval intent for prompt and persistent search layers."""
     instruction = str(request.get("instruction", "")).strip()
@@ -605,9 +636,10 @@ def build_retrieval_query(project: dict[str, Any], request: dict[str, Any]) -> s
             instruction,
             selection,
             current.get("scene_goal", ""),
+            render_contract(current),
             _render_plan(current),
             recent_text[-3000:],
-            project.get("current_focus", ""),
+            active_guidance(project.get("current_focus", ""), current_index + 1),
         ]
     )
 
@@ -647,7 +679,8 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         project,
         query,
         current_index,
-        max(4, min(10, int(settings.get("memory_items", 12)) // 2)),
+        max(4, int(settings.get("memory_items", 12)) // 2),
+        required=contract_threads(project, current),
     )
     thread_agenda = render_thread_agenda(thread_agenda_entries)
     if thread_agenda:
@@ -684,6 +717,14 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         int(settings.get("memory_items", 12)),
         indexed_hits=request.get("_indexed_memory_hits", []),
     )
+    recent_ids = {str(chapter.get("id", "")) for chapter in chapters[max(0, current_index - 5) : current_index]}
+    agenda_ids = {str(thread.get("id", "")) for thread in thread_agenda_entries}
+    # Recent summaries and agenda threads have their own sections.
+    shown_memories = [
+        hit for hit in memories
+        if not (hit.kind == "chapter" and str(hit.source_id) in recent_ids)
+        and not (hit.kind == "thread" and str(hit.source_id) in agenda_ids)
+    ]
     activated_skills = activate_writing_skills(
         project,
         query,
@@ -726,14 +767,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         for chapter in chapters[max(0, current_index - 5) : current_index]
         if chapter.get("summary", "").strip()
     )
-    continuity_notes = "\n".join(
-        f"- {str(item.get('chapter_title', '')).strip() + '：' if str(item.get('chapter_title', '')).strip() else ''}"
-        f"{item.get('text', '')}"
-        for item in project.get("memory", {}).get("continuity_notes", [])
-        if isinstance(item, dict)
-        and not item.get("resolved", False)
-        and str(item.get("text", "")).strip()
-    )
+    continuity_notes = _open_continuity_notes(project)
     target_words = int(request.get("target_words") or settings.get("target_words", 1200))
     # Rewrite should preserve the selected passage's scale. The global chapter
     # target (often 1200-3000 chars) must not accidentally turn a 120-char
@@ -817,7 +851,12 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         PromptSection("前置权威世界规则", "\n\n".join(lore_groups["before_hard"]), 99, required=True),
         PromptSection("前置世界规则", "\n\n".join(lore_groups["before"]), 96),
         PromptSection("长期作者意图", project.get("author_intent", ""), 94, required=True),
-        PromptSection("近期焦点", project.get("current_focus", ""), 98, required=True),
+        PromptSection(
+            "近期焦点",
+            active_guidance(project.get("current_focus", ""), current_index + 1),
+            98,
+            required=True,
+        ),
         PromptSection("本书不可违背规则", project.get("book_rules", ""), 99, required=True),
         PromptSection("叙事与篇幅契约", _narrative_contract(project, current_index), 98, required=True),
         PromptSection("阶段推进硬门", _stage_progression_guard(project, current_index), 100, required=True),
@@ -836,7 +875,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         ),
         PromptSection(
             "分层导演规划",
-            render_planning_context(project, current_index),
+            render_planning_context(project, current_index, writer=True),
             99,
             required=True,
         ),
@@ -882,7 +921,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         PromptSection("激活的世界书", "\n\n".join(lore_groups["after"]), 89),
         PromptSection(
             "全书滚动进展",
-            project.get("memory", {}).get("story_so_far", ""),
+            _earlier_story(project, current_index),
             93,
             min_chars=500,
         ),
@@ -892,7 +931,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             98,
             required=bool(continuity_notes),
         ),
-        PromptSection("相关长期记忆", render_memories(memories), 92, min_chars=500),
+        PromptSection("相关长期记忆", render_memories(shown_memories, MEMORY_HIT_CHARS), 92, min_chars=500),
         PromptSection(
             "伏笔与暗线治理议程",
             thread_agenda,
@@ -967,6 +1006,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             required=True,
         ),
         PromptSection("作者确认的写作偏好", preference_context(project), 95, min_chars=200),
+        PromptSection("章节合同", render_contract(current), 100, required=True),
         PromptSection("本章执行计划", _render_plan(current), 99, required=True),
         PromptSection(
             "当前章节与最近正文",

@@ -11,9 +11,11 @@ from app.review.editorial_workflow import incomplete_memory_stages, sync_memory_
 from app.story.evidence import verify_quote
 from app.story.knowledge import project_accepted_memory_to_knowledge
 from app.review.manuscript_quality import refresh_learned_fatigue
+from app.story.chapter_moves import normalize_moves
 from app.story.memory import normalize_thread_status, normalize_thread_timing
 from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
 from app.story.continuity_state import apply_continuity_updates
+from app.story.thread_ledger import find_same_thread, new_thread_allowance, open_threads, thread_tier
 from app.story.temporal_context import DYNAMIC_FIELDS, finish_memory_rebuild, prepare_memory_rebuild
 
 def _memory_key(value: Any) -> str:
@@ -222,6 +224,17 @@ def _apply_director_memory(
             character["last_state_chapter_number"] = number
             character["last_state_chapter_id"] = chapter.get("id", "")
         gain = str(update.get("knowledge_gain", "")).strip()
+        # The author's goal field is left alone; goals reached in the story are
+        # recorded by chapter, so earlier chapters never see later goals.
+        goals = [
+            item for item in character.get("goal_history", []) or []
+            if isinstance(item, dict) and _memory_int(item.get("chapter_number")) != number
+        ]
+        new_goal = str(update.get("goal", "") or "").strip()[:200]
+        if new_goal and evidence_verified:
+            goals.append({"chapter_number": number, "text": new_goal})
+        if goals or character.get("goal_history"):
+            character["goal_history"] = sorted(goals, key=lambda item: _memory_int(item.get("chapter_number")))[-40:]
         knowledge_ledger = character.setdefault("knowledge_ledger", [])
         knowledge_keys = {
             _memory_key(item.get("text"))
@@ -371,6 +384,7 @@ def _apply_director_memory(
             facts.append(added)
             fact_map[key] = added
     threads = memory.setdefault("plot_threads", [])
+    new_threads_left = new_thread_allowance(len(open_threads(threads)))
     for item in result.get("plot_threads", []):
         if not isinstance(item, dict) or not item.get("title"):
             continue
@@ -411,7 +425,7 @@ def _apply_director_memory(
                 ) or _memory_key(x.get("title")) == _memory_key(item["title"])
             ),
             None,
-        )
+        ) or find_same_thread(threads, item)
         if old:
             if _memory_int(old.get("last_advanced_chapter", 0)) > number:
                 continue
@@ -420,6 +434,7 @@ def _apply_director_memory(
                     "status": status,
                     "latest": str(item.get("latest", old.get("latest", "")))[:1000],
                     "type": str(item.get("type", old.get("type", "mystery")))[:80],
+                    "tier": thread_tier({**old, **({"tier": item["tier"]} if item.get("tier") else {})}),
                     "expected_payoff": str(
                         item.get("expected_payoff", old.get("expected_payoff", ""))
                     )[:1000],
@@ -448,10 +463,16 @@ def _apply_director_memory(
             if status == "closed":
                 old["closed_chapter_number"] = number
         else:
+            # Beyond the allowance a thread is still recorded, but as background.
+            tier = thread_tier(item) if new_threads_left > 0 else "minor"
+            if new_threads_left <= 0:
+                warnings.append(f"未回收线索已经较多，新线索“{item['title']}”只作为次要线索记录")
+            new_threads_left -= 1
             threads.append(
                 {
                     "id": str(uuid.uuid4()),
                     "title": str(item["title"])[:200],
+                    "tier": tier,
                     "type": str(item.get("type", "mystery"))[:80],
                     "status": status,
                     "setup": str(item.get("latest", ""))[:1000],
@@ -642,6 +663,7 @@ def _apply_director_memory(
         ),
         "open_questions": _string_list(scene_settlement.get("open_questions"), 12),
         "closing_state": str(scene_settlement.get("closing_state", ""))[:1200],
+        "moves": normalize_moves(scene_settlement.get("moves")),
         "character_updates": deepcopy(result.get("character_updates", []))[:40]
         if isinstance(result.get("character_updates"), list)
         else [],
@@ -788,7 +810,7 @@ def _store_review_facts(
 # Settlement keys owned by each extraction stage.  A repair run only
 # re-extracts some stages; the others keep what the original pass settled.
 _STAGE_SETTLEMENT_KEYS = {
-    "core": ("summary", "goal_achieved", "irreversible_changes", "open_questions", "closing_state"),
+    "core": ("summary", "goal_achieved", "irreversible_changes", "open_questions", "closing_state", "moves"),
     "characters": ("character_updates",),
 }
 
@@ -872,7 +894,7 @@ async def repair_incomplete_memory(
         result["summary"] = previous_summary
         result["story_so_far"] = ""
         result["scene_settlement"] = {
-            key: previous.get(key) for key in ("goal_achieved", "irreversible_changes", "open_questions", "closing_state")
+            key: previous.get(key) for key in ("goal_achieved", "irreversible_changes", "open_questions", "closing_state", "moves")
         }
     review_facts = (
         _divert_facts_for_review(project, result, number)

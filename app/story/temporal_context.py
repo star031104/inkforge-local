@@ -44,7 +44,11 @@ def chapter_context(project: dict[str, Any], index: int) -> dict[str, Any]:
             # The superseding event has not happened at the beginning of this chapter.
             fact["valid_until_chapter"] = 0
     history = [c for i, c in enumerate(chapters[:index]) if not stale_from or i + 1 < stale_from]
-    memory["story_so_far"] = derive_story_so_far({"chapters": history})
+    memory["story_so_far"] = derive_story_so_far({
+        # Digests of ranges beyond this point fail their source check and are ignored.
+        "chapters": history, "planning": project.get("planning", {}),
+        "memory": {"digests": memory.get("digests", [])},
+    })
     memory.pop("story_digest_candidate", None)
     for key in ("facts", "relations"):
         knowledge = view.setdefault("knowledge", {})

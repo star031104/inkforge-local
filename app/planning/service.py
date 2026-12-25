@@ -10,7 +10,13 @@ from app.core.routing import RouteTable, ServiceError
 
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
+from app.story.chapter_moves import render_recent_moves
+from app.story.focus import active_guidance
 from app.story.hook_ledger import evaluate_hook_admission
+from app.story.thread_ledger import open_threads
+from app.review.literary_review import literary_advice
+from app.writing.craft_settings import craft_setting
+from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
 from app.planning.genre_profiles import (
     batch_slot_roles,
     custom_structure,
@@ -69,6 +75,24 @@ def routed_planning_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return settings_for_workload(settings, "planning")
 
 
+def _joined_items(value: Any, limit: int) -> list[str]:
+    """Strings from a model list whose items may themselves be lists."""
+    if not isinstance(value, list):
+        return []
+    items = [
+        "→".join(str(part) for part in item if str(part).strip()) if isinstance(item, list) else str(item)
+        for item in value
+    ]
+    return [item.strip() for item in items if item.strip()][:limit]
+
+
+def _known_thread_actions(project: dict[str, Any], actions: list[str]) -> list[str]:
+    """Actions that name an open thread; new plot promises belong to the route."""
+    threads = open_threads(project.get("memory", {}).get("plot_threads", []))
+    names = [str(item.get(key, "")).strip() for item in threads for key in ("id", "title")]
+    return [action for action in actions if any(name and name in action for name in names)]
+
+
 def build_planning_handlers(
     *,
     find_chapter_callback: Callable[..., Any],
@@ -108,13 +132,14 @@ def build_planning_handlers(
             ),
         )
         thread_agenda = render_thread_agenda(
-            select_thread_agenda(project, query, index, limit=8)
+            select_thread_agenda(project, query, index, limit=8), planning=True
         )
+        focus = active_guidance(project.get("current_focus", ""), index + 1)
         previous = project.get("chapters", [])[max(0, index - 4) : index]
         context = f"""【长期作者意图】
     {bounded_excerpt(project.get('author_intent', ''), 2500)}
     【近期焦点】
-    {bounded_excerpt(project.get('current_focus', ''), 2500)}
+    {bounded_excerpt(focus, 2500)}
     【不可违背规则】
     {bounded_excerpt(project.get('book_rules', ''), 5000)}
     【人物权威状态】
@@ -127,6 +152,10 @@ def build_planning_handlers(
     {chr(10).join(f"- {item.get('title','')}：{item.get('summary','')}" for item in previous)}
     【{PREVIOUS_ENDING_TITLE}】
     {previous_ending_text(project, index) or '（本章之前没有正文）'}
+    【近章推进方式】
+    {render_recent_moves(project, index) or '（暂无记录）'}
+    【上一章的文学评审（只作参考）】
+    {literary_advice(project, index) or '（暂无）'}
     【相关记忆】
     {bounded_excerpt(render_memories(memories), 5000)}
     【伏笔与暗线治理议程】
@@ -155,7 +184,7 @@ def build_planning_handlers(
                     {"role": "user", "content": context},
                 ],
                 temperature=0.25,
-                max_tokens=1400,
+                max_tokens=2200,
                 timeout_seconds=180,
                 validate=require_schema(
                     "goal",
@@ -175,30 +204,21 @@ def build_planning_handlers(
                 value = route.get(key)
                 return value if value not in (None, "", []) else fallback
 
-            if route:
+            scenes = normalize_scenes(result.get("scenes"))
+            model_beats = _joined_items(result.get("scene_beats"), 8)
+            if len(scenes) >= 2:
+                scene_beats = [scene_beat(item) for item in scenes]
+            elif len(set(model_beats)) >= 3 or not route:
+                scene_beats = model_beats
+            else:
                 scene_beats = [
                     f"进入：{route_value('goal', chapter.get('scene_goal', ''))}",
                     f"阻力：{route_value('conflict', result.get('conflict', ''))}",
                     f"转折：{route_value('turning_point', result.get('turning_point', ''))}",
                     f"退出：{route_value('ending_hook', result.get('ending_hook', ''))}",
                 ]
-                thread_actions: list[str] = []
-            else:
-                scene_beats = [
-                    "→".join(str(part) for part in item if str(part).strip())
-                    if isinstance(item, list)
-                    else str(item)
-                    for item in result.get("scene_beats", [])
-                    if str(item).strip()
-                ][:8] if isinstance(result.get("scene_beats"), list) else []
-                thread_actions = [
-                    "→".join(str(part) for part in item if str(part).strip())
-                    if isinstance(item, list)
-                    else str(item)
-                    for item in result.get("thread_actions", [])
-                    if str(item).strip()
-                ][:5] if isinstance(result.get("thread_actions"), list) else []
-            return {
+            thread_actions = _known_thread_actions(project, _joined_items(result.get("thread_actions"), 5))
+            plan = {
                 "goal": str(route_value("goal", result.get("goal", ""))),
                 "conflict": str(route_value("conflict", result.get("conflict", ""))),
                 "must_keep": [str(item) for item in route_value("must_keep", result.get("must_keep", []))][:8],
@@ -209,7 +229,12 @@ def build_planning_handlers(
                 "pov_character": str(result.get("pov_character", "")),
                 "time_location": str(result.get("time_location", "")),
                 "opening_beat": str(result.get("opening_beat", "")),
+                "key_choice": str(result.get("key_choice", "") or "").strip()[:200],
+                "scenes": scenes if len(scenes) >= 2 else [],
                 "scene_beats": scene_beats,
+                "hard_facts": _joined_items(result.get("hard_facts"), 6),
+                "knowledge_limits": _joined_items(result.get("knowledge_limits"), 4),
+                "may_defer": _joined_items(result.get("may_defer"), 3),
                 "emotional_turn": str(result.get("emotional_turn", "")),
                 "thread_actions": thread_actions,
                 "exit_state": str(route_value("ending_hook", result.get("exit_state", ""))),
@@ -220,6 +245,12 @@ def build_planning_handlers(
                     project, index + 1, str(route_value("ending_hook", result.get("ending_hook", "")))
                 )["reasons"],
             }
+            if not craft_setting(project, "plan_review", body.config):
+                return plan
+            target_words = int(
+                body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200
+            )
+            return await improve_plan(project, index, plan, target_words, structured_completion)
         except Exception as exc:
             if recoverable_model_error(exc):
                 return fallback_chapter_plan(

@@ -34,10 +34,12 @@ from app.review.memory_settlement import _apply_director_memory
 from app.llm.errors import planning_exception_detail
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
+from app.story.chapter_contract import unfinished_items
 from app.director.draft_choice import (
     average_audit_score,
     chapter_plan_brief,
     confirm_revision_audit,
+    keep_first_draft,
     retry_note,
     revision_is_better,
 )
@@ -228,6 +230,9 @@ def install(ctx: DirectorContext) -> None:
                         f"{number}. [{item.get('category', '问题')}] {item.get('message', '')}；建议：{item.get('suggestion', '')}"
                         for number, item in enumerate(issues, start=1)
                     ) or str(audit.get("revision_brief", "提高本章连续性与语言质量"))
+                    unfinished = unfinished_items((audit or {}).get("contract_report"))
+                    if unfinished:
+                        requirements += "\n章节合同里还没写到位的：\n- " + "\n- ".join(unfinished)
                     requirements += retry_note(attempt + 1, best_attempt)
                     extra = str(config.get("instruction", "")).strip()
                     focus = str(task.get("manuscript_focus", {}).get(chapter_id, "")).strip()
@@ -322,6 +327,10 @@ def install(ctx: DirectorContext) -> None:
                             config["quality_threshold"]
                         )
                     changed = draft.strip() != original
+                    keep_first_draft(
+                        chapter, original, int((chapter.get("execution") or {}).get("audit_score", 0) or 0),
+                        draft.strip(), int(audit.get("score", 0) or 0),
+                    )
                     chapter["content"] = draft.strip()
                     chapter["authority_state"] = "accepted"
                     lock_chapter(chapter, actor="auto-refine", audit=audit, contract_scan=contract_result)

@@ -237,9 +237,13 @@ CHAPTER_PLAN_PROMPT = """你是长篇小说的章节规划师。依据权威设�
   "pov_character": "本章视角人物；全知视角写omniscient",
   "time_location": "故事内时间与主要地点",
   "opening_beat": "开篇第一拍：谁正做什么、即时阻力是什么；续写时必须承接已有结尾",
-  "scene_beats": ["3-6拍因果链；每拍写行动→阻力/发现→选择或后果"],
+  "key_choice": "主要人物在本章必须做的选择，以及为此放弃或承担什么",
+  "scenes": [{"place":"地点","want":"人物想要什么","obstacle":"什么挡住了他","choice":"他怎样选择","outcome":"因此发生了什么"}],
+  "hard_facts": ["本章会用到、写错就出矛盾的时间、数字或物品归属，0-5条，必须来自输入"],
+  "knowledge_limits": ["哪个人物此刻还不知道什么，0-3条"],
+  "may_defer": ["本章装不下时可以留到后面的内容，0-3条"],
   "emotional_turn": "哪一件可观察事件使哪名人物的态度发生何种变化",
-  "thread_actions": ["线索ID：plant/advance/defer/payoff/hold + 本章具体动作，0-3条"],
+  "thread_actions": ["线索ID：plant/advance/payoff + 本章具体动作，0-2条"],
   "exit_state": "章末信息、资源、关系、位置或立场的新状态",
   "ending_type": "decision/revelation/reversal/deadline/consequence/image/closure之一",
   "debate": {"topic":"辩题","venue_and_judge":"场合与最终裁决者","stakes":"输赢各意味着什么","opponent_strongest_arguments":["对手最强论点，以其本人立场写足，最多3条"],"protagonist_arguments":"主角论点（须在当时语境中成立）","protagonist_weak_points":"主角论证的软肋","opponent_counterattack":"对手抓住软肋的反击","outcome_and_cost":"结果由利益与权力决定，以及主角付出的代价"}
@@ -247,7 +251,9 @@ CHAPTER_PLAN_PROMPT = """你是长篇小说的章节规划师。依据权威设�
 debate 只在本章是辩论、论战、交锋、廷议、问对等以言辞对抗为主的场景时填写，其余章节省略该字段；对手不得被写弱，不得以对手当场折服收场。
 长度限制：goal、conflict 各不超过70字；turning_point、ending_hook 各不超过60字；
 must_keep 与 must_avoid 各3-5条，每条不超过35字。先保证 JSON 完整闭合，再考虑措辞丰富。
-scene_beats 必须前后相因，不能把同一结果换三种说法。线索议程中标为必须推进的线索必须出现在 thread_actions；未到回收时机的线索不得 payoff。
+scenes 按篇幅安排 2-6 场（约每 450 字一场），前后相因；每场的选择和结果都要不同，不能把同一结果换几种说法。场景字段各不超过40字。
+对照“近章推进方式”：最近几章反复用过的手段，本章换一种。计划只写结果和选择，不写具体台词，给正文留出发挥余地。
+thread_actions 只写本章真正会处理的伏笔，优先从标为“优先考虑”的线索里选；没有合适的就留空。未到回收时机的线索不得 payoff。
 不要输出 Markdown。"""
 
 

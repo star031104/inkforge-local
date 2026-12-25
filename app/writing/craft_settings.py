@@ -22,6 +22,10 @@ Keys (settings):
     volume_review           bool  – director runs a whole-volume review after a volume's last chapter (default True)
     lookback_tools          str   – "auto" (cloud endpoints), "always" or "off": let the writer
                                     search/re-read earlier chapters through read-only tools first
+    plan_review             bool  – check each chapter plan before writing and restage it once (default True)
+    literary_review         bool  – director adds a non-blocking literary note per chapter (default True)
+    story_upkeep            bool  – at the end of an arc, write its digest and settle old threads (default True)
+    scene_writing           bool  – director writes planned scenes one by one (default False)
 Keys (governance):
     banned_phrases          list  – author-defined phrases that must never appear
 """
@@ -46,6 +50,10 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "experience_bank": True,
     "volume_review": True,
     "lookback_tools": "auto",
+    "plan_review": True,
+    "literary_review": True,
+    "story_upkeep": True,
+    "scene_writing": False,
 }
 
 

@@ -62,10 +62,10 @@ CHECKERS: tuple[Checker, ...] = (
     ),
     Checker(
         "timeline", "时间线、因果与弃坑",
-        "事件时间先后与已知时间线是否矛盾、因果是否成立、是否完成本章路线规定的目标/转折/收束、是否提前写出后续事件；"
-        "本章路线的核心目标或转折在正文里完全没有发生时报 high，authority_evidence 抄写路线原句，"
+        "事件时间先后与已知时间线是否矛盾、因果是否成立、是否完成章节合同里的任务、是否提前写出后续事件；"
+        "合同里的目标或转折在正文里完全没有发生时报 high，authority_evidence 抄写合同原句，"
         "evidence_ids 指向正文中最接近的句子；"
-        "治理议程中本章应推进的线索是否被遗忘（弃坑），是否违规提前回收伏笔；若列出上章钩子，逐条判断承接情况。",
+        "只有合同里列为任务的伏笔才算本章应推进，其余没写到不是问题；是否违规提前回收伏笔；若列出上章钩子，逐条判断承接情况。",
         ("route", "facts", "threads", "hooks"),
     ),
     Checker(
@@ -102,8 +102,8 @@ CHECKER_SYSTEM = """你是长篇小说一致性审计组的成员。每次只负
 判定“矛盾”须同时满足三条：前文或设定明确说过（写进 authority_evidence）；本稿对同一人物/物件在同一时间点说法相反（用 evidence_ids 指出）；本稿没有交代变化的过渡叙述（transition 写“无”；若有，写出那句过渡并改报 low 或不报）。成长、揭秘、伤愈等有交代的变化不是矛盾。
 候选草稿每句前有编号，如 [P3-S2]。每个问题必须在 evidence_ids 里给出 1-3 个真实存在的句子编号（连续多句写 "P3-S2~P3-S4"）；evidence 只可选填不超过30字的逐字摘录。
 单一类别最多返回3个问题，多类别合并审计最多6个；message 不超过60字，suggestion 不超过40字。没有问题就返回空数组。
-多类别合并审计时每个问题须用 checker 字段写明类别代号。若最后一条消息列出了带编号的章末钩子，用 hook_status 逐条给出 paid/advanced/ignored；没有钩子就省略。
-只输出 JSON：{"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","transition":"无/过渡句","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}]}"""
+多类别合并审计时每个问题须用 checker 字段写明类别代号。若最后一条消息列出了带编号的章末钩子，用 hook_status 逐条给出 paid/advanced/ignored；没有钩子就省略。若最后一条消息的章节合同列出 C1、C2 等任务，用 contract_status 逐项回答 done/partial/missing，done 和 partial 要给出能证明的句子编号；没有合同就省略。
+只输出 JSON：{"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","transition":"无/过渡句","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}],"contract_status":[{"id":"C1","status":"done/partial/missing","evidence_ids":["P3-S2"]}]}"""
 
 BLOCK_LABELS = {
     "characters": "人物状态",
@@ -114,7 +114,7 @@ BLOCK_LABELS = {
     "description_ledger": "近期已经用过的显著描写",
     "narrative": "叙事策略与视角",
     "existing_tail": "当前章节已有正文结尾",
-    "route": "本章路线与执行计划",
+    "route": "章节合同（写手收到的是同一份）",
     "threads": "伏笔与暗线治理议程",
     "rules": "本书不可违背规则",
     "world": "相关世界书设定",
@@ -146,8 +146,23 @@ _HOOK_STATUS = {
         {"id": {"type": "string"}, "status": {"type": "string", "enum": ["paid", "advanced", "ignored"]}},
     ),
 }
+_CONTRACT_STATUS = {
+    "type": "array",
+    "items": object_schema(
+        {
+            "id": {"type": "string"},
+            "status": {"type": "string", "enum": ["done", "partial", "missing"]},
+            "evidence_ids": {"type": "array", "items": {"type": "string"}},
+        },
+        ["id", "status"],
+    ),
+}
 CHECKER_SCHEMA = object_schema(
-    {"issues": {"type": "array", "items": _ISSUE, "maxItems": 3}, "hook_status": _HOOK_STATUS},
+    {
+        "issues": {"type": "array", "items": _ISSUE, "maxItems": 3},
+        "hook_status": _HOOK_STATUS,
+        "contract_status": _CONTRACT_STATUS,
+    },
     ["issues"],
 )
 MERGED_SCHEMA = object_schema(
@@ -164,6 +179,7 @@ MERGED_SCHEMA = object_schema(
             "maxItems": MERGED_MAX_ISSUES,
         },
         "hook_status": _HOOK_STATUS,
+        "contract_status": _CONTRACT_STATUS,
     },
     ["issues"],
 )
@@ -650,6 +666,19 @@ def _hook_status(result: dict[str, Any]) -> list[dict[str, str]]:
     ]
 
 
+def _contract_status(result: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = result.get("contract_status", []) if isinstance(result.get("contract_status"), list) else []
+    return [
+        {
+            "id": str(item.get("id", "")).strip(),
+            "status": str(item.get("status", "")).strip().lower(),
+            "evidence_ids": item.get("evidence_ids") if isinstance(item.get("evidence_ids"), list) else [],
+        }
+        for item in raw
+        if isinstance(item, dict) and str(item.get("id", "")).strip()
+    ]
+
+
 async def _run_checkers(
     settings: dict[str, Any],
     blocks: dict[str, str],
@@ -663,6 +692,7 @@ async def _run_checkers(
     warnings: list[str] = []
     report: list[dict[str, Any]] = []
     hook_status: list[dict[str, str]] = []
+    contract_status: list[dict[str, Any]] = []
     failures = 0
     ran = 0
     for checker in active_checkers(blocks):
@@ -681,7 +711,8 @@ async def _run_checkers(
                 settings,
                 messages,
                 temperature=0.1,
-                max_tokens=600,
+                # The timeline checker also answers for every contract item.
+                max_tokens=900 if checker.key == "timeline" else 600,
                 timeout_seconds=150,
                 validate=_validate_checker,
                 schema=CHECKER_SCHEMA,
@@ -699,6 +730,7 @@ async def _run_checkers(
         warnings.extend(f"{checker.label}：{item}" for item in checker_warnings)
         if checker.key == "timeline":
             hook_status = _hook_status(result)
+            contract_status = _contract_status(result)
         found = 0
         for issue in result.get("issues", [])[:3]:
             if not isinstance(issue, dict):
@@ -713,7 +745,7 @@ async def _run_checkers(
         report.append({"checker": checker.key, "status": "completed", "issues": found})
     return {
         "issues": issues, "warnings": warnings, "report": report, "ran": ran,
-        "failures": failures, "hook_status": hook_status,
+        "failures": failures, "hook_status": hook_status, "contract_status": contract_status,
     }
 
 
@@ -735,7 +767,7 @@ async def _run_merged(
             settings,
             messages,
             temperature=0.1,
-            max_tokens=900,
+            max_tokens=1200,
             timeout_seconds=180,
             validate=_validate_checker,
             schema=MERGED_SCHEMA,
@@ -749,6 +781,7 @@ async def _run_merged(
         return {
             "issues": [], "warnings": [f"合并审计未完成：{exc}"], "ran": 1, "failures": 1,
             "report": [{"checker": "merged", "status": "failed"}], "hook_status": [],
+            "contract_status": [],
         }
     issues = []
     for issue in result.get("issues", [])[:MERGED_MAX_ISSUES]:
@@ -769,6 +802,7 @@ async def _run_merged(
         "failures": 0,
         "report": [{"checker": "merged", "status": "completed", "issues": len(issues)}],
         "hook_status": _hook_status(result),
+        "contract_status": _contract_status(result),
     }
 
 
@@ -820,6 +854,7 @@ def _carry_merged(merged: dict[str, Any], outcome: dict[str, Any]) -> dict[str, 
         "issues": [*outcome["issues"], *carried],
         "carried": len(carried),
         "hook_status": outcome["hook_status"] or merged["hook_status"],
+        "contract_status": outcome["contract_status"] or merged["contract_status"],
     }
 
 
@@ -1079,6 +1114,7 @@ async def run_focused_critics(
         "critic_calls": full["calls"],
         "checkers": full["report"],
         "hook_status": full["hook_status"],
+        "contract_status": full["contract_status"],
         "audit_mode": "full",
         "prior_issue_ids": [],
         "resolved_issues": [],

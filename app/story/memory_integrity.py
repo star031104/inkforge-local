@@ -6,6 +6,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from app.story.story_digest import render_story_digest
+
 
 MEMORY_COMMIT_STATUSES = {
     "settlement_pending",
@@ -35,44 +37,12 @@ def chapter_content_hash(content: Any) -> str:
 def derive_story_so_far(project: dict[str, Any], max_chars: int = 4000) -> str:
     """Build a trustworthy rolling digest from accepted chapter summaries.
 
-    A model may propose each chapter summary, but it cannot overwrite the whole-book
-    digest in one response. Keeping the digest as a deterministic projection prevents
-    one malformed settlement from silently erasing or rewriting earlier causality.
+    A model may propose chapter summaries and arc digests, but it cannot
+    overwrite the whole-book recap in one response.  Keeping the recap a
+    deterministic projection prevents one malformed settlement from silently
+    erasing or rewriting earlier causality.
     """
-    lines: list[str] = []
-    for number, chapter in enumerate(project.get("chapters", []), start=1):
-        if not isinstance(chapter, dict):
-            continue
-        summary = str(chapter.get("summary", "")).strip()
-        content = str(chapter.get("content", "")).strip()
-        if not summary or not content:
-            continue
-        title = str(chapter.get("title", "")).strip() or f"第{number}章"
-        lines.append(f"第{number}章·{title}：{summary}")
-    if not lines:
-        return ""
-    rendered = "\n".join(lines)
-    if len(rendered) <= max_chars:
-        return rendered
-
-    head = lines[:2]
-    used = len("\n".join(head)) + len("\n[…中段章节摘要已按预算省略…]\n")
-    tail: list[str] = []
-    for line in reversed(lines[2:]):
-        extra = len(line) + 1
-        if tail and used + extra > max_chars:
-            break
-        if not tail and used + extra > max_chars:
-            tail.append(line[-max(80, max_chars - used) :])
-            break
-        tail.append(line)
-        used += extra
-    tail.reverse()
-    return (
-        "\n".join(head)
-        + "\n[…中段章节摘要已按预算省略…]\n"
-        + "\n".join(tail)
-    )[:max_chars]
+    return render_story_digest(project, max_chars)
 
 
 def _commit_list(project: dict[str, Any]) -> list[dict[str, Any]]:

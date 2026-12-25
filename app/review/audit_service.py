@@ -20,10 +20,12 @@ from app.story.evidence import (
     normalize_model_score,
     number_draft,
     penalty_total,
+    resolve_status_quotes,
     stable_audit_result,
 )
 from app.review.local_quality import local_audit_result
-from app.story.history import apply_history_issues, check_history
+from app.story.chapter_contract import contract_report, contract_threads, render_contract
+from app.story.history import apply_history_issues, check_history, render_story_date
 from app.story.power_system import check_power_system, payoff_gap_issue
 from app.story.world_rules import check_world_rules, render_world_rules
 from app.review.manuscript_quality import jargon_policy, prior_manuscript_text
@@ -346,7 +348,9 @@ def install_audit_routes(ctx: Any) -> None:
                 int(project.get("settings", {}).get("memory_items", 12)) + 6,
             ),
         )
-        agenda_items = select_thread_agenda(project, query, index, limit=10)
+        agenda_items = select_thread_agenda(
+            project, query, index, required=contract_threads(project, chapter)
+        )
         thread_agenda = render_thread_agenda(agenda_items)
         hooks_due = due_hooks(project, index + 1) if craft_setting(project, "hook_ledger") else []
         full_refinement = "AI 全自动精修" in str(body.instruction)
@@ -363,13 +367,8 @@ def install_audit_routes(ctx: Any) -> None:
     {bounded_excerpt(json.dumps(_chapter_character_audit_context(project, index + 1), ensure_ascii=False), 8000)}
     【人物与读者知情边界】
     {bounded_excerpt(render_epistemic_context(project, index, query), 7000)}
-    【本章人工核定路线（高于模型生成的计划）】
-    {json.dumps(chapter.get('route', {}), ensure_ascii=False)}
-    【条件禁令解释】
-    “不得在结尾前/章末前执行某动作”只禁止正文主体提前执行；如果 ending_hook 明确要求该动作，
-    则动作在最后一个场景发生是正确交付，不得据此判错，也不得建议删除。ending_hook 中的每个结果都必须明写。
-    【本章执行计划（仅作补充，不得覆盖人工路线）】
-    {json.dumps(chapter.get('plan', {}), ensure_ascii=False)}
+    【章节合同（写手收到的是同一份，只按它判断任务是否完成）】
+    {render_contract(chapter)}
     【相关历史事实】
     {bounded_excerpt(render_memories(memories), 6000)}
     【伏笔与暗线治理议程】
@@ -439,10 +438,8 @@ def install_audit_routes(ctx: Any) -> None:
                         + str(route_guidance(project, False)[0])
                     ),
                     "existing_tail": "" if full_refinement else chapter.get("content", "")[-900:],
-                    "route": (
-                        "人工路线（高于计划）：" + json.dumps(chapter.get("route", {}), ensure_ascii=False)
-                        + "\n执行计划：" + json.dumps(chapter.get("plan", {}), ensure_ascii=False)
-                        + "\n条件禁令：ending_hook 明确要求的动作在最后一个场景发生是正确交付。"
+                    "route": "\n".join(
+                        part for part in (render_contract(chapter), render_story_date(chapter)) if part
                     ),
                     "threads": thread_agenda,
                     "hooks": render_hooks_for_audit(hooks_due),
@@ -605,6 +602,9 @@ def install_audit_routes(ctx: Any) -> None:
             result["score_normalized"] = True
             result = stable_audit_result(draft, result, local_checks, threshold=85, weights=audit_weights)
             result["fallback"] = False
+            result["contract_report"] = contract_report(
+                chapter, resolve_status_quotes(draft, result.get("contract_status"))
+            )
             hook_ending = hook_ending_check(draft, planned_hook(chapter))
             result["hook_ending"] = hook_ending
             if not hook_ending["ok"]:
