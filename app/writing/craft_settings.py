@@ -26,6 +26,9 @@ Keys (settings):
     literary_review         bool  – director adds a non-blocking literary note per chapter (default True)
     story_upkeep            bool  – at the end of an arc, write its digest and settle old threads (default True)
     scene_writing           bool  – director writes planned scenes one by one (default False)
+    small_issues            bool  – keep leftover findings per arc and warn about recurring ones (default True)
+    craft_study             bool  – use the switched-on technique cards from 拆书 (default True)
+    audit_votes             int   – 1, or 3 readings of each first draft with a vote (default 1)
 Keys (governance):
     banned_phrases          list  – author-defined phrases that must never appear
 """
@@ -54,6 +57,9 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "literary_review": True,
     "story_upkeep": True,
     "scene_writing": False,
+    "small_issues": True,
+    "craft_study": True,
+    "audit_votes": 1,
 }
 
 
@@ -83,6 +89,8 @@ def craft_setting(
             return max(0, min(12, number))
         if key == "critic_risk_threshold":
             return max(0, min(100, number))
+        if key == "audit_votes":
+            return 3 if number >= 3 else 1
         if key == "hook_window":
             return max(1, min(5, number))
         return number

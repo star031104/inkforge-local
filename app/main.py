@@ -13,6 +13,8 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.api import container
+from app.api.routers.adaptation import create_adaptation_router
+from app.api.routers.story_tools import create_story_tools_router
 from app.api.routers.branches import create_branch_router
 from app.api.routers.calibration_review import create_calibration_review_router
 from app.api.routers.chapter_sessions import create_chapter_session_router
@@ -157,6 +159,15 @@ def register_routers(app: FastAPI) -> None:
             chapter_audit_provider=lambda: c.chapter_audit,
         )
     )
+    app.include_router(
+        create_story_tools_router(
+            store_provider=lambda: c.store,
+            find_chapter=c.find_chapter,
+            structured_completion_provider=lambda: c.structured_completion,
+            chapter_audit_provider=lambda: c.chapter_audit,
+        )
+    )
+    app.include_router(create_adaptation_router(lambda: c.store, lambda: c.structured_completion))
     app.include_router(create_director_router(c.director_runtime))
     app.include_router(
         create_evaluation_router(

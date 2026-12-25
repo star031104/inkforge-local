@@ -97,6 +97,25 @@ def new_thread_allowance(open_count: int) -> int:
     return 1 if open_count < 16 else 0
 
 
+def fold_thread(target: dict[str, Any], thread: dict[str, Any]) -> None:
+    """Close ``thread`` as a duplicate and move its progress into ``target``."""
+    if int(thread.get("last_advanced_chapter", 0) or 0) >= int(target.get("last_advanced_chapter", 0) or 0):
+        for key in ("latest", "last_advanced_chapter", "last_chapter_id", "evidence", "evidence_verified"):
+            if thread.get(key):
+                target[key] = thread[key]
+    if _STATUS_RANK.get(normalize_thread_status(thread.get("status")), 0) > _STATUS_RANK.get(
+        normalize_thread_status(target.get("status")), 0
+    ):
+        target["status"] = thread["status"]
+    for key in ("expected_payoff", "payoff_condition"):
+        target[key] = target.get(key) or thread.get(key, "")
+    for key in ("stakeholders", "knowledge_holders"):
+        target[key] = list(dict.fromkeys([*(target.get(key) or []), *(thread.get(key) or [])]))[:24]
+    thread["status"] = "closed"
+    thread["merged_into"] = target.get("id", "")
+    thread["payoff"] = f"与线索“{target.get('title', '')}”重复，已并入"
+
+
 def merge_duplicate_threads(threads: list[dict[str, Any]]) -> list[tuple[str, str]]:
     """Fold renamed duplicates into the oldest entry, in place.
 
@@ -110,20 +129,6 @@ def merge_duplicate_threads(threads: list[dict[str, Any]]) -> list[tuple[str, st
         if target is None:
             kept.append(thread)
             continue
-        if int(thread.get("last_advanced_chapter", 0) or 0) >= int(target.get("last_advanced_chapter", 0) or 0):
-            for key in ("latest", "last_advanced_chapter", "last_chapter_id", "evidence", "evidence_verified"):
-                if thread.get(key):
-                    target[key] = thread[key]
-        if _STATUS_RANK.get(normalize_thread_status(thread.get("status")), 0) > _STATUS_RANK.get(
-            normalize_thread_status(target.get("status")), 0
-        ):
-            target["status"] = thread["status"]
-        for key in ("expected_payoff", "payoff_condition"):
-            target[key] = target.get(key) or thread.get(key, "")
-        for key in ("stakeholders", "knowledge_holders"):
-            target[key] = list(dict.fromkeys([*(target.get(key) or []), *(thread.get(key) or [])]))[:24]
-        thread["status"] = "closed"
-        thread["merged_into"] = target.get("id", "")
-        thread["payoff"] = f"与线索“{target.get('title', '')}”重复，已并入"
+        fold_thread(target, thread)
         merged.append((str(thread.get("title", "")), str(target.get("title", ""))))
     return merged

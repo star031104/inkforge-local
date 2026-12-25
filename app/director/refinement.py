@@ -34,7 +34,9 @@ from app.review.memory_settlement import _apply_director_memory
 from app.llm.errors import planning_exception_detail
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
+from app.review.audit_votes import voted_audit
 from app.story.chapter_contract import unfinished_items
+from app.writing.craft_settings import craft_setting
 from app.director.draft_choice import (
     average_audit_score,
     chapter_plan_brief,
@@ -155,8 +157,10 @@ def install(ctx: DirectorContext) -> None:
                         instruction="AI 全自动精修：核对连续性、章节目标、人物状态、语言质量和跨章重复。",
                         config=_craft_overrides(task),
                     )
+                    votes = craft_setting(project, "audit_votes", config) if attempt == 0 else 1
                     audit = await confirm_revision_audit(
-                        chapter_audit, audit_request, await chapter_audit(audit_request),
+                        chapter_audit, audit_request,
+                        await voted_audit(chapter_audit, audit_request, votes),
                         int(config["quality_threshold"]),
                     )
                     if draft == original and _is_locked_text(chapter):

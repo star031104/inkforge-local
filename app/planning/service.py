@@ -15,6 +15,7 @@ from app.story.focus import active_guidance
 from app.story.hook_ledger import evaluate_hook_admission
 from app.story.thread_ledger import open_threads
 from app.review.literary_review import literary_advice
+from app.writing.craft_study import render_structure_hints
 from app.writing.craft_settings import craft_setting
 from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
 from app.planning.genre_profiles import (
@@ -156,6 +157,8 @@ def build_planning_handlers(
     {render_recent_moves(project, index) or '（暂无记录）'}
     【上一章的文学评审（只作参考）】
     {literary_advice(project, index) or '（暂无）'}
+    【参考写法（只用于安排场面）】
+    {(render_structure_hints(project) if craft_setting(project, 'craft_study', body.config) else '') or '（未启用）'}
     【相关记忆】
     {bounded_excerpt(render_memories(memories), 5000)}
     【伏笔与暗线治理议程】

@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/assets/css/features/resources.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/director.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/evaluation.css?v=0.38.1">
+  <link rel="stylesheet" href="/assets/css/features/story-tools.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/writing-tools.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/model-settings.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/backups.css?v=0.38.1">
@@ -46,6 +47,7 @@
             <button class="menu-item" id="onboardingGuideBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">☰</span><span><b>上手指南</b><small>快速上手五步清单与演示作品</small></span></button>
             <button class="menu-item" id="healthBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">✚</span><span><b>项目体检</b><small>重复、线索债务与记忆来源</small></span></button>
             <button class="menu-item" id="previewBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">⌘</span><span><b>提示词预览</b><small>查看本次上下文与预算裁剪</small></span></button>
+            <button class="menu-item" id="contextReportBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">◎</span><span><b>上下文查看器</b><small>每章实际发给模型的内容</small></span></button>
             <button class="menu-item" id="evaluationBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">⇄</span><span><b>候选评测</b><small>并排比较两份稿件</small></span></button>
             <button class="menu-item" id="telemetryBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">≋</span><span><b>调用记录</b><small>模型调用、耗时与截断率</small></span></button>
             <button class="menu-item" id="githubBackupBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">☁</span><span><b>GitHub 备份</b><small>按书分类备份到私人仓库</small></span></button>
@@ -123,6 +125,7 @@
         <label>总体气质<input id="narrativeTone" placeholder="冷峻、轻盈、压抑、黑色幽默……"></label>
         <button class="wide" id="bookIdeasBtn">✦ AI 推荐主题与核心冲突</button>
         <button class="wide planning-launch" id="planningBtn">✦ AI 分层规划 <span id="planningCount">尚未规划</span></button>
+        <button class="wide ghost" id="plotPathsBtn">剧情推演 · 比较接下来几章的走法</button>
       </section>
       <section class="tab-page" id="tab-resources">
         <p class="workspace-intro">集中维护会影响写作的角色、世界和语言资料。</p>
@@ -137,6 +140,7 @@
         <label>临时样文<textarea id="styleSample" rows="8" placeholder="可直接粘贴样文；更推荐用“参考资料库”上传多篇 TXT/MD/DOCX/EPUB/PDF"></textarea></label>
         <button class="wide ghost" id="styleFilesBtn">＋ 上传/管理多篇文风样文</button>
         <button class="wide" id="analyzeStyleBtn">分析并学习文风</button>
+        <button class="wide ghost" id="craftStudyBtn">拆书与写法</button>
         <label>文风卡<textarea id="styleProfile" rows="9" placeholder="分析结果会出现在这里，也可以手动修改"></textarea></label>
         <p class="muted compact-help">文风资料只用于提炼句法、节奏、对话与描写密度；系统会额外检查与样文的长句复用，避免把参考原文直接抄进正文。</p>
       </section>
@@ -145,8 +149,10 @@
         <button class="wide auto-refine-launch" id="autoRefineBtn">✦ AI 自动精修</button>
         <p class="muted compact-help">自动收集问题、逐章审校和修订；通过后锁定正文并更新记忆。</p>
         <button class="wide ghost" id="memoryBtn">故事记忆 <span id="memoryCount">0</span></button>
+        <button class="wide ghost" id="threadBoardBtn">伏笔面板</button>
         <button class="wide ghost" id="contractsBtn">硬契约与门禁 <span id="contractCount">0</span></button>
         <button class="wide ghost" id="repairsBtn">精修任务队列 <span id="repairCount">0</span></button>
+        <button class="wide ghost" id="smallIssuesBtn">质量债清单</button>
         <button class="wide ghost" id="impactBtn">设定变更影响 <span id="impactCount">0</span></button>
         <button class="wide ghost" id="professionalBtn">专业工作台 <span id="professionalCount">0</span></button>
         <button class="wide ghost" id="qualityEvalBtn">质量评测</button>
@@ -252,6 +258,13 @@
   <script src="/assets/js/features/onboarding/onboarding.js?v=0.38.1"></script>
   <script src="/assets/js/features/writing/workspace.js?v=0.38.1"></script>
   <script src="/assets/js/features/series/series.js?v=0.38.1"></script>
+  <script src="/assets/js/features/story/thread-board.js?v=0.38.1"></script>
+  <script src="/assets/js/features/planning/plot-paths.js?v=0.38.1"></script>
+  <script src="/assets/js/features/writing/craft-study.js?v=0.38.1"></script>
+  <script src="/assets/js/features/writing/context-report.js?v=0.38.1"></script>
+  <script src="/assets/js/features/review/small-issues.js?v=0.38.1"></script>
+  <script src="/assets/js/features/review/judge-samples.js?v=0.38.1"></script>
+  <script src="/assets/js/features/io/adaptation.js?v=0.38.1"></script>
   <script src="/assets/js/bootstrap.js?v=0.38.1"></script>
 </body>
 </html>

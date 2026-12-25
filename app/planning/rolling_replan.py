@@ -150,12 +150,16 @@ async def rolling_replan(
         {"number": number + 1, **{key: chapters[number]["route"].get(key, "") for key in ("title", *ADJUSTABLE_FIELDS)}}
         for number in targets
     ]
+    from app.planning.plot_paths import chosen_path_brief  # local: plot_paths builds on this module
+
     moves = render_recent_moves(project, index + 1)
+    chosen = chosen_path_brief(project, index)
     user = (
         f"【卷契约（不可修改）】\n{_volume_brief(volume)}\n\n"
         f"【实际已经发生】\n{_happened(project, index)}\n\n"
         + (f"【近章推进方式（避免后续路线重复）】\n{moves}\n\n" if moves else "")
-        +         f"【后续待写路线】\n{json.dumps(upcoming, ensure_ascii=False, indent=1)}"
+        + (f"【作者选定的走向（必须沿用）】\n{chosen}\n\n" if chosen else "")
+        + f"【后续待写路线】\n{json.dumps(upcoming, ensure_ascii=False, indent=1)}"
     )
     try:
         result, warnings = await completion(

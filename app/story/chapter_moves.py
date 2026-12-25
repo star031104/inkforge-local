@@ -69,6 +69,15 @@ def overused_means(project: dict[str, Any], index: int) -> dict[str, list[int]]:
     return {name: numbers for name, numbers in used.items() if len(numbers) >= REPEAT_COUNT}
 
 
+def repeated_ending(project: dict[str, Any], index: int) -> str:
+    """The ending type shared by the last three chapters, or ``""``."""
+    kinds = [
+        str((chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}).get("ending_type", "") or "").strip()
+        for _number, chapter in recent_chapters(project, index, 3)
+    ]
+    return kinds[0] if len(kinds) == 3 and kinds[0] and len(set(kinds)) == 1 else ""
+
+
 def render_recent_moves(project: dict[str, Any], index: int) -> str:
     """Recent chapters side by side, plus the means that need a rest."""
     lines = []
@@ -81,6 +90,9 @@ def render_recent_moves(project: dict[str, Any], index: int) -> str:
             detail = f"手段：{names}" if names else ""
         if detail:
             lines.append(f"- 第{number}章：{detail}")
+    endings = repeated_ending(project, index)
+    if endings:
+        lines.append(f"- 提醒：最近三章都以“{endings}”收尾，本章换一种结尾。")
     if not lines:
         return ""
     for name, numbers in sorted(overused_means(project, index).items()):

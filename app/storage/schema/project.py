@@ -157,8 +157,11 @@ def ensure_project_defaults(project: dict[str, Any]) -> dict[str, Any]:
     project.setdefault("story_mode", "long")
     if not isinstance(project.get("must_contracts"), list):
         project["must_contracts"] = []
-    if not isinstance(project.get("repair_queue"), list):
-        project["repair_queue"] = []
+    for key in ("repair_queue", "small_issues", "craft_studies", "judge_samples"):
+        if not isinstance(project.get(key), list):
+            project[key] = []
+    if not isinstance(project.get("plot_paths"), dict):
+        project["plot_paths"] = {}
     if not isinstance(project.get("memory"), dict):
         project["memory"] = {}
     memory = project["memory"]

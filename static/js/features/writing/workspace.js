@@ -24,6 +24,42 @@ function workspaceGuard(fn) {
   };
 }
 
+/* Author tools (threads, plot paths, small issues…) post the open project and get
+   back a changed copy. Nothing is installed when the author kept typing or
+   switched books meanwhile. */
+async function toolMutation(path, extra, reason) {
+  collect();
+  const projectId = project.id;
+  if (!await save()) throw new Error("当前作品没有保存成功，请先解决保存问题");
+  const version = editVersion;
+  const result = await api(path, {method: "POST", body: JSON.stringify({project, ...extra})});
+  if (project?.id !== projectId || editVersion !== version) throw new Error("作品在处理期间有新的改动，请再操作一次");
+  editVersion += 1;
+  project = normalizeProject(result.project);
+  renderChapters(); renderCurrent(); updateCounts();
+  if (!await save(reason)) throw new Error("结果没有保存，请先解决保存问题");
+  return result;
+}
+
+/* The same, for results that fill one field and may take a model call: only
+   `apply` touches the open project, so typing meanwhile is never lost. */
+async function toolResult(path, extra, apply, reason) {
+  collect();
+  const projectId = project.id;
+  const result = await api(path, {method: "POST", body: JSON.stringify({project, ...extra})});
+  if (project?.id !== projectId) throw new Error("作品已切换，结果没有写入");
+  apply(result);
+  editVersion += 1;
+  if (!await save(reason)) throw new Error("结果没有保存，请先解决保存问题");
+  return result;
+}
+
+function openToolModal(title, intro) {
+  $("#modalTitle").textContent = title;
+  $("#modalBody").innerHTML = `<p class="workspace-intro">${escapeHtml(intro)}</p><div id="toolBody"><p class="muted">正在读取…</p></div>`;
+  if (!$("#modal").open) $("#modal").showModal();
+}
+
 function sceneSpan(content, scene) {
   const chars = Array.from(content), quote = String(scene.excerpt || "");
   if (!quote) return null;

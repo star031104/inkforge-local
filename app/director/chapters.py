@@ -28,6 +28,9 @@ from app.review.editorial_policy import (
 from app.writing.craft_settings import craft_setting
 from app.review.memory_settlement import _apply_director_memory
 from app.review.volume_review import run_volume_review, volume_ending_at
+from app.review.audit_votes import voted_audit
+from app.review.small_issues import record_small_issues, refresh_small_issues, small_issues
+from app.story.story_digest import arc_ranges
 from app.review.literary_review import DIMENSIONS, review_chapter
 from app.storage.project_service import ProjectConflictError
 from app.story.chapter_contract import unfinished_items
@@ -140,6 +143,17 @@ def install(ctx: DirectorContext) -> None:
                 raise
             except Exception as exc:  # noqa: BLE001 - an opinion is optional
                 _director_event(task, f"第 {index + 1} 章文学评审跳过：{str(exc)[:160]}", "info")
+        if craft_setting(project, "small_issues", config):
+            if updated is project:
+                updated = deepcopy(updated)
+            refresh_small_issues(updated)
+            record_small_issues(updated, index)
+            if index + 1 in {end for _start, end in arc_ranges(updated)}:
+                waiting = sum(1 for item in small_issues(updated) if item.get("status") == "open")
+                if waiting:
+                    _director_event(
+                        task, f"这段故事弧写完了，质量债清单里有 {waiting} 条小问题，可以集中处理", "info"
+                    )
         if craft_setting(project, "story_upkeep", config):
             try:
                 updated, notes = await run_arc_upkeep(updated, index, completion)
@@ -419,8 +433,10 @@ def install(ctx: DirectorContext) -> None:
                         project=project, chapter_id=chapter["id"], draft=draft, instruction="自动导演整章审计",
                         config=_craft_overrides(task),
                     )
+                    votes = craft_setting(project, "audit_votes", config) if attempt == 0 else 1
                     audit = await confirm_revision_audit(
-                        chapter_audit, audit_request, await chapter_audit(audit_request), threshold
+                        chapter_audit, audit_request,
+                        await voted_audit(chapter_audit, audit_request, votes), threshold,
                     )
                     contract_result = scan_contracts(project, chapter, draft, index + 1)
                     merge_contract_violations(

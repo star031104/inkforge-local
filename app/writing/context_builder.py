@@ -34,6 +34,8 @@ from app.planning.narrative_policy import guidance as narrative_guidance
 from app.planning.model import render_planning_context
 from app.writing.prompt_policy import apply_task_prompt_policy, creative_freedom_rule
 from app.story.references import combined_style_corpus, render_reference_context
+from app.review.small_issues import recurring_advice
+from app.writing.craft_study import render_craft_cards
 from app.writing.craft_settings import craft_setting
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.story.story_systems import render_professional_context
@@ -946,6 +948,12 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             min_chars=500,
         ),
         PromptSection(
+            "参考写法",
+            render_craft_cards(project) if craft_setting(project, "craft_study") else "",
+            74,
+            min_chars=300,
+        ),
+        PromptSection(
             "原文局部文风指纹",
             render_fingerprint(recent_text[-5000:]),
             96,
@@ -996,6 +1004,12 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         PromptSection(
             "跨书审校经验提示",
             _experience_hint_text(project, request),
+            92,
+            min_chars=200,
+        ),
+        PromptSection(
+            "近期反复出现的小问题",
+            recurring_advice(project, current_index) if craft_setting(project, "small_issues") else "",
             92,
             min_chars=200,
         ),

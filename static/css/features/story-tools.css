@@ -1,0 +1,10 @@
+/* Author tools: thread board, plot paths, technique cards, small issues, context report, adaptations. */
+.tool-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.tool-actions select{width:auto;max-width:14rem;margin:0}
+.path-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:start}
+.path-grid h4{margin:0 0 6px}
+.report-text{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;margin:8px 0 0;font-family:inherit;line-height:1.7}
+.issue-row{display:flex;gap:10px;align-items:flex-start}
+.issue-row>input{width:auto;margin-top:4px}
+.settings-section>.entry-card,.settings-section>.toggle-row,.settings-section>p{margin-inline:12px}
+.adapt-list{max-height:45vh;overflow:auto;margin:8px 0}

@@ -124,32 +124,44 @@ function evaluationHistoryList(items) {
   }).join("") || '<p class="empty-state">还没有记录。点击“记录本次结果”保存快照，便于版本间对比。</p>';
 }
 
-// First draft vs adopted draft, chosen by the author without knowing which is which.
-function blindTrials() {
-  return asArray(project?.chapters).map((chapter, index) => ({chapter, index, trial: asObject(chapter.blind_trial)}))
+// Two drafts of one chapter, chosen by the author without knowing which is which.
+const BLIND_KINDS = {
+  blind_trial: {title: "初稿与终稿盲选", first: "初稿", final: "终稿",
+    intro: "自动写作会留下改稿前的初稿。先不看分数，只选更想读下去的一稿，就能知道审核和改稿有没有让文章变好。",
+    empty: "暂无可比较的章节：初稿没有被改动过，或章节是在这项功能之前写的。"},
+  flow_trial: {title: "直接写与完整流程盲选", first: "直接写", final: "完整流程",
+    intro: "用同一份章节计划，让写作模型不经过审核和改稿直接写一遍，再和书里的正文盲选。如果你常选直接写的稿子，说明流程该简化。",
+    empty: "还没有对照稿。"},
+};
+
+function blindTrials(kind) {
+  return asArray(project?.chapters).map((chapter, index) => ({chapter, index, trial: asObject(chapter[kind])}))
     .filter(item => item.trial.first && item.chapter.content && item.trial.first.trim() !== item.chapter.content.trim());
 }
 
-function blindTrialSummary(trials) {
-  const count = choice => trials.filter(item => item.trial.choice === choice).length;
+function blindTrialSummary(kind, trials) {
+  const labels = BLIND_KINDS[kind], count = choice => trials.filter(item => item.trial.choice === choice).length;
   const judged = count("first") + count("final") + count("tie");
-  return judged ? `已选 ${judged} 章：选中初稿 ${count("first")}，选中终稿 ${count("final")}，差不多 ${count("tie")}。` : "还没有选过。";
+  return judged ? `已选 ${judged} 章：选中${labels.first} ${count("first")}，选中${labels.final} ${count("final")}，差不多 ${count("tie")}。` : "还没有选过。";
 }
 
-function blindTrialSection() {
-  const trials = blindTrials();
+function blindTrialSection(kind) {
+  const labels = BLIND_KINDS[kind], trials = blindTrials(kind);
   const pending = trials.filter(item => !item.trial.choice).length;
-  return `<details class="settings-section" open><summary>初稿与终稿盲选</summary>
-    <p class="muted">自动写作会留下改稿前的初稿。先不看分数，只选更想读下去的一稿，就能知道审核和改稿有没有让文章变好。</p>
-    <p>${trials.length ? escapeHtml(blindTrialSummary(trials)) : "暂无可比较的章节：初稿没有被改动过，或章节是在这项功能之前写的。"}</p>
-    ${pending ? `<button type="button" class="wide" id="blindTrialBtn">开始盲选（还有 ${pending} 章）</button>` : ""}
+  const candidates = kind === "flow_trial" ? asArray(project?.chapters).map((chapter, index) => ({chapter, index}))
+    .filter(item => item.chapter.content?.trim() && item.chapter.plan && !item.chapter.flow_trial?.first) : [];
+  return `<details class="settings-section" ${kind === "blind_trial" ? "open" : ""}><summary>${labels.title}</summary>
+    <p class="muted">${labels.intro}</p>
+    <p>${trials.length ? escapeHtml(blindTrialSummary(kind, trials)) : labels.empty}</p>
+    ${candidates.length ? `<label>选一章写对照稿<select id="flowChapter" data-ui-only>${candidates.map(item => `<option value="${escapeAttr(item.chapter.id)}">第 ${item.index + 1} 章 ${escapeHtml(item.chapter.title || "")}</option>`).join("")}</select></label><button type="button" class="wide ghost" id="flowTrialBtn">写一份对照稿（调用一次写作模型）</button>` : ""}
+    ${pending ? `<button type="button" class="wide" data-blind-start="${kind}">开始盲选（还有 ${pending} 章）</button>` : ""}
   </details>`;
 }
 
-function blindTrialModal(onDone) {
-  const next = blindTrials().find(item => !item.trial.choice);
+function blindTrialModal(kind, onDone) {
+  const next = blindTrials(kind).find(item => !item.trial.choice);
   if (!next) return onDone();
-  const projectId = project.id, chapterId = next.chapter.id;
+  const projectId = project.id, chapterId = next.chapter.id, labels = BLIND_KINDS[kind];
   const firstOnLeft = Math.random() < 0.5;
   const [left, right] = firstOnLeft ? [next.trial.first, next.chapter.content] : [next.chapter.content, next.trial.first];
   $("#modalTitle").textContent = `盲选 · 第 ${next.index + 1} 章`;
@@ -163,12 +175,26 @@ function blindTrialModal(onDone) {
     const side = button.dataset.blind;
     const choice = side === "tie" ? "tie" : (side === "left") === firstOnLeft ? "first" : "final";
     const target = asArray(project.chapters).find(item => item.id === chapterId);
-    if (!target?.blind_trial) throw new Error("这一章已经变化，请重新打开评测");
-    target.blind_trial.choice = choice;
+    if (!target?.[kind]) throw new Error("这一章已经变化，请重新打开评测");
+    target[kind].choice = choice;
     if (!await save("blind-choice")) throw new Error("选择没有保存，请先解决保存冲突");
-    toast(choice === "tie" ? "已记录：差不多" : `已记录：你选的是${choice === "first" ? "初稿" : "终稿"}`);
-    blindTrialModal(onDone);
+    toast(choice === "tie" ? "已记录：差不多" : `已记录：你选的是${labels[choice]}`);
+    blindTrialModal(kind, onDone);
   }));
+}
+
+async function writeFlowTrial() {
+  const chapterId = $("#flowChapter").value, button = $("#flowTrialBtn");
+  button.textContent = "正在写对照稿，通常需要一两分钟…";
+  try {
+    await toolResult("/api/flow-trial", {chapter_id: chapterId}, result => {
+      const target = chapterById(chapterId);
+      if (!target) throw new Error("这一章已经不存在");
+      target.flow_trial = result.trial;
+    }, "flow-trial");
+    toast("对照稿写好了，可以开始盲选", 5000);
+  } finally { button.textContent = "写一份对照稿（调用一次写作模型）"; }
+  if (button.isConnected) qualityEvaluationModal();
 }
 
 function literaryReviewSection() {
@@ -211,7 +237,8 @@ async function qualityEvaluationModal() {
       .map((chapter, index) => `<option value="${escapeHtml(chapter.id)}">${index + 1}. ${escapeHtml(chapter.title || "未命名章节")}</option>`).join("");
     $("#modalBody").innerHTML = `
       <p class="workspace-intro">确定性指标用于比较不同提示词或模型设置的稳定性，不代表文学质量。${report.chapters} 章 · ${report.characters} 字。</p>
-      ${blindTrialSection()}
+      ${blindTrialSection("blind_trial")}
+      ${blindTrialSection("flow_trial")}
       ${literaryReviewSection()}
       ${evaluationCards(report.cards)}
       ${evaluationTerminalTable(report.metrics || {})}
@@ -242,7 +269,8 @@ async function qualityEvaluationModal() {
       </details>
       <details class="settings-section" open><summary>历史记录</summary>${evaluationHistoryList(history)}</details>
       <div class="settings-actions"><button type="button" class="ghost" id="evalRefreshBtn">重新计算</button><button type="button" id="evalRecordBtn">记录本次结果</button></div>`;
-    if ($("#blindTrialBtn")) $("#blindTrialBtn").onclick = () => blindTrialModal(() => { qualityEvaluationModal(); });
+    $$("[data-blind-start]").forEach(button => button.onclick = () => blindTrialModal(button.dataset.blindStart, () => { qualityEvaluationModal(); }));
+    if ($("#flowTrialBtn")) $("#flowTrialBtn").onclick = workspaceGuard(writeFlowTrial);
     const select = $("#evalLeftChapter");
     if (select && activeChapterId) select.value = activeChapterId;
     const readPrices = () => {

@@ -1224,6 +1224,10 @@
   },
   "must_contracts": [],
   "repair_queue": [],
+  "small_issues": [],
+  "craft_studies": [],
+  "judge_samples": [],
+  "plot_paths": {},
   "references": [],
   "knowledge": {
     "schema_version": 1,

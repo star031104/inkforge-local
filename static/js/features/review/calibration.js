@@ -92,9 +92,11 @@ function calibrationChapterCard(row) {
 function renderCalibration(data) {
   const candidates = asArray(data.candidates);
   $("#modalBody").innerHTML = `<p class="workspace-intro">给已审计的章节打一个你自己的分数，并逐条标记是否认同 AI 审校意见。积累 ${data.stats?.min_samples || 8} 个以上有人工分的样本后，系统会拟合更贴近你判断的扣分权重。</p>
+    <button type="button" class="wide ghost" id="judgeSamplesBtn">样章重评：检查审校标准稳不稳</button>
     ${calibrationSummary(data)}
     <h3>已审计章节（${candidates.length}）</h3>
     ${candidates.length ? candidates.map(calibrationChapterCard).join("") : '<div class="empty-state">还没有带审计分数的章节。先完成一次连续性审计并接纳正文。</div>'}`;
+  $("#judgeSamplesBtn").onclick = () => judgeSamplesModal();
   $$(".calib-scope-btn").forEach(button => button.onclick = () => { calibrationScope = button.dataset.scope; calibrationModal(); });
   $$(".calib-verdict-select").forEach(select => select.onchange = () => select.parentElement.querySelector(".calib-severity-select").classList.toggle("hidden", select.value !== "severity"));
   $$(".calib-save").forEach(button => button.onclick = () => saveCalibrationSample(button.closest(".calib-chapter")));
