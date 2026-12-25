@@ -17,6 +17,7 @@ from app.core.clock import utc_now
 from app.planning.genre_profiles import is_period_setting
 from app.planning.plan_review import normalize_scenes, scene_beat
 from app.story.authority_text import people_named
+from app.story.calendar import proper_days
 from app.story.cast import names_of
 from app.story.debate import render_debate_for_prompt
 from app.writing.prose import (
@@ -728,7 +729,7 @@ def install(ctx: DirectorContext) -> None:
             task, project, chapter, mode=mode, instruction=instruction,
             selection=selection, rehearsal=rehearsal, lookback=lookback,
         )
-        text, renamed = keep_apart(project, _chapter_number(project, chapter) - 1, text)
+        text, renamed = keep_apart(project, _chapter_number(project, chapter) - 1, proper_days(text))
         for old, new, like in renamed:
             _record_task_event(task, f"正文里新出现的“{old}”和“{like}”名字太像，容易看成一个人，已改叫“{new}”", "info")
         try:

@@ -152,6 +152,15 @@ def exact_day(text: Any, day: int) -> str:
     return source[: match.end("month")] + "月" + word + source[match.end():]
 
 
+# 初 is for the first ten days; 初十二更 is the second watch of the tenth and stays.
+_FIRST_TEN = re.compile(r"(?<=月)初(?=十[一二三四五六七八九](?:[日，。、；：（）\s]|[子丑寅卯辰巳午未申酉戌亥][时初正]|$))")
+
+
+def proper_days(text: str) -> str:
+    """五月初十二 as everybody writes it: 五月十二."""
+    return _FIRST_TEN.sub("", text)
+
+
 def later_day(text: Any, days: int) -> str:
     """The date ``days`` after ``text``, written the same way; ``""`` when it cannot be read."""
     dates = parse_story_dates(text)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable
+from difflib import SequenceMatcher
 from typing import Any
 
 from app.writing.style_engine import style_stats
@@ -35,7 +36,7 @@ AI_CLICHES = (
 RECALL_ONLY = re.compile(r"(?:想起|记起|记得|回忆起)")
 PAST_FACT_PATTERNS = (
     r"(?:\d+|[一二三四五六七八九十两几半]+)(?:天|周|个月|月|年)前",
-    r"早在",
+    r"(?<![今明昨清一大每])早在",
     r"曾经",
     r"上次",
     r"当年",
@@ -107,6 +108,30 @@ def _claim_supported_by_context(claim: str, context: str) -> bool:
     return False
 
 
+TOLD_TWICE = 0.86
+
+
+def told_twice(draft: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Sentences of one chapter that say the same in almost the same words.
+
+    A correction that leaves the old line next to the new one, or a sum done
+    twice, reads as a misprint.  Short lines may come back on purpose.
+    """
+    parts = re.finditer(r"[^\s。！？!?][^。！？!?\n]*[。！？!?]?[”’」』]?", draft)
+    rows = [(normalize(part[0]), {"quote": part[0].strip(), "start": part.start()}) for part in parts]
+    rows = [row for row in rows if len(row[0]) >= 12]
+    found = []
+    for number, (left, first) in enumerate(rows):
+        for right, second in rows[number + 1:]:
+            if min(len(left), len(right)) < TOLD_TWICE * max(len(left), len(right)):
+                continue
+            match = SequenceMatcher(None, left, right, autojunk=False)
+            if left == right or (match.quick_ratio() >= TOLD_TWICE and match.ratio() >= TOLD_TWICE):
+                found.append((first, second))
+                break
+    return found
+
+
 def local_quality_check(
     draft: str,
     source_tail: str = "",
@@ -149,15 +174,16 @@ def local_quality_check(
             }
         )
 
-    paragraphs = [normalize(item) for item in re.split(r"\n+", draft) if normalize(item)]
-    counts = Counter(paragraphs)
-    duplicates = [text for text, count in counts.items() if count > 1 and len(text) > 18]
+    paragraphs = {normalize(item): item.strip() for item in re.split(r"\n+", draft) if normalize(item)}
+    counts = Counter(normalize(item) for item in re.split(r"\n+", draft))
+    duplicates = [paragraphs[text] for text, count in counts.items() if count > 1 and len(text) > 18]
     if duplicates:
         issues.append(
             {
                 "severity": "high",
                 "category": "重复段落",
-                "message": f"检测到 {len(duplicates)} 个完全重复的段落。",
+                "message": f"检测到 {len(duplicates)} 个完全重复的段落：" + "；".join(item[:40] for item in duplicates[:3]),
+                "suggestion": "每段只留一处，另一处删掉。",
             }
         )
 
@@ -197,6 +223,18 @@ def local_quality_check(
                 ),
             }
         )
+
+    if not {item["category"] for item in issues} & {"重复段落", "短句循环"}:
+        for first, second in told_twice(draft)[:3]:
+            issues.append(
+                {
+                    "severity": "medium",
+                    "category": "同一句写了两遍",
+                    "message": f"本章里这句话写了两遍：{first['quote'][:60]}",
+                    "suggestion": "留下更合适的一处，另一处删掉。",
+                    "evidence": [first, second],
+                }
+            )
 
     last_sentence = next(
         (
