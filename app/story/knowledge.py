@@ -382,7 +382,7 @@ def render_knowledge_context(
 ) -> tuple[str, list[str]]:
     ensure_knowledge_defaults(project)
     sync_authoritative_entities(project)
-    active = [canonical_name(project, item) for item in active_entities if _clean(item)]
+    active = list(dict.fromkeys(canonical_name(project, item) for item in active_entities if _clean(item)))
     if not active:
         active = infer_active_entities(project, query)
     facts = relevant_facts(project, active, query, limit=8)

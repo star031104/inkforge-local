@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.story.canon import render_canon_context
-from app.story.cast import names_of
+from app.story.cast import names_of, on_stage
 from app.story.chapter_contract import contract_threads, render_contract
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
@@ -389,9 +389,10 @@ def _character_core(
 
 def _character_context(
     project: dict[str, Any], query: str, limit: int = 10,
-    current_chapter_number: int | None = None, pov_name: str = "",
+    current_chapter_number: int | None = None, pov_name: str = "", stage: set[str] | None = None,
 ) -> str:
-    active_names = _active_character_names(project, query)
+    named = _active_character_names(project, query)
+    active_names = stage or named
     importance_scores = {"main": 8.0, "supporting": 3.0, "minor": 0.0}
     rendered: list[tuple[int, float, str]] = []
     for index, char in enumerate(project.get("characters", [])):
@@ -418,13 +419,21 @@ def _character_context(
             chosen.add(item[0])
         if len(chosen) >= limit:
             break
-    return "\n\n".join(text for index, _, text in rendered if index in chosen)
+    absent = [
+        f"- {char['name']}：{str(char.get('role', ''))[:80]}"
+        + "".join(f"；{label}：{str(char[key])[:80]}" for label, key in (("现状", "state"), ("所在", "location")) if char.get(key))
+        for index, char in enumerate(project.get("characters", []))
+        if stage and index not in chosen and char.get("active", True) and char.get("name") in named
+    ]
+    return "\n\n".join(text for index, _, text in rendered if index in chosen) + (
+        "\n\n【计划里没有他们的戏｜提到时身份和现状照这里写】\n" + "\n".join(absent) if absent else ""
+    )
 
 
-def _character_voice_examples(project: dict[str, Any], query: str) -> str:
+def _character_voice_examples(project: dict[str, Any], query: str, stage: set[str] | None = None) -> str:
     if not project.get("settings", {}).get("include_dialogue_examples", True):
         return ""
-    active_names = _active_character_names(project, query)
+    active_names = stage or _active_character_names(project, query)
     blocks: list[str] = []
     for character in project.get("characters", []):
         name = str(character.get("name", "")).strip()
@@ -623,7 +632,7 @@ def _fit_sections(
 
 
 MEMORY_HIT_CHARS = 420
-MAX_CONTINUITY_NOTES = 8
+MAX_CONTINUITY_NOTES = 4
 
 
 def _earlier_story(project: dict[str, Any], current_index: int) -> str:
@@ -784,20 +793,22 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             f"{entry.get('content', '')}"
         )
 
+    # Full cards for the people of this chapter's scenes; the others are only mentioned.
+    stage = on_stage(project, current)
     characters = _character_context(
         project, query, current_chapter_number=current_index + 1,
-        pov_name=_pov_name(project, current.get("plan") if isinstance(current.get("plan"), dict) else {}),
+        pov_name=_pov_name(project, current.get("plan") if isinstance(current.get("plan"), dict) else {}), stage=stage,
     )
     # Whoever this chapter's plan, or the last chapters, put on stage without a card.
     if minor := render_minor_people(project, current_index, query + json.dumps(current.get("plan") or {}, ensure_ascii=False), 6):
         characters += f"\n\n【没有卡片的配角｜名字和身份照旧，新出场的人另起名字】\n{minor}"
     epistemic_context = render_epistemic_context(
-        project, current_index, query, active_character_names
+        project, current_index, query, stage or active_character_names
     )
-    character_examples = _character_voice_examples(project, query)
-    professional_context = render_professional_context(project, active_character_names)
+    character_examples = _character_voice_examples(project, query, stage)
+    professional_context = render_professional_context(project, stage or active_character_names)
     repetition_guard = _repetition_guard(
-        project, current_index, active_character_names
+        project, current_index, stage or active_character_names
     )
     recent_summaries = "\n".join(
         f"- {chapter.get('title', '章节')}：{chapter.get('summary', '').strip()}"
@@ -972,9 +983,8 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         ),
         PromptSection(
             "待确认连续性备注",
-            continuity_notes,
-            98,
-            required=bool(continuity_notes),
+            continuity_notes and f"作者还没定下来的疑点：绕开它写，不要替作者下结论，也不要专门解释。\n{continuity_notes}",
+            80,
         ),
         PromptSection("相关长期记忆", render_memories(shown_memories, MEMORY_HIT_CHARS), 92, min_chars=500),
         PromptSection(

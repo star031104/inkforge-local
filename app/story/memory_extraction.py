@@ -69,8 +69,9 @@ MEMORY_STAGES: tuple[MemoryStage, ...] = (
   "summary":"120-220字因果摘要，包含关键选择、结果和结尾状态",
   "story_so_far":"在已有全书进展基础上更新成300-500字滚动摘要",
   "scene_settlement":{{"goal_achieved":"yes/partial/no","irreversible_changes":["最多{notes}条"],"open_questions":["最多{notes}条"],"closing_state":"不超过60字","moves":{{"kind":"从这些里选一个：{kinds}","scene":"主要场景","obstacle":"主要阻力","means":"主角靠什么手段推进","new_info":"读者新知道的事","result":"造成的结果"}}}},
-  "continuity_notes":["可能需要作者确认的矛盾，最多{notes}条"]
-}}""",
+  "continuity_notes":["正文里两处写得对不上的地方：两处都照抄原句，说明对不上在哪，最多{notes}条"]
+}}
+continuity_notes 多数章节是空数组。正文没交代的、留到后面再说的、和计划写法不同的、你只是拿不准的，都不写。""",
         caps={"notes": 3},
         state_keys=("story_so_far",),
         max_tokens=1900,
@@ -224,6 +225,23 @@ def _stage_validator(stage: MemoryStage) -> Callable[[dict[str, Any]], None]:
     return validate
 
 
+_QUOTED = re.compile(r"[“「『\"]([^“”「」『』\"]{4,})[”」』\"]")
+_ABOUT_THE_PLAN = re.compile(r"(?:本章|按|与|和|同|跟)计划|计划(?:中|里|写|要求|不符)")
+
+
+def real_clashes(notes: list[Any], text: str) -> list[str]:
+    """The notes that quote the chapter.
+
+    What a page leaves open, or a plan had worded another way, is nothing an
+    author has to settle, and later chapters would read it as an open question.
+    """
+    squeezed = re.sub(r"\s", "", text)
+    return [
+        note for note in map(str, notes)
+        if not _ABOUT_THE_PLAN.search(note) and any(re.sub(r"\s", "", part) in squeezed for part in _QUOTED.findall(note))
+    ]
+
+
 def _trim_to_caps(stage: MemoryStage, result: dict[str, Any], caps: dict[str, int]) -> dict[str, Any]:
     limits = {
         "facts": caps.get("facts"), "description_updates": caps.get("descriptions"),
@@ -370,6 +388,7 @@ async def extract_staged_memory(
             merged[key] = []
     if not isinstance(merged.get("scene_settlement"), dict):
         merged["scene_settlement"] = {}
+    merged["continuity_notes"] = real_clashes(merged["continuity_notes"], shared_context)
     merged["summary"] = str(merged.get("summary", ""))
     merged["story_so_far"] = str(merged.get("story_so_far", ""))[:4000]
     merged["warnings"] = warnings

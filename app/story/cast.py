@@ -13,6 +13,11 @@ from typing import Any
 
 _BRACKETS = re.compile(r"[（(\[【]([^（()）\[\]【】]+)[）)\]】]")
 _SEPARATORS = re.compile(r"[/／|、,，]")
+# The lines of a chapter plan that say what happens in it.
+_STAGE = (
+    "pov_character", "time_location", "goal", "conflict", "opening_beat", "key_choice", "turning_point",
+    "emotional_turn", "exit_state", "ending_hook",
+)
 # Where an extraction names people: part of the result, fields with one name, fields with a list.
 _PEOPLE = (
     ("character_updates", ("name",), ()),
@@ -36,6 +41,23 @@ def names_of(character: Any) -> list[str]:
     return [name for name in dict.fromkeys(
         str(value or "").strip() for value in (character.get("name"), *(aliases if isinstance(aliases, list) else []))
     ) if name]
+
+
+def on_stage(project: dict[str, Any], chapter: dict[str, Any]) -> set[str]:
+    """Card names the scenes of this chapter's plan bring in; empty while it has no scenes.
+
+    What the plan forbids, puts off or merely keeps in mind names people as
+    well, and a name there is no reason to hand the writer that person's card.
+    """
+    plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
+    scenes = [scene for scene in plan.get("scenes") or [] if isinstance(scene, dict)]
+    if not scenes:
+        return set()
+    text = "\n".join(str(value or "") for value in (
+        *(plan.get(key) for key in _STAGE), *(value for scene in scenes for value in scene.values()),
+    ))
+    return {names[0] for item in project.get("characters", []) or []
+            if (names := names_of(item)) and any(name in text for name in names)}
 
 
 def cast_names(project: dict[str, Any]) -> set[str]:

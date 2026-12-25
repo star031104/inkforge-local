@@ -22,7 +22,7 @@ from typing import Any
 
 from app.llm.json_schemas import REHEARSAL_SCHEMA
 from app.story.authority_text import people_named
-from app.story.cast import names_of
+from app.story.cast import names_of, on_stage
 from app.story.epistemics import render_epistemic_context
 from app.story.temporal_context import chapter_context
 from app.writing.craft_settings import craft_setting
@@ -59,12 +59,12 @@ def scene_beat(chapter: dict[str, Any]) -> str:
 
 
 def rehearsal_cast(project: dict[str, Any], chapter: dict[str, Any], limit: int = 4) -> list[dict[str, Any]]:
-    """Major characters named in this chapter's route/plan (needs at least two)."""
+    """Major characters in this chapter's scenes, or else in its route and plan (needs at least two)."""
     route_text = " ".join(
         str(chapter.get(key, "")) for key in ("route", "plan", "scene_goal", "summary")
     )
     pov = str((chapter.get("plan") or {}).get("pov_character", "")) if isinstance(chapter.get("plan"), dict) else ""
-    named = people_named(project, f"{route_text}\n{pov}")
+    named = on_stage(project, chapter) or people_named(project, f"{route_text}\n{pov}")
     cast = []
     for character in project.get("characters", []):
         if str(character.get("name", "")).strip() not in named or not character.get("active", True):
