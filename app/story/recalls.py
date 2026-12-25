@@ -12,7 +12,7 @@ import re
 from collections import Counter
 from typing import Any
 
-from app.story.epistemics import _active_character_names
+from app.story.cast import cast_names
 from app.story.evidence import split_draft_units
 from app.story.memory import terms
 
@@ -31,13 +31,6 @@ def _words(text: str, names: set[str]) -> set[str]:
     return {word for word in terms(text) if len(word) >= 2 and not any(word in name for name in names)}
 
 
-def _names(project: dict[str, Any]) -> set[str]:
-    cast = [item for item in project.get("characters", []) if isinstance(item, dict)]
-    return {str(item.get("name", "")).strip() for item in cast} | _active_character_names(
-        project, " ".join(str(item.get("name", "")) for item in cast)
-    )
-
-
 def recall_sentences(draft: str, names: set[str], limit: int = MAX_RECALLS) -> list[tuple[str, str]]:
     """``(id, sentence)`` of the sentences that call an earlier scene back."""
     found = [
@@ -51,7 +44,7 @@ def recall_sentences(draft: str, names: set[str], limit: int = MAX_RECALLS) -> l
 
 def closest_passages(project: dict[str, Any], index: int, sentences: list[str]) -> list[list[tuple[int, str]]]:
     """For each sentence, the earlier passages that share its rarest words."""
-    names = _names(project)
+    names = cast_names(project)
     asked = [_words(sentence, names) for sentence in sentences]
     wanted = set().union(*asked)
     passages: list[tuple[int, str, set[str]]] = []
@@ -88,7 +81,7 @@ def closest_passages(project: dict[str, Any], index: int, sentences: list[str]) 
 
 def render_recalls(project: dict[str, Any], index: int, draft: str) -> str:
     """Each callback of the draft with the closest earlier text under it."""
-    rows = recall_sentences(draft, _names(project)) if index else []
+    rows = recall_sentences(draft, cast_names(project)) if index else []
     lines = []
     for (unit, sentence), passages in zip(rows, closest_passages(project, index, [text for _unit, text in rows]), strict=True):
         lines.append(f"[{unit}] {sentence[:120]}")

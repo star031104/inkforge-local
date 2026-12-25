@@ -13,9 +13,7 @@ from app.planning.model import apply_volume_routes
 from app.review.editorial_policy import (
     _refinement_candidate_passes,
     _refinement_candidate_rank,
-    _targeted_refinement_findings,
     audit_failure_reasons,
-    locate_excerpts,
 )
 from app.review.editorial_workflow import lock_chapter
 from app.review.local_quality import local_quality_check
@@ -428,40 +426,7 @@ def test_director_keeps_the_best_draft_when_revisions_get_worse(book, monkeypatc
     assert chapter["content"] == drafts[0] and chapter["execution"]["audit_score"] == 70
 
 
-# --- local patches ---------------------------------------------------------------
-
-DRAFT = "许澄把灯放在左手边。\n\n风从窗缝里钻进来。\n\n他用断掉的右手提起箱子。\n\n风从窗缝里钻进来。"
-
-
-def _bound(*issues: dict) -> dict:
-    return stable_audit_result(DRAFT, {"score": 80, "issues": list(issues)}, PASS_LOCAL)
-
-
-def test_ai_findings_with_a_location_can_be_patched():
-    audit = _bound({"severity": "high", "category": "伤势", "message": "右手已断", "evidence_ids": ["P3-S1"]})
-    spans = locate_excerpts(DRAFT, _targeted_refinement_findings(audit))
-    assert [item["quote"] for item in spans] == ["他用断掉的右手提起箱子。"]
-
-
-def test_missing_scene_and_contracts_need_a_wider_revision():
-    missing = _bound({"severity": "high", "message": "本章转折未出现", "evidence_ids": ["P3-S1"]})
-    assert _targeted_refinement_findings(missing) == []
-    contract = _bound({"severity": "high", "category": "硬契约", "message": "x", "evidence_ids": ["P3-S1"]})
-    assert _targeted_refinement_findings(contract) == []
-
-
-def test_uncertain_locations_cancel_the_whole_patch():
-    good = {"quote": "他用断掉的右手提起箱子。", "message": "a", "suggestion": ""}
-    repeated = {"quote": "风从窗缝里钻进来。", "message": "b", "suggestion": ""}
-    assert locate_excerpts(DRAFT, [good, repeated]) is None
-    second = DRAFT.rfind(repeated["quote"])
-    spans = locate_excerpts(DRAFT, [{**repeated, "start": second}, good])
-    assert [item["start"] for item in spans] == [DRAFT.find(good["quote"]), second]
-    overlap = {"quote": "右手提起箱子。\n\n风从窗", "message": "c", "suggestion": ""}
-    assert locate_excerpts(DRAFT, [good, overlap]) is None
-    inner = {"quote": "断掉的右手", "message": "d", "suggestion": ""}
-    assert [item["message"] for item in locate_excerpts(DRAFT, [good, inner])] == ["a；d"]
-
+# --- which draft is better --------------------------------------------------------
 
 def test_rank_counts_hard_findings_of_the_ai_too():
     clean, broken = _audit(70), _audit(75, [{"severity": "high", "evidence_verified": True}])

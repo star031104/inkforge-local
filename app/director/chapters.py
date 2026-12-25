@@ -13,9 +13,11 @@ from app.story.memory_integrity import get_memory_commit, mark_memory_commit
 from app.review.manuscript_quality import manuscript_health_report
 from app.llm.errors import planning_exception_detail
 from app.llm.telemetry import usage_scope
+from app.review.chapter_edits import ChapterEdit, edit_event, needs_new_text
 from app.review.contracts import scan_contracts
 from app.review.editorial_policy import (
     _audit_issues,
+    accepted_contradictions,
     audit_failure_reasons,
     failure_summary,
     merge_contract_violations,
@@ -34,6 +36,7 @@ from app.story.story_digest import arc_ranges
 from app.review.literary_review import DIMENSIONS, review_chapter
 from app.storage.project_service import ProjectConflictError
 from app.story.chapter_contract import unfinished_items
+from app.story.standing_errors import note_standing_errors
 from app.director.arc_upkeep import run_arc_upkeep
 from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
@@ -47,6 +50,7 @@ from app.director.draft_choice import (
     keep_first_draft,
     retry_note,
     revision_is_better,
+    what_went_wrong,
 )
 
 
@@ -100,7 +104,7 @@ def install(ctx: DirectorContext) -> None:
     _director_chapter_memory = ctx._director_chapter_memory
     _director_generate_prose = ctx._director_generate_prose
     _director_initial_draft = ctx._director_initial_draft
-    _director_patch_refinement_excerpts = ctx._director_patch_refinement_excerpts
+    _director_mend_chapter = ctx._director_mend_chapter
 
     async def _read_candidate(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int,
@@ -505,6 +509,7 @@ def install(ctx: DirectorContext) -> None:
                 )
                 threshold = int(config["quality_threshold"])
                 best: dict[str, Any] = {}
+                spoiled: list[str] = []
                 for attempt in range(revision_attempt_limit + 1):
                     task = _save_director_task(task, f"第 {index + 1} 章：正在进行连续性与质量审计（第 {attempt + 1} 次）")
                     candidate = await _read_candidate(
@@ -528,8 +533,9 @@ def install(ctx: DirectorContext) -> None:
                             completion=ctx.run_structured_completion,
                         )
                         if better:
-                            best = candidate
+                            best, spoiled = candidate, []
                         else:
+                            spoiled = what_went_wrong(best["audit"], audit, reason)
                             _director_event(
                                 task,
                                 f"第 {index + 1} 章：第 {attempt + 1} 版没有比第 {best['attempt']} 版更好，继续以旧稿为准"
@@ -597,18 +603,14 @@ def install(ctx: DirectorContext) -> None:
                             ),
                         )
                     else:
-                        # Prefer targeted local fixes of evidenced passages; every
-                        # whole-chapter rewrite risks new plot holes.
-                        patched = await _director_patch_refinement_excerpts(
-                            project, chapter, draft, audit, int(config["target_words"])
+                        # Every whole-chapter rewrite risks new plot holes.
+                        mended = (
+                            ChapterEdit(draft) if needs_new_text(audit)
+                            else await _director_mend_chapter(project, chapter, draft, audit, spoiled)
                         )
-                        if patched != draft:
-                            draft = patched
-                            task = _save_director_task(
-                                task,
-                                f"第 {index + 1} 章：已按证据局部修订问题段落，未整章重写",
-                                "success",
-                            )
+                        if mended.changed:
+                            draft = mended.draft
+                            task = _save_director_task(task, f"第 {index + 1} 章：{edit_event(mended)}", "success")
                         else:
                             draft = await _director_generate_prose(
                                 task, project, chapter, mode="rewrite", selection=draft,
@@ -629,10 +631,8 @@ def install(ctx: DirectorContext) -> None:
                 if _refinement_candidate_passes(best["audit"], best["contract"], threshold):
                     best, corrected, left = await correct_passed_draft(
                         best, threshold,
-                        patch=lambda text, wrong: _director_patch_refinement_excerpts(
-                            project, chapter, text, wrong, int(config["target_words"])
-                        ),
-                        # The patch touches a few sentences: checking those is enough.
+                        mend=lambda text, found: _director_mend_chapter(project, chapter, text, found),
+                        # A few sentences changed: checking those is enough.
                         read=lambda text: _read_candidate(
                             task, project, chapter, index, text, best["attempt"], confirm=False
                         ),
@@ -729,6 +729,7 @@ def install(ctx: DirectorContext) -> None:
                         draft, int(audit.get("score", 0) or 0),
                     )
                 chapter["content"] = draft
+                note_standing_errors(chapter, accepted_contradictions(audit))
                 chapter["authority_state"] = "reviewed" if not passed else "accepted"
                 memory: dict[str, Any] = {}
                 memory_warnings: list[str] = []

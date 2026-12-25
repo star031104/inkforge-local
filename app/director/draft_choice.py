@@ -71,6 +71,31 @@ async def revision_is_better(
     return verdict["winner"] == "right", "；".join(verdict.get("reasons", [])[:2])
 
 
+def what_went_wrong(kept: dict[str, Any], refused: dict[str, Any], reason: str = "") -> list[str]:
+    """What the refused revision still had wrong, and what it broke, for whoever tries next."""
+    known = {str(item.get("message", "")) for item in _serious_findings(kept)}
+    lines = []
+    for item in _serious_findings(refused):
+        message, quotes = str(item.get("message", ""))[:100], item.get("evidence")
+        first = quotes[0] if isinstance(quotes, list) and quotes else ""
+        quote = str(first.get("quote", "") if isinstance(first, dict) else first)[:60]
+        if message and (item.get("verification") or str(item.get("message", "")) in known):
+            note = str(item.get("verification_note", "") or "")
+            lines.append(f"这一条没有改掉：{message}" + (f"（{note}）" if note else ""))
+        elif message:
+            lines.append(f"改出了新毛病：{message}" + (f"，写的是“{quote}”" if quote else ""))
+    return [*lines[:6], *([f"两版放在一起读，旧稿更好：{reason[:120]}"] if reason else [])]
+
+
+def _serious_findings(audit: dict[str, Any]) -> list[dict[str, Any]]:
+    local = audit.get("local_checks")
+    listed = [*((local.get("issues") or []) if isinstance(local, dict) else []), *(audit.get("issues") or [])]
+    return [
+        item for item in listed
+        if isinstance(item, dict) and str(item.get("severity", "")).lower() in {"high", "medium"}
+    ]
+
+
 def retry_note(attempt: int, best_attempt: int) -> str:
     """Ask for another approach when the last revision was discarded.
 

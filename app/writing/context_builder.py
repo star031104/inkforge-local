@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.story.canon import render_canon_context
+from app.story.cast import names_of
 from app.story.chapter_contract import contract_threads, render_contract
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
@@ -360,9 +361,11 @@ def _character_core(
         f"{item.get('certainty', 'confirmed')}）"
         for item in ledger
     )
+    others = "、".join(names_of(character)[1:5])
     return (
         f"【{name}】｜{character.get('importance', 'supporting')}\n"
-        f"身份与不可变背景：{character.get('role', '')}；{character.get('description', '')}\n"
+        + (f"同一个人的其他叫法：{others}\n" if others else "")
+        + f"身份与不可变背景：{character.get('role', '')}；{character.get('description', '')}\n"
         + (f"只有{name}自己知道的事（可以写进{name}的念头让读者看懂，旁人不知道，也不得说漏）：{secret}\n" if secret else "")
         + f"人格内核：{character.get('personality', '')}\n"
         f"价值观与底线：{character.get('values', '')}\n"

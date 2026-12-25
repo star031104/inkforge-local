@@ -336,6 +336,8 @@ CHANGED_SHARE_FULL_RERUN = 0.35
 # After this many consecutive verification rounds the next audit is full, so
 # accumulated small edits cannot drift arbitrarily far from the last full read.
 MAX_VERIFY_CHAIN = 3
+# Audits of the same chapter kept besides the last one.
+EARLIER_RUNS = 2
 _RUN_MEMORY_LIMIT = 256
 _last_runs: OrderedDict[str, dict[str, Any]] = OrderedDict()
 # Authority blocks that do not depend on the draft text.  facts / epistemic /
@@ -397,14 +399,24 @@ def _revision_changes(
 def plan_verification(
     audit_key: str, draft: str, blocks: dict[str, str] | None = None
 ) -> dict[str, Any] | None:
-    """``{"previous", "changed"}`` when the re-audit can be a verification, else ``None``."""
-    previous = _last_runs.get(audit_key) if audit_key else None
-    if not previous or not previous.get("complete") or int(previous.get("verify_chain", 0)) >= MAX_VERIFY_CHAIN:
+    """``{"previous", "changed"}`` when the re-audit can be a verification, else ``None``.
+
+    A refused revision was audited last, but the next one starts from the draft
+    before it: of the drafts read lately, the closest one is compared.
+    """
+    latest = _last_runs.get(audit_key) if audit_key else None
+    if not latest or int(latest.get("verify_chain", 0)) >= MAX_VERIFY_CHAIN:
         return None
-    changed = _revision_changes(previous, draft, blocks)
-    if changed is None or (not changed and not previous.get("issues")):
-        return None
-    return {"previous": previous, "changed": changed}
+    best: dict[str, Any] | None = None
+    for previous in [latest, *latest.get("earlier", [])]:
+        if not previous.get("complete"):
+            continue
+        changed = _revision_changes(previous, draft, blocks)
+        if changed is None or (not changed and not previous.get("issues")):
+            continue
+        if best is None or len(changed) < len(best["changed"]):
+            best = {"previous": previous, "changed": changed}
+    return best
 
 
 def has_previous_run(audit_key: str) -> bool:
@@ -460,11 +472,13 @@ def remember_run(
     *,
     issues: list[dict[str, Any]] | None = None,
     hook_status: list[dict[str, str]] | None = None,
+    contract_status: list[dict[str, Any]] | None = None,
     verify_chain: int = 0,
     next_issue: int = 1,
 ) -> None:
     if not audit_key:
         return
+    before = _last_runs.get(audit_key, {})
     flagged = [
         item["checker"] for item in report
         if item.get("status") == "failed"
@@ -481,8 +495,12 @@ def remember_run(
         "complete": not any(item.get("status") == "failed" for item in report),
         "issues": [_memory_issue(draft, item) for item in issues or [] if isinstance(item, dict)],
         "hook_status": list(hook_status or []),
+        "contract_status": list(contract_status or []),
         "verify_chain": verify_chain,
         "next_issue": next_issue,
+        "earlier": [
+            {key: value for key, value in run.items() if key != "earlier"} for run in [before, *before.get("earlier", [])] if run
+        ][:EARLIER_RUNS],
     }
     _last_runs.move_to_end(audit_key)
     while len(_last_runs) > _RUN_MEMORY_LIMIT:
@@ -512,23 +530,67 @@ VERIFY_TASK = """【本轮为修订复核，不是重新审计】
 - resolved：问题已消除；
 - partially：有改善但仍有残留，evidence_ids 写出残留所在句编号；
 - unresolved：问题仍然存在，evidence_ids 写出新稿中的证据句编号。
+编号以 C 开头的是上一轮判断没有写到位的章节任务：resolved 表示现在写到了，partially 表示只写到一部分，unresolved 表示还是没有写；evidence_ids 写出能证明的句编号。
 只判断列出的问题，不得提出新问题，不得因措辞偏好改判；每个编号都必须给出一条结果。
 本轮输出格式改为：{"results":[{"id":"I1","status":"resolved/partially/unresolved","evidence_ids":["P3-S2"],"note":"不超过30字"}]}"""
 
 DELTA_TASK = """【本轮为修订稿增量审计（合并审计各类别，仅限改动句）】
-本稿是对已审计旧稿的局部修订，未改动的句子已经审计过，不得再报。
+本稿是对已审计旧稿的局部修订，未改动的句子已经审计过，它们自己的问题不得再报。
 只检查下列改动或新增的句子：
 {changed}
-每个问题的 evidence_ids 必须全部取自上述编号；证据落在其他句子的问题一律不要报告。最多3个问题，没有问题就返回空数组。
+先看它们本身对不对，再看它们和前后没有改动的句子接不接得上：同一样东西、同一件事、同一个数，改动的句子换了说法，没有改动的句子还是旧说法，就是问题；同一句话、同一个动作写了两遍，也是问题。
+每个问题的 evidence_ids 至少有一个取自上述编号，两处对不上时两处的编号都写。最多4个问题，没有问题就返回空数组。
 
 """
 _DELTA_CHANGED_CAP = 3000
 
 
+_TASK_LINE = re.compile(r"^(C\d+) (.+)$", re.MULTILINE)
+_TASK_VERDICTS = {"resolved": "done", "partially": "partial"}
+
+
+def unfinished_tasks(run: dict[str, Any], blocks: dict[str, str]) -> list[dict[str, Any]]:
+    """Contract tasks the audited draft had not finished, with their text."""
+    texts = dict(_TASK_LINE.findall(str(blocks.get("route", "") or "")))
+    return [
+        {**item, "text": texts[item["id"]]} for item in run.get("contract_status", [])
+        if item.get("status") in {"partial", "missing"} and item.get("id") in texts
+    ]
+
+
+def _follow_ids(ids: Any, old: str, new: str) -> list[str]:
+    """Where the sentences behind ``ids`` stand once paragraphs were added or taken out."""
+    before = {unit_id: _compact_sentence(sentence) for unit_id, _start, sentence in split_draft_units(old)}
+    now = {_compact_sentence(sentence): unit_id for unit_id, _start, sentence in reversed(split_draft_units(new))}
+    cited = _expand_ids(ids, list(before)) or []
+    moved = [now[before[unit_id]] for unit_id in cited if before[unit_id] in now]
+    # The sentence itself was corrected: it is still about here.
+    return moved or [unit_id for unit_id in cited if unit_id in set(now.values())] or list(now.values())[:1]
+
+
+def _tasks_now(
+    run: dict[str, Any], tasks: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]], draft: str
+) -> list[dict[str, Any]]:
+    """The contract as it stands in the new draft; what was done before still is."""
+    asked = {item["id"] for item in tasks}
+    states = []
+    for item in run.get("contract_status", []):
+        verdict = verdicts.get(item["id"]) if item["id"] in asked else None
+        states.append({
+            "id": item["id"],
+            "status": _TASK_VERDICTS.get(str((verdict or {}).get("status", "")).lower(), item["status"]),
+            "evidence_ids": (verdict or {}).get("evidence_ids") or _follow_ids(item.get("evidence_ids"), run["draft"], draft),
+        })
+    return states
+
+
 def verification_messages(
-    prior: list[dict[str, Any]], numbered_draft: str
+    prior: list[dict[str, Any]], numbered_draft: str, tasks: list[dict[str, Any]] | None = None
 ) -> list[dict[str, str]]:
-    lines = []
+    lines = [
+        f"[{item['id']}]（章节任务，上一轮判为{'没有写' if item['status'] == 'missing' else '只写了一部分'}）{item['text']}"
+        for item in tasks or []
+    ]
     for issue in prior:
         quotes = "｜".join(issue.get("quotes", [])) or "（无）"
         lines.append(
@@ -579,8 +641,9 @@ def _expand_ids(raw: Any, order: list[str]) -> list[str] | None:
 
 
 def within_changed(issue: dict[str, Any], order: list[str], changed_ids: set[str]) -> bool:
+    """Whether a finding is about a changed sentence, alone or against one that stayed."""
     ids = _expand_ids(issue.get("evidence_ids", []), order)
-    return bool(ids) and all(item in changed_ids for item in ids or [])
+    return any(item in changed_ids for item in ids or [])
 
 
 def _locate_quotes(draft: str, quotes: list[str]) -> list[str]:
@@ -1017,20 +1080,21 @@ async def _full_audit(
 async def _verify_prior(
     settings: dict[str, Any],
     prior: list[dict[str, Any]],
+    tasks: list[dict[str, Any]],
     numbered_draft: str,
     *,
     completion: Completion,
     prepare: Prepare,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """One model call: ``{issue_id: {"status", "evidence_ids", "note"}}``."""
-    messages = verification_messages(prior, numbered_draft)
+    messages = verification_messages(prior, numbered_draft, tasks)
     if prepare is not None:
         messages = prepare(messages)
     result, call_warnings = await completion(
         {**settings, "_critic_budget": "verify"},
         messages,
         temperature=0.1,
-        max_tokens=min(1200, 200 + 90 * len(prior)),
+        max_tokens=min(1200, 200 + 90 * (len(prior) + len(tasks))),
         timeout_seconds=150,
         validate=_validate_verification,
         schema=VERIFY_SCHEMA,
@@ -1056,14 +1120,17 @@ async def _verify_audit(
 ) -> dict[str, Any] | None:
     """Verification of prior issues + check of changed sentences; ``None`` → full audit."""
     prior = plan["previous"].get("issues", [])
+    tasks = unfinished_tasks(plan["previous"], blocks)
     changed = plan["changed"]
     order = _unit_ids(draft)
     warnings: list[str] = []
     report: list[dict[str, Any]] = []
     verdicts: dict[str, dict[str, Any]] = {}
     jobs: list[Callable[[], Awaitable[Any]]] = []
-    if prior:
-        jobs.append(partial(_verify_prior, settings, prior, numbered_draft, completion=completion, prepare=prepare))
+    if prior or tasks:
+        jobs.append(partial(
+            _verify_prior, settings, prior, tasks, numbered_draft, completion=completion, prepare=prepare
+        ))
     if changed:
         jobs.append(partial(
             _run_merged, {**settings, "_critic_budget": "verify"}, blocks, numbered_draft, completion=completion, prepare=prepare,
@@ -1071,7 +1138,7 @@ async def _verify_audit(
         ))
     answers = await _all_answers(settings, jobs)
     calls = len(jobs)
-    if prior:
+    if prior or tasks:
         verdicts, call_warnings = answers[0]
         warnings.extend(call_warnings)
     carried: list[dict[str, Any]] = []
@@ -1105,6 +1172,7 @@ async def _verify_audit(
         warnings.append(f"增量审计有 {dropped} 条问题的证据不在改动句内，已忽略")
     return {
         "issues": carried + new_issues,
+        "contract_status": _tasks_now(plan["previous"], tasks, verdicts, draft),
         "resolved": resolved,
         "warnings": warnings,
         "report": report,
@@ -1201,8 +1269,8 @@ async def run_focused_critics(
             hook_status = list(plan["previous"].get("hook_status", []))
             remember_run(
                 audit_key, draft, verified["report"], blocks, mode=str(plan["previous"].get("mode", "full")),
-                issues=issues, hook_status=hook_status,
-                verify_chain=int(plan["previous"].get("verify_chain", 0)) + 1, next_issue=next_issue,
+                issues=issues, hook_status=hook_status, contract_status=verified["contract_status"],
+                verify_chain=int((previous or {}).get("verify_chain", 0)) + 1, next_issue=next_issue,
             )
             warnings.extend(verified["warnings"])
             return _assemble(issues, ran=verified["calls"], failures=0, warnings=warnings, extra={
@@ -1211,6 +1279,7 @@ async def run_focused_critics(
                 "dismissed_issues": looked["dismissed"],
                 "checkers": verified["report"],
                 "hook_status": hook_status,
+                "contract_status": verified["contract_status"],
                 "audit_mode": "verify",
                 "prior_issue_ids": [item["issue_id"] for item in plan["previous"].get("issues", [])],
                 "resolved_issues": verified["resolved"],
@@ -1231,7 +1300,7 @@ async def run_focused_critics(
     if draft:
         remember_run(
             audit_key, draft, full["memory_report"], blocks, mode=full["mode"],
-            issues=issues, hook_status=full["hook_status"], next_issue=next_issue,
+            issues=issues, hook_status=full["hook_status"], contract_status=full["contract_status"], next_issue=next_issue,
         )
     return _assemble(issues, ran=full["ran"], failures=full["failures"], warnings=warnings, extra={
         "critic_budget": full["budget_used"],

@@ -17,9 +17,11 @@ from app.review.manuscript_quality import manuscript_health_report
 from app.review.thread_repair import REPAIR_CATEGORIES, repair_plot_threads, summarize_thread_repair
 from app.llm.telemetry import usage_scope
 from app.story.memory_integrity import chapter_content_hash
+from app.review.chapter_edits import ChapterEdit, edit_event, needs_new_text
 from app.review.contracts import scan_contracts
 from app.review.editorial_policy import (
     _audit_issues,
+    accepted_contradictions,
     _director_manuscript_gate_failures,
     _refinement_candidate_passes,
     audit_failure_reasons,
@@ -36,6 +38,7 @@ from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
 from app.review.audit_votes import voted_audit
 from app.story.chapter_contract import unfinished_items
+from app.story.standing_errors import note_standing_errors
 from app.writing.craft_settings import craft_setting
 from app.director.draft_choice import (
     average_audit_score,
@@ -44,6 +47,7 @@ from app.director.draft_choice import (
     keep_first_draft,
     retry_note,
     revision_is_better,
+    what_went_wrong,
 )
 
 
@@ -78,7 +82,7 @@ def install(ctx: DirectorContext) -> None:
     _director_after_audit = ctx._director_after_audit
     _director_settle_hooks = ctx._director_settle_hooks
     _director_generate_prose = ctx._director_generate_prose
-    _director_patch_refinement_excerpts = ctx._director_patch_refinement_excerpts
+    _director_mend_chapter = ctx._director_mend_chapter
     run_structured_completion = ctx.run_structured_completion
 
     async def _run_auto_refinement(
@@ -148,6 +152,7 @@ def install(ctx: DirectorContext) -> None:
                 best_contract: dict[str, Any] = {}
                 best_rank = (-1, -10_000, -1)
                 best_attempt = 1
+                spoiled: list[str] = []
                 original_score = 0
                 for attempt in range(int(config["max_revision_attempts"]) + 1):
                     audit_project = deepcopy(project)
@@ -179,6 +184,7 @@ def install(ctx: DirectorContext) -> None:
                         draft, audit, contract_result,
                         int(config["quality_threshold"]), target_chars,
                     )
+                    reason = ""
                     if not best_audit:
                         better = True
                     elif str(task.get("manuscript_focus", {}).get(chapter_id, "")).strip():
@@ -203,6 +209,9 @@ def install(ctx: DirectorContext) -> None:
                         best_draft = draft
                         best_audit = deepcopy(audit)
                         best_contract = deepcopy(contract_result)
+                        spoiled = []
+                    else:
+                        spoiled = what_went_wrong(best_audit, audit, reason)
                     task["current_audit"] = {
                         "chapter": chapter_index + 1, "chapter_id": chapter_id,
                         "score": score, "verdict": str(audit.get("verdict", "review")),
@@ -282,14 +291,15 @@ def install(ctx: DirectorContext) -> None:
                             f"《{chapter.get('title', '')}》已先清理确定性重复，再交给 AI 补写精修",
                             "success",
                         )
-                    draft = await _director_patch_refinement_excerpts(
-                        project, chapter, revision_seed, best_audit or audit, target_chars
+                    mended = (
+                        # What the author or the whole book asks for concerns the chapter, not a few sentences.
+                        ChapterEdit(revision_seed) if extra or focus or needs_new_text(audit)
+                        else await _director_mend_chapter(project, chapter, revision_seed, audit, spoiled)
                     )
-                    if draft != revision_seed:
+                    if mended.changed:
+                        draft = mended.draft
                         task = _save_director_task(
-                            task,
-                            f"《{chapter.get('title', '')}》仅剩局部问题，已做定点修补并保持其余正文不变",
-                            "success",
+                            task, f"《{chapter.get('title', '')}》{edit_event(mended)}", "success"
                         )
                     else:
                         draft = await _director_generate_prose(
@@ -336,6 +346,7 @@ def install(ctx: DirectorContext) -> None:
                         draft.strip(), int(audit.get("score", 0) or 0),
                     )
                     chapter["content"] = draft.strip()
+                    note_standing_errors(chapter, accepted_contradictions(audit))
                     chapter["authority_state"] = "accepted"
                     lock_chapter(chapter, actor="auto-refine", audit=audit, contract_scan=contract_result)
                     _resolve_project_repairs(project, chapter_id)

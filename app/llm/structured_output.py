@@ -99,14 +99,20 @@ def parse_json_response(raw: str) -> dict[str, Any]:
                 break
     if end < 0:
         raise ValueError("模型返回的 JSON 未闭合，通常是输出被截断，请重试")
-    candidate = cleaned[start:end]
-    candidate = re.sub(r"([\[{,:]\s*)[“”]", lambda match: f'{match.group(1)}"', candidate)
-    candidate = re.sub(r"[“”](\s*[,}\]:])", lambda match: f'"{match.group(1)}', candidate)
-    candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-    try:
-        parsed = json.loads(candidate)
-    except json.JSONDecodeError:
-        parsed = json.loads(_escape_control_chars_in_json_strings(candidate))
+    # As written first: the repairs below would also change quotation marks inside a sound text.
+    written = cleaned[start:end]
+    repaired = re.sub(r"([\[{,:]\s*)[“”]", lambda match: f'{match.group(1)}"', written)
+    repaired = re.sub(r"[“”](\s*[,}\]:])", lambda match: f'"{match.group(1)}', repaired)
+    repaired = re.sub(r",\s*([}\]])", r"\1", repaired)
+    parsed: Any = None
+    for candidate in (written, _escape_control_chars_in_json_strings(written), repaired):
+        try:
+            parsed = json.loads(candidate)
+            break
+        except json.JSONDecodeError:
+            continue
+    else:
+        parsed = json.loads(_escape_control_chars_in_json_strings(repaired))
     if not isinstance(parsed, dict):
         raise ValueError("模型没有返回 JSON 对象")
     return parsed

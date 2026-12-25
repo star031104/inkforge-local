@@ -7,6 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.director.final_fixes import correct_passed_draft, correction_event
+from app.review.chapter_edits import ChapterEdit
 from app.planning.plan_facts import (
     accepted_conflicts,
     check_plan_facts,
@@ -15,7 +16,7 @@ from app.planning.plan_facts import (
     route_changes,
 )
 from app.planning.plan_review import review_plan
-from app.review.editorial_policy import accepted_contradictions, _targeted_refinement_findings
+from app.review.editorial_policy import accepted_contradictions
 from app.review.focused_critics import carry_prior_issue, run_focused_critics, _last_runs, _memory_issue
 from app.review.second_look import CONFIRMED, second_look
 from app.storage.schema.project import ensure_project_defaults
@@ -382,7 +383,6 @@ def test_only_quoted_contradictions_are_corrected_after_passing():
     skip = [_found(2, needs_review=True), _found(3, checker="pov"), _found(4, authority_evidence=""),
             {**_found(5), "evidence_verified": False}, {**_found(6), "severity": "low"}]
     assert [item["issue_id"] for item in accepted_contradictions(_audit(*keep, *skip))] == ["I1"]
-    assert _targeted_refinement_findings({"issues": keep})[0]["authority"] == "潮房钥匙一直在宋九手里"
 
 
 @pytest.mark.parametrize(("after", "expected"), [
@@ -393,17 +393,17 @@ def test_only_quoted_contradictions_are_corrected_after_passing():
 def test_corrected_draft_counts_only_when_it_is_better(after, expected):
     best = {"draft": "旧稿", "audit": _audit(_found(1)), "contract": {"passed": True}}
 
-    async def patch(_text, wrong):
-        assert [item["issue_id"] for item in wrong["issues"]] == ["I1"]
-        return "新稿"
+    async def mend(_text, found):
+        assert [item["issue_id"] for item in found["issues"]] == ["I1"]
+        return ChapterEdit("新稿", 1)
 
     async def read(text):
         return {"draft": text, "audit": after, "contract": {"passed": True}}
 
-    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 80, patch=patch, read=read))
+    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 80, mend=mend, read=read))
     assert chosen["draft"] == expected
     text, level = correction_event(3, corrected, left)
-    assert ("又改正了 1 处" in text and level == "success") if expected == "新稿" else (not corrected and level == "warning")
+    assert ("又改好了 1 处" in text and level == "success") if expected == "新稿" else (not corrected and level == "warning")
 
 
 def test_clean_chapter_costs_no_extra_call():
@@ -411,7 +411,7 @@ def test_clean_chapter_costs_no_extra_call():
         raise AssertionError("no call expected")
 
     best = {"draft": "稿", "audit": _audit(), "contract": {"passed": True}}
-    assert asyncio.run(correct_passed_draft(best, 80, patch=never, read=never)) == (best, [], [])
+    assert asyncio.run(correct_passed_draft(best, 80, mend=never, read=never)) == (best, [], [])
 
 
 # -- worn gestures ----------------------------------------------------------

@@ -5,8 +5,8 @@ from copy import deepcopy
 import hashlib
 from typing import Any
 
-from app.story.memory_integrity import derive_story_so_far
-from app.story.memory_integrity import chapter_content_hash
+from app.story.cast import card_name, card_names
+from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
 from app.story.story_systems import rebuild_narrative_state
 
 DYNAMIC_FIELDS = ("state", "location", "items", "emotion", "appearance_state")
@@ -58,6 +58,7 @@ def chapter_context(project: dict[str, Any], index: int) -> dict[str, Any]:
             if item.get("status") == "superseded" and item.get("superseded_by") and item["superseded_by"] not in selected_ids:
                 item["status"] = "confirmed"
 
+    names = card_names(view)
     for character in view.get("characters", []):
         character["knowledge_ledger"] = [x for x in character.get("knowledge_ledger", []) if available(x)]
         last = int(character.get("last_state_chapter_number", 0) or 0)
@@ -68,7 +69,7 @@ def chapter_context(project: dict[str, Any], index: int) -> dict[str, Any]:
                 character[field] = baseline.get(field, "")
             for source_chapter in history:
                 for delta in source_chapter.get("settlement", {}).get("character_updates", []):
-                    if str(delta.get("name", "")).casefold() != str(character.get("name", "")).casefold():
+                    if card_name(names, delta.get("name")) != str(character.get("name", "")).strip():
                         continue
                     evidence = delta.get("evidence", "")
                     if isinstance(evidence, list):

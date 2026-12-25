@@ -1,0 +1,379 @@
+"""Correct confirmed findings with the whole chapter in view.
+
+Rewriting every quoted sentence in a call of its own mended the sentence and
+broke the chapter.  The lamp turned red in one paragraph was turned red again
+in the next scene; a cut through the middle of a line of dialogue made the
+model write the other half as well, so it stood there twice; and what the
+critics had not quoted, a repeated figure or a thought about the wrong drum,
+stayed wrong.  Here one call reads all findings and the numbered chapter,
+looks for every place a finding touches and answers with a short list of
+replacements.  The program puts them in, so a sentence nobody had to touch
+cannot change.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import Any
+
+from app.llm.errors import recoverable_model_error
+from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
+from app.story.chapter_contract import unfinished_items
+from app.story.evidence import number_draft, split_draft_units
+from app.story.fact_slips import SLIPS
+from app.writing.prose import _sanitize_generated_prose
+
+Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
+
+# More serious findings than this and mending leaves little of the text: the chapter is written again.
+MAX_FINDINGS = 12
+MAX_SHARE = 0.5
+# This many characters of an untouched neighbour inside a replacement mean it was written twice.
+ECHO = 12
+ECHO_WINDOW = 400
+CONTRACT_CHARS = 2400
+_WEIGHT = {"high": "重", "medium": "中", "low": "轻"}
+_ID = re.compile(r"P(\d+)\s*-\s*S(\d+)", re.IGNORECASE)
+_MARKER = re.compile(r"[\[【]?P\d+\s*-\s*S\d+[\]】]?", re.IGNORECASE)
+_SPACE = re.compile(r"\s+")
+_WORDS = re.compile(r"\W+")
+
+_TEXT = {"type": "string"}
+_IDS = {"type": "array", "items": _TEXT}
+EDITS_SCHEMA = object_schema({
+    "places": {"type": "array", "items": object_schema({"n": {"type": "integer"}, "ids": _IDS}, ["n", "ids"])},
+    "edits": {"type": "array", "items": object_schema(
+        {"n": {"type": "array", "items": {"type": "integer"}}, "from": _TEXT, "to": _TEXT, "text": _TEXT},
+        ["n", "from", "to", "text"],
+    )},
+    "left": {"type": "array", "items": object_schema({"n": {"type": "integer"}, "why": _TEXT}, ["n", "why"])},
+}, ["edits"])
+
+EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的一章正文，和审校已经确认的问题。让这些问题从全章里消失，其余文字一个字都不动。
+做法：
+1. 先通读全章，把每个问题出现的每一处都找出来。审校给的编号只是例子：同一个错还会出现在后面的复述、念头、对话、记下的数目里，也会出现在东西的样子和去向里。
+2. 一处改了，后面受它牵连的句子一起改。东西换了样子，人换了位置，某句话没有说过，后文就不能再照原来的写。
+3. 用最少的改动。能换几个字就不重写整句，能删一句就不补一段。
+4. 给了“以此为准”的，正文和它不合的说法一律照它改正，写得像本来就是这样，不解释，不补来历。
+5. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。
+6. 这一章要做到的事不能改没；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
+7. 标着“轻”的问题，如果改起来要牵动好几处，就不改。
+每处改动写成 edits 里的一条。from 和 to 是要换掉的第一句和最后一句的编号，只换一句就写同一个编号；text 是换上去的完整文字。
+- text 只写换掉的这几句。前后没有换的句子已经在正文里，不要再写一遍。
+- 一段话被编成好几句时，要连同引号整段换掉，引号必须成对。
+- 要另起一段，就在 text 里换行；整句删去，就把 text 写成空字符串。
+- 各条的编号不得重叠，按正文先后排列。
+places 写每个问题在全章里的全部位置；每个标着“重”“中”的问题都要在 edits 里有改动，确实不该改的写进 left 并说明原因，不超过30字。
+只返回 JSON：{"places":[{"n":1,"ids":["P3-S2","P9-S1"]}],"edits":[{"n":[1],"from":"P3-S2","to":"P3-S2","text":"换上去的文字"}],"left":[{"n":2,"why":"原因"}]}"""
+
+
+@dataclass
+class ChapterEdit:
+    draft: str
+    changed: int = 0
+    left: list[str] = field(default_factory=list)
+
+
+def edit_event(edit: ChapterEdit) -> str:
+    """What was done, for the run log."""
+    return f"对照全章改了 {edit.changed} 处，其余文字没有动" + (
+        f"；有 {len(edit.left)} 条意见没有照改（{'；'.join(edit.left[:2])}）" if edit.left else ""
+    )
+
+
+def _severity(item: dict[str, Any]) -> str:
+    return str(item.get("severity", "")).lower()
+
+
+def _rows(audit: dict[str, Any]) -> list[tuple[bool, dict[str, Any]]]:
+    """``(found by the program, finding)`` for everything an audit reports."""
+    local = audit.get("local_checks")
+    return [
+        (own, item)
+        for own, listed in ((True, local.get("issues") if isinstance(local, dict) else None), (False, audit.get("issues")))
+        for item in (listed if isinstance(listed, list) else []) if isinstance(item, dict)
+    ]
+
+
+def _worth_mending(own: bool, item: dict[str, Any]) -> bool:
+    """Confirmed findings of weight, and small ones that point at a sentence."""
+    if str(item.get("category", "")) == "长度" or item.get("self_cleared"):
+        return False
+    if _severity(item) in {"high", "medium"}:
+        return own or bool(item.get("evidence_verified"))
+    # Small remarks of the program are about habits, not about one sentence.
+    return bool(item.get("source") == SLIPS or (not own and item.get("evidence_verified") and not item.get("needs_review")))
+
+
+def needs_new_text(audit: dict[str, Any]) -> bool:
+    """Whether so much is wrong that mending would leave little of the chapter."""
+    return sum(_worth_mending(own, item) and _severity(item) != "low" for own, item in _rows(audit)) > MAX_FINDINGS
+
+
+def _places(draft: str, units: list[tuple[str, int, str]], item: dict[str, Any]) -> list[str]:
+    """Ids of the sentences a finding quotes."""
+    known = {unit_id for unit_id, _start, _sentence in units}
+    found: list[str] = []
+    evidence = item.get("evidence")
+    for entry in evidence if isinstance(evidence, list) else []:
+        entry = entry if isinstance(entry, dict) else {"quote": entry}
+        ids = [f"P{int(a)}-S{int(b)}" for a, b in _ID.findall(str(entry.get("id", "")))]
+        if ids and all(unit_id in known for unit_id in ids):
+            found += ids
+            continue
+        quote = str(entry.get("quote", "") or "").strip()
+        start = entry.get("start") if isinstance(entry.get("start"), int) else -1
+        if start < 0 or not draft.startswith(quote[:12], start):
+            start = draft.find(quote) if quote else -1
+        if start >= 0:
+            found += [unit_id for unit_id, begin, sentence in units if begin <= start < begin + len(sentence)]
+    if str(item.get("category", "")) == "标点未闭合":
+        found += [
+            unit_id for unit_id, begin, _sentence in units
+            if unit_id.endswith("-S1") and _uneven(_paragraphs_around(draft, begin, begin))
+        ]
+    return list(dict.fromkeys(found))[:8]
+
+
+def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the editor is asked to change, the heaviest first."""
+    units = split_draft_units(draft)
+    found = [
+        {
+            "severity": "medium" if _severity(item) not in _WEIGHT else _severity(item),
+            "category": str(item.get("category") or "问题"), "message": str(item.get("message", "")).strip(),
+            "suggestion": str(item.get("suggestion", "") or "").strip(),
+            "authority": str(item.get("authority_evidence", "") or "").strip(),
+            "ids": _places(draft, units, item),
+        }
+        for own, item in _rows(audit) if _worth_mending(own, item)
+    ]
+    found += [
+        {"severity": "medium", "category": "还没写到位", "message": line, "suggestion": "", "authority": "", "ids": []}
+        for line in unfinished_items(audit.get("contract_report"))
+    ]
+    found.sort(key=lambda row: list(_WEIGHT).index(row["severity"]))
+    return found[:MAX_FINDINGS]
+
+
+def _describe(number: int, row: dict[str, Any]) -> str:
+    return "\n".join(part for part in (
+        f"{number}.（{_WEIGHT[row['severity']]}）[{row['category']}] {row['message']}",
+        f"   以此为准：{row['authority'][:240]}" if row["authority"] else "",
+        f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
+        f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
+    ) if part)
+
+
+def edit_messages(
+    title: str, draft: str, findings: list[dict[str, Any]], contract: str = "", spoiled: list[str] | None = None
+) -> list[dict[str, str]]:
+    asked = "\n".join(_describe(number, row) for number, row in enumerate(findings, start=1))
+    return [
+        {"role": "system", "content": EDIT_SYSTEM},
+        {"role": "user", "content": "\n\n".join(part for part in (
+            f"【章节】{title}",
+            f"【要改掉的问题】\n{asked}",
+            f"【这一章要做到的事，不能改没】\n{contract.strip()[:CONTRACT_CHARS]}" if contract.strip() else "",
+            "【上一次照同样的问题改过一版，没有采用，因为改完是这样。这次不要再犯】\n- " + "\n- ".join(spoiled) if spoiled else "",
+            f"【正文（方括号里是编号，不属于正文）】\n{number_draft(draft)}",
+        ) if part)},
+    ]
+
+
+def _compact(text: str) -> str:
+    return _SPACE.sub("", text)
+
+
+def _overlap(left: str, right: str) -> int:
+    """How many characters the end of ``left`` and the start of ``right`` share."""
+    return next((size for size in range(min(len(left), len(right)), 3, -1) if left.endswith(right[:size])), 0)
+
+
+def _without_echo(text: str, before: str, after: str) -> str:
+    """``text`` without a copy of what already stands right before or after it."""
+    packed = _compact(text)
+    head = _overlap(_compact(before[-ECHO_WINDOW:]), packed)
+    tail = _overlap(packed, _compact(after[:ECHO_WINDOW]))
+    if not head and not tail or head + tail >= len(packed):
+        return text
+    places = [index for index, char in enumerate(text) if not char.isspace()]
+    return text[places[head] if head else 0: places[len(packed) - tail - 1] + 1 if tail else len(text)]
+
+
+def _repeats(text: str, neighbour: str) -> bool:
+    """Whether most of a neighbouring sentence stands in ``text`` word for word."""
+    left, right = _WORDS.sub("", text), _WORDS.sub("", neighbour)
+    if len(right) < 6:
+        return False
+    shared = SequenceMatcher(None, left, right, autojunk=False).find_longest_match().size
+    return shared >= len(right) * 0.8 or shared >= max(ECHO, len(right) * 0.6)
+
+
+def _uneven(text: str) -> bool:
+    return any(
+        paragraph.count(opening) != paragraph.count(closing)
+        for paragraph in text.split("\n") for opening, closing in (("“", "”"), ("‘", "’"), ("（", "）"))
+    )
+
+
+def _paragraphs_around(text: str, start: int, end: int) -> str:
+    first = text.rfind("\n", 0, start) + 1
+    last = text.find("\n", end)
+    return text[first: last if last >= 0 else len(text)]
+
+
+def _splice(draft: str, rows: list[dict[str, Any]]) -> tuple[str, list[tuple[int, int]]]:
+    """The draft with every row put in, and where each of them now stands."""
+    pieces, placed, position, length = [], [], 0, 0
+    for row in rows:
+        kept = draft[position:row["start"]]
+        pieces += [kept, row["text"]]
+        length += len(kept)
+        placed.append((length, length + len(row["text"])))
+        length += len(row["text"])
+        position = row["end"]
+    return "".join([*pieces, draft[position:]]), placed
+
+
+def _read_edit(
+    raw: Any, units: list[tuple[str, int, str]], order: dict[str, int]
+) -> tuple[dict[str, Any] | None, str]:
+    """One edit as a span of the draft, or what is wrong with it."""
+    if not isinstance(raw, dict):
+        return None, "edits 里有一条不是对象"
+    ends = [_ID.search(str(raw.get(key) or raw.get("from") or "")) for key in ("from", "to")]
+    named = [f"P{int(match[1])}-S{int(match[2])}" for match in ends if match]
+    if len(named) != 2 or any(unit_id not in order for unit_id in named):
+        return None, f"编号“{raw.get('from', '')}～{raw.get('to', '')}”在正文里不存在"
+    first, last = sorted(order[unit_id] for unit_id in named)
+    text, _notes = _sanitize_generated_prose(_MARKER.sub("", str(raw.get("text", "") or "")))
+    numbers = raw.get("n") if isinstance(raw.get("n"), list) else [raw.get("n")]
+    return {
+        "first": first, "last": last, "text": text, "n": [int(value) for value in numbers if str(value).isdigit()],
+        "start": units[first][1], "end": units[last][1] + len(units[last][2]),
+        "name": units[first][0] + (f"～{units[last][0]}" if last != first else ""),
+    }, ""
+
+
+def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """``(new draft, edits put in, problems)``; an edit with a problem is left out."""
+    units = split_draft_units(draft)
+    order = {unit_id: position for position, (unit_id, _start, _sentence) in enumerate(units)}
+    read = [_read_edit(raw, units, order) for raw in edits]
+    problems = [problem for _row, problem in read if problem]
+    rows: list[dict[str, Any]] = []
+    for row in sorted((row for row, _problem in read if row), key=lambda item: item["first"]):
+        if rows and row["first"] <= rows[-1]["last"]:
+            problems.append(f"{rows[-1]['name']} 和 {row['name']} 两条换的是同样的句子，合成一条")
+            continue
+        rows.append(row)
+    replaced = {position for row in rows for position in range(row["first"], row["last"] + 1)}
+    kept: list[dict[str, Any]] = []
+    for row in rows:
+        old = draft[row["start"]:row["end"]]
+        row["text"] = _without_echo(row["text"], draft[:row["start"]], draft[row["end"]:])
+        if kept and kept[-1]["last"] + 1 == row["first"]:
+            row["text"] = _without_echo(row["text"], kept[-1]["text"], "")
+        echoed = next((
+            units[position][0] for position in (row["first"] - 1, row["last"] + 1)
+            if 0 <= position < len(units) and position not in replaced
+            and _repeats(row["text"], units[position][2]) and not _repeats(old, units[position][2])
+        ), "")
+        if echoed:
+            problems.append(f"{row['name']} 的 text 把没有换的 {echoed} 又写了一遍，删掉这一句，或者把它也算进 from、to")
+        elif row["text"] != old:
+            kept.append(row)
+    rows = kept
+    while rows:
+        text, placed = _splice(draft, rows)
+        broken = next((
+            row for row, (start, end) in zip(rows, placed)
+            if _uneven(_paragraphs_around(text, start, end)) and not _uneven(_paragraphs_around(draft, row["start"], row["end"]))
+        ), None)
+        if broken is None:
+            break
+        problems.append(f"{broken['name']} 改完以后这一段的引号不成对，要连同引号整段换掉")
+        rows = [row for row in rows if row is not broken]
+    if not rows:
+        return draft, [], problems
+    if sum(row["end"] - row["start"] for row in rows) > MAX_SHARE * len(draft):
+        return draft, [], [*problems, "换掉的文字超过了全章的一半，只改和问题有关的句子"]
+    # A paragraph that was taken out leaves its empty lines behind.
+    gap = "\n\n" if re.search(r"\n[ \t　]*\n", draft) else "\n"
+    return re.sub(rf"[ \t　]*\n(?:[ \t　]*\n){{{len(gap)},}}", gap, text).strip(), rows, problems
+
+
+def _listed_places(result: dict[str, Any], number: int) -> list[str]:
+    """Where the model itself saw finding ``number``."""
+    places = result.get("places")
+    return [
+        f"P{int(a)}-S{int(b)}"
+        for item in (places if isinstance(places, list) else []) if isinstance(item, dict) and item.get("n") == number
+        for a, b in _ID.findall(" ".join(str(unit_id) for unit_id in (item.get("ids") or [])))
+    ]
+
+
+async def edit_chapter(
+    title: str,
+    draft: str,
+    audit: dict[str, Any],
+    *,
+    settings: dict[str, Any],
+    completion: Completion,
+    contract: str = "",
+    spoiled: list[str] | None = None,
+) -> ChapterEdit:
+    """The draft with its confirmed findings corrected; unchanged when that did not work.
+
+    An answer with a broken edit is asked for once more; after that the sound
+    edits are used and the next audit says what is still wrong.
+    """
+    findings = findings_to_mend(draft, audit)
+    if not findings:
+        return ChapterEdit(draft)
+    outcome: list[ChapterEdit] = []
+    tries = 0
+    order = {unit_id: position for position, (unit_id, _start, _sentence) in enumerate(split_draft_units(draft))}
+
+    def validate(result: dict[str, Any]) -> None:
+        nonlocal tries
+        tries += 1
+        if not isinstance(result.get("edits"), list):
+            raise ValueError("字段 edits 必须是数组")
+        text, applied, problems = apply_edits(draft, result["edits"])
+        reasons = {
+            item.get("n"): str(item.get("why", "") or "").strip()[:60]
+            for item in (result.get("left") if isinstance(result.get("left"), list) else []) if isinstance(item, dict)
+        }
+        done = {number for row in applied for number in row["n"]}
+        touched = {position for row in applied for position in range(row["first"], row["last"] + 1)}
+        for number, row in enumerate(findings, start=1):
+            if row["severity"] == "low" or number in reasons:
+                continue
+            missed = [unit_id for unit_id in _listed_places(result, number) if order.get(unit_id, -1) not in touched]
+            if number not in done:
+                problems.append(f"第 {number} 条问题既没有改动，也没有写进 left")
+            elif missed:
+                problems.append(f"第 {number} 条问题在 {'、'.join(missed[:4])} 也有，这几处没有改")
+        if applied:
+            outcome.append(ChapterEdit(text, len(applied), [
+                f"{findings[number - 1]['message'][:40]}：{why}" for number, why in reasons.items()
+                if isinstance(number, int) and 0 < number <= len(findings) and number not in done and why
+            ]))
+        if not applied or (problems and tries == 1):
+            raise ValueError("；".join(problems[:4]) or "没有一条能用的改动")
+
+    try:
+        await completion(
+            settings, edit_messages(title, draft, findings, contract, spoiled),
+            temperature=0.2, max_tokens=min(6000, 1500 + len(draft) // 2), timeout_seconds=240,
+            validate=validate, schema=EDITS_SCHEMA, workload="revision", think=CHECK,
+        )
+    except Exception as exc:  # noqa: BLE001 - the caller can still write the chapter again
+        if not recoverable_model_error(exc):
+            raise
+    return outcome[-1] if outcome else ChapterEdit(draft)

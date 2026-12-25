@@ -9,7 +9,6 @@ from app.core.routing import ServiceError
 
 from app.storage.schema.project import ensure_project_defaults
 from app.core.clock import utc_now
-from app.story.continuity_state import render_continuity_state
 from app.planning.validation import validate_chapter_memory_compact_result
 from app.review.editorial_workflow import (
     begin_stage,
@@ -21,10 +20,8 @@ from app.review.editorial_workflow import (
     reset_from_stage,
 )
 from app.story.evidence import draft_hash
-from app.story.memory_extraction import local_memory_result
 from app.review.manuscript_quality import manuscript_health_report
 from app.review.thread_repair import repair_plot_threads, summarize_thread_repair
-from app.story.memory import normalize_thread_status
 from app.story.memory_integrity import (
     begin_memory_commit,
     get_memory_commit,
@@ -32,13 +29,18 @@ from app.story.memory_integrity import (
     validate_memory_commit,
 )
 from app.review.contracts import ensure_contracts, scan_contracts
-from app.story.memory_extraction import CHAPTER_MEMORY_COMPACT_PROMPT
 from app.writing.craft_settings import craft_setting
 from app.review.editorial_policy import _audit_issues
 from app.story.hook_ledger import record_chapter_hook, settle_hooks
-from app.story.memory_extraction import extract_staged_memory, memory_time_budget, thread_state_block
+from app.story.memory_extraction import (
+    CHAPTER_MEMORY_COMPACT_PROMPT,
+    build_stage_inputs,
+    extract_staged_memory,
+    local_memory_result,
+    memory_time_budget,
+)
 from app.review.memory_settlement import _apply_director_memory, _chapter_number
-from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
+from app.llm.errors import planning_exception_detail, recoverable_model_error
 from app.story.temporal_context import chapter_context
 from app.review.requests import (
     AcceptChapterRequest,
@@ -323,57 +325,7 @@ def install_memory_routes(ctx: Any) -> None:
         content = body.draft.strip() or chapter.get("content", "").strip()
         if len(content) < 100:
             raise ServiceError(400, "章节正文至少需要 100 字")
-        prior = chapter_context(project, chapter_index)
-        memory = prior.get("memory", {})
-        active_threads = [
-            item for item in memory.get("plot_threads", [])
-            if isinstance(item, dict)
-            and normalize_thread_status(item.get("status")) != "closed"
-        ]
-        context = f"""【提取协议】
-    当前是第 {chapter_index + 1} 章。下面“本章正文”是唯一事件证据；计划、旧状态和线索表只用于识别增量，绝不能当成本章已经发生。
-    【已有全书滚动进展】
-    {memory.get('story_so_far', '')}
-    【章前人物权威状态】
-    {bounded_excerpt(json.dumps(prior.get('characters', []), ensure_ascii=False), 9000)}
-    【章前权威事实（更新事实时保留来源，替换时填写 supersedes_id）】
-    {bounded_excerpt(json.dumps(memory.get('facts', [])[-80:], ensure_ascii=False), 7000)}
-    【章前开放线索（更新时必须复用 id，不得换名复制）】
-    {bounded_excerpt(json.dumps(active_threads[-50:], ensure_ascii=False), 9000)}
-    【章前动态关系】
-    {bounded_excerpt(json.dumps(memory.get('relationships', [])[-50:], ensure_ascii=False), 5000)}
-    【当前章节】
-    章节：{chapter.get('title', '')}
-    已有角色：{', '.join(item.get('name','') for item in project.get('characters', []))}
-    本章计划：{json.dumps(chapter.get('plan', {}), ensure_ascii=False)}
-    本章正文：
-    {bounded_excerpt(content, 18000)}"""
-        # Staged extraction: the chapter text is an identical shared prefix and
-        # each stage only receives the prior state it needs.
-        shared_context = f"""【提取协议】
-    当前是第 {chapter_index + 1} 章。下面“本章正文”是唯一事件证据；计划、旧状态和线索表只用于识别增量，绝不能当成本章已经发生。
-    【当前章节】
-    章节：{chapter.get('title', '')}
-    已有角色：{', '.join(item.get('name','') for item in project.get('characters', []))}
-    本章计划：{json.dumps(chapter.get('plan', {}), ensure_ascii=False)}
-    本章正文：
-    {bounded_excerpt(content, 18000)}"""
-        state_blocks = {
-            "story_so_far": f"【已有全书滚动进展】\n{memory.get('story_so_far', '')}",
-            "characters": "【章前人物权威状态】\n" + bounded_excerpt(
-                json.dumps(prior.get('characters', []), ensure_ascii=False), 9000
-            ),
-            "facts": "【章前权威事实（更新事实时保留来源，替换时填写 supersedes_id）】\n" + bounded_excerpt(
-                json.dumps(memory.get('facts', [])[-80:], ensure_ascii=False), 7000
-            ),
-            "plot_threads": thread_state_block(active_threads),
-            "relationships": "【章前动态关系】\n" + bounded_excerpt(
-                json.dumps(memory.get('relationships', [])[-50:], ensure_ascii=False), 5000
-            ),
-            "objects": "【章前道具与伤势状态】\n" + (
-                render_continuity_state(prior, chapter_index) or "暂无记录"
-            ),
-        }
+        shared_context, state_blocks = build_stage_inputs(project, chapter_index, content)
         try:
             result = await extract_staged_memory(
                 project.get("settings", {}),
@@ -390,7 +342,7 @@ def install_memory_routes(ctx: Any) -> None:
                         project.get("settings", {}),
                         [
                             {"role": "system", "content": CHAPTER_MEMORY_COMPACT_PROMPT},
-                            {"role": "user", "content": context},
+                            {"role": "user", "content": "\n".join([shared_context, *state_blocks.values()])},
                         ],
                         temperature=0.1,
                         max_tokens=850,
@@ -403,7 +355,8 @@ def install_memory_routes(ctx: Any) -> None:
                     if compact.get("story_so_far"):
                         compact["story_so_far"] = str(compact["story_so_far"])[:4000]
                     else:
-                        old_story = str(memory.get("story_so_far", "")).strip()
+                        prior = chapter_context(project, chapter_index).get("memory", {})
+                        old_story = str(prior.get("story_so_far", "")).strip()
                         addition = f"{chapter.get('title', '本章')}：{compact['summary']}"
                         compact["story_so_far"] = "\n".join(
                             item for item in (old_story, addition) if item

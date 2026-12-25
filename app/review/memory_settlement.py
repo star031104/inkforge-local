@@ -8,6 +8,7 @@ from typing import Any
 
 from app.core.clock import utc_now
 from app.review.editorial_workflow import incomplete_memory_stages, sync_memory_repair
+from app.story.cast import card_name, card_names, cast_names, names_of, use_card_names
 from app.story.evidence import verify_quote
 from app.story.knowledge import project_accepted_memory_to_knowledge
 from app.review.manuscript_quality import refresh_learned_fatigue
@@ -16,7 +17,7 @@ from app.story.memory import normalize_thread_status, normalize_thread_timing
 from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
 from app.story.continuity_state import apply_continuity_updates
 from app.story.matters import apply_matter_updates
-from app.story.minor_people import apply_minor_people, cast_names
+from app.story.minor_people import apply_minor_people
 from app.story.thread_ledger import find_same_thread, new_thread_allowance, open_threads, thread_tier
 from app.story.temporal_context import DYNAMIC_FIELDS, finish_memory_rebuild, prepare_memory_rebuild
 
@@ -151,6 +152,7 @@ def _apply_director_memory(
     rebuild_current_projection: bool = False,
 ) -> list[str]:
     prepare_memory_rebuild(project, chapter)
+    use_card_names(project, result)
     warnings: list[str] = []
     number = _chapter_number(project, chapter)
     latest_settled_number = max(
@@ -726,13 +728,14 @@ def _apply_director_memory(
 
 def _fact_entities(project: dict[str, Any], fact: dict[str, Any]) -> set[str]:
     """Entity keys a fact is about: its tags, else character names in its text."""
-    terms = {_memory_key(tag) for tag in _string_list(fact.get("tags"), 16)}
+    names = card_names(project)
+    terms = {_memory_key(card_name(names, tag) or tag) for tag in _string_list(fact.get("tags"), 16)}
     if not terms:
         text = _memory_key(fact.get("text"))
         terms = {
             _memory_key(item.get("name"))
             for item in project.get("characters", [])
-            if isinstance(item, dict) and _memory_key(item.get("name")) and _memory_key(item.get("name")) in text
+            if any(_memory_key(name) in text for name in names_of(item) if len(name) >= 2)
         }
     return {term for term in terms if len(term) >= 2}
 

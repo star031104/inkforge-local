@@ -10,14 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.story.cast import cast_names
+
 STALE_AFTER = 3
 MAX_REMINDERS = 2
-
-
-def _names(project: dict[str, Any]) -> set[str]:
-    return {
-        str(item.get("name", "")).strip() for item in project.get("characters", []) if isinstance(item, dict)
-    }
 
 
 def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
@@ -28,7 +24,7 @@ def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
     """
     if index <= 0:
         return []
-    names = _names(project)
+    names = cast_names(project)
     chapters = project.get("chapters", [])[:index]
     quiet = []
     for anchor in project.get("planning", {}).get("master", {}).get("reader_anchors", []):

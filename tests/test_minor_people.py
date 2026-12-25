@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from app.storage.schema.project import ensure_project_defaults
 from app.story.authority_text import render_people
+from app.story.cast import cast_names
 from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs
 from app.story.minor_people import (
     apply_minor_people,
-    cast_names,
     minor_named,
     minor_states,
     render_minor_people,

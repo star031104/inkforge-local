@@ -29,6 +29,7 @@ from typing import Any
 
 from app.llm.budget import ContextBudgetError
 from app.core.text import bounded_excerpt
+from app.story.cast import who_is_who
 from app.story.chapter_moves import MOVE_KINDS
 from app.story.core_facts import render_core_facts
 from app.story.continuity_state import render_continuity_state
@@ -37,6 +38,7 @@ from app.llm.client import ModelContentFilteredError
 from app.story.matters import chapter_day, render_matters
 from app.story.memory import normalize_thread_status
 from app.story.minor_people import render_minor_people
+from app.story.standing_errors import error_line, standing_errors
 from app.story.thread_ledger import new_thread_allowance
 from app.llm.errors import planning_exception_detail, recoverable_model_error
 
@@ -409,17 +411,23 @@ def build_stage_inputs(
         item for item in memory.get("plot_threads", [])
         if isinstance(item, dict) and normalize_thread_status(item.get("status")) != "closed"
     ]
-    people = ", ".join(str(item.get("name", "")) for item in project.get("characters", []) if isinstance(item, dict))
+    people = who_is_who(project)
+    one_name = "写人名一律用括号前的名字，正文里用的是别的叫法也一样。\n" if "（也叫" in people else ""
     shared_context = (
         "【提取协议】\n"
         f"当前是第 {chapter_index + 1} 章。下面“本章正文”是唯一事件证据；计划、旧状态和线索表只用于识别增量，绝不能当成本章已经发生。\n"
         "【当前章节】\n"
         f"章节：{chapter.get('title', '')}\n"
-        f"已有角色：{people}\n"
+        f"已有角色：{people}\n{one_name}"
         f"本章计划：{json.dumps(chapter.get('plan', {}), ensure_ascii=False)}\n"
         "本章正文：\n"
         f"{bounded_excerpt(content, 18000)}"
     )
+    if wrong := standing_errors(chapter):
+        shared_context += (
+            "\n【审校确认本章写错的地方】写错的说法不要记进摘要、事实、状态和任何台账，照“应当以这句为准”的说法记：\n- "
+            + "\n- ".join(error_line(item) for item in wrong)
+        )
     grounds = render_core_facts(prior, chapter_index + 1)
     state_blocks = {
         "story_so_far": f"【已有全书滚动进展】\n{memory.get('story_so_far', '')}",

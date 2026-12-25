@@ -21,6 +21,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import REHEARSAL_SCHEMA
+from app.story.authority_text import people_named
+from app.story.cast import names_of
 from app.story.epistemics import render_epistemic_context
 from app.story.temporal_context import chapter_context
 from app.writing.craft_settings import craft_setting
@@ -62,14 +64,13 @@ def rehearsal_cast(project: dict[str, Any], chapter: dict[str, Any], limit: int 
         str(chapter.get(key, "")) for key in ("route", "plan", "scene_goal", "summary")
     )
     pov = str((chapter.get("plan") or {}).get("pov_character", "")) if isinstance(chapter.get("plan"), dict) else ""
+    named = people_named(project, f"{route_text}\n{pov}")
     cast = []
     for character in project.get("characters", []):
-        name = str(character.get("name", "")).strip()
-        if not name or not character.get("active", True):
+        if str(character.get("name", "")).strip() not in named or not character.get("active", True):
             continue
         major = str(character.get("importance", "supporting")) in {"main", "major"}
-        if name in route_text or name == pov:
-            cast.append((0 if major else 1, character))
+        cast.append((0 if major else 1, character))
     cast.sort(key=lambda item: item[0])
     selected = [item[1] for item in cast][:limit]
     return selected if len(selected) >= 2 else []
@@ -150,8 +151,9 @@ async def rehearse_dialogue(
             _text(character.get("knowledge_baseline", character.get("knowledge"))),
         ])
         samples = _voice_samples(view, name)
+        others = "、".join(names_of(character)[1:4])
         user = (
-            f"【你是】{name}｜身份：{_text(character.get('role'))}\n"
+            f"【你是】{name}{f'（旁人也叫你 {others}）' if others else ''}｜身份：{_text(character.get('role'))}\n"
             f"【性格】{_text(character.get('personality'))}\n"
             f"【说话方式】{_text(character.get('voice'))}\n"
             f"【绝不会做的事】{_text(character.get('hard_limits'))}\n"

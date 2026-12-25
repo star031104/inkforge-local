@@ -1,0 +1,324 @@
+"""Findings are corrected with the whole chapter in view."""
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+
+import pytest
+
+from app.director.draft_choice import what_went_wrong
+from app.director.final_fixes import correct_passed_draft
+from app.review import focused_critics
+from app.review.chapter_edits import (
+    MAX_FINDINGS,
+    ChapterEdit,
+    apply_edits,
+    edit_chapter,
+    edit_event,
+    edit_messages,
+    findings_to_mend,
+    needs_new_text,
+)
+from app.review.focused_critics import plan_verification, remember_run, run_focused_critics
+from app.story.evidence import number_draft, split_draft_units
+from app.story.fact_slips import SLIPS
+
+DRAFT = """宋九把白灯挂上桅杆。潮还在涨。
+
+豆子数着台阶。他一声也不吭。
+
+“宋九。潮房书手，今夜来对鼓点。”廖三把门推开，“你倒是来得早。”
+
+“灯不对。”宋九说。
+
+他摘下白灯，换上红灯。远处有人喊了一声。"""
+
+
+def _finding(message: str, *ids: str, severity: str = "medium", **extra) -> dict:
+    return {
+        "severity": severity, "category": "设定", "message": message, "suggestion": "照规矩写", "checker": "world",
+        "evidence_verified": True, "evidence": [{"id": item, "quote": ""} for item in ids],
+        "authority_evidence": "涨潮挂红灯，落潮挂白灯", **extra,
+    }
+
+
+def _audit(*issues: dict, local: list | None = None, **extra) -> dict:
+    return {"score": 80, "verdict": "revise", "issues": list(issues), "local_checks": {"issues": local or []}, **extra}
+
+
+def _edit(start: str, text: str, end: str = "", *numbers: int) -> dict:
+    return {"n": list(numbers) or [1], "from": start, "to": end or start, "text": text}
+
+
+def _answering(*answers: dict):
+    """A model that gives ``answers`` in turn and retries like the real one."""
+    asked: list[list[dict]] = []
+
+    async def completion(_settings, messages, *, validate, **_options):
+        for number, answer in enumerate(answers):
+            asked.append(messages)
+            try:
+                validate(answer)
+                return answer, []
+            except ValueError as exc:
+                if number + 1 == len(answers):
+                    raise
+                messages = [*messages, {"role": "user", "content": str(exc)}]
+        raise AssertionError("no answer left")
+
+    return completion, asked
+
+
+def _mend(audit: dict, *answers: dict, draft: str = DRAFT, **extra) -> tuple[ChapterEdit, list]:
+    completion, asked = _answering(*answers)
+    return asyncio.run(edit_chapter("验灯", draft, audit, settings={}, completion=completion, **extra)), asked
+
+
+# --- putting edits in -----------------------------------------------------------
+
+def test_edits_change_only_the_sentences_they_name():
+    text, applied, problems = apply_edits(DRAFT, [_edit("P1-S1", "宋九把红灯挂上桅杆。"), _edit("P5-S1", "他把红灯的灯芯剪短。")])
+    assert problems == [] and len(applied) == 2
+    assert text == DRAFT.replace("宋九把白灯挂上桅杆。", "宋九把红灯挂上桅杆。").replace(
+        "他摘下白灯，换上红灯。", "他把红灯的灯芯剪短。"
+    )
+
+
+def test_a_copy_of_the_neighbouring_sentence_is_taken_out_again():
+    # The cut went through a line of dialogue, and the other half was written as well.
+    text, applied, _problems = apply_edits(DRAFT, [_edit("P3-S1", "“宋九，记档的。潮房书手，今夜来对鼓点。”廖三把门推开，“你倒是来得早。”")])
+    assert applied and text.count("潮房书手，今夜来对鼓点。") == 1 and "“宋九，记档的。潮房书手" in text
+    text, applied, _problems = apply_edits(DRAFT, [_edit("P5-S2", "他摘下白灯，换上红灯。远处鼓响了一声。")])
+    assert applied and text.count("他摘下白灯，换上红灯。") == 1 and text.endswith("远处鼓响了一声。")
+    # Also when the sentence before was replaced in the same answer.
+    text, applied, _problems = apply_edits(DRAFT, [
+        _edit("P5-S1", "他把红灯的灯芯剪短。"), _edit("P5-S2", "他把红灯的灯芯剪短。远处鼓响了一声。"),
+    ])
+    assert len(applied) == 2 and text.count("灯芯剪短") == 1
+
+
+def test_an_edit_that_repeats_an_untouched_sentence_in_other_words_is_refused():
+    text, applied, problems = apply_edits(DRAFT, [_edit("P5-S1", "远处有人喊了一声，他没理会，把红灯挂稳。")])
+    assert text == DRAFT and applied == [] and "P5-S2 又写了一遍" in problems[0]
+
+
+def test_quotation_marks_must_stay_even():
+    text, applied, problems = apply_edits(DRAFT, [_edit("P4-S1", "“灯不对，得换红的。宋九说。"), _edit("P1-S2", "潮正往上涨。")])
+    assert [row["name"] for row in applied] == ["P1-S2"] and "引号不成对" in problems[0]
+    assert "“灯不对。”宋九说。" in text and "潮正往上涨。" in text
+
+
+def test_overlapping_unknown_and_oversized_edits_are_named():
+    _text, applied, problems = apply_edits(DRAFT, [
+        _edit("P1-S1", "宋九把红灯挂上桅杆。潮还在涨。", "P1-S2"), _edit("P1-S2", "潮在涨。"), _edit("P9-S1", "无。"), "坏",
+    ])
+    assert len(applied) == 1 and len(problems) == 3
+    assert any("合成一条" in item for item in problems) and any("不存在" in item for item in problems)
+    text, applied, problems = apply_edits(DRAFT, [_edit("P1-S1", "全改了。", "P4-S1")])
+    assert text == DRAFT and applied == [] and "一半" in problems[-1]
+
+
+def test_a_removed_paragraph_leaves_no_hole():
+    text, applied, _problems = apply_edits(DRAFT, [_edit("P4-S1", "")])
+    assert applied and "灯不对" not in text and "\n\n\n" not in text
+    single = DRAFT.replace("\n\n", "\n")
+    text, _applied, _problems = apply_edits(single, [_edit("P4-S1", "")])
+    assert "\n\n" not in text
+
+
+# --- what is asked ----------------------------------------------------------------
+
+def test_findings_carry_their_places_and_what_is_right():
+    audit = _audit(
+        _finding("涨潮时挂了白灯", "P1-S1", severity="high"), _finding("没有依据的话", "P2-S1", evidence_verified=False),
+        _finding("小事", "P2-S2", severity="low"), _finding("要复核的小事", "P2-S2", severity="low", needs_review=True),
+        local=[
+            {"severity": "medium", "category": "长度", "message": "太短"},
+            {"severity": "low", "category": "口癖", "message": "常用词多"},
+            {"severity": "medium", "category": "时辰", "message": "时辰算错", "source": SLIPS, "evidence": [{"quote": "潮还在涨。"}]},
+        ],
+        contract_report=[{"id": "C2", "kind": "伏笔", "text": "提到老梁", "status": "missing"},
+                         {"id": "C1", "kind": "目标", "text": "验灯", "status": "done"}],
+    )
+    found = findings_to_mend(DRAFT, audit)
+    assert [(row["severity"], row["message"][:6]) for row in found] == [
+        ("high", "涨潮时挂了白"), ("medium", "时辰算错"), ("medium", "伏笔“提到老"), ("low", "小事"),
+    ]
+    assert found[0]["ids"] == ["P1-S1"] and found[1]["ids"] == ["P1-S2"]
+    sent = edit_messages("验灯", DRAFT, found, "C1 目标：验灯", ["改出了新毛病：灯换了两次"])[1]["content"]
+    assert "以此为准：涨潮挂红灯，落潮挂白灯" in sent and "审校指出的位置：P1-S1" in sent
+    assert "C1 目标：验灯" in sent and "灯换了两次" in sent and "[P5-S1]他摘下白灯" in sent
+
+
+def test_an_unclosed_quotation_is_located_by_the_program():
+    broken = DRAFT.replace("“灯不对。”宋九说。", "“灯不对。宋九说。")
+    found = findings_to_mend(broken, _audit(local=[{"severity": "high", "category": "标点未闭合", "message": "引号不成对"}]))
+    assert found[0]["ids"] == ["P4-S1"]
+
+
+def test_only_a_chapter_wrong_nearly_everywhere_is_written_again():
+    assert not needs_new_text(_audit(*(_finding(str(n), "P1-S1") for n in range(MAX_FINDINGS))))
+    assert needs_new_text(_audit(*(_finding(str(n), "P1-S1") for n in range(MAX_FINDINGS + 1))))
+
+
+# --- one call for the whole chapter -------------------------------------------------
+
+LAMPS = _finding("涨潮时挂了白灯", "P1-S1", severity="high")
+BOTH = {
+    "places": [{"n": 1, "ids": ["P1-S1", "P5-S1"]}],
+    "edits": [_edit("P1-S1", "宋九把红灯挂上桅杆。"), _edit("P5-S1", "他把红灯的灯芯剪短。")],
+}
+
+
+def test_a_place_the_model_saw_but_did_not_change_is_asked_for_again():
+    mended, asked = _mend(_audit(LAMPS), {**BOTH, "edits": BOTH["edits"][:1]}, BOTH)
+    assert mended.changed == 2 and "白灯" not in mended.draft
+    assert "第 1 条问题在 P5-S1 也有" in asked[1][-1]["content"]
+    assert edit_event(mended) == "对照全章改了 2 处，其余文字没有动"
+
+
+def test_a_finding_that_was_passed_over_is_asked_for_again():
+    second = _finding("鼓点不对", "P3-S1")
+    mended, asked = _mend(_audit(LAMPS, second), BOTH, {**BOTH, "left": [{"n": 2, "why": "原文没有写错"}]})
+    assert "第 2 条问题既没有改动，也没有写进 left" in asked[1][-1]["content"]
+    assert mended.changed == 2 and mended.left == ["鼓点不对：原文没有写错"] and "原文没有写错" in edit_event(mended)
+
+
+def test_the_sound_edits_of_a_poor_answer_are_still_used():
+    half = {**BOTH, "edits": [BOTH["edits"][0], _edit("P4-S1", "“灯不对。宋九说。")]}
+    mended, asked = _mend(_audit(LAMPS), half, {"edits": []})
+    assert len(asked) == 2 and mended.changed == 1 and "宋九把红灯挂上桅杆。" in mended.draft
+
+
+def test_no_usable_answer_leaves_the_draft_alone():
+    mended, _asked = _mend(_audit(LAMPS), {"edits": []}, {"edits": [_edit("P1-S1", "宋九把白灯挂上桅杆。")]})
+    assert mended == ChapterEdit(DRAFT)
+    mended, asked = _mend(_audit(), BOTH)
+    assert mended == ChapterEdit(DRAFT) and asked == []
+
+
+def test_a_real_fault_is_not_swallowed():
+    async def broken(*_args, **_kwargs):
+        raise AttributeError("bug")
+
+    with pytest.raises(AttributeError):
+        asyncio.run(edit_chapter("验灯", DRAFT, _audit(LAMPS), settings={}, completion=broken))
+
+
+# --- after a refused revision ---------------------------------------------------------
+
+def test_the_next_attempt_is_told_what_went_wrong():
+    kept = _audit(LAMPS)
+    refused = _audit(
+        {**LAMPS, "verification": "unresolved", "verification_note": "第五段还是白灯"},
+        _finding("灯换了两次", "P5-S1", evidence=[{"id": "P5-S1", "quote": "他又换上红灯。"}]),
+        _finding("小事", "P2-S1", severity="low"),
+    )
+    lines = what_went_wrong(kept, refused, "旧稿节奏更稳")
+    assert lines == [
+        "这一条没有改掉：涨潮时挂了白灯（第五段还是白灯）",
+        "改出了新毛病：灯换了两次，写的是“他又换上红灯。”",
+        "两版放在一起读，旧稿更好：旧稿节奏更稳",
+    ]
+
+
+# --- a chapter that passed with a task unwritten ----------------------------------------
+
+def _passed(**extra) -> dict:
+    return {"draft": DRAFT, "audit": {**_audit(**extra), "score": 92, "verdict": "pass"}, "contract": {"passed": True}}
+
+
+@pytest.mark.parametrize(("status", "kept"), [("done", True), ("partial", False)])
+def test_an_unwritten_task_of_a_passed_chapter_is_added(status, kept):
+    task = {"id": "C2", "kind": "伏笔", "text": "提到老梁"}
+    best = _passed(contract_report=[{**task, "status": "missing"}])
+
+    async def mend(text, _audit_found):
+        return ChapterEdit(text + "老梁要是在，会骂他。", 1)
+
+    async def read(text):
+        return {**_passed(contract_report=[{**task, "status": status}]), "draft": text}
+
+    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 85, mend=mend, read=read))
+    assert ("老梁" in chosen["draft"]) is kept and bool(corrected) is kept and bool(left) is not kept
+
+
+# --- checking a corrected draft ------------------------------------------------------------
+
+BLOCKS = {
+    "characters": "宋九", "facts": "f", "world": "w", "narrative": "n",
+    "route": "要完成的事（评审会逐项核对）：\nC1 目标：把灯挂对\nC2 伏笔：提到老梁",
+}
+
+
+@pytest.fixture
+def runs():
+    focused_critics._last_runs.clear()
+    yield focused_critics._last_runs
+    focused_critics._last_runs.clear()
+
+
+def test_a_check_after_correction_still_knows_the_unwritten_tasks(runs):
+    # Two sentences more at the front: the ids of everything behind them move.
+    long = DRAFT + "\n\n" + "\n\n".join(f"第{n}级台阶上有水。他扶着墙走。" for n in range(12))
+    remember_run("k", long, [], BLOCKS, contract_status=[
+        {"id": "C1", "status": "done", "evidence_ids": ["P5-S1"]}, {"id": "C2", "status": "missing", "evidence_ids": []},
+    ])
+    fresh = "老梁要是在，会骂他。\n\n" + long
+    sent = []
+
+    async def completion(_settings, messages, **_options):
+        sent.append(messages[-1]["content"])
+        if "修订复核" in sent[-1]:
+            return {"results": [{"id": "C2", "status": "resolved", "evidence_ids": ["P1-S1"]}]}, []
+        return {"issues": []}, []
+
+    result, _warnings = asyncio.run(run_focused_critics(
+        {}, BLOCKS, number_draft(fresh), completion=completion, audit_key="k", draft=fresh,
+    ))
+    assert result["audit_mode"] == "verify" and any("C2" in text and "伏笔：提到老梁" in text for text in sent)
+    ids = {unit_id: sentence for unit_id, _start, sentence in split_draft_units(fresh)}
+    assert [(item["id"], item["status"]) for item in result["contract_status"]] == [("C1", "done"), ("C2", "done")]
+    assert ids[result["contract_status"][0]["evidence_ids"][0]] == "他摘下白灯，换上红灯。"
+    assert runs["k"]["contract_status"] == result["contract_status"]
+
+
+def test_the_closest_audited_draft_is_compared(runs):
+    base = "\n\n".join(f"第{n}级台阶上有水，他扶着墙慢慢往下走。" for n in range(20))
+    refused = base.replace("第3级", "第三级").replace("第4级", "第四级")
+    remember_run("k", base, [], BLOCKS, issues=[_finding("台阶数不对", "P1-S1")])
+    remember_run("k", refused, [], BLOCKS, issues=[_finding("改坏了", "P4-S1")])
+    plan = plan_verification("k", base.replace("第9级", "第九级"), BLOCKS)
+    assert plan["previous"]["draft"] == base and len(plan["changed"]) == 1
+    assert "earlier" not in deepcopy(runs["k"]["earlier"][0])
+
+
+def test_a_corrected_sentence_against_one_that_stayed_is_reported(runs):
+    base = "\n\n".join([DRAFT, *(f"第{n}级台阶上有水，他扶着墙慢慢往下走。" for n in range(12))])
+    remember_run("k", base, [], BLOCKS, issues=[_finding("涨潮时挂了白灯", "P1-S1")])
+    fresh = base.replace("宋九把白灯挂上桅杆。", "宋九把红灯挂上桅杆。")
+
+    async def completion(_settings, messages, **_options):
+        if "修订复核" in messages[-1]["content"]:
+            return {"results": [{"id": "", "status": "resolved"}]}, []
+        return {"issues": [
+            {"checker": "facts", "severity": "medium", "message": "先挂红灯，后面又从白灯换成红灯", "evidence_ids": ["P1-S1", "P5-S1"]},
+            {"checker": "facts", "severity": "medium", "message": "和改动无关", "evidence_ids": ["P2-S1"]},
+        ]}, []
+
+    result, _warnings = asyncio.run(run_focused_critics(
+        {}, BLOCKS, number_draft(fresh), completion=completion, audit_key="k", draft=fresh,
+    ))
+    assert "先挂红灯，后面又从白灯换成红灯" in [item["message"] for item in result["issues"]]
+    assert result["out_of_scope_dropped"] == 1
+
+
+# --- reading the answer ---------------------------------------------------------------------
+
+def test_quotation_marks_inside_a_sound_answer_are_left_alone():
+    from app.llm.structured_output import parse_json_response
+
+    text = parse_json_response('{"edits": [{"text": "他说: “灯不对。” , 又说: “换红的。”"}]}')["edits"][0]["text"]
+    assert text == "他说: “灯不对。” , 又说: “换红的。”"
+    assert parse_json_response('{“left”: [“一”,], “n”: 1}') == {"left": ["一"], "n": 1}
+    assert parse_json_response('{"text": "第一段。\n第二段。"}') == {"text": "第一段。\n第二段。"}

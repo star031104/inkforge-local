@@ -1,7 +1,7 @@
 """Director prose generation.
 
 Compact per-scene prompts, dialogue rehearsal, anti-slop, best-of-n drafts and
-evidenced local patches.
+corrections of a chapter in place.
 """
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from typing import Any
 from app.core.clock import utc_now
 from app.planning.genre_profiles import is_period_setting
 from app.planning.plan_review import normalize_scenes, scene_beat
+from app.story.authority_text import people_named
+from app.story.cast import names_of
 from app.story.debate import render_debate_for_prompt
 from app.writing.prose import (
     _clean_repair_continuation,
@@ -47,7 +49,8 @@ from app.writing.craft_settings import craft_setting
 from app.writing.dialogue_rehearsal import rehearse_dialogue, should_rehearse
 from app.writing.lookback import run_lookback, should_lookback
 from app.llm.client import chat_with_tools
-from app.review.editorial_policy import _targeted_refinement_findings, locate_excerpts
+from app.review.chapter_edits import ChapterEdit, edit_chapter
+from app.story.chapter_contract import render_contract
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
 from app.llm.errors import bounded_excerpt, planning_exception_detail
@@ -304,12 +307,7 @@ def install(ctx: DirectorContext) -> None:
                     8,
                     indexed_hits=scene_request.get("_indexed_memory_hits", []),
                 )
-                active_names = {
-                    str(item.get("name", "")).strip()
-                    for item in scene_project.get("characters", [])
-                    if str(item.get("name", "")).strip()
-                    and str(item.get("name", "")).strip() in compact_query
-                }
+                active_names = people_named(scene_project, compact_query)
                 main_name = next(
                     (
                         str(item.get("name", "")).strip()
@@ -327,8 +325,9 @@ def install(ctx: DirectorContext) -> None:
                     name = str(item.get("name", "")).strip()
                     if not name or name not in active_names or not item.get("active", True):
                         continue
+                    others = "、".join(names_of(item)[1:4])
                     character_lines.append(
-                        f"【{name}】身份：{item.get('role', '')}；"
+                        f"【{name}】{f'也叫：{others}；' if others else ''}身份：{item.get('role', '')}；"
                         f"设定：{bounded_excerpt(str(item.get('description', '')), 260)}；"
                         f"眼下的伤势与外观：{item.get('appearance_state', '') or '无变化'}；"
                         f"人格：{item.get('personality', '')}；"
@@ -829,75 +828,16 @@ def install(ctx: DirectorContext) -> None:
         task.update(saved)
         return selection["text"]
 
-    async def _director_patch_refinement_excerpts(
+    async def _director_mend_chapter(
         project: dict[str, Any], chapter: dict[str, Any], draft: str,
-        audit: dict[str, Any], target_chars: int,
-    ) -> str:
-        """Repair a few evidenced passages; one that cannot be repaired stays as it is.
-
-        Every passage is located before the first model call, and replacements
-        are applied back to front so earlier positions stay valid.  The next
-        audit reports what is still wrong.
-        """
-        findings = locate_excerpts(draft, _targeted_refinement_findings(audit))
-        if not findings:
-            return draft
-        replacements: list[tuple[int, int, str]] = []
-        settings = _effective_prose_settings(
-            project.get("settings", {}), min(1200, max(300, target_chars)), "revision"
+        audit: dict[str, Any], spoiled: list[str] | None = None,
+    ) -> ChapterEdit:
+        """The draft with its confirmed findings corrected in place, or unchanged."""
+        return await edit_chapter(
+            str(chapter.get("title", "")), draft, audit,
+            settings=project.get("settings", {}), completion=run_structured_completion,
+            contract=render_contract(chapter), spoiled=spoiled,
         )
-        for finding in findings:
-            quote, start, end = finding["quote"], finding["start"], finding["end"]
-            before = draft[max(0, start - 260):start]
-            after = draft[end:end + 260]
-            messages = [
-                {
-                    "role": "system",
-                    "content": (
-                        "你是中文小说局部精修编辑。只重写给定问题段落，问题之外的事件、人物、"
-                        "时间顺序和叙事视角都保持原样。给出“依据”时，段落里和它不合的说法以依据为准改正，"
-                        "写得像本来就是这样，不要在正文里解释或补一段来历。"
-                        "输出一段可直接替换的小说正文；不要标题、说明、引号包裹或修改计划。"
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        f"【章节】{chapter.get('title', '')}\n"
-                        f"【问题】[{finding['category']}] {finding['message']}\n"
-                        + (f"【依据（以此为准）】{finding['authority']}\n" if finding.get("authority") else "")
-                        + f"【修复要求】{finding['suggestion'] or '换用新的具体动作、观察与人物反应表达。'}\n"
-                        f"【前文】{before}\n【必须替换的段落】{quote}\n【后文】{after}\n"
-                        "只输出替换段落，保持与前后文自然衔接。"
-                    ),
-                },
-            ]
-            try:
-                replacement = await chat_once(
-                    settings,
-                    messages,
-                    temperature=0.35,
-                    max_tokens=min(1200, max(320, len(quote) * 3)),
-                    timeout_seconds=180,
-                )
-                replacement, _notes = _sanitize_generated_prose(replacement)
-                replacement = replacement.strip().strip("`\n")
-            except Exception:  # noqa: BLE001 - this passage stays; the others may still be repaired
-                continue
-            replacement_chars, quote_chars = _prose_char_count(replacement), _prose_char_count(quote)
-            if (
-                # A short sentence may be replaced by a short one.
-                replacement_chars < max(min(18, int(quote_chars * 0.7)), int(quote_chars * 0.45))
-                or replacement_chars > max(500, int(quote_chars * 2.2))
-                or quote in replacement
-                or _director_candidate_gate_failures(replacement, max(300, len(quote)))
-            ):
-                continue
-            replacements.append((start, end, replacement))
-        patched = draft
-        for start, end, replacement in reversed(replacements):
-            patched = patched[:start] + replacement + patched[end:]
-        return patched
 
     ctx.register(
         _director_generate_prose_raw,
@@ -905,5 +845,5 @@ def install(ctx: DirectorContext) -> None:
         _chapter_lookback,
         _director_generate_prose,
         _director_initial_draft,
-        _director_patch_refinement_excerpts,
+        _director_mend_chapter,
     )

@@ -1,0 +1,92 @@
+"""One person, several names: 本名, 化名 and 职称 lead to the same card.
+
+In a book about crossing over, rebirth or a life under a false name the card
+says 孟川 and everybody on the page says 宋九.  The extraction writes down
+whichever it has just read; a state, a relation or a thing in hand that is
+filed under the other name is lost to every later chapter.  Whatever names a
+person is therefore led back to the name on the card before it is stored.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+_BRACKETS = re.compile(r"[（(\[【]([^（()）\[\]【】]+)[）)\]】]")
+_SEPARATORS = re.compile(r"[/／|、,，]")
+# Where an extraction names people: part of the result, fields with one name, fields with a list.
+_PEOPLE = (
+    ("character_updates", ("name",), ()),
+    ("relationship_updates", ("left", "right", "from", "to"), ()),
+    ("injury_updates", ("character",), ()),
+    ("item_updates", ("holder",), ()),
+    ("description_updates", ("character",), ()),
+    ("matters", ("who", "to"), ()),
+    ("timeline", (), ("participants",)),
+    ("plot_threads", (), ("stakeholders", "knowledge_holders")),
+)
+
+
+def names_of(character: Any) -> list[str]:
+    """The name on the card first, then every other name."""
+    if not isinstance(character, dict):
+        return []
+    aliases = character.get("aliases") or []
+    if isinstance(aliases, str):
+        aliases = re.split(r"[,，、;；\n]", aliases)
+    return [name for name in dict.fromkeys(
+        str(value or "").strip() for value in (character.get("name"), *(aliases if isinstance(aliases, list) else []))
+    ) if name]
+
+
+def cast_names(project: dict[str, Any]) -> set[str]:
+    return {name for item in project.get("characters", []) or [] for name in names_of(item)}
+
+
+def card_names(project: dict[str, Any]) -> dict[str, str]:
+    """Every name of the cast to the name on the card; one that two people share names neither."""
+    cast = [names for item in project.get("characters", []) or [] if (names := names_of(item))]
+    own = {names[0].casefold(): names[0] for names in cast}
+    found: dict[str, str] = {}
+    shared: set[str] = set()
+    for name, *aliases in cast:
+        for alias in aliases:
+            key = alias.casefold()
+            if found.setdefault(key, name) != name:
+                shared.add(key)
+    return {key: name for key, name in found.items() if key not in shared} | own
+
+
+def card_name(names: dict[str, str], written: Any) -> str:
+    """The name on the card for ``written``; ``""`` for somebody without a card.
+
+    宋九（孟川） and 孟川/宋九 are read as well, as long as they mean one person.
+    """
+    text = str(written or "").strip()
+    if found := names.get(text.casefold()):
+        return found
+    parts = [_BRACKETS.sub("", text), *_BRACKETS.findall(text)] if _BRACKETS.search(text) else _SEPARATORS.split(text)
+    meant = {names.get(part.strip().casefold(), "") for part in parts if part.strip()}
+    return meant.pop() if len(meant) == 1 else ""
+
+
+def use_card_names(project: dict[str, Any], result: dict[str, Any]) -> None:
+    """Lead every person an extraction names back to the card, in place."""
+    names = card_names(project)
+    for part, single, several in _PEOPLE:
+        for item in result.get(part) if isinstance(result.get(part), list) else []:
+            if not isinstance(item, dict):
+                continue
+            for field in single:
+                if found := card_name(names, item.get(field)):
+                    item[field] = found
+            for field in several:
+                if isinstance(item.get(field), list):
+                    item[field] = list(dict.fromkeys(card_name(names, value) or value for value in item[field] if value))
+
+
+def who_is_who(project: dict[str, Any], limit: int = 40) -> str:
+    """``孟川（也叫 宋九、潮房书手）、钟四娘`` for the prompts that write names down."""
+    cast = [names for item in project.get("characters", []) or [] if (names := names_of(item))]
+    return "、".join(
+        names[0] + (f"（也叫 {'、'.join(names[1:4])}）" if names[1:] else "") for names in cast[:limit]
+    )

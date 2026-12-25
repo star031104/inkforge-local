@@ -22,15 +22,6 @@ def _text(value: Any, limit: int) -> str:
     return str(value or "").strip()[:limit]
 
 
-def cast_names(project: dict[str, Any]) -> set[str]:
-    names: set[str] = set()
-    for item in project.get("characters", []):
-        if isinstance(item, dict):
-            aliases = item.get("aliases") if isinstance(item.get("aliases"), list) else []
-            names |= {str(name).strip() for name in (item.get("name", ""), *aliases) if str(name).strip()}
-    return names
-
-
 def minor_states(memory: dict[str, Any], before_number: int = 0) -> dict[str, dict[str, Any]]:
     """Every such person as first described, with what they did last."""
     states: dict[str, dict[str, Any]] = {}
