@@ -27,6 +27,7 @@ from app.story.core_facts import chapter_core_facts, render_core_facts
 from app.story.focus import active_guidance
 from app.story.hook_ledger import evaluate_hook_admission
 from app.story.matters import render_reckoning
+from app.story.minor_people import render_roster
 from app.story.thread_ledger import open_threads
 from app.review.literary_review import literary_advice
 from app.writing.craft_study import render_structure_hints
@@ -192,6 +193,8 @@ def build_planning_handlers(
     {bounded_excerpt(project.get('book_rules', ''), 5000)}
     【本章人物（设定与现状；身份、伤残、识字与否、年龄和数字不得改写）】
     {render_people(project, scene_text, index + 1, 5000 if local else 9000, secrets=True)}
+    【已经用过的配角名字（同一个人照旧用；新的人另起名字，不能重名）】
+    {render_roster(project, index) or '暂无记录。'}
     【东西现在在哪、伤好了没有】
     {items or '暂无记录。'}
     【相关设定】

@@ -51,6 +51,7 @@ CHECKERS: tuple[Checker, ...] = (
         "character", "人物记忆与能力",
         "人物是否使用了不该知道的信息、忘记已知的事、说话方式或人格核心漂移、能力突然增强或丢失已掌握的技能、关系态度无铺垫突变。"
         "逐条对照出场人物的“设定（不可改写）”和“绝不可写偏”：识字与否、伤残、年龄、职务、年数、亲属和手下关系写得与它相反，一律报 high，"
+        "没有卡片的配角也一样：同一个名字前后不是同一个人、身份或手下关系变了，报 medium；"
         "authority_evidence 抄写那句设定。",
         ("characters", "epistemic", "relationships"),
     ),
@@ -764,7 +765,7 @@ async def _run_checkers(
                 messages,
                 temperature=0.1,
                 # The timeline checker also answers for every contract item.
-                max_tokens=900 if checker.key == "timeline" else 600,
+                max_tokens=1200 if checker.key == "timeline" else 900,
                 timeout_seconds=150,
                 validate=_validate_checker,
                 schema=CHECKER_SCHEMA,

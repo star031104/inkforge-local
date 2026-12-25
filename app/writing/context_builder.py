@@ -2,6 +2,7 @@
 the retrieval query; sections are budgeted, clipped and recorded for preview."""
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from app.story.focus import active_guidance
 from app.story.calendar import countdown_lines
 from app.story.history import render_story_date
 from app.story.matters import render_reckoning
+from app.story.minor_people import render_minor_people
 from app.story.knowledge import render_knowledge_context
 from app.story.lore import activate_lore
 from app.review.manuscript_quality import prompt_repetition_guard
@@ -783,6 +785,9 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         project, query, current_chapter_number=current_index + 1,
         pov_name=_pov_name(project, current.get("plan") if isinstance(current.get("plan"), dict) else {}),
     )
+    # Whoever this chapter's plan, or the last chapters, put on stage without a card.
+    if minor := render_minor_people(project, current_index, query + json.dumps(current.get("plan") or {}, ensure_ascii=False), 6):
+        characters += f"\n\n【没有卡片的配角｜名字和身份照旧，新出场的人另起名字】\n{minor}"
     epistemic_context = render_epistemic_context(
         project, current_index, query, active_character_names
     )

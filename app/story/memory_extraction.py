@@ -36,6 +36,7 @@ from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
 from app.story.matters import chapter_day, render_matters
 from app.story.memory import normalize_thread_status
+from app.story.minor_people import render_minor_people
 from app.story.thread_ledger import new_thread_allowance
 from app.llm.errors import planning_exception_detail, recoverable_model_error
 
@@ -157,12 +158,25 @@ matters 最多{matters}项，只记三类事：
         state_keys=("matters",),
         max_tokens=1300,
     ),
+    MemoryStage(
+        name="people",
+        label="没有人物卡的配角",
+        fields=("minor_people",),
+        schema="""{{
+  "minor_people":[{{"name":"正文里怎么叫他，例如 李观保、瘦脸书手","who":"他是谁：做什么的、跟谁一伙、和主角什么关系，不超过30字","look":"一眼认得出他的特征，没写就留空","did":"他在本章做了什么、说定了什么，不超过40字","clash":"输入里已有同名的人而身份对不上时，写明哪里不同；否则留空","evidence":"正文连续原句8-30字"}}]
+}}
+minor_people 最多{people}项。只记“已有角色”名单以外、有名字或固定称呼、以后可能再出现的人；一闪而过的路人和泛指的“民夫”“盐户”不记。
+输入里已经有的人再出场，照抄原来的称呼；同一个人不要换一个新称呼再记一遍。""",
+        caps={"people": 4},
+        state_keys=("minor_people",),
+        max_tokens=900,
+    ),
 )
 
 ARRAY_FIELDS = (
     "character_updates", "facts", "plot_threads", "timeline",
     "relationship_updates", "continuity_notes", "description_updates",
-    "item_updates", "injury_updates", "matters",
+    "item_updates", "injury_updates", "matters", "minor_people",
 )
 
 StructuredCompletion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -215,7 +229,7 @@ def _trim_to_caps(stage: MemoryStage, result: dict[str, Any], caps: dict[str, in
         "timeline": caps.get("timeline"), "relationship_updates": caps.get("relations"),
         "continuity_notes": caps.get("notes"),
         "item_updates": caps.get("items"), "injury_updates": caps.get("injuries"),
-        "matters": caps.get("matters"),
+        "matters": caps.get("matters"), "minor_people": caps.get("people"),
     }
     picked: dict[str, Any] = {}
     for key in stage.fields:
@@ -425,6 +439,7 @@ def build_stage_inputs(
         "matters": f"【本章日期】{chapter_day(prior, chapter_index) or '没有写明'}\n【前面没办完的事】\n" + (
             render_matters(prior, chapter_index, chapter_day(prior, chapter_index), content, codes=True) or "暂无记录"
         ),
+        "minor_people": "【已经出过场的配角】\n" + (render_minor_people(prior, chapter_index, content, 20) or "暂无记录"),
     }
     return shared_context, state_blocks
 

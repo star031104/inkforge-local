@@ -199,7 +199,7 @@ async def rolling_replan(
             settings,
             [{"role": "system", "content": REPLAN_SYSTEM}, {"role": "user", "content": user}],
             temperature=0.3,
-            max_tokens=900,
+            max_tokens=1500,
             timeout_seconds=150,
             workload="planning",
             schema=REPLAN_SCHEMA,

@@ -37,6 +37,7 @@ from app.story.authority_text import (
 from app.story.calendar import countdown_lines
 from app.story.fact_slips import check_fact_slips
 from app.story.matters import render_reckoning
+from app.story.minor_people import minor_named
 from app.story.recalls import render_recalls
 from app.story.history import apply_history_issues, character_names, check_history, render_story_date
 from app.story.power_system import check_power_system, payoff_gap_issue
@@ -332,9 +333,10 @@ def install_audit_routes(ctx: Any) -> None:
         # People of the contract first, then whoever else the draft puts on stage.
         # Only names are taken from the draft, so a small revision keeps the same context.
         cast_named = people_named(project, draft)
-        scene_text = contract_text + "\n" + " ".join(
-            str(item.get("name", "")) for item in project.get("characters", []) if item.get("name") in cast_named
-        )
+        scene_text = contract_text + "\n" + " ".join([
+            *(str(item.get("name", "")) for item in project.get("characters", []) if item.get("name") in cast_named),
+            *minor_named(project, index, draft),
+        ])
         roomy = not is_local_endpoint(project.get("settings", {}))
         existing_tail = (
             "本次为整章替换式精修。原稿仅是事实与文风来源，不得因为候选稿保留原稿内容而判定为重复。"

@@ -15,6 +15,7 @@ from app.story.epistemics import _active_character_names, pick_ledger
 from app.story.lore import activate_lore
 from app.story.matters import render_reckoning
 from app.story.memory import relevance
+from app.story.minor_people import render_minor_people
 
 LEDGER_ITEMS = 8
 # Everything settled this many chapters back is listed; older events by relevance.
@@ -127,6 +128,10 @@ def render_people(
         if len(text) + len(others) + len(line) + 20 > limit:
             break
         others += line + "\n"
+    # Those without a card, as far as the scene names them.
+    minor = render_minor_people(project, chapter_number - 1, scene_text, named_only=True) if chapter_number else ""
+    if minor and len(text) + len(others) + len(minor) + 40 <= limit:
+        text += f"\n\n没有卡片的配角（身份照旧）：\n{minor}"
     return (text + (f"\n\n本章没有提到的人物：\n{others}" if others else "")).strip()
 
 

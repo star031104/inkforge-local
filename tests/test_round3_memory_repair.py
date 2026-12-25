@@ -77,7 +77,7 @@ def test_build_stage_inputs_uses_chapter_text_and_prior_state():
     project = _project()
     shared, blocks = build_stage_inputs(project, 0, CONTENT)
     assert SENTENCE in shared and "第 1 章" in shared
-    assert set(blocks) == {"story_so_far", "characters", "facts", "plot_threads", "relationships", "objects", "matters"}
+    assert set(blocks) == {"story_so_far", "characters", "facts", "plot_threads", "relationships", "objects", "matters", "minor_people"}
 
 
 def test_repair_reruns_only_failed_stages_and_clears_flags():
@@ -140,3 +140,25 @@ def test_repair_noop_for_complete_chapter():
 
     report = asyncio.run(repair_incomplete_memory(project, "c1", completion=never))
     assert report["status"] == "noop"
+
+
+def test_a_repair_keeps_what_the_other_stages_settled():
+    """Items, deadlines and people of the chapter stay when only the facts are read again."""
+    project = _project()
+    chapter = project["chapters"][0]
+    first = {
+        **_partial_result(["facts"]),
+        "item_updates": [{"item": "火漆信", "state": "active", "holder": "林默", "place": "桌上", "evidence": SENTENCE}],
+        "matters": [{"what": "拆开那封信", "progress": "还没拆", "evidence": SENTENCE}],
+        "minor_people": [{"name": "送信人", "who": "驿站的人", "did": "把信放在桌上", "evidence": SENTENCE}],
+    }
+    _apply_director_memory(project, chapter, first)
+
+    async def fake(settings, messages, **kwargs):
+        return {"facts": []}, []
+
+    asyncio.run(repair_incomplete_memory(project, "c1", completion=fake))
+    memory = project["memory"]
+    assert [item["item"] for item in memory["item_events"]] == ["火漆信"]
+    assert [item["what"] for item in memory["matters"]] == ["拆开那封信"]
+    assert [item["name"] for item in memory["minor_people"]] == ["送信人"]

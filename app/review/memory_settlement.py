@@ -16,6 +16,7 @@ from app.story.memory import normalize_thread_status, normalize_thread_timing
 from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
 from app.story.continuity_state import apply_continuity_updates
 from app.story.matters import apply_matter_updates
+from app.story.minor_people import apply_minor_people, cast_names
 from app.story.thread_ledger import find_same_thread, new_thread_allowance, open_threads, thread_tier
 from app.story.temporal_context import DYNAMIC_FIELDS, finish_memory_rebuild, prepare_memory_rebuild
 
@@ -108,6 +109,7 @@ def _retire_provisional_memory(project: dict[str, Any], chapter: dict[str, Any],
     keep("item_events", lambda item: item.get("source_chapter_id") == chapter_id)
     keep("injury_events", lambda item: item.get("source_chapter_id") == chapter_id)
     keep("matters", lambda item: item.get("source_chapter_id") == chapter_id)
+    keep("minor_people", lambda item: item.get("source_chapter_id") == chapter_id)
     keep("plot_threads", lambda item: (
         item.get("chapter_id") == chapter_id and item.get("last_chapter_id") == chapter_id
     ))
@@ -131,6 +133,14 @@ def _retire_provisional_memory(project: dict[str, Any], chapter: dict[str, Any],
             item for item in character.get("knowledge_ledger", [])
             if not (isinstance(item, dict) and item.get("source_chapter_id") == chapter_id)
         ]
+
+
+def _stage_ran(result: dict[str, Any], name: str) -> bool:
+    """False when a repair run left this stage out, so that its earlier result must stay."""
+    report = result.get("extraction_stages")
+    return not isinstance(report, list) or not report or any(
+        isinstance(item, dict) and item.get("stage") == name for item in report
+    )
 
 
 def _apply_director_memory(
@@ -620,23 +630,19 @@ def _apply_director_memory(
         })
         ledger_keys.add(key)
     memory["description_ledger"] = ledger[-300:]
+
+    def verify(evidence: Any) -> tuple[str, bool]:
+        return _verified_evidence(accepted_content, evidence)
+
     # Item and injury state machines: evidence-bound, chapter-stamped events.
-    warnings.extend(
-        apply_continuity_updates(
-            memory,
-            chapter,
-            number,
-            result,
-            lambda evidence: _verified_evidence(accepted_content, evidence),
-            prose=accepted_content,
-        )
-    )
+    if _stage_ran(result, "objects"):
+        warnings.extend(apply_continuity_updates(memory, chapter, number, result, verify, prose=accepted_content))
     # Deadlines, unfinished work and running counts, dated by the chapter's own day.
-    warnings.extend(
-        apply_matter_updates(
-            memory, chapter, number, result, lambda evidence: _verified_evidence(accepted_content, evidence)
-        )
-    )
+    if _stage_ran(result, "matters"):
+        warnings.extend(apply_matter_updates(memory, chapter, number, result, verify))
+    # Who the people without a card are.
+    if _stage_ran(result, "people"):
+        warnings.extend(apply_minor_people(memory, chapter, number, result, verify, cast_names(project)))
     # Only evidence-backed updates from an accepted chapter are projected into
     # the structured knowledge layer.  The graph remains a rebuildable index,
     # never an unreviewed model-generated source of truth.
