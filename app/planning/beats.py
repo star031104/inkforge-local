@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from app.core.text import bounded_excerpt
@@ -19,8 +19,10 @@ from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
-from app.planning.validation import _director_chapter_seed
+from app.planning.route_validation import takes_turn
+from app.planning.validation import _director_chapter_seed, character_name_bigrams
 from app.story.calendar import gap_days, parse_story_dates, runs_backwards
+from app.story.focus import chinese_number
 from app.story.memory import lexical_similarity, terms
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -147,9 +149,16 @@ def unused_people(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
     return people[: min(5, math.ceil(len(people) / max(1, total - index)))]
 
 
+def _reveal_chapter(answer: dict[str, Any]) -> int:
+    """The chapter the bible names for a reveal (``约第二十四章``); 0 when it names none."""
+    match = re.search(r"第\s*(\d+|[零一二两三四五六七八九十百]+)\s*章", str(answer.get("reveal", "")))
+    return chinese_number(match.group(1)) if match else 0
+
+
 def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[str, str]]:
     """Everything the volume must place in some chapter, each with a code."""
     index, total = _position(project, volume)
+    start, end = _span(volume)
     planning = project.get("planning", {})
     duties: list[dict[str, str]] = []
 
@@ -159,24 +168,26 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
             for number, text in enumerate((item for item in texts if str(item).strip()), start=1)
         )
 
-    if int(volume.get("chapter_start", 1)) == 1:
+    if start == 1:
         lead = (project.get("characters") or [{}])[0]
         secret = str(lead.get("secrets", "")).strip()
         add("R", [f"第1-2章就让读者明白（书中旁人不知道）：{secret[:180]}"] if secret else [])
     add("T", [str(item) for item in volume.get("turning_points", [])])
     add("S", [str(item) for item in volume.get("subplots", [])][:6])
-    answers = planning.get("master", {}).get("mystery_answers", [])
-    if answers:
-        add("M", [
-            f"谜团“{item['question']}”。真相：{item['truth']}"
-            + (f"（揭开时机：{item['reveal']}）" if item.get("reveal") else "")
-            for item in answers[:6]
-        ])
-    else:
-        add("M", [
-            f"谜团“{item.get('title', '')}”" for item in project.get("memory", {}).get("plot_threads", [])
-            if isinstance(item, dict) and item.get("source") == "author" and item.get("status") != "closed"
-        ][:6])
+    answers = planning.get("master", {}).get("mystery_answers", []) or [
+        {"question": str(item.get("title", ""))} for item in project.get("memory", {}).get("plot_threads", [])
+        if isinstance(item, dict) and item.get("source") == "author" and item.get("status") != "closed"
+    ]
+    for number, item in enumerate((item for item in answers[:6] if item.get("question")), start=1):
+        revealed = index == total - 1 or start <= _reveal_chapter(item) <= end
+        truth = f"真相：{item['truth']}" if item.get("truth") else ""
+        duties.append({
+            "code": f"M{number}", "kind": "M", "question": item["question"], "truth": item.get("truth", "") if revealed else "",
+            "revealed": "yes" if revealed else "",
+            "text": f"谜团“{item['question']}”：" + (
+                f"本卷揭开。{truth}" if revealed else f"本卷只留一条具体线索，不揭开。{truth and f'（只给你看的{truth}）'}"
+            ),
+        })
     add("D", [f"{item['date']}：{item['event'] or '作者写定的日子'}" for item in dates_in_volume(project, volume)])
     add("P", [f"让{item['name']}（{str(item.get('role', ''))[:40]}）出场，并且真正影响一件事" for item in unused_people(project, volume)])
     if index == total - 1:
@@ -227,7 +238,7 @@ def _climax_window(start: int, end: int) -> tuple[int, int]:
 
 def review_beats(
     beats: list[dict[str, Any]], duties: list[dict[str, str]], *,
-    span: tuple[int, int], final: bool, before: str = "", earlier: list[str] | None = None,
+    span: tuple[int, int], final: bool, before: str = "", earlier: list[str] | None = None, names: Iterable[str] = (),
 ) -> list[str]:
     """What is wrong with a sheet, in words the planner can act on."""
     problems: list[str] = []
@@ -238,6 +249,16 @@ def review_beats(
     missing = [item for item in duties if item["code"] not in placed]
     if missing:
         problems.append("还有必排事项没有落到任何一章：" + "；".join(f"{item['code']} {item['text'][:60]}" for item in missing))
+    turns = [
+        (item["number"], duty["text"]) for item in beats for duty in duties
+        if duty["kind"] == "T" and duty["code"] in item["covers"]
+    ]
+    for item in beats:
+        taken = next(((number, turn) for number, turn in turns if number > item["number"] and takes_turn(item["event"], turn, names)), None)
+        if taken:
+            problems.append(
+                f"第 {item['number']} 章把第 {taken[0]} 章的关键转折提前写掉了（{taken[1][:40]}），它只能写到那之前的一步"
+            )
     crowded = [str(item["number"]) for item in beats if len([c for c in item["covers"] if c[0] != "R"]) > MAX_DUTIES + 1]
     if crowded:
         problems.append(f"第 {'、'.join(crowded)} 章塞了太多必排事项，挪一些到别的章")
@@ -375,9 +396,26 @@ def carry_year(beats: list[dict[str, Any]], prefix: str) -> None:
         previous = item["date"]
 
 
+def _step(duty: dict[str, str], last: bool) -> str:
+    """What one chapter does for a duty that may run through several chapters.
+
+    The sheet's planner sees where a subplot ends and why a mystery happened;
+    a single chapter told the same would deliver the whole of it at once.
+    """
+    if duty["kind"] == "S":
+        name = re.split(r"[：:，,。；]", duty["text"], maxsplit=1)[0][:24]
+        return f"支线“{name}”往前走一步，走到哪里以本章事件为准"
+    if duty["kind"] == "M":
+        if duty.get("revealed") and last:
+            return f"揭开谜团“{duty['question']}”" + (f"：{duty['truth']}" if duty.get("truth") else "")
+        return f"给谜团“{duty['question']}”留一条读者看得见的线索，不揭开"
+    return duty["text"]
+
+
 def saved_beats(beats: list[dict[str, Any]], duties: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Codes turned back into text, which is what the route step reads."""
     by_code = {item["code"]: item for item in duties}
+    last = {code: item["number"] for item in beats for code in item["covers"]}
     rows = []
     for item in beats:
         covered = [by_code[code] for code in item["covers"] if code in by_code]
@@ -385,7 +423,7 @@ def saved_beats(beats: list[dict[str, Any]], duties: list[dict[str, str]]) -> li
             "number": item["number"], "date": item["date"], "event": item["event"], "method": item["method"],
             "reader_learns": item["reader_learns"], "climax": item["climax"],
             "turns": [duty["text"] for duty in covered if duty["kind"] == "T"],
-            "duties": [duty["text"] for duty in covered if duty["kind"] != "T"],
+            "duties": [_step(duty, last[duty["code"]] == item["number"]) for duty in covered if duty["kind"] != "T"],
         })
     return rows
 
@@ -472,6 +510,7 @@ async def plan_volume_beats(
     chapters = list(range(start, end + 1))
     groups = [chapters[offset: offset + size] for offset in range(0, len(chapters), size)]
     duties = volume_duties(project, volume)
+    names = character_name_bigrams(project)
     earlier = [
         text for item in earlier_volumes(project, volume)
         for number in range(_span(item)[0], _span(item)[1] + 1) if (text := _chapter_event(item, number))
@@ -494,6 +533,7 @@ async def plan_volume_beats(
         ]
         last_date = next((item["date"] for item in reversed(done) if item["date"]), before)
         checks = {"span": (start, end), "final": final, "before": last_date}
+        told = earlier + [item["event"] for item in done]
         best: list[dict[str, Any]] | None = None
         found: list[str] = []
         for attempt in range(2):
@@ -514,7 +554,7 @@ async def plan_volume_beats(
                 break
             warnings.extend(notes)
             beats = normalize_beats(result, numbers, codes)
-            problems = review_beats(beats, share, earlier=earlier + [item["event"] for item in done], **checks)
+            problems = review_beats(beats, share, earlier=told, names=names, **checks)
             if best is None or len(problems) < len(found):
                 best, found = beats, problems
             if not found:
@@ -522,7 +562,8 @@ async def plan_volume_beats(
         rows = complete_beats(best or normalize_beats({}, numbers, codes), share, **checks)
         if found:
             warnings.append(
-                f"第 {numbers[0]}-{numbers[-1]} 章节拍表仍有 {len(found)} 处不理想，已由程序补齐必排事项：" + "；".join(found[:3])[:300]
+                f"第 {numbers[0]}-{numbers[-1]} 章节拍表仍有 {len(found)} 处不理想，已由程序补齐必排事项："
+                + "；".join(text[:70] for text in found[:3])
             )
         done.extend(rows)
     for item in done:

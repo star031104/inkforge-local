@@ -82,6 +82,7 @@ from app.planning.validation import (
     validate_master_result,
     character_name_bigrams,
     validate_route_batch,
+    validate_route_shape,
     validate_volume_blueprints,
 )
 from app.planning.requests import ApplyVolumeRequest, PlanningRequest
@@ -566,8 +567,12 @@ def build_planning_handlers(
         ):
             is_final_batch = batch_number == total_batches
             phase = phase_description(profile, batch_number, total_batches)
+            expected_numbers = list(range(batch_start, batch_end + 1))
+            planned_by_beats = render_batch_beats(volume, expected_numbers)
             turning_points = list(volume.get("turning_points", []))
             assigned_turns = [
+                turn for item in beats if item["number"] in expected_numbers for turn in item.get("turns", [])
+            ] if planned_by_beats else [
                 item
                 for turn_index, item in enumerate(turning_points)
                 if min(
@@ -576,7 +581,6 @@ def build_planning_handlers(
                 )
                 == batch_number - 1
             ]
-            expected_numbers = list(range(batch_start, batch_end + 1))
             slot_roles = batch_slot_roles(
                 profile, batch_number, total_batches, len(expected_numbers)
             )
@@ -603,7 +607,7 @@ def build_planning_handlers(
     【本批次在整卷中的职责】
     第 {batch_number}/{total_batches} 批，阶段：{phase}
     本批应承载的转折：{json.dumps(assigned_turns, ensure_ascii=False)}
-    {render_batch_beats(volume, expected_numbers)}
+    {planned_by_beats}
     本批每章不可互换的剧情岗位{'（作者自定义结构优先，岗位仅作参考）' if author_structure else ''}：
     {slot_contract}
     {"这是最终批次，必须到最后一章才兑现卷目标和卷末状态。" if is_final_batch else f"这不是最终批次。严禁提前兑现卷目标“{volume.get('goal', '')}”、卷末状态“{volume.get('ending_state', '')}”或下一卷桥梁；本批结尾只能形成通向下一阶段的{profile.batch_pressure}。"}
@@ -611,6 +615,21 @@ def build_planning_handlers(
     每章必须写不同的人物行动、具体阻力、关键选择和章末结果。"""
             batch_result: dict[str, Any] | None = None
             last_batch_error: Exception | None = None
+            complete_drafts: list[dict[str, Any]] = []
+
+            def check_batch(
+                value: dict[str, Any], numbers: list[int] = expected_numbers,
+                prior: list[dict[str, Any]] = [*routes], drafts: list[dict[str, Any]] = complete_drafts,
+                forbidden: tuple[str, ...] = () if is_final_batch else tuple(
+                    str(volume.get(key, "")) for key in ("goal", "ending_state", "bridge_to_next")
+                ),
+            ) -> None:
+                validate_route_shape(value, numbers)
+                drafts.append(value)
+                validate_route_batch(
+                    value, numbers, prior, list(forbidden), ignore_terms=character_name_bigrams(project)
+                )
+
             for batch_attempt in range(2):
                 repair_instruction = ""
                 if batch_attempt and last_batch_error is not None:
@@ -632,23 +651,7 @@ def build_planning_handlers(
                         temperature=0.42 if batch_attempt == 0 else 0.52,
                         max_tokens=max(2100, 300 + 620 * len(expected_numbers)),
                         timeout_seconds=max(240, 80 * len(expected_numbers)),
-                        validate=lambda value,
-                        numbers=expected_numbers,
-                        prior=list(routes),
-                        forbidden=(
-                            []
-                            if is_final_batch
-                            else [
-                                str(volume.get("goal", "")),
-                                str(volume.get("ending_state", "")),
-                                str(volume.get("bridge_to_next", "")),
-                            ]
-                        ): (
-                            validate_route_batch(
-                                value, numbers, prior, forbidden,
-                                ignore_terms=character_name_bigrams(project),
-                            )
-                        ),
+                        validate=check_batch,
                         workload="planning",
                     )
                     retry_warnings.extend(batch_warnings)
@@ -669,6 +672,12 @@ def build_planning_handlers(
                 detail = planning_exception_detail(
                     last_batch_error or ValueError("未知质量检查错误")
                 )
+                if complete_drafts and planned_by_beats:
+                    # The beat sheet already keeps the events apart; a wording
+                    # check alone must not throw the whole volume away.
+                    batch_result = complete_drafts[-1]
+                    retry_warnings.append(f"第 {batch_start}-{batch_end} 章按节拍表保留，仍有一处提醒：{detail}")
+            if batch_result is None:
                 return {
                     "volume_id": volume["id"],
                     "chapters": routes,

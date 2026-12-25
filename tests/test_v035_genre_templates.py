@@ -293,3 +293,42 @@ def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, exp
         for word in BOOK_SPECIFIC + ("调查", "证据"):
             assert word not in call["user"], word
         assert call["kwargs"]["max_tokens"] >= 2100
+
+
+@pytest.mark.parametrize("with_beats", [True, False])
+def test_volume_planning_keeps_batches_that_follow_the_beat_sheet(monkeypatch, with_beats):
+    """The same title twice is worth a second try, not the loss of the whole volume."""
+    asked: list[str] = []
+
+    async def fake(settings, messages, **kwargs):
+        user = messages[-1]["content"]
+        if "beats" in (kwargs.get("schema") or {}).get("properties", {}):
+            if not with_beats:
+                raise ValueError("模型没有返回节拍表")
+            return {"beats": [
+                {"number": number, "date": f"五月初{'一二三四五六七'[number - 1]}", "event": f"使者在第{number}处渡口拒收第{number}份盟书"}
+                for number in range(1, 8)
+            ]}, []
+        asked.append(user)
+        numbers = [number for number in range(1, 8) if f"- 第 {number} 章：" in user]
+        result = {"volume_id": "v1", "chapters": [{**_route(number), "title": "渡口拒书"} for number in numbers]}
+        kwargs["validate"](result)
+        return result, []
+
+    monkeypatch.setattr(container, "run_structured_completion", fake)
+    with TestClient(main.app) as client:
+        payload = client.post(
+            "/api/planning/volume", json={"project": _project("https://api.deepseek.com/v1"), "volume_id": "v1"},
+        ).json()
+    assert payload["complete"] is with_beats
+    assert [route["number"] for route in payload["chapters"]] == (list(range(1, 8)) if with_beats else [])
+    assert len(asked) == (4 if with_beats else 2)
+    assert any(("按节拍表保留" if with_beats else "旧路线未被替换") in text for text in payload["warnings"])
+    if with_beats:
+        # Each turning point is asked for in the chapter the sheet gives it to.
+        given = [turn for item in payload["beats"] for turn in item["turns"]]
+        assert sorted(given) == sorted(["初次廷辩", "盟友倒戈"])
+        for turn in given:
+            number = next(item["number"] for item in payload["beats"] if turn in item["turns"])
+            batch = asked[0] if number <= 4 else asked[2]
+            assert turn in batch.split("本批应承载的转折：")[1].split("\n")[0]

@@ -29,6 +29,8 @@ from app.planning.validation import (
     validate_route_batch,
 )
 from app.planning.route_validation import (
+    beat_share,
+    breaks_author_limit,
     _director_assigned_turn,
     _director_chapter_job,
     _director_historicalize_context,
@@ -38,6 +40,8 @@ from app.planning.route_validation import (
     _route_safe_volume_synopsis,
     _route_similarity_score,
     guarded_outcomes,
+    own_beat_text,
+    validate_author_limits,
     validate_director_assigned_turn,
     validate_director_future_turns,
     validate_director_penultimate_bridge,
@@ -74,6 +78,9 @@ from app.planning.prompts import (
 from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.llm.errors import bounded_excerpt, planning_exception_detail
 from app.llm.structured_output import parse_json_response
+
+# Rounds a chapter route gets when its dated beat already fixes the event.
+BEAT_ROUTE_ROUNDS = 3
 
 
 @dataclass(frozen=True)
@@ -154,6 +161,7 @@ def create_director_planning_service(
     async def director_master_bible(
         project: dict[str, Any], instruction: str = ""
     ) -> tuple[dict[str, Any], list[str]]:
+        local = is_local_endpoint(project.get("settings", {}))
         bible, warnings = await structured_completion(
             project.get("settings", {}),
             [
@@ -161,10 +169,10 @@ def create_director_planning_service(
                 {"role": "user", "content": _director_master_context(project, instruction)},
             ],
             temperature=0.38,
-            max_tokens=3200,
+            max_tokens=3200 if local else 4800,
             timeout_seconds=300,
             validate=validate_director_master_bible,
-            token_ceiling=4600,
+            token_ceiling=4600 if local else 8000,
         )
         bible["reader_anchors"] = author_anchors(bible.get("reader_anchors"), project)
         return bible, warnings
@@ -628,6 +636,11 @@ def create_director_planning_service(
         best_issue = ""
         best_score = float("inf")
 
+        # The beat sheet already settled what happens in this chapter, so a route
+        # that follows it is worth keeping even when a wording check still objects.
+        own_beat = own_beat_text(volume, chapter_number)
+        has_beat = bool(str(beat.get("event", "")).strip())
+
         # A malformed response is a structural failure.  A complete route rejected
         # by a quality gate is recoverable: ask the model to alter the event/state,
         # retain the most distinct candidate, and never discard earlier checkpoints.
@@ -656,6 +669,11 @@ def create_director_planning_service(
                     f"必须服从本章岗位“{effective_job}”与唯一状态维度"
                     f"“{effective_dimension}”，并避开已经保存路线的目标、"
                     "转折和结果。只返回完整闭合 JSON。"
+                ) if not has_beat else (
+                    f"第 {attempt} 次候选未通过检查：{issue_detail}。"
+                    f"本章的事件不变，仍是：{beat['event']}"
+                    "只改出问题的地方：写清本章自己走到哪一步，属于其他章的结果不要写进来，"
+                    "也不要重复前面路线的目标和转折。只返回完整闭合 JSON。"
                 )
                 if "时代语言质量问题" in issue_detail:
                     repair += (
@@ -668,7 +686,7 @@ def create_director_planning_service(
                         "改用本章新出现的具体人物动作、实物后果或地点作为意象；"
                         "标题不得再包含检查信息中点名的高频词。正文事件仍须承接前章。"
                     )
-                if future_turn_leak:
+                if future_turn_leak and not has_beat:
                     repair += (
                         "\n不要猜测、复述或改写被保留的后续发现。本章只能从当前权限、"
                         "眼前阻力或尚未解决的危机中选一个较早的局部变化；turning_point "
@@ -678,7 +696,7 @@ def create_director_planning_service(
                     r"第\s*(\d+)\s*与第\s*(\d+)\s*条章节(?:目标|核心冲突|关键转折|章末变化)高度重复",
                     issue_detail,
                 )
-                if duplicate_match:
+                if duplicate_match and not has_beat:
                     earlier_index = int(duplicate_match.group(1)) - 1
                     if 0 <= earlier_index < len(comparison_routes):
                         conflicting_route = comparison_routes[earlier_index]
@@ -730,6 +748,7 @@ def create_director_planning_service(
                 continue
 
             try:
+                validate_author_limits(project, volume, candidate, name_terms)
                 validate_route_batch(
                     {"chapters": [candidate]},
                     [chapter_number],
@@ -746,38 +765,19 @@ def create_director_planning_service(
                 validate_director_route_language(project, candidate, volume)
                 if not chapter_seed:
                     validate_director_assigned_turn(candidate, assigned_turn, name_terms)
-                    validate_director_future_turns(candidate, future_turns, name_terms)
+                    validate_director_future_turns(candidate, future_turns, name_terms, own_beat)
                 if not chapter_seed:
                     validate_director_volume_domain(
                         project,
                         int(volume.get("number", 0) or 0),
                         candidate,
                     )
-                validate_director_chapter_seed(candidate, chapter_seed, name_terms)
                 if not chapter_seed and (told := beat_repeats_earlier(
                     f"{candidate['goal']}{candidate['turning_point']}", previous_volumes
                 )):
                     raise ValueError(
                         "重复前卷事件：前面已经发生过“" + bounded_excerpt(told, 90) + "”，本章只能写它带来的新后果"
                     )
-                validate_director_chapter_forbidden_terms(
-                    candidate, chapter_forbidden_terms
-                )
-                validate_director_chapter_forbidden_terms(
-                    candidate, chapter_core_forbidden_terms, include_hook=False
-                )
-                _validate_director_stage_boundary(
-                    project,
-                    int(volume.get("number", 0) or 0),
-                    " ".join(
-                        str(candidate.get(field, ""))
-                        for field in (
-                            ("title", "goal", "conflict", "turning_point")
-                            if position == count - 1
-                            else ("title", "goal", "conflict", "turning_point", "ending_hook")
-                        )
-                    ),
-                )
                 warnings = []
                 if attempt:
                     warnings.append(
@@ -794,26 +794,29 @@ def create_director_planning_service(
                     penalty += 0.65
                 if "岗位高度重复" in issue:
                     penalty += 0.55
+                if breaks_author_limit(issue):
+                    penalty += 5
+                penalty -= 0.5 * beat_share(candidate, beat)
                 score = _route_similarity_score(candidate, comparison_routes) + penalty
                 if score < best_score:
                     best_candidate = deepcopy(candidate)
                     best_issue = issue
                     best_score = score
+                if has_beat and attempt + 1 >= BEAT_ROUTE_ROUNDS and not breaks_author_limit(best_issue):
+                    break
 
         if best_candidate is not None:
-            if any(
+            if breaks_author_limit(best_issue) or not has_beat and any(
                 marker in best_issue
                 for marker in (
                     "标题重复", "标题高度相似", "目标高度相似", "目标高度重复", "目标重复",
                     "标题高度近似", "核心冲突高度重复", "关键转折高度重复", "章末变化高度重复",
-                    "未来阶段串线", "提前兑现", "岗位高度重复",
+                    "提前兑现", "岗位高度重复",
                     "导演节拍术语", "核心意象", "未承载指定卷级转折",
                     "提前占用第", "时代语言质量问题",
                     "时代身份质量问题", "制度可信度问题", "章节岗位提前升级",
                     "章末变化是预告", "卷末部署过度", "卷末桥梁冲突",
                     "偏离本卷事件材料", "单章主场域过多",
-                    "未承载作者指定章种子",
-                    "作者章级禁入词",
                 )
             ):
                 candidate_summary = (
@@ -828,6 +831,8 @@ def create_director_planning_service(
                     + candidate_summary
                 )
             warning = (
+                f"第 {chapter_number} 章路线按节拍表保留，仍有一处提醒：{bounded_excerpt(best_issue, 160)}"
+                if has_beat else
                 "章节路线经过 6 轮定向修复仍有软质量风险，系统已选择差异度最高的"
                 f"完整候选并记录规划质量债务：{best_issue}"
             )

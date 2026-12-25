@@ -13,13 +13,15 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from app.story.memory import lexical_similarity
+from app.story.memory import lexical_similarity, terms
 
 MAX_UNITS = 240
 MAX_PEOPLE = 16
 MAX_RULES = 14
 MAX_MYSTERIES = 8
 MAX_DATES = 12
+# Share of a model sentence found in the author's text that makes it a restatement.
+REPEATED_SHARE = 0.6
 # Below this the idea fits into every prompt as it is; sorting it would cost a
 # call and give nothing back.
 MIN_UNITS = 5
@@ -303,6 +305,12 @@ def _figures(text: str) -> set[str]:
     return {match for match in _FIGURE.findall(text) if match not in {"一", "两", "半"}}
 
 
+def _said_already(sentence: str, base: str) -> bool:
+    """Whether most of ``sentence`` is in ``base``, however long ``base`` is."""
+    pairs = {term for term in terms(sentence) if len(term) > 1}
+    return bool(pairs) and len(pairs & terms(base)) / len(pairs) >= REPEATED_SHARE
+
+
 def merge_author_text(author: list[str], model: Any, limit: int, known: str = "") -> str:
     """The author's sentences first, then what the model really adds.
 
@@ -319,7 +327,7 @@ def merge_author_text(author: list[str], model: Any, limit: int, known: str = ""
             continue
         if _figures(sentence) - figures:
             continue
-        if lexical_similarity(sentence, base) >= 0.6:
+        if _said_already(sentence, base):
             continue
         kept.append(sentence)
     merged = base

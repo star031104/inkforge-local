@@ -564,14 +564,8 @@ def _chinese_bigrams(text: str) -> set[str]:
     }
 
 
-def validate_route_batch(
-    result: dict[str, Any],
-    expected_numbers: list[int],
-    previous_routes: list[dict[str, Any]],
-    forbidden_outcomes: list[str] | None = None,
-    *,
-    ignore_terms: Any = (),
-) -> None:
+def validate_route_shape(result: dict[str, Any], expected_numbers: list[int]) -> None:
+    """The batch is complete and every route has all its fields."""
     expected = len(expected_numbers)
     require_schema(
         "chapters",
@@ -603,6 +597,17 @@ def validate_route_batch(
     if numbers != expected_numbers:
         raise ValueError(f"章节编号应为 {expected_numbers}，实际为 {numbers}")
 
+
+def validate_route_batch(
+    result: dict[str, Any],
+    expected_numbers: list[int],
+    previous_routes: list[dict[str, Any]],
+    forbidden_outcomes: list[str] | None = None,
+    *,
+    ignore_terms: Any = (),
+) -> None:
+    validate_route_shape(result, expected_numbers)
+    chapters = result["chapters"]
     combined = previous_routes + chapters
     titles = [re.sub(r"\W+", "", str(item.get("title", ""))) for item in combined]
     if len(titles) != len(set(titles)):

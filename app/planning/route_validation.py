@@ -32,6 +32,9 @@ from app.planning.validation import (
     validate_route_batch,
 )
 
+# Share of a volume outcome a dated beat must state before its chapter may deliver it.
+OUTCOME_IN_BEAT = 0.15
+
 
 def _validation_error_detail(exc: Exception) -> str:
     """Render deterministic route validation failures without service imports."""
@@ -431,25 +434,33 @@ def validate_director_assigned_turn(
         )
 
 
+def takes_turn(text: str, turn: str, ignore_terms: Iterable[str] = (), own: str = "") -> bool:
+    """Whether ``text`` already tells the turn reserved for a later chapter.
+
+    Words of the chapter's ``own`` beat are free: a chapter that leads up to a
+    turn has to name the same people and things.
+    """
+    anchors = _chinese_bigrams(turn) - ROUTE_TURN_STOP_BIGRAMS - set(ignore_terms) - _chinese_bigrams(own)
+    # A few anchors can describe the shared institution or arena without
+    # consuming the later action. Require both a meaningful absolute count
+    # and roughly one third of the reserved turn.
+    required = min(10, max(4, math.ceil(len(anchors) * 0.34)))
+    return len(anchors & _chinese_bigrams(text)) >= required
+
+
 def validate_director_future_turns(
     route: dict[str, Any],
     future_turns: list[tuple[int, str]],
     ignore_terms: Iterable[str] = (),
+    own: str = "",
 ) -> None:
     """Prevent an early chapter from consuming a later scheduled turn."""
-    common = ROUTE_TURN_STOP_BIGRAMS | set(ignore_terms)
     combined = " ".join(
         str(route.get(field, ""))
         for field in ("title", "goal", "conflict", "turning_point", "ending_hook")
     )
-    route_bigrams = _chinese_bigrams(combined)
     for chapter_number, future_turn in future_turns:
-        anchors = _chinese_bigrams(future_turn) - common
-        # A few anchors can describe the shared institution or arena without
-        # consuming the later action. Require both a meaningful absolute count
-        # and roughly one third of the reserved turn before blocking the route.
-        required = min(10, max(4, math.ceil(len(anchors) * 0.34)))
-        if len(anchors & route_bigrams) >= required:
+        if takes_turn(combined, future_turn, ignore_terms, own):
             raise ValueError(
                 f"章节提前占用第 {chapter_number} 章指定转折，当前章不得实现："
                 + bounded_excerpt(future_turn, 160)
@@ -504,6 +515,26 @@ def volume_beat(volume: dict[str, Any], number: int) -> dict[str, Any]:
     )
 
 
+def own_beat_text(volume: dict[str, Any], number: int) -> str:
+    """Everything the beat sheet asks of this chapter, as plain text."""
+    beat = volume_beat(volume, number)
+    return "；".join(
+        str(item) for item in (beat.get("event", ""), beat.get("reader_learns", ""), *beat.get("duties", [])) if item
+    )
+
+
+def beat_share(route: dict[str, Any], beat: dict[str, Any]) -> float:
+    """How much of the chapter's planned event the route kept, 0 to 1."""
+    event = _chinese_bigrams(str(beat.get("event", "")))
+    story = _chinese_bigrams(" ".join(str(route.get(key, "")) for key in ("goal", "conflict", "turning_point")))
+    return len(event & story) / len(event) if event else 0.0
+
+
+def breaks_author_limit(issue: str) -> bool:
+    """Whether a rejected route broke something the author fixed, rather than a quality rule."""
+    return any(marker in issue for marker in ("未来阶段串线", "未承载作者指定章种子", "作者章级禁入词"))
+
+
 def _director_assigned_turn(
     volume: dict[str, Any], position: int, count: int
 ) -> str:
@@ -536,7 +567,7 @@ def guarded_outcomes(
     """End-of-volume results this chapter may not deliver yet.
 
     From the climax on the results are due, and a chapter whose assigned turn
-    is itself such a result has to deliver it.
+    or dated beat is itself such a result has to deliver it.
     """
     start, end = int(volume["chapter_start"]), int(volume["chapter_end"])
     climax = next(
@@ -549,7 +580,13 @@ def guarded_outcomes(
         str(volume.get(key, "")) for key in ("goal", "ending_state", "irreversible_change", "bridge_to_next")
     )
     names = list(ignore_names)
-    return [item for item in outcomes if not _director_outcome_reserved_by_turn(item, turn, names)]
+    event = _chinese_bigrams(str(volume_beat(volume, number).get("event", "")))
+
+    def due(outcome: str) -> bool:
+        terms = _chinese_bigrams(outcome)
+        return bool(terms) and len(terms & event) >= len(terms) * OUTCOME_IN_BEAT
+
+    return [item for item in outcomes if not due(item) and not _director_outcome_reserved_by_turn(item, turn, names)]
 
 
 def _director_outcome_reserved_by_turn(
@@ -616,6 +653,28 @@ def _route_safe_volume_synopsis(
     )
 
 
+def validate_author_limits(
+    project: dict[str, Any], volume: dict[str, Any], route: dict[str, Any], names: Iterable[str] = ()
+) -> None:
+    """What the author fixed for this chapter: its seed, its forbidden words, the stage it belongs to.
+
+    Checked before any quality rule, so a route kept in spite of a quality
+    rule is known to respect the author.
+    """
+    volume_number, number = int(volume.get("number", 0) or 0), int(route["number"])
+    validate_director_chapter_seed(route, _director_chapter_seed(project, volume_number, number), names)
+    validate_director_chapter_forbidden_terms(
+        route, _director_chapter_forbidden_terms(project, volume_number, number)
+    )
+    validate_director_chapter_forbidden_terms(
+        route, _director_chapter_core_forbidden_terms(project, volume_number, number), include_hook=False
+    )
+    fields = ("title", "goal", "conflict", "turning_point")
+    if number != int(volume["chapter_end"]):
+        fields += ("ending_hook",)
+    _validate_director_stage_boundary(project, volume_number, " ".join(str(route.get(field, "")) for field in fields))
+
+
 def _audit_route_checkpoint_prefix(
     project: dict[str, Any],
     volume: dict[str, Any],
@@ -628,10 +687,12 @@ def _audit_route_checkpoint_prefix(
     names = character_name_bigrams(project)
     for index, route in enumerate(routes):
         number = start + index
+        normalized: dict[str, Any] | None = None
         try:
             normalized = validate_director_route_structure(
                 {"route": dict(route)}, number
             )
+            validate_author_limits(project, volume, normalized, names)
             validate_route_batch(
                 {"chapters": [normalized]},
                 [number],
@@ -665,44 +726,17 @@ def _audit_route_checkpoint_prefix(
                         if (turn := _director_assigned_turn(volume, later, count))
                     ],
                     names,
+                    own_beat_text(volume, number),
                 )
-            if not seed:
                 validate_director_volume_domain(
                     project,
                     int(volume.get("number", 0) or 0),
                     normalized,
                 )
-            validate_director_chapter_seed(
-                normalized,
-                seed,
-                names,
-            )
-            validate_director_chapter_forbidden_terms(
-                normalized,
-                _director_chapter_forbidden_terms(
-                    project, int(volume.get("number", 0) or 0), number
-                ),
-            )
-            validate_director_chapter_forbidden_terms(
-                normalized,
-                _director_chapter_core_forbidden_terms(
-                    project, int(volume.get("number", 0) or 0), number
-                ),
-                include_hook=False,
-            )
-            _validate_director_stage_boundary(
-                project,
-                int(volume.get("number", 0) or 0),
-                " ".join(
-                    str(normalized.get(field, ""))
-                    for field in (
-                        ("title", "goal", "conflict", "turning_point")
-                        if number == end
-                        else ("title", "goal", "conflict", "turning_point", "ending_hook")
-                    )
-                ),
-            )
             accepted.append(normalized)
         except Exception as exc:
-            return index, _validation_error_detail(exc)
+            issue = _validation_error_detail(exc)
+            if normalized is None or not route.get("quality_warnings") or breaks_author_limit(issue):
+                return index, issue
+            accepted.append(normalized)  # kept on purpose after its repair rounds
     return len(routes), ""
