@@ -103,6 +103,11 @@ def invalidate_changed_manuscript(previous: dict[str, Any], current: dict[str, A
         before = old.get(str(chapter.get("id")), {})
         if before.get("content") != chapter.get("content") and (before.get("settlement") or before.get("locked_content_hash")):
             fresh = chapter.get("settlement", {}).get("content_hash") == chapter_content_hash(chapter.get("content", ""))
+            if fresh and before.get("settlement", {}).get("provisional"):
+                # A provisional chapter was polished and settled again.  Its old
+                # entries are already replaced, and refinement keeps the events,
+                # so later chapters do not have to be settled a second time.
+                continue
             changed.append(i + 1 if fresh else i)
     changed.extend(i for i, c in enumerate(previous.get("chapters", []), 1)
                    if str(c.get("id")) not in current_ids and c.get("content"))

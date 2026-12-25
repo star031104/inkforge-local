@@ -164,6 +164,7 @@ function chapterQuality(c) {
   const overlong=chars>Math.max(target*2.4,target+1600);
   if(!chars)return {key:"empty",label:"待创作",tone:"neutral",score:null,overlong:false};
   if(overlong)return {key:"overlong",label:"篇幅异常",tone:"danger",score,overlong:true};
+  if(c.memory_status==="provisional")return {key:"review",label:score===null?"待精修 · 暂定记忆":`${score}分 · 待精修`,tone:"warning",score,overlong:false};
   if(c.authority_state==="reviewed"||c.memory_status==="quarantined")return {key:"review",label:score===null?"已隔离 · 待精修":`${score}分 · 已隔离`,tone:"warning",score,overlong:false};
   if(c.authority_state==="locked")return {key:"passed",label:score===null?"已锁定":`${score}分 · 已锁定`,tone:"success",score,overlong:false};
   if(execution.status==="quality_debt")return {key:"review",label:score===null?"待精修":`${score}分 · 待精修`,tone:"warning",score,overlong:false};

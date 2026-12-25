@@ -294,7 +294,7 @@ def install_memory_routes(ctx: Any) -> None:
                 raise ServiceError(409, str(exc)) from exc
         project = _latest_managed_commit_project(project, body.commit_id)
         chapter_index, chapter = find_chapter(project, body.chapter_id)
-        _require_locked_memory_source(project, chapter, body.commit_id)
+        _require_locked_memory_source(project, chapter, body.commit_id, allow_provisional=True)
         begin_stage(chapter, "memory_extract", {"content": chapter.get("content", ""), "commit_id": body.commit_id})
         if body.commit_id:
             try:

@@ -9,6 +9,7 @@ from typing import Any, Callable
 from app.core.routing import RouteTable, ServiceError
 
 from app.storage.schema.project import ensure_project_defaults
+from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
 from app.story.hook_ledger import evaluate_hook_admission
 from app.planning.genre_profiles import (
     batch_slot_roles,
@@ -124,6 +125,8 @@ def build_planning_handlers(
     {bounded_excerpt(render_planning_context(project, index), 8000)}
     【最近章节】
     {chr(10).join(f"- {item.get('title','')}：{item.get('summary','')}" for item in previous)}
+    【{PREVIOUS_ENDING_TITLE}】
+    {previous_ending_text(project, index) or '（本章之前没有正文）'}
     【相关记忆】
     {bounded_excerpt(render_memories(memories), 5000)}
     【伏笔与暗线治理议程】

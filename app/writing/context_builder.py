@@ -8,6 +8,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.story.canon import render_canon_context
+from app.story.chapter_boundary import (
+    PREVIOUS_ENDING_TITLE,
+    previous_closing_state,
+    previous_ending_text,
+)
 from app.llm.budget import estimate_tokens, safety_margin
 from app.story.debate import render_debate_for_prompt
 from app.story.continuity_state import render_continuity_state
@@ -174,15 +179,7 @@ def _chapter_boundary_contract(project: dict[str, Any], current_index: int) -> s
     target = max(1, int(project.get("narrative", {}).get("target_chapters", 30) or 30))
     number = current_index + 1
     final_chapter = number >= target
-    previous_ending = ""
-    if current_index > 0:
-        previous = chapters[current_index - 1]
-        previous_plan = previous.get("plan", {}) if isinstance(previous.get("plan"), dict) else {}
-        previous_ending = str(
-            previous_plan.get("exit_state")
-            or previous_plan.get("ending_hook")
-            or previous.get("summary", "")
-        )
+    previous_ending = previous_closing_state(project, current_index)
     opening_rule = (
         "从正在发生的具体动作、感官变化、对话压力或上一章后果切入；"
         "前10%内让读者知道谁在何处想完成什么、眼前阻力是什么。"
@@ -802,6 +799,15 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         )
 
     continuity_state = render_continuity_state(project, current_index)
+    # Needed while the opening is still being written; later the chapter's own
+    # text is the anchor.  Local rewrites never need it.
+    opening_open = len(current_content.strip()) < 800
+    previous_ending = (
+        previous_ending_text(project, current_index)
+        if request.get("_full_chapter_rewrite", False)
+        or (mode in {"continue", "instruction"} and opening_open)
+        else ""
+    )
     sections = [
         # Stable-prefix layout: the system message carries only content that is
         # byte-identical for every call in the same book (core protocol).  World
@@ -979,6 +985,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             required=True,
             keep_tail=True,
         ),
+        PromptSection(PREVIOUS_ENDING_TITLE, previous_ending, 100, required=bool(previous_ending)),
         PromptSection("近端权威世界规则", "\n\n".join(lore_groups["near_hard"]), 100, required=True),
         PromptSection("近端世界书", "\n\n".join(lore_groups["near"]), 95),
         PromptSection(

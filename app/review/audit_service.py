@@ -492,6 +492,7 @@ def install_audit_routes(ctx: Any) -> None:
                     # Light: only high findings escalate.  Auto: high, or a medium
                     # finding whose evidence resolves in the draft.
                     escalate_on=("high",) if budget_setting == "light" else ("high", "medium_verified"),
+                    force_full=bool(craft_config.get("force_full_audit")),
                 )
                 result["risk"] = {
                     **risk,

@@ -114,13 +114,14 @@ def test_baseline_and_verified_past_states_survive(store):
     assert chapter_context(p, 1)["characters"][0]["location"] == "旧桥"
 
 
-@pytest.mark.parametrize("severity", ["high", "medium"])
-def test_unverified_serious_issue_requires_review(severity):
+@pytest.mark.parametrize("severity, blocks", [("high", True), ("medium", False)])
+def test_unverified_serious_issue_requires_review(severity, blocks):
+    """Both ask for a human look; an unprovable reminder does not reject the chapter."""
     result = stable_audit_result("玉佩已经碎了。", {"score": 95, "verdict": "revise", "issues": [{"severity": severity}]}, {"score": 100, "verdict": "pass"})
     assert result["verdict"] == "partial"
     assert result["requires_review"]
     from app.review.editorial_policy import _refinement_candidate_passes
-    assert not _refinement_candidate_passes(result, {}, 80)
+    assert _refinement_candidate_passes(result, {}, 80) is not blocks
 
 
 def test_clean_audit_can_pass():

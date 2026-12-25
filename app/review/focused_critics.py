@@ -63,6 +63,8 @@ CHECKERS: tuple[Checker, ...] = (
     Checker(
         "timeline", "时间线、因果与弃坑",
         "事件时间先后与已知时间线是否矛盾、因果是否成立、是否完成本章路线规定的目标/转折/收束、是否提前写出后续事件；"
+        "本章路线的核心目标或转折在正文里完全没有发生时报 high，authority_evidence 抄写路线原句，"
+        "evidence_ids 指向正文中最接近的句子；"
         "治理议程中本章应推进的线索是否被遗忘（弃坑），是否违规提前回收伏笔；若列出上章钩子，逐条判断承接情况。",
         ("route", "facts", "threads", "hooks"),
     ),
@@ -1009,6 +1011,7 @@ async def run_focused_critics(
     draft: str = "",
     budget: str = "full",
     escalate_on: tuple[str, ...] = ("high", "medium"),
+    force_full: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """Run the category checkers and merge into the audit format.
 
@@ -1017,13 +1020,14 @@ async def run_focused_critics(
     ``escalate_on`` (or fails).  With ``audit_key`` and ``draft``, a small
     revision of the last audited draft is *verified* instead (see
     ``plan_verification``): ``audit_mode`` in the result says which happened.
+    ``force_full`` always reads the whole draft again.
     """
     previous = _last_runs.get(audit_key) if audit_key else None
     next_issue = int((previous or {}).get("next_issue", 1))
     warnings: list[str] = []
     # Author-calibrated scoring (``settings.audit_weights``); None → defaults.
     weights = settings.get("audit_weights") if isinstance(settings, dict) else None
-    plan = plan_verification(audit_key, draft, blocks) if draft else None
+    plan = plan_verification(audit_key, draft, blocks) if draft and not force_full else None
     if plan is not None:
         try:
             verified = await _verify_audit(

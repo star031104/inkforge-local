@@ -31,6 +31,7 @@ AI_CLICHES = (
     "命运的齿轮",
 )
 
+RECALL_ONLY = re.compile(r"(?:想起|记起|记得|回忆起)")
 PAST_FACT_PATTERNS = (
     r"(?:\d+|[一二三四五六七八九十两几半]+)(?:天|周|个月|月|年)前",
     r"早在",
@@ -38,7 +39,7 @@ PAST_FACT_PATTERNS = (
     r"上次",
     r"当年",
     r"小时候",
-    r"(?:想起|记起|记得|回忆起)",
+    RECALL_ONLY.pattern,
     r"明明.{0,20}(?:还在|没有|没)",
     r"以前.{0,10}(?:来过|见过|去过|住过|做过|认识|听过|读过|用过)",
 )
@@ -361,7 +362,12 @@ def local_quality_check(
 
             uncertain = any(cue in claim for cue in UNCERTAINTY_CUES)
             personal = any(cue in claim for cue in PERSONAL_BACKSTORY_CUES)
-            severity = "low" if uncertain or not personal else "medium"
+            # "他想起……" alone only says that someone remembers.  Without a
+            # stated past time or event it is a reminder, not an invented past.
+            recalling = bool(RECALL_ONLY.fullmatch(marker)) and not any(
+                re.search(other, claim) for other in PAST_FACT_PATTERNS if other != pattern
+            )
+            severity = "low" if uncertain or recalling or not personal else "medium"
             category = "待确认新设定" if severity == "low" else "疑似新增往事"
             message_prefix = (
                 "候选稿提出尚未由现有设定确认的过去信息"

@@ -45,7 +45,7 @@ from app.writing.craft_settings import craft_setting
 from app.writing.dialogue_rehearsal import rehearse_dialogue, should_rehearse
 from app.writing.lookback import run_lookback, should_lookback
 from app.llm.client import chat_with_tools
-from app.review.editorial_policy import _targeted_refinement_findings
+from app.review.editorial_policy import _targeted_refinement_findings, locate_excerpts
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
 from app.llm.errors import bounded_excerpt, planning_exception_detail
@@ -764,21 +764,22 @@ def install(ctx: DirectorContext) -> None:
         project: dict[str, Any], chapter: dict[str, Any], draft: str,
         audit: dict[str, Any], target_chars: int,
     ) -> str:
-        """Repair one to three evidenced paragraphs without destabilizing the chapter."""
-        findings = _targeted_refinement_findings(audit)
+        """Repair a few evidenced passages; any failure leaves the draft untouched.
+
+        Every passage is located before the first model call, and replacements
+        are applied back to front so earlier positions stay valid.
+        """
+        findings = locate_excerpts(draft, _targeted_refinement_findings(audit))
         if not findings:
             return draft
-        patched = draft
+        replacements: list[tuple[int, int, str]] = []
         settings = _effective_prose_settings(
             project.get("settings", {}), min(1200, max(300, target_chars)), "revision"
         )
         for finding in findings:
-            quote = finding["quote"]
-            start = patched.find(quote)
-            if start < 0:
-                continue
-            before = patched[max(0, start - 260):start]
-            after = patched[start + len(quote):start + len(quote) + 260]
+            quote, start, end = finding["quote"], finding["start"], finding["end"]
+            before = draft[max(0, start - 260):start]
+            after = draft[end:end + 260]
             messages = [
                 {
                     "role": "system",
@@ -819,7 +820,10 @@ def install(ctx: DirectorContext) -> None:
                 or _director_candidate_gate_failures(replacement, max(300, len(quote)))
             ):
                 return draft
-            patched = patched[:start] + replacement + patched[start + len(quote):]
+            replacements.append((start, end, replacement))
+        patched = draft
+        for start, end, replacement in reversed(replacements):
+            patched = patched[:start] + replacement + patched[end:]
         return patched
 
     ctx.register(

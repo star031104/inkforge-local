@@ -131,11 +131,19 @@ def _record_chapter_session_turn(
 
 
 def _require_locked_memory_source(
-    project: dict[str, Any], chapter: dict[str, Any], commit_id: str = ""
+    project: dict[str, Any], chapter: dict[str, Any], commit_id: str = "",
+    *, allow_provisional: bool = False,
 ) -> None:
     managed = bool(str(project.get("id", "")) and store.get(str(project.get("id", ""))))
     if not (managed or commit_id):
         return
+    if (
+        allow_provisional
+        and not commit_id
+        and str(chapter.get("authority_state", "")) == "reviewed"
+        and str(chapter.get("memory_status", "")) in {"provisional", "provisional_pending"}
+    ):
+        return  # adopted by the director without passing: read-only extraction
     if str(chapter.get("authority_state", "")) != "locked":
         raise HTTPException(409, "章节尚未锁定；候选稿和待精修稿不能回灌正式记忆")
     current_hash = hashlib.sha256(str(chapter.get("content", "")).strip().encode("utf-8")).hexdigest()

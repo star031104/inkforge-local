@@ -12,15 +12,19 @@ from app.writing.prose import (
     _dedupe_exact_paragraphs,
     _prose_char_count,
 )
-from app.review.editorial_workflow import enqueue_repair, lock_chapter
+from app.review.editorial_workflow import enqueue_repair, lock_chapter, stable_hash
 from app.review.manuscript_quality import manuscript_health_report
 from app.review.thread_repair import REPAIR_CATEGORIES, repair_plot_threads, summarize_thread_repair
 from app.llm.telemetry import usage_scope
+from app.story.memory_integrity import chapter_content_hash
 from app.review.contracts import scan_contracts
 from app.review.editorial_policy import (
     _audit_issues,
     _director_manuscript_gate_failures,
     _refinement_candidate_passes,
+    audit_failure_reasons,
+    failure_summary,
+    merge_contract_violations,
     _refinement_candidate_rank,
     _resolve_project_repairs,
     convergence_message,
@@ -28,8 +32,32 @@ from app.review.editorial_policy import (
 )
 from app.review.memory_settlement import _apply_director_memory
 from app.llm.errors import planning_exception_detail
-from app.director.common import _craft_overrides
+from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
+from app.director.draft_choice import (
+    average_audit_score,
+    chapter_plan_brief,
+    confirm_revision_audit,
+    retry_note,
+    revision_is_better,
+)
+
+
+def _is_locked_text(chapter: dict[str, Any]) -> bool:
+    content = str(chapter.get("content", "")).strip()
+    return (
+        chapter.get("authority_state") == "locked"
+        and chapter.get("locked_content_hash") == stable_hash(content)
+    )
+
+
+def _has_fresh_provisional_memory(chapter: dict[str, Any]) -> bool:
+    settlement = chapter.get("settlement") or {}
+    return (
+        chapter.get("memory_status") == "provisional"
+        and bool(settlement.get("provisional"))
+        and settlement.get("content_hash") == chapter_content_hash(chapter.get("content", ""))
+    )
 
 
 def install(ctx: DirectorContext) -> None:
@@ -115,35 +143,29 @@ def install(ctx: DirectorContext) -> None:
                 best_audit: dict[str, Any] = {}
                 best_contract: dict[str, Any] = {}
                 best_rank = (-1, -10_000, -1)
+                best_attempt = 1
                 original_score = 0
                 for attempt in range(int(config["max_revision_attempts"]) + 1):
                     audit_project = deepcopy(project)
                     audit_project.setdefault("settings", {})["target_words"] = target_chars
-                    audit = await chapter_audit(
-                        ChapterActionRequest(
-                            project=audit_project, chapter_id=chapter_id, draft=draft,
-                            instruction="AI 全自动精修：核对连续性、章节目标、人物状态、语言质量和跨章重复。",
-                            config=_craft_overrides(task),
-                        )
+                    audit_request = ChapterActionRequest(
+                        project=audit_project, chapter_id=chapter_id, draft=draft,
+                        instruction="AI 全自动精修：核对连续性、章节目标、人物状态、语言质量和跨章重复。",
+                        config=_craft_overrides(task),
                     )
+                    audit = await confirm_revision_audit(
+                        chapter_audit, audit_request, await chapter_audit(audit_request),
+                        int(config["quality_threshold"]),
+                    )
+                    if draft == original and _is_locked_text(chapter):
+                        # The same words were already approved once: one more
+                        # reading is averaged in, it does not overrule the first.
+                        audit = average_audit_score(audit, _known_audit_score(chapter))
                     _director_after_audit(task, audit, project, chapter_id)
                     contract_result = scan_contracts(project, chapter, draft, chapter_index + 1)
-                    if not contract_result.get("passed", False):
-                        violations = [
-                            {
-                                "severity": str(item.get("severity", "high")),
-                                "category": "硬契约",
-                                "message": str(item.get("message", "硬契约未满足")),
-                                "suggestion": "严格满足硬契约，同时保留原有情节事实。",
-                                "evidence": item.get("evidence", []),
-                                "evidence_verified": True,
-                            }
-                            for item in contract_result.get("violations", [])
-                            if isinstance(item, dict)
-                        ]
-                        audit.setdefault("issues", []).extend(violations)
-                        audit["score"] = min(int(audit.get("score", 0) or 0), 74)
-                        audit["verdict"] = "revise"
+                    merge_contract_violations(
+                        audit, contract_result, "严格满足硬契约，同时保留原有情节事实。"
+                    )
                     score = int(audit.get("score", 0) or 0)
                     if attempt == 0:
                         original_score = score
@@ -151,8 +173,27 @@ def install(ctx: DirectorContext) -> None:
                         draft, audit, contract_result,
                         int(config["quality_threshold"]), target_chars,
                     )
-                    if candidate_rank > best_rank:
+                    if not best_audit:
+                        better = True
+                    elif str(task.get("manuscript_focus", {}).get(chapter_id, "")).strip():
+                        # Revised for a whole-book problem that a single-chapter
+                        # comparison cannot see.
+                        better = candidate_rank > best_rank
+                    else:
+                        better, reason = await revision_is_better(
+                            {"draft": best_draft, "rank": best_rank},
+                            {"draft": draft, "rank": candidate_rank},
+                            plan_brief=chapter_plan_brief(chapter),
+                            settings=project.get("settings", {}),
+                            completion=run_structured_completion,
+                        )
+                        if not better and reason:
+                            task = _save_director_task(
+                                task, f"《{chapter.get('title', '')}》新稿没有比旧稿更好，保留旧稿（{reason}）"
+                            )
+                    if better:
                         best_rank = candidate_rank
+                        best_attempt = attempt + 1
                         best_draft = draft
                         best_audit = deepcopy(audit)
                         best_contract = deepcopy(contract_result)
@@ -180,17 +221,25 @@ def install(ctx: DirectorContext) -> None:
                     if passed or attempt >= int(config["max_revision_attempts"]):
                         used_attempts = attempt
                         break
+                    # Instructions must describe the draft that is revised next.
+                    audit, contract_result = best_audit, best_contract
                     issues = _audit_issues(audit)
                     requirements = "\n".join(
                         f"{number}. [{item.get('category', '问题')}] {item.get('message', '')}；建议：{item.get('suggestion', '')}"
                         for number, item in enumerate(issues, start=1)
                     ) or str(audit.get("revision_brief", "提高本章连续性与语言质量"))
+                    requirements += retry_note(attempt + 1, best_attempt)
                     extra = str(config.get("instruction", "")).strip()
                     focus = str(task.get("manuscript_focus", {}).get(chapter_id, "")).strip()
                     if focus:
                         requirements = (requirements + "\n" + focus).strip()
                     task = _save_director_task(
-                        task, f"《{chapter.get('title', '')}》未达 {config['quality_threshold']} 分，正在自动修订"
+                        task,
+                        f"《{chapter.get('title', '')}》正在自动修订。原因："
+                        + failure_summary(
+                            audit_failure_reasons(audit, contract_result, int(config["quality_threshold"]))
+                            or ["本章拖累了全稿指标"]
+                        ),
                     )
                     inherited = task.get("seed_candidates", {}).get(chapter_id, {})
                     inherited_draft = (
@@ -278,7 +327,11 @@ def install(ctx: DirectorContext) -> None:
                     lock_chapter(chapter, actor="auto-refine", audit=audit, contract_scan=contract_result)
                     _resolve_project_repairs(project, chapter_id)
                     memory_warnings: list[str] = []
-                    if changed or str(chapter.get("memory_status", "")) != "committed":
+                    if not changed and _has_fresh_provisional_memory(chapter):
+                        # Same words, now approved: the memory is already right.
+                        chapter["settlement"].pop("provisional")
+                        chapter["memory_status"] = "committed"
+                    elif changed or str(chapter.get("memory_status", "")) != "committed":
                         try:
                             memory = await chapter_memory(
                                 ChapterActionRequest(
@@ -322,6 +375,10 @@ def install(ctx: DirectorContext) -> None:
                     )
                 else:
                     issues = _audit_issues(audit)
+                    reasons = [
+                        *audit_failure_reasons(audit, contract_result, int(config["quality_threshold"])),
+                        *gate_failures,
+                    ]
                     if gate_failures:
                         issues.extend(
                             {"severity": "high", "category": "正文安全门", "message": item,
@@ -349,7 +406,8 @@ def install(ctx: DirectorContext) -> None:
                     project = store.save(project["id"], project, reason=f"auto-refine-chapter-{chapter_index + 1}-review")
                     task = _save_director_task(
                         task,
-                        f"《{chapter.get('title', '')}》自动精修后仍未达标，原正文保持不变",
+                        f"《{chapter.get('title', '')}》自动精修后仍未通过，原正文保持不变。原因："
+                        + failure_summary(reasons),
                         "warning",
                     )
                 task.setdefault("refinement_results", []).append(

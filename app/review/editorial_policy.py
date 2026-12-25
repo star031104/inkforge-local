@@ -1,6 +1,7 @@
 """Deterministic editorial gates and refinement ranking."""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -109,42 +110,96 @@ def _director_manuscript_gate_failures(
     return failures
 
 
+def merge_contract_violations(
+    audit: dict[str, Any], contract_result: dict[str, Any], suggestion: str
+) -> None:
+    """Add failed hard contracts to ``audit`` as verified findings."""
+    if contract_result.get("passed", False):
+        return
+    audit.setdefault("issues", []).extend(
+        {
+            "severity": str(item.get("severity", "high")),
+            "category": "硬契约",
+            "message": str(item.get("message", "硬契约未满足")),
+            "suggestion": suggestion,
+            "evidence": item.get("evidence", []),
+            "evidence_verified": True,
+        }
+        for item in contract_result.get("violations", [])
+        if isinstance(item, dict)
+    )
+    audit["score"] = min(int(audit.get("score", 0) or 0), 74)
+    audit["verdict"] = "revise"
+
+
+def _issue_list(value: Any) -> list[dict[str, Any]]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _severity(item: dict[str, Any]) -> str:
+    return str(item.get("severity", "")).lower()
+
+
+def hard_findings(audit: dict[str, Any]) -> list[dict[str, Any]]:
+    """Findings that must be fixed whatever the score is.
+
+    Deterministic high findings, and high AI findings whose quotation exists in
+    the draft.  Everything else is a reminder: it stays visible and lowers the
+    score, but one reminder alone never rejects a chapter.
+    """
+    local = audit.get("local_checks", {})
+    return [
+        *(
+            item for item in _issue_list(local.get("issues") if isinstance(local, dict) else [])
+            if _severity(item) == "high"
+        ),
+        *(
+            item for item in _issue_list(audit.get("issues"))
+            if _severity(item) == "high" and item.get("evidence_verified")
+        ),
+    ]
+
+
+def audit_failure_reasons(
+    audit: dict[str, Any], contract_result: dict[str, Any], threshold: int
+) -> list[str]:
+    """Every reason a draft is not accepted, in plain words; empty means it passes."""
+    reasons: list[str] = []
+    unverified = [
+        item for item in _issue_list(audit.get("issues"))
+        if _severity(item) in {"high", "medium"} and not item.get("evidence_verified")
+    ]
+    incomplete = audit.get("requires_review") or audit.get("verdict") == "partial"
+    if audit.get("fallback") or (incomplete and not unverified):
+        reasons.append("审校没有完整跑完，不能判定通过")
+    for item in unverified:
+        if _severity(item) == "high":
+            reasons.append(f"严重问题的引文在正文中找不到，需要复核：{_brief(item)}")
+    hard = hard_findings(audit)
+    if contract_result and not contract_result.get("passed", False):
+        if not any(item.get("category") == "硬契约" for item in hard):
+            reasons.append("硬契约没有满足")
+    reasons.extend(f"硬伤：{_brief(item)}" for item in hard)
+    score = int(audit.get("score", 0) or 0)
+    if score < int(threshold):
+        reasons.append(f"综合 {score} 分，低于及格线 {int(threshold)} 分")
+    return reasons
+
+
+def _brief(item: dict[str, Any]) -> str:
+    return f"[{item.get('category') or '问题'}] {str(item.get('message', ''))[:60]}"
+
+
+def failure_summary(reasons: list[str], limit: int = 2) -> str:
+    shown = "；".join(reasons[:limit]) or "原因未记录"
+    return shown + (f"；另有 {len(reasons) - limit} 项" if len(reasons) > limit else "")
+
+
 def _refinement_candidate_passes(
     audit: dict[str, Any], contract_result: dict[str, Any], threshold: int
 ) -> bool:
-    """Apply the user-selected refinement threshold without a hidden 85-point gate."""
-    if audit.get("requires_review") or audit.get("verdict") == "partial":
-        return False
-    if int(audit.get("score", 0) or 0) < int(threshold):
-        return False
-    if contract_result and not contract_result.get("passed", False):
-        return False
-    local = audit.get("local_checks", {})
-    local_issues = local.get("issues", []) if isinstance(local, dict) else []
-    if not isinstance(local_issues, list):
-        local_issues = []
-    if isinstance(local, dict) and local.get("verdict") not in {None, "", "pass"}:
-        return False
-    if any(
-        isinstance(item, dict)
-        and str(item.get("severity", "")).lower() in {"high", "medium"}
-        for item in local_issues
-    ):
-        return False
-    # The evidence audit intentionally keeps unverified model suggestions visible.
-    # Only verified high-risk AI findings are hard blockers here; their score still
-    # contributes to the configured threshold.
-    ai_issues = audit.get("issues", [])
-    if not isinstance(ai_issues, list):
-        ai_issues = []
-    if any(
-        isinstance(item, dict)
-        and str(item.get("severity", "")).lower() == "high"
-        and bool(item.get("evidence_verified", False))
-        for item in ai_issues
-    ):
-        return False
-    return True
+    """Accept on the user-selected threshold plus the absence of hard findings."""
+    return not audit_failure_reasons(audit, contract_result, threshold)
 
 
 def _refinement_candidate_rank(
@@ -154,18 +209,12 @@ def _refinement_candidate_rank(
     threshold: int,
     target_chars: int,
 ) -> tuple[int, int, int]:
-    """Prefer passing drafts, then fewer deterministic blockers, then score."""
-    local = audit.get("local_checks", {})
-    local_issues = local.get("issues", []) if isinstance(local, dict) else []
-    if not isinstance(local_issues, list):
-        local_issues = []
-    blockers = sum(
-        1
-        for item in local_issues
-        if isinstance(item, dict)
-        and str(item.get("severity", "")).lower() in {"high", "medium"}
-    )
-    blockers += len(contract_result.get("violations", [])) if contract_result else 0
+    """Prefer passing drafts, then fewer hard findings, then score."""
+    blockers = len(hard_findings(audit))
+    if contract_result and not any(
+        item.get("category") == "硬契约" for item in _issue_list(audit.get("issues"))
+    ):
+        blockers += len(contract_result.get("violations", []))
     blockers += len(_director_candidate_gate_failures(draft, target_chars))
     passed = _refinement_candidate_passes(audit, contract_result, threshold)
     return (1 if passed else 0, -blockers, int(audit.get("score", 0) or 0))
@@ -183,50 +232,92 @@ def _resolve_project_repairs(project: dict[str, Any], chapter_id: str) -> None:
             item["updated_at"] = _utc_now()
 
 
-def _targeted_refinement_findings(audit: dict[str, Any]) -> list[dict[str, str]]:
-    """Return a few locally verified excerpts suitable for surgical repair."""
+MAX_PATCH_FINDINGS = 5
+MAX_PATCH_EXCERPTS = 6
+# Something is absent from the chapter: no existing passage can be patched.
+_MISSING_CONTENT = re.compile(
+    r"未完成|未出现|没有出现|未写出|没有写|未兑现|未交付|未落地|缺失|缺少|未发生|没有发生|未执行"
+)
+
+
+def _targeted_refinement_findings(audit: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return located excerpts when every serious finding can be repaired in place.
+
+    Local and AI findings qualify alike once their quotation is verified.  An
+    empty list means the chapter needs a wider revision: too many problems, a
+    problem without a location, or a scene that was never written.
+    """
     local = audit.get("local_checks", {})
-    issues = local.get("issues", []) if isinstance(local, dict) else []
-    if not isinstance(issues, list):
-        return []
-    blockers = [
-        item for item in issues
-        if isinstance(item, dict)
-        and str(item.get("severity", "")).lower() in {"high", "medium"}
-        and str(item.get("category", "")) != "长度"
+    serious = [
+        ("本地", item) for item in _issue_list(local.get("issues") if isinstance(local, dict) else [])
+        if _severity(item) in {"high", "medium"} and str(item.get("category", "")) != "长度"
+    ] + [
+        ("AI", item) for item in _issue_list(audit.get("issues"))
+        if _severity(item) in {"high", "medium"} and item.get("evidence_verified")
     ]
-    if not blockers or len(blockers) > 3:
+    if not serious or len(serious) > MAX_PATCH_FINDINGS:
         return []
-    findings: list[dict[str, str]] = []
-    for item in blockers:
-        quotes: list[str] = []
-        evidence = item.get("evidence", [])
-        for entry in evidence if isinstance(evidence, list) else []:
-            quote = (
-                str(entry.get("quote", ""))
-                if isinstance(entry, dict)
-                else str(entry)
-            ).strip()
-            if len(quote) >= 18:
-                quotes.append(quote)
-        if not quotes:
+    findings: dict[str, dict[str, Any]] = {}
+    for source, item in serious:
+        category = str(item.get("category", "局部问题"))
+        message = str(item.get("message", ""))
+        if category == "硬契约" or (source == "AI" and _MISSING_CONTENT.search(message)):
             return []
-        for quote in quotes[:6]:
-            findings.append(
-                {
-                    "quote": quote,
-                    "category": str(item.get("category", "局部问题")),
-                    "message": str(item.get("message", "")),
-                    "suggestion": str(item.get("suggestion", "")),
-                }
-            )
-    unique: dict[str, dict[str, str]] = {}
-    for item in findings:
-        unique.setdefault(item["quote"], item)
-    return list(unique.values())[:6]
+        # AI findings cite single sentences, which can be short.
+        minimum, limit = (18, 6) if source == "本地" else (8, 2)
+        evidence = item.get("evidence", [])
+        located = []
+        for entry in evidence if isinstance(evidence, list) else []:
+            quote = str(entry.get("quote", "") if isinstance(entry, dict) else entry).strip()
+            if len(quote) >= minimum:
+                start = entry.get("start", -1) if isinstance(entry, dict) else -1
+                located.append((quote, start if isinstance(start, int) else -1))
+        if not located:
+            return []
+        for quote, start in located[:limit]:
+            known = findings.get(quote)
+            if known:
+                if message not in known["message"]:
+                    known["message"] += f"；{message}"
+                    known["suggestion"] += f"；{item.get('suggestion', '')}"
+                continue
+            findings[quote] = {
+                "quote": quote, "start": start, "category": category,
+                "message": message, "suggestion": str(item.get("suggestion", "")),
+            }
+    return list(findings.values())[:MAX_PATCH_EXCERPTS]
 
 
-
+def locate_excerpts(draft: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """Exact, non-overlapping spans in draft order; ``None`` when any is uncertain."""
+    spans: list[dict[str, Any]] = []
+    for finding in findings:
+        quote = finding["quote"]
+        start = int(finding.get("start", -1))
+        if start < 0 or not draft.startswith(quote, start):
+            start = draft.find(quote)
+            if start < 0 or draft.find(quote, start + 1) >= 0:
+                return None
+        end = start + len(quote)
+        if len(quote) >= 240 and quote[-1] not in "。！？!?”」』…\n":
+            # Stored quotations are capped: never replace half a sentence.
+            tail = re.search(r"[。！？!?…\n]+[”」』]?", draft[end:])
+            end = end + tail.end() if tail else len(draft)
+            while draft[end - 1] == "\n":
+                end -= 1
+        spans.append({**finding, "start": start, "end": end})
+    spans.sort(key=lambda item: (item["start"], -item["end"]))
+    merged: list[dict[str, Any]] = []
+    for span in spans:
+        previous = merged[-1] if merged else None
+        if previous is None or span["start"] >= previous["end"]:
+            merged.append(span)
+        elif span["end"] <= previous["end"]:
+            previous["message"] += f"；{span['message']}"
+            previous["suggestion"] += f"；{span['suggestion']}"
+        else:
+            return None
+    return [{**item, "quote": draft[item["start"]:item["end"]]} for item in merged]
 
 
 CONVERGENCE_MIN_GAIN = 1
@@ -235,8 +326,6 @@ CONVERGENCE_WINDOW = 2
 
 def failure_signature(failures: list[Any]) -> tuple[str, ...]:
     """Failure reasons with numbers removed, so "健康分 79/80" compare equal."""
-    import re
-
     return tuple(sorted({re.sub(r"\d+", "#", str(item)) for item in failures if str(item).strip()}))
 
 
@@ -246,8 +335,6 @@ CONVERGENCE_METRIC_MIN_RATIO = 0.1
 
 def _failure_metrics_moved(before: list[Any], after: list[Any]) -> bool:
     """True when any number inside a repeated failure changed materially."""
-    import re
-
     def metrics(failures: list[Any]) -> dict[str, list[float]]:
         return {
             re.sub(r"\d+(?:\.\d+)?", "#", str(item)): [

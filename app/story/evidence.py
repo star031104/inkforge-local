@@ -55,6 +55,7 @@ def downgrade_self_cleared(issue: dict[str, Any]) -> dict[str, Any]:
         issue["original_severity"] = issue.get("severity")
         issue["severity"] = "low"
         issue["note"] = "审校自身判断未构成实际矛盾，降为提示"
+        issue["self_cleared"] = True
     return issue
 
 
@@ -158,8 +159,8 @@ def penalty_total(issues: list[Any], weights: dict[str, Any] | None = None) -> i
     total = 0.0
     low_total = 0.0
     for item in issues or []:
-        if not isinstance(item, dict):
-            continue
+        if not isinstance(item, dict) or item.get("self_cleared"):
+            continue  # the critic itself concluded nothing is wrong
         severity = str(item.get("severity", "medium")).lower()
         base = penalties.get(severity, penalties["medium"])
         category = issue_category(item)

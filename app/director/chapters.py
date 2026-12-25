@@ -10,13 +10,18 @@ from app.writing.prose import _prose_looks_truncated, _trim_incomplete_prose_tai
 from app.review.editorial_workflow import enqueue_repair, lock_chapter
 from app.story.memory_extraction import local_memory_result
 from app.review.manuscript_quality import manuscript_health_report
+from app.llm.errors import planning_exception_detail
 from app.llm.telemetry import usage_scope
 from app.review.contracts import scan_contracts
 from app.review.editorial_policy import (
     _audit_issues,
+    audit_failure_reasons,
+    failure_summary,
+    merge_contract_violations,
     _director_manuscript_gate_failures,
     _quality_directives,
     _refinement_candidate_passes,
+    _refinement_candidate_rank,
     _systemic_quality_issues,
 )
 from app.writing.craft_settings import craft_setting
@@ -24,6 +29,12 @@ from app.review.memory_settlement import _apply_director_memory
 from app.review.volume_review import run_volume_review, volume_ending_at
 from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
+from app.director.draft_choice import (
+    chapter_plan_brief,
+    confirm_revision_audit,
+    retry_note,
+    revision_is_better,
+)
 
 
 def _near_miss(audit: dict, threshold: int) -> bool:
@@ -37,6 +48,15 @@ def _near_miss(audit: dict, threshold: int) -> bool:
         for item in issues
     )
     return not has_high and int(audit.get("score", 0) or 0) >= threshold - 10
+
+
+def _needs_provisional_memory(chapter: dict) -> bool:
+    """An adopted chapter that failed review and was never remembered."""
+    return (
+        str(chapter.get("authority_state", "")) == "reviewed"
+        and str(chapter.get("memory_status", "")) in {"quarantined", "provisional_pending"}
+        and len(str(chapter.get("content", "")).strip()) >= 100
+    )
 
 
 def install(ctx: DirectorContext) -> None:
@@ -81,6 +101,42 @@ def install(ctx: DirectorContext) -> None:
             _director_event(task, f"《{title}》整卷回顾未完成（不影响继续写作）：{str(exc)[:200]}", "warning")
         return project
 
+    async def _settle_provisional(
+        task: dict[str, Any], project: dict[str, Any], index: int, audit: dict[str, Any],
+        *, settle_ledger: bool = True,
+    ) -> list[str]:
+        """Remember an adopted chapter that did not pass; never stops the run.
+
+        Same evidence-checked extraction as an accepted chapter.  The settlement
+        is marked provisional so an approved revision replaces it.
+        """
+        chapter = project["chapters"][index]
+        draft = str(chapter.get("content", ""))
+        boundary = int(project.get("memory", {}).get("stale_from_chapter", 0) or 0)
+        if boundary and boundary != index + 1:
+            # Settling out of order is refused; do not pay for the extraction.
+            chapter["memory_status"] = "quarantined"
+            detail = f"第 {index + 1} 章暂定记忆没有写入：请先从第 {boundary} 章起重新结算记忆"
+            _director_event(task, detail, "warning")
+            return [detail]
+        chapter["memory_status"] = "provisional_pending"
+        try:
+            memory = await _director_chapter_memory(project, chapter, draft)
+            _apply_director_memory(project, chapter, memory)
+            await _director_repair_memory(task, project, chapter)
+            chapter["settlement"]["provisional"] = True
+            if settle_ledger:
+                _director_settle_hooks(task, project, chapter, index, draft, audit)
+        except TaskStoppedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - writing goes on, the next run retries
+            chapter["memory_status"] = "quarantined"
+            detail = f"第 {index + 1} 章暂定记忆没有写入：{planning_exception_detail(exc)}"
+            _director_event(task, detail, "warning")
+            return [detail]
+        chapter["memory_status"] = "provisional"
+        return ["本章未过审，内容以暂定记忆保存，精修通过后会重新提取", *memory.get("warnings", [])]
+
     async def _run_chapters_phase(task: dict[str, Any], config: dict[str, Any]) -> None:
         """Per chapter: plan → draft → audit/revise → lock → memory settlement."""
         project = store.get(task["project_id"])
@@ -91,6 +147,27 @@ def install(ctx: DirectorContext) -> None:
                 task["current_chapter"] = index + 1
                 task = _save_director_task(task, f"第 {index + 1}/{len(chapters)} 章：正在细化《{chapter.get('title', '')}》")
                 if chapter.get("content", "").strip():
+                    if _needs_provisional_memory(chapter):
+                        # Interrupted before settlement, or written by a version
+                        # that kept unapproved chapters out of the memory.
+                        task = _save_director_task(
+                            task, f"第 {index + 1} 章未过审但已在书稿中，正在补写暂定记忆"
+                        )
+                        later_written = any(
+                            str(item.get("content", "")).strip() for item in chapters[index + 1:]
+                        )
+                        memory_warnings = await _settle_provisional(
+                            task, project, index, {}, settle_ledger=not later_written
+                        )
+                        chapter["execution"]["warnings"] = memory_warnings
+                        project = store.save(
+                            project["id"], project,
+                            reason=f"director-chapter-{index + 1}-provisional-memory",
+                        )
+                        chapter = project["chapters"][index]
+                        task["completed_chapters"] = index + 1
+                        task.pop("chapter_draft_checkpoint", None)
+                        task.pop("prose_stream_checkpoint", None)
                     if chapter.get("execution", {}).get("status") == "memory_pending":
                         draft = str(chapter["content"])
                         task = _save_director_task(
@@ -240,14 +317,45 @@ def install(ctx: DirectorContext) -> None:
                         ),
                     ),
                 )
+                threshold = int(config["quality_threshold"])
+                best: dict[str, Any] = {}
                 for attempt in range(revision_attempt_limit + 1):
                     task = _save_director_task(task, f"第 {index + 1} 章：正在进行连续性与质量审计（第 {attempt + 1} 次）")
-                    audit = await chapter_audit(
-                        ChapterActionRequest(
-                            project=project, chapter_id=chapter["id"], draft=draft, instruction="自动导演整章审计",
-                            config=_craft_overrides(task),
-                        )
+                    audit_request = ChapterActionRequest(
+                        project=project, chapter_id=chapter["id"], draft=draft, instruction="自动导演整章审计",
+                        config=_craft_overrides(task),
                     )
+                    audit = await confirm_revision_audit(
+                        chapter_audit, audit_request, await chapter_audit(audit_request), threshold
+                    )
+                    contract_result = scan_contracts(project, chapter, draft, index + 1)
+                    merge_contract_violations(
+                        audit, contract_result, "按契约要求修订本章后重新扫描。"
+                    )
+                    candidate = {
+                        "draft": draft, "audit": audit, "contract": contract_result,
+                        "attempt": attempt + 1,
+                        "rank": _refinement_candidate_rank(
+                            draft, audit, contract_result, threshold, int(config["target_words"])
+                        ),
+                    }
+                    if not best:
+                        best = candidate
+                    else:
+                        better, reason = await revision_is_better(
+                            best, candidate, plan_brief=chapter_plan_brief(chapter),
+                            settings=project.get("settings", {}),
+                            completion=ctx.run_structured_completion,
+                        )
+                        if better:
+                            best = candidate
+                        else:
+                            _director_event(
+                                task,
+                                f"第 {index + 1} 章：第 {attempt + 1} 版没有比第 {best['attempt']} 版更好，继续以旧稿为准"
+                                + (f"（{reason}）" if reason else ""),
+                                "info",
+                            )
                     risk_note = _director_after_audit(task, audit, project, str(chapter.get("id", "")))
                     audit_score = max(0, min(100, int(audit.get("score", 0) or 0)))
                     existing_debt = _quality_debt_index(task, str(chapter.get("id", "")))
@@ -273,20 +381,25 @@ def install(ctx: DirectorContext) -> None:
                         f"第 {index + 1} 章第 {attempt + 1} 次审计完成：{audit_score} 分{risk_note}",
                         "success" if audit.get("verdict") == "pass" else "warning",
                     )
-                    if _refinement_candidate_passes(
-                        audit, {}, int(config["quality_threshold"])
-                    ):
+                    if _refinement_candidate_passes(audit, contract_result, threshold):
                         _remove_quality_debt(task, str(chapter.get("id", "")))
                         break
                     if attempt >= revision_attempt_limit:
                         break
+                    # Revise the best draft so far, not merely the latest one.
+                    draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
                     issues = _audit_issues(audit)
                     task["quality_directives"] = _quality_directives(audit)
                     requirements = "\n".join(
                         f"{number}. [{item.get('category', '问题')}] {item.get('message', '')}；建议：{item.get('suggestion', '')}"
                         for number, item in enumerate(issues, start=1)
                     ) or str(audit.get("revision_brief", "修复审计发现的问题"))
-                    task = _save_director_task(task, f"第 {index + 1} 章：审计未通过，正在自动修订")
+                    requirements += retry_note(attempt + 1, best["attempt"])
+                    task = _save_director_task(
+                        task,
+                        f"第 {index + 1} 章未通过，正在自动修订。原因："
+                        + failure_summary(audit_failure_reasons(audit, contract_result, threshold)),
+                    )
                     systemic = _systemic_quality_issues(audit)
                     if systemic:
                         draft = await _director_generate_prose(
@@ -330,26 +443,9 @@ def install(ctx: DirectorContext) -> None:
                         f"第 {index + 1} 章第 {attempt + 1} 版修订稿已保存到检查点",
                         "success",
                     )
-                contract_result = scan_contracts(project, chapter, draft, index + 1)
-                if not contract_result.get("passed", False):
-                    contract_issues = [
-                        {
-                            "severity": str(item.get("severity", "high")),
-                            "category": "硬契约",
-                            "message": str(item.get("message", "硬契约未满足")),
-                            "suggestion": "按契约要求修订本章后重新扫描。",
-                            "evidence": item.get("evidence", []),
-                            "evidence_verified": True,
-                        }
-                        for item in contract_result.get("violations", [])
-                        if isinstance(item, dict)
-                    ]
-                    audit.setdefault("issues", []).extend(contract_issues)
-                    audit["score"] = min(int(audit.get("score", 0)), 74)
-                    audit["verdict"] = "revise"
-                passed = _refinement_candidate_passes(
-                    audit, contract_result, int(config["quality_threshold"])
-                )
+                draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
+                failure_reasons = audit_failure_reasons(audit, contract_result, threshold)
+                passed = not failure_reasons
                 if not passed:
                     debt = {"chapter": index + 1, "chapter_id": chapter.get("id", ""), "title": chapter.get("title", ""), "score": int(audit.get("score", 0)), "issues": _audit_issues(audit)}
                     debts = task.setdefault("quality_debts", [])
@@ -475,8 +571,25 @@ def install(ctx: DirectorContext) -> None:
                     chapter["memory_status"] = "committed"
                     _director_settle_hooks(task, project, chapter, index, draft, audit)
                 else:
-                    chapter["memory_status"] = "quarantined"
-                    memory_warnings = ["未通过审校的候选稿已隔离，未回灌正式记忆"]
+                    # The prose stays in the book, so later chapters must know it.
+                    chapter["memory_status"] = "provisional_pending"
+                    chapter["execution"] = {
+                        "status": "quality_debt",
+                        "audit_score": int(audit.get("score", 0)),
+                        "audit_verdict": str(audit.get("verdict", "revise")),
+                        "contract_scan": contract_result,
+                        "issues": _audit_issues(audit),
+                        "failure_reasons": failure_reasons,
+                    }
+                    project = store.save(
+                        project["id"], project,
+                        reason=f"director-chapter-{index + 1}-text-saved",
+                    )
+                    chapter = project["chapters"][index]
+                    task = _save_director_task(
+                        task, f"第 {index + 1} 章未过审，正文已保留，正在写入暂定记忆", "warning"
+                    )
+                    memory_warnings = await _settle_provisional(task, project, index, audit)
                     for issue in _audit_issues(audit):
                         enqueue_repair(project, chapter, issue, source="director")
                 if isinstance(memory, dict) and memory.get("fallback"):
@@ -508,6 +621,7 @@ def install(ctx: DirectorContext) -> None:
                     "warnings": memory_warnings,
                     "authority_state": chapter.get("authority_state", "candidate"),
                     "contract_scan": contract_result,
+                    "failure_reasons": failure_reasons,
                 }
                 chapter["execution"] = run_record
                 chapter.setdefault("run_history", []).append(deepcopy(run_record))
@@ -523,13 +637,21 @@ def install(ctx: DirectorContext) -> None:
                     (
                         f"第 {index + 1} 章已锁定并完成记忆回灌"
                         if passed
-                        else f"第 {index + 1} 章已进入精修队列，未污染正式记忆"
+                        else (
+                            f"第 {index + 1} 章已进入精修队列"
+                            + (
+                                "，内容已写入暂定记忆"
+                                if chapter.get("memory_status") == "provisional"
+                                else "，但记忆没有写入，下次运行会重试"
+                            )
+                            + "。未过审原因：" + failure_summary(failure_reasons)
+                        )
                     ),
                     "success" if passed else "warning",
                 )
-                if passed and index + 1 < len(chapters):
+                if index + 1 < len(chapters):
                     project = await _director_rolling_replan(task, project, index)
-                if passed and craft_setting(project, "volume_review", config):
+                if craft_setting(project, "volume_review", config):
                     project = await _director_volume_review(task, project, index)
                 volume_ends = {
                     int(item.get("chapter_end", 0) or 0)

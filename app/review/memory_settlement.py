@@ -74,6 +74,61 @@ def _relationship_key(left: Any, right: Any) -> str:
     return "|".join(pair)
 
 
+def _retire_provisional_memory(project: dict[str, Any], chapter: dict[str, Any], number: int) -> None:
+    """Drop what only an unapproved draft of this chapter claimed.
+
+    Entries that later chapters advanced or replaced stay: they no longer rest
+    on this draft alone.
+    """
+    chapter_id = chapter.get("id")
+    memory = project.setdefault("memory", {})
+
+    def keep(key: str, own: Any) -> None:
+        memory[key] = [
+            item for item in memory.get(key, []) if not (isinstance(item, dict) and own(item))
+        ]
+
+    retired = {
+        item["supersedes_id"]
+        for item in memory.get("facts", [])
+        if isinstance(item, dict) and item.get("chapter_id") == chapter_id
+        and item.get("active", True) and item.get("supersedes_id")
+    }
+    keep("facts", lambda item: item.get("chapter_id") == chapter_id and item.get("active", True))
+    for item in memory["facts"]:
+        if isinstance(item, dict) and item.get("id") in retired and item.get("valid_until_chapter") == number - 1:
+            item["active"] = True
+            item["valid_until_chapter"] = 0
+    keep("timeline", lambda item: item.get("chapter_id") == chapter_id)
+    keep("continuity_notes", lambda item: item.get("chapter_id") == chapter_id and not item.get("resolved"))
+    keep("description_ledger", lambda item: item.get("chapter_id") == chapter_id)
+    keep("item_events", lambda item: item.get("source_chapter_id") == chapter_id)
+    keep("injury_events", lambda item: item.get("source_chapter_id") == chapter_id)
+    keep("plot_threads", lambda item: (
+        item.get("chapter_id") == chapter_id and item.get("last_chapter_id") == chapter_id
+    ))
+    knowledge = project.get("knowledge") or {}
+    dropped = {
+        item.get("id") for item in knowledge.get("facts", [])
+        if isinstance(item, dict) and item.get("source_ref") == f"chapter:{chapter_id}"
+        and item.get("status") != "superseded"
+    }
+    if dropped:
+        knowledge["facts"] = [
+            item for item in knowledge["facts"]
+            if not (isinstance(item, dict) and item.get("id") in dropped)
+        ]
+        for item in knowledge["facts"]:
+            if isinstance(item, dict) and item.get("status") == "superseded" and item.get("superseded_by") in dropped:
+                item["status"] = "confirmed"
+                item.pop("superseded_by")
+    for character in project.get("characters", []):
+        character["knowledge_ledger"] = [
+            item for item in character.get("knowledge_ledger", [])
+            if not (isinstance(item, dict) and item.get("source_chapter_id") == chapter_id)
+        ]
+
+
 def _apply_director_memory(
     project: dict[str, Any],
     chapter: dict[str, Any],
@@ -100,6 +155,8 @@ def _apply_director_memory(
         number < latest_settled_number and not rebuild_current_projection and not chapter.get("memory_stale")
     )
     accepted_content = str(chapter.get("content", ""))
+    if (chapter.get("settlement") or {}).get("provisional"):
+        _retire_provisional_memory(project, chapter, number)
     chapter["summary"] = str(result.get("summary") or chapter.get("summary", ""))
     if isinstance(chapter.get("route"), dict):
         chapter["route"]["status"] = "written"
@@ -822,7 +879,11 @@ async def repair_incomplete_memory(
         if "facts" in stages and number < latest_settled_number
         else []
     )
+    # Only some stages run here: the rest of this chapter's memory must stay.
+    provisional = bool((chapter.get("settlement") or {}).pop("provisional", False))
     warnings = _apply_director_memory(project, chapter, result)
+    if provisional:
+        chapter["settlement"]["provisional"] = True
     if review_facts:
         warnings += _store_review_facts(project, chapter, number, review_facts)
     settlement = chapter.setdefault("settlement", {})
