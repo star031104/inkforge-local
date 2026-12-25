@@ -52,18 +52,22 @@ def recall_sentences(draft: str, names: set[str], limit: int = MAX_RECALLS) -> l
 def closest_passages(project: dict[str, Any], index: int, sentences: list[str]) -> list[list[tuple[int, str]]]:
     """For each sentence, the earlier passages that share its rarest words."""
     names = _names(project)
+    asked = [_words(sentence, names) for sentence in sentences]
+    wanted = set().union(*asked)
     passages: list[tuple[int, str, set[str]]] = []
     for number, chapter in enumerate(project.get("chapters", [])[:index], start=1):
-        units = [sentence for _unit, _start, sentence in split_draft_units(str(chapter.get("content", "") or ""))]
-        passages += [
-            (number, "".join(units[position: position + 2]), _words("".join(units[position: position + 2]), names))
-            for position in range(0, len(units))
-        ]
+        content = str(chapter.get("content", "") or "")
+        # Only the words asked for are looked up, so a long book stays quick.
+        here = [word for word in wanted if word in content]
+        units = [sentence for _unit, _start, sentence in split_draft_units(content)] if here else []
+        for position in range(len(units)):
+            passage = "".join(units[position: position + 2])
+            if words := {word for word in here if word in passage}:
+                passages.append((number, passage, words))
     seen = Counter(word for _number, _text, words in passages for word in words)
     total = len(passages) or 1
     results = []
-    for sentence in sentences:
-        own = _words(sentence, names)
+    for own in asked:
         scored = sorted(
             (
                 (sum(math.log(1 + total / seen[word]) for word in own & words), number, text)

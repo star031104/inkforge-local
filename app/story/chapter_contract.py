@@ -70,6 +70,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     return {
         "tasks": tasks,
         "conflict": core["conflict"],
+        "grounds": _strings(plan.get("grounds"), 5),
         "keep": _strings(first("must_keep"), 8),
         "facts": _strings(plan.get("hard_facts"), 8),
         "knowledge": _strings(plan.get("knowledge_limits"), 4),
@@ -90,6 +91,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
     if contract["conflict"]:
         lines.append(f"主要阻力：{contract['conflict']}")
     for key, label in (
+        ("grounds", "全书的底，写到时不能反过来（没写到不算缺失）"),
         ("keep", "必须保持的事实"),
         ("facts", "不能写错的时间、数字和物品归属"),
         ("knowledge", "谁还不知道什么"),

@@ -1,0 +1,183 @@
+"""Dates, distances, deadlines and unfinished work are counted by the program."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.planning.plan_facts import check_plan_facts
+from app.storage.schema.project import ensure_project_defaults
+from app.story.calendar import days_outside, exact_day, find_dates, later_day, leading_date, parse_story_dates
+from app.story.clock import clock_notes, clock_orders
+from app.story.day_count import correct_day_counts, day_slips, day_table, han_number, read_number
+from app.story.deadlines import countdown_doubts, deadlines_set
+from app.story.fact_slips import check_fact_slips
+from app.story.matters import apply_matter_updates, matter_states, open_matters, render_matters, render_reckoning
+from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs
+from app.story.recalls import recall_sentences, render_recalls
+
+
+def _chapter(number: int, date: str = "", content: str = "", **extra) -> dict:
+    return {"id": f"c{number}", "title": f"第{number}章", "story_date": date, "content": content, **extra}
+
+
+def _project(chapters: list[dict], **extra) -> dict:
+    return ensure_project_defaults({
+        "id": "p", "title": "潮信", "chapters": chapters,
+        "characters": [
+            {"id": "a", "name": "宋九", "role": "潮房书手", "description": "二十三岁。"},
+            {"id": "b", "name": "钟四娘", "role": "段长", "description": "不识字。"},
+        ],
+        "planning": {"fixed_dates": [{"date": "定波七年八月十八", "event": "大潮"}, {"date": "六月三十", "event": "赌债到期"}]},
+        **extra,
+    })
+
+
+# -- calendar ---------------------------------------------------------------
+
+def test_dates_are_found_with_their_place_and_counted_on():
+    text = "六月三十只剩三十一天，八月初他还要去塘上"
+    found = [(date.month, date.day, date.exact, text[start:end]) for date, start, end in find_dates(text)]
+    assert found == [(6, 30, True, "六月三十"), (8, 3, False, "八月初")]
+    assert leading_date("八月初，崔守拙开口说出实情") == "八月初"
+    assert leading_date("他写明是定波四年八月十七决的口") == "", "a date in the middle does not date the line"
+    assert later_day("定波七年七月廿六", 3) == "七月廿九" and later_day("五月廿六", 5) == "六月初一"
+    assert later_day("2031-05-30", 2) == "2031-06-02" and later_day("5月30日", 1) == "6月1日"
+    assert later_day("五月中旬", 3) == "" and later_day("无日期", 3) == ""
+    assert later_day("冬月廿九", 3) == "腊月初二" and later_day("十一月廿九", 3) == "十二月初二"
+
+
+def test_a_period_has_a_first_and_a_last_day():
+    assert days_outside("定波七年七月二十", "八月初") == -11 and days_outside("八月初五", "八月初") == 0
+    assert days_outside("八月十三", "八月初") == 3 and days_outside("不明", "八月初") is None
+    assert exact_day("定波七年五月中旬", 15) == "定波七年五月十五" and exact_day("2031年5月", 9) == "2031年5月9日"
+
+
+# -- distances in a sentence -------------------------------------------------
+
+@pytest.mark.parametrize("value, word", [(9, "九"), (10, "十"), (22, "二十二"), (31, "三十一"), (105, "一百零五"), (118, "一百一十八")])
+def test_numbers_are_written_and_read_back(value, word):
+    assert han_number(value) == word and read_number(word) == value
+
+
+def test_a_wrong_distance_to_a_named_day_is_found_and_corrected():
+    today = "定波七年六月初八"
+    wrong = day_slips("他算了算，六月三十只剩三十一天，钱还没有着落。", today)
+    assert [(item["said"], item["right"], item["day"]) for item in wrong] == [("三十一天", "二十二天", "六月三十")]
+    assert correct_day_counts("六月三十只剩三十一天，他慌了", today) == "六月三十只剩二十二天，他慌了"
+    assert correct_day_counts("离八月十八，只有十天了", today) == "离八月十八，只有七十天了"
+    for fine in (
+        "六月三十只剩二十二天。", "离八月十八还有七十来天。", "六月三十前十天要交册。", "六月三十剩下的三天他不敢想。",
+        "他等了三十一天。", "六月初一已经过了七天。",
+    ):
+        assert day_slips(fine, today) == [], fine
+    assert day_slips("六月三十只剩三十一天。", "六月中") == [], "without an exact day nothing is counted"
+
+
+def test_the_table_lists_named_days_from_today():
+    table = day_table("定波七年六月初八", ["六月三十要还钱", "六月初三他抄完了四月"], [("八月十八", "大潮")])
+    assert table.splitlines() == [
+        "今天是定波七年六月初八。", "- 八月十八（大潮）：还有 70 天", "- 六月三十：还有 22 天", "- 六月初三：5 天前",
+    ]
+
+
+def test_two_clock_times_are_put_in_order():
+    assert clock_notes("辰时末刻封册", "八月十八未时三刻大潮") == ["辰时末刻比未时三刻早约两个半时辰"]
+    assert clock_orders("鼓是卯时三刻敲的，历上写卯时。差了一刻。") == ["卯时三刻比卯时晚约三刻"]
+    assert clock_orders("他卯时起身，辰时出门。") == [], "nothing is compared here"
+
+
+# -- deadlines in a plan -----------------------------------------------------
+
+def test_a_countdown_must_fit_a_deadline_set_before():
+    rows = [
+        (25, "定波七年七月廿六", "韩敬斋限他三日内补全来历"),
+        (26, "定波七年七月廿九", "补注来历的期限也只剩两天"),
+        (27, "定波七年八月初一", "离大潮只剩十七天"),
+    ]
+    assert [(item.number, item.due) for item in deadlines_set(rows)] == [(25, "七月廿九")]
+    doubts = countdown_doubts(rows, [("八月十八", "大潮")])
+    assert len(doubts) == 1 and doubts[0].startswith("第26章") and "七月廿九到期" in doubts[0]
+    fine = [rows[0], (26, "定波七年七月廿七", "期限只剩两天")]
+    assert countdown_doubts(fine) == []
+    assert "前面没有定过期限" in countdown_doubts([(3, "五月初六", "只剩四天了")])[0]
+
+
+# -- unfinished work ---------------------------------------------------------
+
+def _settle(memory: dict, chapter: dict, number: int, *matters: dict) -> list[str]:
+    content = chapter["content"]
+    return apply_matter_updates(memory, chapter, number, {"matters": list(matters)}, lambda quote: (str(quote), str(quote) in content))
+
+
+def test_matters_keep_their_code_their_day_and_their_progress():
+    memory: dict = {}
+    first = _chapter(5, "定波七年六月十五", "韩敬斋说四日后验簿搬册。官靴人第三夜又来。四月抄完了。")
+    assert _settle(
+        memory, first, 5,
+        {"what": "搬走十七册旧簿", "who": "宋九", "to": "韩敬斋", "days": 4, "progress": "一册没动", "evidence": "四日后验簿搬册"},
+        {"what": "官靴人夜夜来塘上", "count": "3", "evidence": "官靴人第三夜又来"},
+        {"what": "抄四月的旧簿", "progress": "四月抄完", "status": "done", "evidence": "四月抄完了"},
+        {"what": "没有依据的事", "evidence": "正文里没有这句"},
+    ) == ["“没有依据的事”的期限或进度缺少可核验正文证据，未写入"]
+    states = matter_states(memory)
+    assert states["K1"]["due"] == "六月十九" and states["K3"]["status"] == "done"
+
+    later = _chapter(6, "定波七年六月廿五", "十六册已经捆好，只等船。")
+    _settle(memory, later, 6, {"id": "K1", "what": "", "progress": "捆好十六册", "evidence": "十六册已经捆好"})
+    assert _settle(memory, later, 6, {"id": "K1", "progress": "捆好十六册", "evidence": "十六册已经捆好"}) == []
+    assert len([item for item in memory["matters"] if item["chapter_number"] == 6]) == 1, "settling again replaces"
+    kept = matter_states(memory)["K1"]
+    assert kept["what"] == "搬走十七册旧簿" and kept["due"] == "六月十九" and kept["set_chapter"] == 5
+
+    project = _project([_chapter(number) for number in range(1, 5)] + [first, later, _chapter(7, "定波七年六月廿六")], memory=memory)
+    lines = render_matters(project, 6, "定波七年六月廿六")
+    assert "搬走十七册旧簿（第5章，定波七年六月十五定下；宋九来办，韩敬斋在等）；六月十九到期，已经过期 7 天；到第6章：捆好十六册" in lines
+    assert "数到第 3，照每天都算，今天是第 14" in lines and "抄四月的旧簿" not in lines
+    assert "已经过期" not in render_matters(project, 5, "定波七年六月十五"), "chapter 6 does not see its own result"
+    assert open_matters(project, 25) and all(item.get("due") for item in open_matters(project, 25)), "quiet ones drop out"
+
+
+def test_the_reckoning_reaches_the_extractor_and_every_reader():
+    memory = {"matters": [{
+        "code": "K1", "what": "还廖三四十贯", "who": "宋九", "to": "廖三", "due": "六月三十", "progress": "还了六贯", "count": 0,
+        "status": "open", "set_chapter": 1, "set_date": "定波七年五月初三", "date": "定波七年五月初三", "chapter_number": 1,
+        "source_chapter_id": "c1", "evidence": "原句",
+    }]}
+    project = _project([_chapter(1, "定波七年五月初三", "一"), _chapter(2, "定波七年六月初八", "二")], memory=memory)
+    text = render_reckoning(project, 1, "五月廿五定下的日子")
+    assert "今天是定波七年六月初八。" in text and "六月三十（赌债到期）：还有 22 天" in text
+    assert "第1章）：35 天前" in text and "还廖三四十贯" in text and "六月三十到期，还有 22 天" in text
+    _shared, blocks = build_stage_inputs(project, 1, "正文")
+    assert "[K1]" in blocks["matters"] and "matters" in [stage.name for stage in MEMORY_STAGES]
+
+
+def test_prose_and_plan_get_the_right_number_of_days():
+    project = _project([
+        _chapter(1, "定波七年六月初七", "宋九抄完四月的簿子。" * 30),
+        _chapter(2, "定波七年六月初八", "", route={"goal": "凑钱"}, plan={}),
+    ], settings={"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash"})
+    draft = "宋九数了数，六月三十只剩三十一天。" + "他把钱袋收好。" * 20
+    issues = check_fact_slips(project, 1, draft)
+    assert any("天数算错" in str(item.get("category")) and "二十二天" in item["message"] for item in issues), issues
+
+    async def silent(*_args, **_options):
+        return {"conflicts": []}, []
+
+    plan = {"goal": "凑钱", "hard_facts": ["六月三十只剩三十一天"], "scenes": []}
+    checked = asyncio.run(check_plan_facts(project, 1, plan, silent))
+    assert checked["hard_facts"] == ["六月三十只剩二十二天"]
+    assert "天数由程序算出" in checked["review"]["facts"][0]["fact"]
+
+
+# -- callbacks ---------------------------------------------------------------
+
+def test_a_callback_is_shown_next_to_the_closest_earlier_text():
+    earlier = "钟四娘坐在塘埂上，把绳子摊在膝上，一个结一个结地数。她问他图什么。" + "风从塘上吹过来。" * 10
+    draft = "上回在塘埂上，我问你八月十八大潮哪天来，你没答。宋九没有说话。昨夜那盏灯是谁挂上去的，他还记得？"
+    names = {"宋九", "钟四娘"}
+    assert [text[:4] for _unit, text in recall_sentences(draft, names)][0] == "上回在塘"
+    text = render_recalls(_project([_chapter(1, content=earlier), _chapter(2)]), 1, draft)
+    assert "上回在塘埂上，我问你八月十八大潮哪天来" in text and "第1章原文：" in text
+    assert render_recalls(_project([_chapter(1)]), 0, draft) == ""
+    assert parse_story_dates("八月十八")[0].exact

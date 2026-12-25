@@ -30,6 +30,7 @@ from typing import Any
 from app.llm.budget import ContextBudgetError
 from app.core.text import bounded_excerpt
 from app.story.chapter_moves import MOVE_KINDS
+from app.story.core_facts import render_core_facts
 from app.story.continuity_state import render_continuity_state
 from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
@@ -405,12 +406,15 @@ def build_stage_inputs(
         "本章正文：\n"
         f"{bounded_excerpt(content, 18000)}"
     )
+    grounds = render_core_facts(prior, chapter_index + 1)
     state_blocks = {
         "story_so_far": f"【已有全书滚动进展】\n{memory.get('story_so_far', '')}",
         "characters": "【章前人物权威状态】\n" + bounded_excerpt(
             json.dumps(prior.get("characters", []), ensure_ascii=False), 9000
         ),
-        "facts": "【章前权威事实（更新事实时保留来源，替换时填写 supersedes_id）】\n" + bounded_excerpt(
+        "facts": (
+            f"【全书的底（正文里和它相反的说法是写错了，不要记成事实；人物的误会和谎话记作 rumor）】\n{grounds}\n" if grounds else ""
+        ) + "【章前权威事实（更新事实时保留来源，替换时填写 supersedes_id）】\n" + bounded_excerpt(
             json.dumps(memory.get("facts", [])[-80:], ensure_ascii=False), 7000
         ),
         "plot_threads": thread_state_block(active_threads),

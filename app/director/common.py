@@ -94,6 +94,7 @@ class DirectorDependencies:
     director_master_volume_core: Callable[[], Callable[..., Any]]
     director_master_volume_details: Callable[[], Callable[..., Any]]
     director_plan_chapter_route: Callable[[], Callable[..., Any]]
+    director_read_routes: Callable[[], Callable[..., Any]]
     director_seed_brief: Callable[[], Callable[..., Any]]
     director_seed_cast: Callable[[], Callable[..., Any]]
     director_seed_world: Callable[[], Callable[..., Any]]

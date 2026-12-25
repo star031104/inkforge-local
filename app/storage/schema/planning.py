@@ -59,6 +59,7 @@ def ensure_planning_defaults(value: Any) -> dict[str, Any]:
             master[key] = []
     master["mystery_answers"] = normalize_mystery_answers(master.get("mystery_answers"))
     master["reader_anchors"] = normalize_reader_anchors(master.get("reader_anchors"))
+    master["core_facts"] = normalize_core_facts(master.get("core_facts"))
     planning["fixed_dates"] = normalize_fixed_dates(planning.get("fixed_dates"))
     if not isinstance(planning.get("volumes"), list):
         planning["volumes"] = []
@@ -133,6 +134,18 @@ def normalize_mystery_answers(value: Any) -> list[dict[str, Any]]:
                 "reveal_chapter": _chapter_number(item.get("reveal_chapter")),
             })
     return answers[:8]
+
+
+def normalize_core_facts(value: Any) -> list[dict[str, Any]]:
+    """What must not be written the wrong way round, with the wrong version next to it."""
+    facts = []
+    for item in value if isinstance(value, list) else []:
+        line = str(item.get("line", "") or "").strip() if isinstance(item, dict) else ""
+        if line:
+            facts.append({
+                "line": line[:80], "wrong": str(item.get("wrong", "") or "").strip()[:60], "secret": item.get("secret") is True,
+            })
+    return facts[:8]
 
 
 def normalize_reader_anchors(value: Any) -> list[dict[str, Any]]:

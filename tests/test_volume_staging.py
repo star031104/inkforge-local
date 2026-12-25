@@ -92,6 +92,8 @@ def test_the_sheet_is_planned_from_the_happenings_and_repaired_until_it_moves():
     async def model(_settings, messages, **options):
         if "incidents" in options["schema"]["properties"]:
             return {"incidents": [{"event": "盐户的灶棚夜里起火，孩子还在里面", "forces": "逼他先救人"}]}, []
+        if "conflicts" in options["schema"]["properties"]:
+            return {"conflicts": []}, []
         sheets.append(messages)
         paper = [_beat(number, f"他把第{number}册旧簿的记录抄了一遍") for number in range(1, 5)]
         if len(sheets) == 1:

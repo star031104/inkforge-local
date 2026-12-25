@@ -66,7 +66,9 @@ from app.planning.beats import (
     render_beats,
     volume_ledger,
 )
+from app.planning.core_facts import settle_core_facts
 from app.planning.opening import author_anchors, author_block, create_opening_steps
+from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
 from app.planning.reveals import move_reveals, schedule_text
 from app.planning.volume_checks import CONTRACT_TEXTS, DETAIL_LISTS, record_notes, revise_step, volume_scope
@@ -100,6 +102,7 @@ class DirectorPlanningService:
     master_volume_details: Callable[..., Any]
     volume_beats: Callable[..., Any]
     plan_chapter_route: Callable[..., Any]
+    read_routes: Callable[..., Any]
     full_outline: Callable[..., str]
     generate_incubator_core: Callable[..., Any]
     complete_incubator_option: Callable[..., Any]
@@ -179,7 +182,15 @@ def create_director_planning_service(
             token_ceiling=4600 if local else 8000,
         )
         bible["reader_anchors"] = author_anchors(bible.get("reader_anchors"), project)
-        return bible, warnings
+        bible, notes = await settle_core_facts(project, bible, structured_completion)
+        return bible, warnings + notes
+
+
+    def told_author(project: dict[str, Any], bible: dict[str, Any], seed: str, cloud: int, local: int) -> str:
+        """The author's text with the core facts of a bible that is not in the project yet."""
+        planning = project.get("planning", {})
+        master = {**planning.get("master", {}), "core_facts": bible.get("core_facts", [])}
+        return author_block({**project, "planning": {**planning, "master": master}}, seed, cloud, local)
 
 
     def follow_early_answers(
@@ -208,8 +219,8 @@ def create_director_planning_service(
         mandate = mandates.get(index + 1, {})
         total = int(specs[-1]["chapter_end"])
         answers = bible.get("mystery_answers")
-        story = {key: value for key, value in bible.items() if key != "mystery_answers"}
-        context = f"""{author_block(project, production_spec, 6000, 1800)}
+        story = {key: value for key, value in bible.items() if key not in {"mystery_answers", "core_facts"}}
+        context = f"""{told_author(project, bible, production_spec, 6000, 1800)}
     【全书故事圣经】
     {json.dumps(story, ensure_ascii=False)}
     【谜团在哪一章揭开】
@@ -350,7 +361,7 @@ def create_director_planning_service(
             if index + 1 < len(contracts)
             else {"number": "终卷", "title": "无下一卷"}
         )
-        context = f"""{author_block(project, project.get('production_spec', ''), 5000, 1200)}
+        context = f"""{told_author(project, bible, project.get('production_spec', ''), 5000, 1200)}
     【精简故事圣经】
     {json.dumps(bible_core, ensure_ascii=False)}
     【谜团在哪一章揭开】
@@ -457,7 +468,7 @@ def create_director_planning_service(
         used_subplots = "；".join(
             str(text) for item in completed or [] for text in item.get("subplots", []) if str(text).strip()
         )
-        context = f"""{author_block(project, project.get('production_spec', ''), 5000, 1200)}
+        context = f"""{told_author(project, bible, project.get('production_spec', ''), 5000, 1200)}
     【全书主题；只用于检验本卷选择，不得摘要后续人物弧】
     {bounded_excerpt(str(bible.get('theme', '')), 500)}
     【全书支线】
@@ -555,6 +566,12 @@ def create_director_planning_service(
         project: dict[str, Any], volume: dict[str, Any]
     ) -> tuple[list[dict[str, Any]], list[str]]:
         return await plan_volume_beats(project, volume, structured_completion)
+
+
+    async def director_read_routes(
+        project: dict[str, Any], volume: dict[str, Any], routes: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        return await read_routes(project, volume, routes, structured_completion)
 
 
     async def director_plan_chapter_route(
@@ -1023,6 +1040,7 @@ def create_director_planning_service(
         master_volume_details=director_master_volume_details,
         volume_beats=director_volume_beats,
         plan_chapter_route=director_plan_chapter_route,
+        read_routes=director_read_routes,
         full_outline=_director_full_outline,
         generate_incubator_core=_generate_incubator_core,
         complete_incubator_option=_complete_incubator_option,

@@ -25,6 +25,7 @@ def install(ctx: DirectorContext) -> None:
     director_master_volume_core = ctx.director_master_volume_core
     director_master_volume_details = ctx.director_master_volume_details
     director_plan_chapter_route = ctx.director_plan_chapter_route
+    director_read_routes = ctx.director_read_routes
     director_volume_beats = ctx.director_volume_beats
     _director_event = ctx._director_event
     _save_director_task = ctx._save_director_task
@@ -302,6 +303,10 @@ def install(ctx: DirectorContext) -> None:
                     f"第 {chapter_number} 章路线《{route.get('title', '')}》已保存（{len(routes)}/{expected}）",
                     "success",
                 )
+            task = _save_director_task(task, f"第 {index + 1} 卷路线已排完，正在从头到尾通读一遍")
+            routes, notes = await director_read_routes(project, volume, routes)
+            for note in notes:
+                _director_event(task, note, "success" if note.startswith("通读") else "warning")
             project["planning"]["volumes"][index]["chapters"] = routes
             project = ensure_project_defaults(apply_volume_routes(project, volume["id"]))
             project = store.save(project["id"], project, reason=f"director-volume-{index + 1}")

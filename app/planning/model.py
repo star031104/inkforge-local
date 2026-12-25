@@ -13,6 +13,7 @@ from app.story.debate import plan_debate_entry
 from app.storage.schema.planning import (
     _strings,
     ensure_planning_defaults,
+    normalize_core_facts,
     normalize_mystery_answers,
     normalize_reader_anchors,
     normalize_route,
@@ -110,6 +111,7 @@ def normalize_master_plan(raw: dict[str, Any], target_chapters: int) -> dict[str
         master[key] = _strings(raw.get(key), 12)
     master["mystery_answers"] = normalize_mystery_answers(raw.get("mystery_answers"))
     master["reader_anchors"] = normalize_reader_anchors(raw.get("reader_anchors"))
+    master["core_facts"] = normalize_core_facts(raw.get("core_facts"))
     return {"version": 1, "master": master, "volumes": volumes}
 
 

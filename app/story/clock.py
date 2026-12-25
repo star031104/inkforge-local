@@ -29,6 +29,7 @@ _LENGTH = re.compile(
 )
 _APART = re.compile(r"(?:早|晚|迟|差|提前|提早|推迟|推后|延后|相隔|相距|隔)(?:了|着|出|开|来|到|整整|足足|约莫|大约|约|上|有|去|过){0,2}$")
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
+_COMPARED = re.compile(r"早|晚|迟|差|先|后|提前|推")
 SLACK = 15
 
 
@@ -149,18 +150,42 @@ def clock_problems(texts: Iterable[Any]) -> list[str]:
     ][:4]
 
 
+def _order(left: ClockTime, right: ClockTime) -> str:
+    """``辰时末刻比未时三刻早约两个半时辰``, the short way round the day.
+
+    A bare 卯时 is taken from its first minute, as in 历上写卯时，鼓在卯时三刻.
+    """
+    if left.exact and right.exact:
+        ahead = (right.start + right.end - left.start - left.end) // 2 % 1440
+    else:
+        ahead = (right.start - left.start) % 1440
+    minutes = min(ahead, 1440 - ahead)
+    return f"{left.text}比{right.text}{'早' if ahead <= 720 else '晚'}{length_label(minutes)}" if minutes >= 15 else ""
+
+
 def clock_notes(*texts: Any, limit: int = 3) -> list[str]:
-    """``辰时末刻到未时三刻相差约两个半时辰`` for the exact times named in ``texts``."""
+    """Which of the exact times named in ``texts`` is the earlier one, and by how much."""
     times = list({
         time.text: time for text in texts for time, _start, _end in clock_times(text) if time.exact
     }.values())
-    notes = []
-    for position, left in enumerate(times):
-        for right in times[position + 1:]:
-            minutes = _middle(_gap(left, right))
-            if minutes >= 15:
-                notes.append(f"{left.text}到{right.text}相差{length_label(minutes)}")
-    return notes[:limit]
+    notes = [_order(left, right) for position, left in enumerate(times) for right in times[position + 1:]]
+    return [note for note in notes if note][:limit]
+
+
+def clock_orders(text: Any, limit: int = 5) -> list[str]:
+    """The same for every pair of times that ``text`` itself compares within two sentences."""
+    sentences = [match[0].strip() for match in _SENTENCE.finditer(str(text or ""))]
+    notes: dict[str, None] = {}
+    for index, sentence in enumerate(sentences):
+        if not _COMPARED.search(sentence):
+            continue
+        for window in (sentence, (sentences[index - 1] if index else "") + sentence):
+            times = list({time.text: time for time, _start, _end in clock_times(window)}.values())
+            if len(times) == 2:
+                if note := _order(*times):
+                    notes.setdefault(note)
+                break
+    return list(notes)[:limit]
 
 
 def shifted_notes(text: Any) -> list[str]:

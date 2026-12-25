@@ -13,13 +13,13 @@ from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
 
-from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.opening import author_block
 from app.planning.plan_review import scene_beat
 from app.planning.rolling_replan import route_is_locked
 from app.story.authority_text import render_settled
 from app.story.day_count import correct_day_counts
-from app.story.evidence import verify_quote
 from app.story.fact_slips import slip_lines
 from app.story.matters import chapter_day
 
@@ -37,23 +37,12 @@ LIST_FIELDS = (
 SCENE_FIELDS = (("place", "地点"), ("want", "想要"), ("obstacle", "受阻"), ("choice", "选择"), ("outcome", "结果"))
 # These come from the chapter route, which the author may have locked.
 ROUTE_FIELDS = ("goal", "conflict", "turning_point", "ending_hook", "must_keep", "must_avoid")
-MAX_CONFLICTS = 8
-QUOTE_MATCH = 0.75
-MIN_FACT = 6
-
-_TEXT = {"type": "string"}
-CONFLICT_SCHEMA = object_schema({
-    "conflicts": {
-        "type": "array", "maxItems": MAX_CONFLICTS,
-        "items": object_schema({"code": _TEXT, "quote": _TEXT, "fact": _TEXT, "rewrite": _TEXT}),
-    },
-})
 
 PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上一章已经写定的事实，和一章还没有动笔的计划。找出计划里和事实直接冲突的行，把那一行改到不冲突。
 只查这几种冲突：
 1. 东西：计划让人交出、取走、打开、归还或拿到一件东西，而事实写明它已经不在此人手里、在别的地方，或者要先做某件事才拿得到。
 2. 做过的事：计划把前面已经发生的事当作头一回再安排一遍（再交一次、再发现一次、再揭穿一次、再定一次期限）。
-3. 人物：计划让人物做设定写明做不到的事，或者改了设定里的身份、数字、物件的来历和含义。
+3. 底和设定：计划把“不能写反的底”写反了（谁早谁晚、谁对谁错、一个数字指的是什么人什么事），让人物做设定写明做不到的事，或者改了设定里的身份、数字、物件的来历和含义。
 4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事。
 5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上。本章日期以程序给的为准，不要改早也不要改晚。
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
@@ -125,30 +114,6 @@ def _route_field(code: str) -> str:
     )
 
 
-def accepted_conflicts(raw: Any, rows: list[tuple[str, str, str]], settled: str) -> list[dict[str, str]]:
-    """Conflicts whose two quotes exist and whose rewrite is a usable line."""
-    by_code = {code: (label, text) for code, label, text in rows}
-    accepted: list[dict[str, str]] = []
-    for item in raw.get("conflicts", []) if isinstance(raw, dict) and isinstance(raw.get("conflicts"), list) else []:
-        if not isinstance(item, dict):
-            continue
-        code = str(item.get("code", "")).strip().strip("[]")
-        if code not in by_code or any(code == other["code"] for other in accepted):
-            continue
-        label, text = by_code[code]
-        rewrite = str(item.get("rewrite", "") or "").strip()
-        fact = str(item.get("fact", "") or "").strip().lstrip("- ")
-        if not 4 <= len(rewrite) <= max(60, int(len(text) * 1.8)) or rewrite == text:
-            continue
-        if not verify_quote(text, item.get("quote"), QUOTE_MATCH)["verified"]:
-            continue
-        found = verify_quote(settled, fact, QUOTE_MATCH)
-        if len(fact) < MIN_FACT or not found["verified"]:
-            continue
-        accepted.append({"code": code, "label": label, "before": text, "after": rewrite, "fact": found["quote"]})
-    return accepted[:MAX_CONFLICTS]
-
-
 async def check_plan_facts(
     project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion, later: list[str] | None = None
 ) -> dict[str, Any]:
@@ -166,7 +131,10 @@ async def check_plan_facts(
     if not rows or (index == 0 and not later and not slips):
         return {**plan, "review": {**review, "facts": counted}} if counted else plan
     settings = project.get("settings", {})
-    settled = render_settled(project, listed, index, scale=0.55 if is_local_endpoint(settings) else 1.0)
+    settled = "\n".join(part for part in (
+        author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700),
+        render_settled(project, listed, index, scale=0.55 if is_local_endpoint(settings) else 1.0),
+    ) if part)
     if slips:
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if later:

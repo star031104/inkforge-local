@@ -247,6 +247,7 @@ def _project(base_url: str) -> dict:
 def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, expected_batches):
     calls: list[dict] = []
     beat_calls: list[str] = []
+    readings: list[str] = []
 
     async def fake(settings, messages, **kwargs):
         user = messages[-1]["content"]
@@ -258,6 +259,9 @@ def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, exp
                 {"number": number, "date": f"五月初{'一二三四五六七'[number - 1]}", "event": f"使者在第{number}处渡口拒收第{number}份盟书"}
                 for number in range(1, 8)
             ]}, []
+        if "conflicts" in (kwargs.get("schema") or {}).get("properties", {}):
+            readings.append(user)
+            return {"conflicts": []}, []
         numbers = [
             number for number in range(1, 8)
             if f"- 第 {number} 章：" in user
@@ -285,6 +289,9 @@ def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, exp
     assert "1. 渡口浮桥被春汛冲断，使者的马落进水里（逼他当众求人）" in beat_calls[0]
     assert all(f"第{call['numbers'][0]}章（五月初" in call["user"] for call in calls)
     assert "留给它们，本批不得写到" in calls[0]["user"] and "留给它们" not in calls[-1]["user"]
+    # A cloud model reads the sheet and then all the routes from the first to the last chapter.
+    assert ["[7.event]" in text for text in readings] == ([True, False] if readings else [])
+    assert bool(readings) == ("deepseek" in base_url) and ("[7.goal]" in readings[-1] if readings else True)
     profile = PROFILES["history_transmigration"]
     first = calls[0]["user"]
     assert "穿越/历史" in first
@@ -314,6 +321,8 @@ def test_volume_planning_keeps_batches_that_follow_the_beat_sheet(monkeypatch, w
                 {"number": number, "date": f"五月初{'一二三四五六七'[number - 1]}", "event": f"使者在第{number}处渡口拒收第{number}份盟书"}
                 for number in range(1, 8)
             ]}, []
+        if "conflicts" in (kwargs.get("schema") or {}).get("properties", {}):
+            return {"conflicts": []}, []
         asked.append(user)
         numbers = [number for number in range(1, 8) if f"- 第 {number} 章：" in user]
         result = {"volume_id": "v1", "chapters": [{**_route(number), "title": "渡口拒书"} for number in numbers]}

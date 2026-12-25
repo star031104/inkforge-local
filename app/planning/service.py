@@ -23,6 +23,7 @@ from app.story.clock import clock_notes, clock_times
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
 from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
+from app.story.core_facts import chapter_core_facts, render_core_facts
 from app.story.focus import active_guidance
 from app.story.hook_ledger import evaluate_hook_admission
 from app.story.matters import render_reckoning
@@ -39,9 +40,11 @@ from app.planning.beats import (
     reserved_notes,
     volume_ledger,
 )
+from app.planning.core_facts import settle_core_facts
 from app.planning.opening import author_block
 from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
+from app.planning.read_through import read_routes
 from app.planning.route_validation import volume_beat
 from app.planning.genre_profiles import (
     batch_slot_roles,
@@ -179,7 +182,9 @@ def build_planning_handlers(
             render_items(project, index, scene_text), render_injuries(project, index),
             crowded_items_note(project, index),
         ) if part)
-        context = f"""【长期作者意图】
+        author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700)
+        context = f"""{author}
+    【长期作者意图】
     {bounded_excerpt(project.get('author_intent', ''), 2500)}
     【近期焦点】
     {bounded_excerpt(focus, 2500)}
@@ -316,6 +321,7 @@ def build_planning_handlers(
             sums = clock_notes(planned, fixed, limit=2) if clock_times(planned) else []
             return {
                 **plan, "hard_facts": list(dict.fromkeys([*sums, *plan["hard_facts"]])),
+                "grounds": chapter_core_facts(project, scene_text + planned, index + 1),
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
             }
         except Exception as exc:
@@ -436,7 +442,10 @@ def build_planning_handlers(
                 minimum_chars=minimum_outline,
             )
             core["full_outline"] = outline_text
-            core_warnings = [*core_warnings, *outline_warnings]
+            core, core_notes = await settle_core_facts(
+                project, core, partial(structured_completion, workload="planning")
+            )
+            core_warnings = [*core_warnings, *outline_warnings, *core_notes]
 
             core_for_volumes = {
                 key: core.get(key)
@@ -456,6 +465,7 @@ def build_planning_handlers(
                     "historical_nodes",
                 )
             }
+            grounds = render_core_facts({"planning": {"master": core}})
             volume_context = f"""【作品】
     书名：{project.get('title', '')}
     题材：{project.get('genre', '')}
@@ -463,6 +473,8 @@ def build_planning_handlers(
     必须生成分卷数：{requested_volumes}
     【全书故事圣经】
     {json.dumps(core_for_volumes, ensure_ascii=False)}
+    【不能写反的底】
+    {grounds or '无'}
     【作者硬规则】
     {project.get('book_rules', '')}
     【时间线与人物登场硬约束】
@@ -707,6 +719,10 @@ def build_planning_handlers(
                 }
             for offset, item in enumerate(batch_result["chapters"]):
                 routes.append(normalize_route(item, batch_start + offset))
+        routes, notes = await read_routes(
+            project, volume, routes, partial(structured_completion, workload="planning")
+        )
+        retry_warnings.extend(notes)
         return {
             "volume_id": volume["id"],
             "chapters": routes,

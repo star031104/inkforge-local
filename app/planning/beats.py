@@ -28,6 +28,7 @@ from app.planning.beat_review import (
 from app.planning.incidents import imagine_incidents
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
+from app.planning.read_through import Reading, beat_rows, read_through
 from app.planning.reveals import known_words, leaks, split_answers
 from app.planning.route_validation import volume_beat
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
@@ -432,8 +433,8 @@ async def plan_volume_beats(
     scenes = [(int(row["number"]), staged(row)) for item in earlier_volumes(project, volume) for row in item.get("beats", [])]
     before = _last_day(earlier_volumes(project, volume))
     done: list[dict[str, Any]] = []
-    written = [text for number in chapters if (text := settled_event(project, volume, number))]
-    incidents, warnings = await imagine_incidents(project, volume, earlier + written, completion)
+    settled = {number: text for number in chapters if (text := settled_event(project, volume, number))}
+    incidents, warnings = await imagine_incidents(project, volume, [*earlier, *settled.values()], completion)
     rounds = LOCAL_ROUNDS if is_local_endpoint(settings) else CLOUD_ROUNDS
     for batch, numbers in enumerate(groups):
         share = _share(duties, batch, len(groups))
@@ -481,7 +482,22 @@ async def plan_volume_beats(
             )
         done.extend(rows)
     for item in done:
-        item["event"] = settled_event(project, volume, item["number"]) or item["event"]
+        item["event"] = settled.get(item["number"]) or item["event"]
+    bound = frozenset(settled)
+    done, notes = await read_through(project, done, Reading(
+        what=f"第 {index + 1} 卷的节拍表",
+        rows=lambda rows: beat_rows(rows, {item["code"]: item["text"] for item in duties if item["kind"] in "TE"}),
+        faults=lambda rows: len(review_beats(
+            rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
+            scenes=scenes, finale=finale,
+        )),
+        before="\n".join(part for part in (
+            volume_ledger(earlier_volumes(project, volume), 6000),
+            *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),
+        ) if part),
+        earlier=tuple(scenes), kept=bound,
+    ), completion)
+    warnings += notes
     settle_climax(done, span=(start, end), final=final, finale=finale)
     fixed = project.get("planning", {}).get("fixed_dates", [])
     carry_year(done, _year_prefix(before, volume.get("time_span"), *(item.get("date") for item in fixed)))

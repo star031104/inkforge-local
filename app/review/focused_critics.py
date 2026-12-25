@@ -57,10 +57,12 @@ CHECKERS: tuple[Checker, ...] = (
     Checker(
         "facts", "事实细节",
         "外貌与可变外观、人名/称谓/地名写法、数量与数字、道具归属与状态、伤势是否与既有事实或人物设定矛盾；"
+        "正文写到“不能写反的底”里的任何一条而说反了（谁早谁晚、谁对谁错、一个数字指的是什么），或者还没到揭开的章就说破了，"
+        "一律报 high，authority_evidence 抄写那一条；"
         "快慢、早晚、多少这类说法前后是否自相矛盾；同一件东西在本章里先后写在两个地方、同一个动作做了两遍、前面说已经画押后面又说不画押，都算。"
         "“正文提到的往事”逐条对照下面的前文原文：前文没有这件事，或者说话的人、次序、数目不一样，报 medium，"
         "authority_evidence 抄写最接近的那句原文；以及是否原样复用近期显著描写。",
-        ("characters", "facts", "continuity_state", "matters", "recalls", "description_ledger"),
+        ("grounds", "characters", "facts", "continuity_state", "matters", "recalls", "description_ledger"),
     ),
     Checker(
         "pov", "视角与语气",
@@ -115,6 +117,7 @@ CHECKER_SYSTEM = """你是长篇小说一致性审计组的成员。每次只负
 只输出 JSON：{"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","transition":"无/过渡句","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}],"contract_status":[{"id":"C1","status":"done/partial/missing","evidence_ids":["P3-S2"]}]}"""
 
 BLOCK_LABELS = {
+    "grounds": "不能写反的底",
     "characters": "人物状态",
     "epistemic": "人物与读者知情边界",
     "relationships": "动态关系状态",
@@ -141,6 +144,7 @@ def _block_label(key: str) -> str:
 
 # Per-block character caps keep every checker small for local models.
 BLOCK_CAPS = {
+    "grounds": 900,
     "characters": 2600, "epistemic": 2400, "relationships": 1200,
     "facts": 2400, "continuity_state": 1000, "matters": 1000, "recalls": 1200, "description_ledger": 1000,
     "narrative": 900, "existing_tail": 900, "route": 2600, "threads": 2200,
@@ -201,7 +205,7 @@ MERGED_SCHEMA = object_schema(
 
 # Rendered most relevant first, so what does not fit is cut from the end.
 RANKED_BLOCKS = {
-    "characters", "relationships", "continuity_state", "matters", "recalls", "description_ledger", "world", "rules",
+    "grounds", "characters", "relationships", "continuity_state", "matters", "recalls", "description_ledger", "world", "rules",
 }
 
 

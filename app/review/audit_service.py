@@ -25,6 +25,7 @@ from app.story.evidence import (
 )
 from app.review.local_quality import local_audit_result
 from app.story.chapter_contract import contract_report, contract_threads, render_contract
+from app.story.core_facts import render_core_facts
 from app.story.authority_text import (
     people_named,
     render_description_ledger,
@@ -350,6 +351,8 @@ def install_audit_routes(ctx: Any) -> None:
     {bounded_excerpt(render_epistemic_context(project, index, query), 7000)}
     【章节合同（写手收到的是同一份，只按它判断任务是否完成）】
     {contract_text}
+    【不能写反的底】
+    {render_core_facts(project, index + 1)}
     【相关历史事实】
     {bounded_excerpt(render_memories(memories), 6000)}
     【日子与没办完的事（天数由程序按日期算好）】
@@ -405,6 +408,7 @@ def install_audit_routes(ctx: Any) -> None:
             if craft_setting(project, "critic_mode") == "focused":
                 # ConStory-style category checkers: each sees only its own context.
                 critic_blocks = {
+                    "grounds": render_core_facts(project, index + 1),
                     "characters": render_people(project, scene_text, index + 1, block_cap("characters", roomy=roomy)),
                     "epistemic": render_epistemic_context(project, index, query),
                     "relationships": render_relationships(
