@@ -200,8 +200,8 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 52. 揭开的章号和新人物（`app/planning/reveals.py`、`beats.py`）：谜底的揭开章号按节拍表里真正写到的那一章校准；谜底里才出现的人，由程序安排在揭开之前至少露面一次，身份照谜底写，不点破他做过的事。
 53. 相像章节的裁定（`app/planning/repeats.py`）：程序按事件的用词和现场挑出相像的两章，模型逐对写出两章共有的事再判断是不是同一件事；是就改写后一章。只改了几个字的改写退回，第二轮再改一次。
 54. 改写不丢（`app/planning/conflicts.py`）：核对类回答按编号找行；编号写短或写错时按引用的原话找，只改了半句时把没引用的半句接回来，抄进来的编号和标签去掉。
-55. 先想再答（`app/llm/structured_output.py`）：`think=CHECK` 用于核对，`think=PLAN` 用于分卷梗概、节拍表、逐章路线和章节计划，设置项分别是 `think_checks` 和 `think_plans`。只在接口有思考开关（DeepSeek、智谱）时生效，思考另外留出输出空间；想到上限还没写出答案就关掉思考重答。
-56. 分类审校一起跑、同一个错只算一次（`app/review/focused_critics.py`、`same_findings.py`）：云端接口先跑第一个审校器，其余几个同时跑，共用同一段缓存前缀；本地模型仍然逐个跑。几个审校器报了同一处同一个错时保留最重的一条，`also_found_by` 记下还有谁报过。
+55. 先想再答（`app/llm/structured_output.py`）：`think=CHECK` 用于核对和正文审校，`think=PLAN` 用于全书规划、分卷梗概、节拍表、逐章路线、章节计划和滚动重规划，设置项分别是 `think_checks` 和 `think_plans`。只在接口有思考开关（DeepSeek、智谱）时生效，思考另外留出输出空间；想到上限或超时还没写出答案，就关掉思考直接回答。
+56. 审校跑几次（`app/review/focused_critics.py`、`same_findings.py`）：审校预算选“自动”时，能先想再答的接口只做一次合并审校，不再按风险升级，因为实测它和逐项细审抓到的错差不多，花费约一半；报出的严重问题再由复判确认。逐项细审时，云端接口先跑第一个审校器，其余几个同时跑，共用同一段缓存前缀；修订稿的旧问题复核和新句子检查也同时跑；本地模型仍然逐个跑。几个审校器报了同一处同一个错时保留最重的一条，`also_found_by` 记下还有谁报过。
 
 新增行为与 DeepWrite 的对照、验证范围和后续优先级见 [长篇稳定性与创作质量优化报告](deepwrite-optimization.md)。
 
