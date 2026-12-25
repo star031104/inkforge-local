@@ -87,6 +87,7 @@ class DirectorDependencies:
     chapter_audit: Callable[[], Callable[..., Any]]
     chapter_memory: Callable[[], Callable[..., Any]]
     chapter_plan: Callable[[], Callable[..., Any]]
+    director_author_facts: Callable[[], Callable[..., Any]]
     director_character_card: Callable[[], Callable[..., Any]]
     director_master_bible: Callable[[], Callable[..., Any]]
     director_master_contract: Callable[[], Callable[..., Any]]
@@ -96,6 +97,7 @@ class DirectorDependencies:
     director_seed_brief: Callable[[], Callable[..., Any]]
     director_seed_cast: Callable[[], Callable[..., Any]]
     director_seed_world: Callable[[], Callable[..., Any]]
+    director_volume_beats: Callable[[], Callable[..., Any]]
     find_chapter: Callable[[], Callable[..., Any]]
     launch_director: Callable[[], Callable[..., Any]]
 

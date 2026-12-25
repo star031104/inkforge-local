@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterable
 from typing import Any
 
 from app.writing.style_engine import style_stats
@@ -116,6 +117,7 @@ def local_quality_check(
     genre: str = "",
     known_context: str = "",
     jargon_policy: dict[str, Any] | None = None,
+    names: Iterable[str] = (),
 ) -> dict[str, Any]:
     issues: list[dict[str, str]] = []
     clean_length = len(re.sub(r"\s", "", draft))
@@ -325,8 +327,12 @@ def local_quality_check(
         part for part in (source_tail, prior_text, known_context) if str(part).strip()
     )
     seen_past_spans: set[tuple[int, int]] = set()
+    # 宋九月前 is a person and "a month ago", not "nine months ago".
+    scanned = draft
+    for name in names:
+        scanned = scanned.replace(name, "\u3000" * len(name)) if name else scanned
     for pattern in PAST_FACT_PATTERNS:
-        for match in re.finditer(pattern, draft):
+        for match in re.finditer(pattern, scanned):
             span = match.span()
             if span in seen_past_spans:
                 continue

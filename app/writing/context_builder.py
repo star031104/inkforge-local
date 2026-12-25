@@ -18,6 +18,7 @@ from app.llm.budget import estimate_tokens, safety_margin
 from app.story.debate import render_debate_for_prompt
 from app.story.continuity_state import render_continuity_state
 from app.story.focus import active_guidance
+from app.story.calendar import countdown_lines
 from app.story.history import render_story_date
 from app.story.knowledge import render_knowledge_context
 from app.story.lore import activate_lore
@@ -49,7 +50,7 @@ from app.writing.skills import (
     writing_skill_blocks,
 )
 from app.writing.workspace import preference_context, scene_context
-from app.story.epistemics import _active_character_names, render_epistemic_context
+from app.story.epistemics import _active_character_names, pick_ledger, render_epistemic_context
 from app.writing.prompts import PROMPT_CONTEXT_SCHEMA_VERSION, PROSE_PROMPT_VERSION, SYSTEM_PROMPT
 
 
@@ -143,7 +144,7 @@ def _budget_lore(
     return selected, warnings
 
 
-def _render_plan(current: dict[str, Any]) -> str:
+def _render_plan(current: dict[str, Any], fixed_dates: list[dict[str, Any]] | None = None) -> str:
     """How to stage the chapter; what it must deliver is in the contract."""
     plan = current.get("plan", {}) if isinstance(current.get("plan"), dict) else {}
     values = [
@@ -155,6 +156,7 @@ def _render_plan(current: dict[str, Any]) -> str:
         f"情绪转向：{plan.get('emotional_turn', '')}",
         f"结尾类型：{plan.get('ending_type', '')}",
         render_story_date(current),
+        "离作者定下的日子：" + "；".join(countdown_lines(current.get("story_date"), fixed_dates)),
     ]
     rendered = "\n".join(value for value in values if value.split("：", 1)[-1].strip("- \n"))
     debate = render_debate_for_prompt(current)  # "" for ordinary chapters
@@ -312,10 +314,30 @@ def _goal_line(character: dict[str, Any], chapter_number: int | None) -> str:
     return f"当前目标：{character.get('goal', '')}"
 
 
+def _pov_name(project: dict[str, Any], plan: dict[str, Any]) -> str:
+    """The character whose thoughts the narration may show; ``""`` for omniscient."""
+    planned = str(plan.get("pov_character", "") or "").strip()
+    cast = [item for item in project.get("characters", []) if isinstance(item, dict) and str(item.get("name", "")).strip()]
+    if planned.casefold() in {"omniscient", "全知"}:
+        return ""
+    if planned:
+        for item in cast:
+            aliases = item.get("aliases", []) if isinstance(item.get("aliases"), list) else []
+            if any(str(name).strip() and str(name).strip() in planned for name in (item["name"], *aliases)):
+                return str(item["name"]).strip()
+        return ""
+    if str(project.get("narrative", {}).get("pov", "auto")) == "omniscient":
+        return ""
+    lead = next((item for item in cast if str(item.get("importance", "")) == "main"), cast[0] if cast else {})
+    return str(lead.get("name", "")).strip()
+
+
 def _character_core(
-    character: dict[str, Any], current_chapter_number: int | None = None
+    character: dict[str, Any], current_chapter_number: int | None = None,
+    query: str = "", pov: bool = False,
 ) -> str:
     name = str(character.get("name", "")).strip()
+    secret = str(character.get("secrets", "") or "").strip() if pov else ""
     ledger = [
         item
         for item in character.get("knowledge_ledger", [])
@@ -327,7 +349,8 @@ def _character_core(
             or int(item.get("chapter_number", 0) or 0) == 0
             or int(item.get("chapter_number", 0) or 0) < current_chapter_number
         )
-    ][-16:]
+    ]
+    ledger = pick_ledger(ledger, query, 16)
     ledger_text = "；".join(
         f"{item.get('text', '')}（{item.get('learned_how', '来源未标注')}，"
         f"{item.get('certainty', 'confirmed')}）"
@@ -336,7 +359,8 @@ def _character_core(
     return (
         f"【{name}】｜{character.get('importance', 'supporting')}\n"
         f"身份与不可变背景：{character.get('role', '')}；{character.get('description', '')}\n"
-        f"人格内核：{character.get('personality', '')}\n"
+        + (f"只有{name}自己知道的事（可以写进{name}的念头让读者看懂，旁人不知道，也不得说漏）：{secret}\n" if secret else "")
+        + f"人格内核：{character.get('personality', '')}\n"
         f"价值观与底线：{character.get('values', '')}\n"
         f"恐惧/软肋：{character.get('fears', '')}\n"
         f"内在矛盾：{character.get('contradictions', '')}\n"
@@ -358,7 +382,7 @@ def _character_core(
 
 def _character_context(
     project: dict[str, Any], query: str, limit: int = 10,
-    current_chapter_number: int | None = None,
+    current_chapter_number: int | None = None, pov_name: str = "",
 ) -> str:
     active_names = _active_character_names(project, query)
     importance_scores = {"main": 8.0, "supporting": 3.0, "minor": 0.0}
@@ -367,7 +391,7 @@ def _character_context(
         name = str(char.get("name", "")).strip()
         if not name or not char.get("active", True):
             continue
-        text = _character_core(char, current_chapter_number)
+        text = _character_core(char, current_chapter_number, query, pov=name == pov_name)
         boost = importance_scores.get(str(char.get("importance", "supporting")), 2.0)
         if name in active_names:
             boost += 20.0
@@ -754,7 +778,8 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         )
 
     characters = _character_context(
-        project, query, current_chapter_number=current_index + 1
+        project, query, current_chapter_number=current_index + 1,
+        pov_name=_pov_name(project, current.get("plan") if isinstance(current.get("plan"), dict) else {}),
     )
     epistemic_context = render_epistemic_context(
         project, current_index, query, active_character_names
@@ -1021,7 +1046,12 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         ),
         PromptSection("作者确认的写作偏好", preference_context(project), 95, min_chars=200),
         PromptSection("章节合同", render_contract(current), 100, required=True),
-        PromptSection("本章执行计划", _render_plan(current), 99, required=True),
+        PromptSection(
+            "本章执行计划",
+            _render_plan(current, project.get("planning", {}).get("fixed_dates", [])),
+            99,
+            required=True,
+        ),
         PromptSection(
             "当前章节与最近正文",
             f"章节：{current.get('title', '')}\n本章摘要：{current.get('summary', '')}\n"

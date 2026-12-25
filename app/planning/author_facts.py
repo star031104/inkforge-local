@@ -1,0 +1,377 @@
+"""Carry the author's own sentences into every planning step.
+
+The opening brief is a rewrite of the author's idea, and every later step used
+to work from that rewrite.  A blind eye, a two-piece tally or a due date was
+gone before the first character card existed, and nothing downstream could
+notice.  Here the idea is cut into numbered sentences, the model only says
+which sentence belongs to which person, rule, mystery or date, and the
+sentences themselves are copied.  A fact is never retyped by a model.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import Any
+
+from app.story.memory import lexical_similarity
+
+MAX_UNITS = 240
+MAX_PEOPLE = 16
+MAX_RULES = 14
+MAX_MYSTERIES = 8
+MAX_DATES = 12
+# Below this the idea fits into every prompt as it is; sorting it would cost a
+# call and give nothing back.
+MIN_UNITS = 5
+MIN_CHARS = 160
+
+_MARKER = re.compile(
+    r"^\s*(?:[-*•·]|\d{1,3}[.、)）]|[（(]\d{1,3}[）)]|[一二三四五六七八九十]{1,3}、)\s*"
+)
+_BRACKET_HEADING = re.compile(r"^\s*【([^】]{1,24})】\s*(.*)$")
+_HASH_HEADING = re.compile(r"^\s*#{1,4}\s*(.{1,30}?)\s*#*\s*$")
+_COLON_HEADING = re.compile(r"^\s*([^：:，。,\s]{2,12})[：:]\s*$")
+_OWNER = re.compile(r"^([\u3400-\u9fffA-Za-z·]{1,12})[：:]\s*(?=\S)")
+# Volume and chapter plans written by the author have their own parser.
+_PLAN_LINE = re.compile(r"^\s*(?:第\s*[0-9一二三四五六七八九十百零]+\s*[章卷回幕]|\d{1,3}\s*[.、]\s*《)")
+_SENTENCE = re.compile(r"[^。！？!?]*[。！？!?]+[”’」』）)]*|[^。！？!?]+$")
+
+_PEOPLE_SECTION = ("人物", "角色", "主角", "主人公", "配角", "反派")
+_LEAD_SECTION = ("主角", "主人公", "男主", "女主")
+_RULE_SECTION = (
+    "世界", "规矩", "规则", "设定", "制度", "背景", "时代", "地理", "地点", "势力", "组织",
+    "物件", "道具", "器物", "体系", "历史", "旧事",
+)
+_NOTE_SECTION = ("想写", "主题", "文风", "风格", "要求", "说明", "备注", "立意")
+
+_NUMBER = r"(?:\d+|[零〇一二两三四五六七八九十百千万半]+)"
+_AGE = re.compile(rf"({_NUMBER})\s*(?:多|余|来)?\s*(?:岁|上下|出头|许)")
+_FIGURE = re.compile(rf"{_NUMBER}(?=[\u3400-\u9fff])")
+
+
+def _has(section: str, words: Iterable[str]) -> bool:
+    return any(word in section for word in words)
+
+
+def _sentences(text: str) -> list[str]:
+    """Sentences of one line; fragments under 8 characters join their neighbour."""
+    pieces = [item.strip() for item in _SENTENCE.findall(text) if item.strip()]
+    merged: list[str] = []
+    for piece in pieces:
+        if merged and (len(piece) < 8 or len(merged[-1]) < 8):
+            merged[-1] += piece
+        else:
+            merged.append(piece)
+    return merged
+
+
+def author_units(seed: Any) -> list[dict[str, Any]]:
+    """The idea as numbered verbatim sentences: ``{id, section, owner, text}``."""
+    units: list[dict[str, Any]] = []
+    section = ""
+    for raw_line in str(seed or "").splitlines():
+        line = raw_line.strip()
+        if not line or _PLAN_LINE.match(line):
+            continue
+        heading = _HASH_HEADING.match(line) if line.startswith("#") else _COLON_HEADING.match(line)
+        if heading:
+            section = heading.group(1).strip()
+            continue
+        bracket = _BRACKET_HEADING.match(line)
+        if bracket:
+            section, line = bracket.group(1).strip(), bracket.group(2).strip()
+            if not line:
+                continue
+        line = _MARKER.sub("", line, count=1).strip()
+        owner_match = _OWNER.match(line) if _has(section, _PEOPLE_SECTION) else None
+        owner = owner_match.group(1) if owner_match else ""
+        for sentence in _sentences(line):
+            if len(units) >= MAX_UNITS:
+                return units
+            units.append({"id": len(units) + 1, "section": section, "owner": owner, "text": sentence[:400]})
+    return units
+
+
+def worth_sorting(units: list[dict[str, Any]]) -> bool:
+    return len(units) >= MIN_UNITS and sum(len(item["text"]) for item in units) >= MIN_CHARS
+
+
+def numbered_units(units: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    section = None
+    for unit in units:
+        if unit["section"] != section:
+            section = unit["section"]
+            if section:
+                lines.append(f"〔{section}〕")
+        owner = unit["owner"]
+        prefix = f"（{owner}）" if owner and not unit["text"].startswith(owner) else ""
+        lines.append(f"{unit['id']}. {prefix}{unit['text']}")
+    return "\n".join(lines)
+
+
+def _ids(value: Any, known: set[int]) -> list[int]:
+    found: list[int] = []
+    for item in value if isinstance(value, list) else []:
+        match = re.search(r"\d+", str(item))
+        number = int(match.group()) if match else 0
+        if number in known and number not in found:
+            found.append(number)
+    return found
+
+
+def _text(value: Any, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def _strings(value: Any, limit: int, size: int) -> list[str]:
+    items = value if isinstance(value, list) else []
+    return list(dict.fromkeys(text for item in items if (text := _text(item, size))))[:limit]
+
+
+def validate_author_facts(units: list[dict[str, Any]]):
+    """Validator for the sorting step: usable lists with real sentence numbers."""
+    known = {item["id"] for item in units}
+
+    def validate(result: dict[str, Any]) -> None:
+        people, rules = result.get("people"), result.get("rules")
+        if not isinstance(people, list) or not isinstance(rules, list):
+            raise ValueError("people 和 rules 必须是数组")
+        used = {
+            number
+            for group in ("people", "rules", "mysteries", "dates")
+            for item in (result.get(group) or [])
+            if isinstance(item, dict)
+            for key in ("ids", "hidden_ids")
+            for number in _ids(item.get(key), known)
+        }
+        if not used:
+            raise ValueError("没有任何一条写出有效的句子编号")
+
+    return validate
+
+
+def _merge_people(people: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per person, even when a name and an alias arrive separately."""
+    merged: list[dict[str, Any]] = []
+    for person in people:
+        names = {person["name"], *person["aliases"]}
+        same = next((item for item in merged if names & {item["name"], *item["aliases"]}), None)
+        if same is None:
+            merged.append(person)
+            continue
+        same["aliases"] = [
+            name for name in dict.fromkeys([*same["aliases"], person["name"], *person["aliases"]])
+            if name != same["name"]
+        ][:5]
+        same["on_stage"] = same["on_stage"] or person["on_stage"]
+        for key in ("ids", "hidden_ids"):
+            same[key] = sorted({*same[key], *person[key]})
+    return merged
+
+
+def normalize_author_facts(raw: Any, units: list[dict[str, Any]]) -> dict[str, Any]:
+    """Trust the model only for the grouping; everything else comes from the text.
+
+    A name has to occur in the author's text.  A line written as "姓名：…"
+    belongs to that person whatever the model says, and sentences of a rule
+    section that nobody claimed still become a setting of their own.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    by_id = {item["id"]: item for item in units}
+    known = set(by_id)
+    full_text = "\n".join(item["text"] for item in units) + "\n" + "\n".join(item["owner"] for item in units)
+
+    people: list[dict[str, Any]] = []
+    for item in raw.get("people") or []:
+        if not isinstance(item, dict):
+            continue
+        name = _text(item.get("name"), 16)
+        aliases = [alias for alias in _strings(item.get("aliases"), 5, 16) if alias in full_text and alias != name]
+        if name not in full_text:
+            if not aliases:
+                continue
+            name, aliases = aliases[0], aliases[1:]
+        if not name:
+            continue
+        people.append({
+            "name": name, "aliases": aliases, "on_stage": item.get("on_stage", True) is not False,
+            "ids": _ids(item.get("ids"), known), "hidden_ids": _ids(item.get("hidden_ids"), known),
+        })
+    for unit in units:
+        if unit["owner"] and not any(unit["owner"] in (item["name"], *item["aliases"]) for item in people):
+            people.append({"name": unit["owner"], "aliases": [], "on_stage": True, "ids": [], "hidden_ids": []})
+    people = _merge_people(people)
+    for person in people:
+        names = {person["name"], *person["aliases"]}
+        person["hidden_ids"] = [number for number in person["hidden_ids"] if number in known]
+        owned = [item["id"] for item in units if item["owner"] in names]
+        person["ids"] = sorted({*person["ids"], *owned} - set(person["hidden_ids"]))
+    people = [item for item in people if item["ids"] or item["hidden_ids"]][:MAX_PEOPLE]
+
+    rules: list[dict[str, Any]] = []
+    for item in raw.get("rules") or []:
+        if not isinstance(item, dict):
+            continue
+        numbers = _ids(item.get("ids"), known)
+        title = _text(item.get("title"), 24)
+        if not numbers or not title:
+            continue
+        text = "".join(by_id[number]["text"] for number in numbers)
+        keys = [key for key in _strings(item.get("keys"), 6, 12) if key in text] or [title]
+        rules.append({
+            "title": title, "category": _text(item.get("category"), 12) or "世界设定",
+            "keys": keys, "ids": numbers,
+        })
+    claimed = {number for item in rules for number in item["ids"]}
+    claimed |= {number for item in people for number in (*item["ids"], *item["hidden_ids"])}
+    unclaimed: dict[str, list[int]] = {}
+    for unit in units:
+        if unit["id"] in claimed or not _has(unit["section"], _RULE_SECTION) or _has(unit["section"], _NOTE_SECTION):
+            continue
+        unclaimed.setdefault(unit["section"], []).append(unit["id"])
+    for section, numbers in unclaimed.items():
+        rules.append({"title": section[:24], "category": "世界设定", "keys": [section[:12]], "ids": numbers})
+
+    mysteries = []
+    for item in raw.get("mysteries") or []:
+        question = _text(item.get("question"), 60) if isinstance(item, dict) else ""
+        numbers = _ids(item.get("ids"), known) if question else []
+        if numbers and not any(lexical_similarity(question, other["question"]) >= 0.7 for other in mysteries):
+            mysteries.append({"question": question, "ids": numbers})
+
+    dates = []
+    for item in raw.get("dates") or []:
+        if not isinstance(item, dict):
+            continue
+        date, numbers = _text(item.get("date"), 30), _ids(item.get("ids"), known)
+        source = "".join(by_id[number]["text"] for number in numbers)
+        if date and date.replace(" ", "") in source.replace(" ", ""):
+            dates.append({"date": date, "event": _text(item.get("event"), 40), "ids": numbers})
+
+    return {
+        "units": units, "people": people, "rules": rules[:MAX_RULES],
+        "mysteries": mysteries[:MAX_MYSTERIES], "dates": dates[:MAX_DATES],
+    }
+
+
+def fallback_author_facts(units: list[dict[str, Any]]) -> dict[str, Any]:
+    """Grouping by the author's own headings, for when the sorting step fails."""
+    return normalize_author_facts({}, units)
+
+
+def fact_lines(facts: dict[str, Any], numbers: Iterable[int]) -> list[str]:
+    by_id = {item["id"]: item for item in facts.get("units", [])}
+    return [by_id[number]["text"] for number in numbers if number in by_id]
+
+
+def lead_lines(facts: dict[str, Any]) -> list[str]:
+    """Sentences of the "主角" section, used when nobody was named there."""
+    return [item["text"] for item in facts.get("units", []) if _has(item["section"], _LEAD_SECTION)]
+
+
+def person_for(facts: dict[str, Any], name: str, aliases: Iterable[str] = ()) -> dict[str, Any] | None:
+    names = {str(name).strip(), *(str(item).strip() for item in aliases)} - {""}
+    return next(
+        (item for item in facts.get("people", []) if names & {item["name"], *item["aliases"]}), None
+    )
+
+
+def required_people(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item for item in facts.get("people", []) if item["on_stage"]]
+
+
+def person_lines(facts: dict[str, Any], person: dict[str, Any] | None) -> tuple[list[str], list[str]]:
+    """``(public, hidden)`` sentences about one person, without the "姓名：" prefix."""
+    if not person:
+        return [], []
+    names = (person["name"], *person["aliases"])
+
+    def lines(numbers: list[int]) -> list[str]:
+        result = []
+        for text in fact_lines(facts, numbers):
+            for name in names:
+                text = re.sub(rf"^{re.escape(name)}\s*[：:]\s*", "", text)
+            if text:
+                result.append(text)
+        return result
+
+    return lines(person["ids"]), lines(person["hidden_ids"])
+
+
+def _figures(text: str) -> set[str]:
+    return {match for match in _FIGURE.findall(text) if match not in {"一", "两", "半"}}
+
+
+def merge_author_text(author: list[str], model: Any, limit: int, known: str = "") -> str:
+    """The author's sentences first, then what the model really adds.
+
+    A model sentence is dropped when it repeats the author, gives another age,
+    or states a figure found neither here nor in ``known`` (the whole idea).
+    """
+    base = "".join(author).strip()
+    if not base:
+        return str(model or "").strip()[:limit]
+    ages, figures = set(_AGE.findall(base)), _figures(base) | _figures(known)
+    kept = []
+    for sentence in _sentences(str(model or "").strip()):
+        if ages and set(_AGE.findall(sentence)) - ages:
+            continue
+        if _figures(sentence) - figures:
+            continue
+        if lexical_similarity(sentence, base) >= 0.6:
+            continue
+        kept.append(sentence)
+    merged = base
+    for sentence in kept:
+        if len(merged) + len(sentence) > limit:
+            break
+        merged += sentence
+    return merged
+
+
+def drop_conflicts(value: Any, author: str, known: str = "") -> str:
+    """``value`` without the clauses that give another age or an unknown figure."""
+    text = str(value or "").strip()
+    ages, figures = set(_AGE.findall(author)), _figures(author) | _figures(known)
+    kept = [
+        clause for clause in re.findall(r"[^，。；！？]+[，。；！？]?", text)
+        if not (ages and set(_AGE.findall(clause)) - ages) and not _figures(clause) - figures
+    ]
+    result = "".join(kept).strip()
+    return result if result.endswith(("。", "！", "？", "”")) or not kept else result.rstrip("，；") + (
+        "。" if text.endswith("。") else ""
+    )
+
+
+def card_from_author(facts: dict[str, Any], person: dict[str, Any], role: str = "") -> dict[str, Any]:
+    """A plain card in the author's words, for people beyond the detailed cast."""
+    public, hidden = person_lines(facts, person)
+    text = "".join(public)
+    return {
+        "name": person["name"], "role": role or (public[0][:40] if public else "次要人物"),
+        "aliases": person["aliases"][:3], "description": text, "personality": text[:120],
+        "secrets": "".join(hidden), "dialogue_examples": [],
+    }
+
+
+def rule_entries(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """World-book entries made only of the author's sentences."""
+    entries = []
+    for item in facts.get("rules", []):
+        content = "".join(fact_lines(facts, item["ids"]))
+        if content:
+            entries.append({
+                "title": item["title"], "category": item["category"], "keys": item["keys"],
+                "content": content, "canon": "hard", "constant": True, "source": "author",
+            })
+    return entries
+
+
+def seed_excerpt(seed: Any, limit: int) -> str:
+    """The author's text for a prompt, cut at a sentence when it is too long."""
+    text = str(seed or "").strip()
+    if len(text) <= limit:
+        return text
+    cut = max(text.rfind(mark, 0, limit) for mark in "。！？\n")
+    return text[: cut + 1 if cut > limit // 2 else limit].rstrip() + "\n……（其余见作者原文）"

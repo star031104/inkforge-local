@@ -31,6 +31,7 @@ DEPENDENCY_NAMES = {
     "chapter_audit": "chapter_audit",
     "chapter_memory": "chapter_memory",
     "chapter_plan": "chapter_plan",
+    "director_author_facts": "director_author_facts",
     "director_character_card": "director_character_card",
     "director_master_bible": "director_master_bible",
     "director_master_contract": "director_master_contract",
@@ -40,6 +41,7 @@ DEPENDENCY_NAMES = {
     "director_seed_brief": "director_seed_brief",
     "director_seed_cast": "director_seed_cast",
     "director_seed_world": "director_seed_world",
+    "director_volume_beats": "director_volume_beats",
     "find_chapter": "find_chapter",
     "launch_director": "_launch_director",
 }

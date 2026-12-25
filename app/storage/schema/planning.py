@@ -56,6 +56,8 @@ def ensure_planning_defaults(value: Any) -> dict[str, Any]:
     ):
         if not isinstance(master.get(key), list):
             master[key] = []
+    master["mystery_answers"] = normalize_mystery_answers(master.get("mystery_answers"))
+    planning["fixed_dates"] = normalize_fixed_dates(planning.get("fixed_dates"))
     if not isinstance(planning.get("volumes"), list):
         planning["volumes"] = []
     # Last 开写前设定预检 result (app.planning.preflight); additive, {} = never run.
@@ -95,6 +97,8 @@ def ensure_planning_defaults(value: Any) -> dict[str, Any]:
         ):
             if not isinstance(volume.get(key), list):
                 volume[key] = []
+        if "beats" in volume and not isinstance(volume["beats"], list):
+            volume["beats"] = []
         volume["chapters"] = [
             normalize_route(item, int(volume["chapter_start"]) + route_index)
             for route_index, item in enumerate(volume["chapters"])
@@ -103,6 +107,33 @@ def ensure_planning_defaults(value: Any) -> dict[str, Any]:
         clean_volumes.append(volume)
     planning["volumes"] = clean_volumes
     return planning
+
+
+def normalize_mystery_answers(value: Any) -> list[dict[str, str]]:
+    """What really happened behind each mystery; seen by planners, never by the writer."""
+    answers = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        question, truth = str(item.get("question", "")).strip(), str(item.get("truth", "")).strip()
+        if question and truth:
+            answers.append({
+                "question": question[:120], "truth": truth[:400],
+                "reveal": str(item.get("reveal", "") or "").strip()[:200],
+            })
+    return answers[:8]
+
+
+def normalize_fixed_dates(value: Any) -> list[dict[str, str]]:
+    """Story days the author fixed in advance, such as the big tide or a due date."""
+    dates = []
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, dict) and str(item.get("date", "")).strip():
+            dates.append({
+                "date": str(item["date"]).strip()[:40],
+                "event": str(item.get("event", "") or "").strip()[:80],
+            })
+    return dates[:12]
 
 
 def _strings(value: Any, limit: int = 8) -> list[str]:
@@ -128,6 +159,10 @@ def normalize_route(raw: dict[str, Any], number: int) -> dict[str, Any]:
         "story_date": str(raw.get("story_date", "") or "").strip()[:60],
         "story_year": parse_year(raw.get("story_year")),
     }
+    # What the reader must understand by the end of the chapter (from the beat sheet).
+    reader_learns = str(raw.get("reader_learns", "") or "").strip()[:160]
+    if reader_learns:
+        route["reader_learns"] = reader_learns
     # Optional debate structure; kept only when filled so ordinary routes stay small.
     debate = normalize_debate(raw.get("debate"))
     if has_debate(debate):

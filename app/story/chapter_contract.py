@@ -61,6 +61,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
             tasks.append({"id": f"C{len(tasks) + 1}", "kind": kind, "text": text})
 
     task("目标", core["goal"])
+    task("读者要知道", str(route.get("reader_learns", "") or "").strip())
     task("关键选择", str(plan.get("key_choice", "") or "").strip())
     task("转折", core["turning_point"])
     task("章末结果", core["ending_hook"])

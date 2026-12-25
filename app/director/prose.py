@@ -329,6 +329,8 @@ def install(ctx: DirectorContext) -> None:
                         continue
                     character_lines.append(
                         f"【{name}】身份：{item.get('role', '')}；"
+                        f"设定：{bounded_excerpt(str(item.get('description', '')), 260)}；"
+                        f"眼下的伤势与外观：{item.get('appearance_state', '') or '无变化'}；"
                         f"人格：{item.get('personality', '')}；"
                         f"不可写偏：{item.get('hard_limits', '')}；"
                         f"当前状态：{item.get('state', '')}；"

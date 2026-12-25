@@ -21,6 +21,7 @@ from typing import Any
 
 from app.llm.budget import estimate_tokens
 from app.llm.json_schemas import _ISSUE, object_schema
+from app.llm.providers import is_local_endpoint
 from app.story.evidence import (
     PENALTIES,
     _parse_ids,
@@ -47,13 +48,16 @@ class Checker:
 CHECKERS: tuple[Checker, ...] = (
     Checker(
         "character", "人物记忆与能力",
-        "人物是否使用了不该知道的信息、忘记已知的事、说话方式或人格核心漂移、能力突然增强或丢失已掌握的技能、关系态度无铺垫突变。",
+        "人物是否使用了不该知道的信息、忘记已知的事、说话方式或人格核心漂移、能力突然增强或丢失已掌握的技能、关系态度无铺垫突变。"
+        "逐条对照出场人物的“设定（不可改写）”和“绝不可写偏”：识字与否、伤残、年龄、职务、年数、亲属和手下关系写得与它相反，一律报 high，"
+        "authority_evidence 抄写那句设定。",
         ("characters", "epistemic", "relationships"),
     ),
     Checker(
         "facts", "事实细节",
-        "外貌与可变外观、人名/称谓/地名写法、数量与数字、道具归属与状态、伤势是否与既有事实矛盾；以及是否原样复用近期显著描写。",
-        ("facts", "continuity_state", "description_ledger"),
+        "外貌与可变外观、人名/称谓/地名写法、数量与数字、道具归属与状态、伤势是否与既有事实或人物设定矛盾；"
+        "快慢、早晚、多少这类说法前后是否自相矛盾；以及是否原样复用近期显著描写。",
+        ("characters", "facts", "continuity_state", "description_ledger"),
     ),
     Checker(
         "pov", "视角与语气",
@@ -128,7 +132,7 @@ OPTIONAL_BLOCK_LABELS = {"debate": "本章交锋结构"}
 def _block_label(key: str) -> str:
     return BLOCK_LABELS.get(key) or OPTIONAL_BLOCK_LABELS.get(key, key)
 
-# Per-block character caps keep every checker small.
+# Per-block character caps keep every checker small for local models.
 BLOCK_CAPS = {
     "characters": 2600, "epistemic": 2400, "relationships": 1200,
     "facts": 2400, "continuity_state": 1000, "description_ledger": 1000,
@@ -137,6 +141,9 @@ BLOCK_CAPS = {
 }
 # The merged low-risk checker sees every block at roughly half size.
 MERGED_CAP_SHARE = 0.5
+# A cloud model reads far more than this without losing anything: cutting the
+# cast to a few hundred characters is what let contradictions pass unseen.
+CLOUD_CAP_FACTOR = 2.5
 MERGED_MAX_ISSUES = 6
 
 
@@ -185,6 +192,26 @@ MERGED_SCHEMA = object_schema(
 )
 
 
+# Rendered most relevant first, so what does not fit is cut from the end.
+RANKED_BLOCKS = {"characters", "relationships", "description_ledger", "world", "rules"}
+
+
+def block_cap(key: str, *, roomy: bool = False, merged: bool = False) -> int:
+    """Characters one context block may use; ``roomy`` for cloud models."""
+    size = BLOCK_CAPS.get(key, 1500)
+    if roomy:
+        return int(size * CLOUD_CAP_FACTOR)
+    return int(size * MERGED_CAP_SHARE) if merged else size
+
+
+def _block(blocks: dict[str, str], key: str, *, roomy: bool, merged: bool) -> str:
+    text, limit = str(blocks.get(key, "") or "").strip(), block_cap(key, roomy=roomy, merged=merged)
+    if key in RANKED_BLOCKS and len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        return text[: cut if cut > limit // 2 else limit] + "\n……（其余从略）"
+    return _bounded(text, limit)
+
+
 def _bounded(text: str, limit: int) -> str:
     text = str(text or "").strip()
     if len(text) <= limit:
@@ -194,12 +221,12 @@ def _bounded(text: str, limit: int) -> str:
 
 
 def checker_messages(
-    checker: Checker, blocks: dict[str, str], numbered_draft: str
+    checker: Checker, blocks: dict[str, str], numbered_draft: str, *, roomy: bool = False
 ) -> list[dict[str, str]] | None:
     """Messages for one checker, or ``None`` when it has no context to check against."""
     parts = []
     for key in checker.blocks:
-        content = _bounded(blocks.get(key, ""), BLOCK_CAPS.get(key, 1500))
+        content = _block(blocks, key, roomy=roomy, merged=False)
         if content:
             parts.append(f"【{_block_label(key)}】\n{content}")
     if not parts and checker.key != "pov":
@@ -217,7 +244,9 @@ def checker_messages(
     ]
 
 
-def merged_messages(blocks: dict[str, str], numbered_draft: str) -> list[dict[str, str]]:
+def merged_messages(
+    blocks: dict[str, str], numbered_draft: str, *, roomy: bool = False
+) -> list[dict[str, str]]:
     """One low-risk checker covering all five families with a compact context.
 
     System and draft messages are identical to the focused checkers', so an
@@ -232,7 +261,7 @@ def merged_messages(blocks: dict[str, str], numbered_draft: str) -> list[dict[st
             if key in seen:
                 continue
             seen.add(key)
-            content = _bounded(blocks.get(key, ""), int(BLOCK_CAPS.get(key, 1500) * MERGED_CAP_SHARE))
+            content = _block(blocks, key, roomy=roomy, merged=True)
             if content:
                 parts.append(f"【{_block_label(key)}】\n{content}")
     return [
@@ -491,10 +520,10 @@ def verification_messages(
 
 
 def delta_messages(
-    blocks: dict[str, str], numbered_draft: str, changed: list[tuple[str, str]]
+    blocks: dict[str, str], numbered_draft: str, changed: list[tuple[str, str]], *, roomy: bool = False
 ) -> list[dict[str, str]]:
     """The merged checker restricted to the changed sentences (same cached prefix)."""
-    messages = merged_messages(blocks, numbered_draft)
+    messages = merged_messages(blocks, numbered_draft, roomy=roomy)
     listing = _bounded("\n".join(f"[{unit_id}]{sentence}" for unit_id, sentence in changed), _DELTA_CHANGED_CAP)
     body = messages[-1]["content"].replace("【本轮为合并审计，负责以下全部类别】", "【负责类别】", 1)
     messages[-1] = {"role": "user", "content": DELTA_TASK.format(changed=listing) + body}
@@ -679,6 +708,10 @@ def _contract_status(result: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _roomy(settings: dict[str, Any]) -> bool:
+    return bool(settings.get("base_url")) and not is_local_endpoint(settings)
+
+
 async def _run_checkers(
     settings: dict[str, Any],
     blocks: dict[str, str],
@@ -699,7 +732,7 @@ async def _run_checkers(
         if only is not None and checker.key not in only:
             report.append({"checker": checker.key, "status": "carried", "issues": 0})
             continue
-        messages = checker_messages(checker, blocks, numbered_draft)
+        messages = checker_messages(checker, blocks, numbered_draft, roomy=_roomy(settings))
         if messages is None:
             report.append({"checker": checker.key, "status": "skipped"})
             continue
@@ -758,7 +791,7 @@ async def _run_merged(
     prepare: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None,
     messages: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    messages = messages or merged_messages(blocks, numbered_draft)
+    messages = messages or merged_messages(blocks, numbered_draft, roomy=_roomy(settings))
     if prepare is not None:
         messages = prepare(messages)
     labels = {checker.key: checker.label for checker in active_checkers(blocks)}
@@ -981,7 +1014,7 @@ async def _verify_audit(
     if changed:
         delta = await _run_merged(
             {**settings, "_critic_budget": "verify"}, blocks, numbered_draft, completion=completion, prepare=prepare,
-            messages=delta_messages(blocks, numbered_draft, changed),
+            messages=delta_messages(blocks, numbered_draft, changed, roomy=_roomy(settings)),
         )
         calls += 1
         if delta["failures"]:

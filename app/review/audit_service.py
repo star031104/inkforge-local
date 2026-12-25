@@ -25,7 +25,16 @@ from app.story.evidence import (
 )
 from app.review.local_quality import local_audit_result
 from app.story.chapter_contract import contract_report, contract_threads, render_contract
-from app.story.history import apply_history_issues, check_history, render_story_date
+from app.story.authority_text import (
+    people_named,
+    render_description_ledger,
+    render_lore,
+    render_open_notes,
+    render_people,
+    render_relationships,
+)
+from app.story.calendar import countdown_lines
+from app.story.history import apply_history_issues, character_names, check_history, render_story_date
 from app.story.power_system import check_power_system, payoff_gap_issue
 from app.story.world_rules import check_world_rules, render_world_rules
 from app.review.manuscript_quality import jargon_policy, prior_manuscript_text
@@ -38,16 +47,22 @@ from app.story.memory import (
 from app.planning.narrative_policy import route_guidance
 from app.review.prompts import AUDIT_PROMPT
 from app.story.epistemics import render_epistemic_context
-from app.llm.providers import settings_for_workload
+from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.review.local_quality import local_quality_check
 from app.writing.craft_settings import craft_setting
 from app.review.experience_bank import record_audit_issues
-from app.review.focused_critics import choose_budget, run_focused_critics, score_critic_risk
+from app.review.focused_critics import block_cap, choose_budget, run_focused_critics, score_critic_risk
 from app.story.hook_ledger import due_hooks, hook_ending_check, planned_hook, render_hooks_for_audit
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.story.temporal_context import chapter_context
 from app.writing.requests import ChapterActionRequest
 from app.review.editorial_signals import critic_risk_signals
+
+
+def _cast_names(project: dict[str, Any]) -> list[str]:
+    return [
+        name for item in project.get("characters", []) if isinstance(item, dict) for name in character_names(item)
+    ]
 
 
 def install_audit_routes(ctx: Any) -> None:
@@ -278,51 +293,6 @@ def install_audit_routes(ctx: Any) -> None:
         ]
 
 
-    def _chapter_character_audit_context(
-        project: dict[str, Any], chapter_number: int
-    ) -> list[dict[str, Any]]:
-        """Render character data without leaking a later chapter's saved state."""
-        rendered: list[dict[str, Any]] = []
-        for character in project.get("characters", []):
-            if not isinstance(character, dict) or not character.get("active", True):
-                continue
-            item = {
-                key: deepcopy(character.get(key))
-                for key in (
-                    "name", "role", "personality", "values", "goal", "hard_limits",
-                    "voice", "knowledge_baseline",
-                )
-                if character.get(key) not in (None, "", [])
-            }
-            try:
-                state_chapter = int(character.get("last_state_chapter_number", 0) or 0)
-            except (TypeError, ValueError):
-                state_chapter = 0
-            if not state_chapter or state_chapter <= chapter_number:
-                for key in ("state", "location", "items", "emotion"):
-                    if character.get(key) not in (None, "", []):
-                        item[key] = deepcopy(character.get(key))
-            else:
-                item["state_note"] = (
-                    f"当前保存的动态状态来自后续第 {state_chapter} 章，"
-                    "不得用它否定本章行动；以本章路线和此前已发生事实为准。"
-                )
-            ledger = []
-            for entry in character.get("knowledge_ledger", []):
-                if not isinstance(entry, dict):
-                    continue
-                try:
-                    learned_chapter = int(entry.get("chapter_number", 0) or 0)
-                except (TypeError, ValueError):
-                    learned_chapter = 0
-                if learned_chapter <= chapter_number:
-                    ledger.append(deepcopy(entry))
-            if ledger:
-                item["knowledge_ledger"] = ledger[-12:]
-            rendered.append(item)
-        return rendered
-
-
     @router.post("/api/chapter/audit")
     async def chapter_audit(body: ChapterActionRequest) -> dict[str, Any]:
         project = ensure_project_defaults(body.project)
@@ -354,6 +324,14 @@ def install_audit_routes(ctx: Any) -> None:
         thread_agenda = render_thread_agenda(agenda_items)
         hooks_due = due_hooks(project, index + 1) if craft_setting(project, "hook_ledger") else []
         full_refinement = "AI 全自动精修" in str(body.instruction)
+        contract_text = render_contract(chapter)
+        # People of the contract first, then whoever else the draft puts on stage.
+        # Only names are taken from the draft, so a small revision keeps the same context.
+        cast_named = people_named(project, draft)
+        scene_text = contract_text + "\n" + " ".join(
+            str(item.get("name", "")) for item in project.get("characters", []) if item.get("name") in cast_named
+        )
+        roomy = not is_local_endpoint(project.get("settings", {}))
         existing_tail = (
             "本次为整章替换式精修。原稿仅是事实与文风来源，不得因为候选稿保留原稿内容而判定为重复。"
             if full_refinement
@@ -364,24 +342,21 @@ def install_audit_routes(ctx: Any) -> None:
     【不可违背规则】
     {bounded_excerpt(project.get('book_rules', ''), 5000)}
     【人物状态】
-    {bounded_excerpt(json.dumps(_chapter_character_audit_context(project, index + 1), ensure_ascii=False), 8000)}
+    {render_people(project, scene_text, index + 1, 8000)}
     【人物与读者知情边界】
     {bounded_excerpt(render_epistemic_context(project, index, query), 7000)}
     【章节合同（写手收到的是同一份，只按它判断任务是否完成）】
-    {render_contract(chapter)}
+    {contract_text}
     【相关历史事实】
     {bounded_excerpt(render_memories(memories), 6000)}
     【伏笔与暗线治理议程】
     {bounded_excerpt(thread_agenda, 7000)}
     【动态关系状态】
-    {bounded_excerpt(json.dumps(project.get('memory', {}).get('relationships', []), ensure_ascii=False), 5000)}
+    {render_relationships(project, scene_text, 3000)}
     【待确认连续性备注】
-    {json.dumps([
-        item for item in project.get('memory', {}).get('continuity_notes', [])
-        if isinstance(item, dict) and not item.get('resolved', False)
-    ], ensure_ascii=False)}
+    {render_open_notes(project, scene_text)}
     【近期已经用过的显著描写】
-    {bounded_excerpt(json.dumps(project.get('memory', {}).get('description_ledger', [])[-40:], ensure_ascii=False), 5000)}
+    {render_description_ledger(project, scene_text, 2400)}
     【当前章节已有正文结尾】
     {existing_tail}
     【候选草稿（每句前为证据编号）】
@@ -400,6 +375,7 @@ def install_audit_routes(ctx: Any) -> None:
             str(project.get("genre", "")),
             local_quality_known_context(project, chapter),
             jargon_policy=jargon_policy(project),
+            names=_cast_names(project),
         )
         regression_issues = _prior_volume_regression_issues(project, chapter, draft)
         continuity_issues = check_continuity_draft(project, index, draft)
@@ -421,17 +397,15 @@ def install_audit_routes(ctx: Any) -> None:
             if craft_setting(project, "critic_mode") == "focused":
                 # ConStory-style category checkers: each sees only its own context.
                 critic_blocks = {
-                    "characters": json.dumps(
-                        _chapter_character_audit_context(project, index + 1), ensure_ascii=False
-                    ),
+                    "characters": render_people(project, scene_text, index + 1, block_cap("characters", roomy=roomy)),
                     "epistemic": render_epistemic_context(project, index, query),
-                    "relationships": json.dumps(
-                        project.get("memory", {}).get("relationships", [])[-20:], ensure_ascii=False
+                    "relationships": render_relationships(
+                        project, scene_text, block_cap("relationships", roomy=roomy)
                     ),
                     "facts": render_memories(memories),
                     "continuity_state": render_continuity_state(project, index),
-                    "description_ledger": json.dumps(
-                        project.get("memory", {}).get("description_ledger", [])[-20:], ensure_ascii=False
+                    "description_ledger": render_description_ledger(
+                        project, scene_text, block_cap("description_ledger", roomy=roomy)
                     ),
                     "narrative": (
                         f"视角：{project.get('narrative', {}).get('pov', 'auto')}\n"
@@ -439,28 +413,19 @@ def install_audit_routes(ctx: Any) -> None:
                     ),
                     "existing_tail": "" if full_refinement else chapter.get("content", "")[-900:],
                     "route": "\n".join(
-                        part for part in (render_contract(chapter), render_story_date(chapter)) if part
+                        part for part in (
+                            contract_text, render_story_date(chapter),
+                            "；".join(countdown_lines(
+                                chapter.get("story_date"), project.get("planning", {}).get("fixed_dates", [])
+                            )),
+                        ) if part
                     ),
                     "threads": thread_agenda,
                     "hooks": render_hooks_for_audit(hooks_due),
                     "rules": "\n".join(
                         part for part in (str(project.get("book_rules", "")), render_world_rules(project, draft)) if part
                     ),
-                    "world": "\n".join(
-                        f"【{entry.get('title', '')}】{entry.get('content', '')}"
-                        for entry in project.get("world_entries", [])
-                        if isinstance(entry, dict) and entry.get("enabled", True)
-                        and (
-                            entry.get("constant", False)
-                            or any(
-                                str(key).strip() and str(key).strip() in draft
-                                for key in (
-                                    entry.get("keys", []) if isinstance(entry.get("keys"), list)
-                                    else str(entry.get("keys", "")).replace("，", ",").split(",")
-                                )
-                            )
-                        )
-                    ),
+                    "world": render_lore(project, draft, index, block_cap("world", roomy=roomy)),
                 }
                 debate_context = render_debate_for_audit(chapter)
                 if debate_context:  # debate checker runs only for debate scenes
@@ -663,6 +628,7 @@ def install_audit_routes(ctx: Any) -> None:
             str(project.get("genre", "")),
             local_quality_known_context(project, chapter),
             jargon_policy=jargon_policy(project),
+            names=_cast_names(project),
         )
 
     ctx.register(
@@ -670,7 +636,6 @@ def install_audit_routes(ctx: Any) -> None:
         _route_ngrams,
         _volume_route_documents,
         _prior_volume_regression_issues,
-        _chapter_character_audit_context,
         chapter_audit,
         chapter_quality,
     )

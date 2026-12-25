@@ -5,13 +5,16 @@ import uuid
 from typing import Any
 
 from app.storage.schema.project import ensure_project_defaults
+from app.planning.opening import merge_book_rules, mystery_threads
 from app.planning.validation import validate_incubator_result
 from app.director.context import DirectorContext
 
 
 def _director_project_from_option(
-    project: dict[str, Any], option: dict[str, Any], config: dict[str, Any]
+    project: dict[str, Any], option: dict[str, Any], config: dict[str, Any],
+    facts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    facts = facts or {}
     project = ensure_project_defaults(project)
     project["title"] = str(option.get("title") or "AI 自动创作小说")
     project["genre"] = str(option.get("genre", ""))
@@ -22,9 +25,7 @@ def _director_project_from_option(
     project["current_focus"] = str(
         option.get("current_focus") or option.get("first_arc", "")
     )
-    project["book_rules"] = "\n".join(
-        str(item) for item in option.get("book_rules", []) if str(item).strip()
-    )
+    project["book_rules"] = merge_book_rules(config.get("preferences", ""), option.get("book_rules", []))
     project["production_spec"] = str(config.get("seed", "")).strip()
     narrative = project["narrative"]
     narrative.update(
@@ -102,6 +103,7 @@ def _director_project_from_option(
                 "non_recursable": False,
                 "prevent_recursion": False,
                 "delay_until_recursion": False,
+                "source": str(item.get("source", "")),
             }
         )
     project["chapters"] = [
@@ -122,14 +124,19 @@ def _director_project_from_option(
             },
         }
     ]
-    project["planning"] = {"version": 1, "master": {}, "volumes": []}
+    project["planning"] = {
+        "version": 1, "master": {}, "volumes": [],
+        "fixed_dates": [
+            {"date": item["date"], "event": item["event"]} for item in facts.get("dates", [])
+        ],
+    }
     project["memory"] = {
         "state_version": 4,
         "epistemic_schema_version": 1,
         "story_so_far": "",
         "story_digest_candidate": {},
         "facts": [],
-        "plot_threads": [],
+        "plot_threads": mystery_threads(facts, lambda: str(uuid.uuid4())),
         "timeline": [],
         "relationships": [],
         "continuity_notes": [],
@@ -144,6 +151,7 @@ def install(ctx: DirectorContext) -> None:
     store = ctx.store
     _complete_incubator_option = ctx._complete_incubator_option
     _generate_incubator_core = ctx._generate_incubator_core
+    director_author_facts = ctx.director_author_facts
     director_character_card = ctx.director_character_card
     director_seed_brief = ctx.director_seed_brief
     director_seed_cast = ctx.director_seed_cast
@@ -223,33 +231,50 @@ def install(ctx: DirectorContext) -> None:
     async def _run_incubator_phase(
         task: dict[str, Any], project: dict[str, Any], config: dict[str, Any]
     ) -> dict[str, Any]:
-        """Seed brief → cast → character cards → world → project skeleton."""
+        """Seed brief → author facts → cast → character cards → world → project skeleton."""
         brief = task.get("seed_brief")
         if not isinstance(brief, dict):
             task["incubator_step"] = "brief"
             task = _save_director_task(
-                task, "灵感开书 1/4：正在生成单套故事骨架"
+                task, "灵感开书 1/5：正在生成单套故事骨架"
             )
             brief, brief_warnings = await director_seed_brief(
                 project, config
             )
             task["seed_brief"] = brief
-            task["incubator_step"] = "cast"
+            task["incubator_step"] = "facts"
             for warning in brief_warnings:
                 _director_event(task, warning, "warning")
             task = _save_director_task(
                 task,
-                "故事骨架已保存；下一步生成精简人物名单",
+                "故事骨架已保存；下一步整理作者写定的设定",
+                "success",
+            )
+        facts = task.get("seed_facts")
+        if not isinstance(facts, dict):
+            task["incubator_step"] = "facts"
+            task = _save_director_task(
+                task, "灵感开书 2/5：正在把作者原文按人物、规则、谜团和日期归类"
+            )
+            facts, facts_warnings = await director_author_facts(project, config)
+            task["seed_facts"] = facts
+            task["incubator_step"] = "cast"
+            for warning in facts_warnings:
+                _director_event(task, warning, "warning")
+            task = _save_director_task(
+                task,
+                f"作者设定已归类：{len(facts['people'])} 个人物、{len(facts['rules'])} 条规则、"
+                f"{len(facts['mysteries'])} 个谜团、{len(facts['dates'])} 个日期，后续步骤直接引用原句",
                 "success",
             )
         cast_result = task.get("seed_cast")
         if not isinstance(cast_result, dict):
             task["incubator_step"] = "cast"
             task = _save_director_task(
-                task, "灵感开书 2/4：正在确定 3-5 名主要人物"
+                task, "灵感开书 3/5：正在确定主要人物"
             )
             cast_result, cast_warnings = await director_seed_cast(
-                project, config, brief
+                project, config, brief, facts
             )
             task["seed_cast"] = cast_result
             task["incubator_step"] = "characters"
@@ -270,10 +295,10 @@ def install(ctx: DirectorContext) -> None:
             task["incubator_step"] = "characters"
             task = _save_director_task(
                 task,
-                f"灵感开书 3/4：正在生成人物卡 {index + 1}/{len(cast)}《{target.get('name', '')}》",
+                f"灵感开书 4/5：正在生成人物卡 {index + 1}/{len(cast)}《{target.get('name', '')}》",
             )
             card, card_warnings = await director_character_card(
-                project, config, brief, cast, target
+                project, config, brief, cast, target, facts
             )
             cards.append(card)
             task["seed_character_cards"] = cards
@@ -289,10 +314,10 @@ def install(ctx: DirectorContext) -> None:
         if not isinstance(world_result, dict):
             task["incubator_step"] = "world"
             task = _save_director_task(
-                task, "灵感开书 4/4：正在生成开篇必要世界书"
+                task, "灵感开书 5/5：正在生成开篇必要世界书"
             )
             world_result, world_warnings = await director_seed_world(
-                project, config, brief, cast
+                project, config, brief, cast, facts
             )
             task["seed_world"] = world_result
             for warning in world_warnings:
@@ -312,7 +337,7 @@ def install(ctx: DirectorContext) -> None:
             "characters": assets.get("characters", []),
             "world_entries": assets.get("world_entries", []),
         }
-        project = _director_project_from_option(project, option, config)
+        project = _director_project_from_option(project, option, config, facts)
         project = store.save(project["id"], project, reason="director-incubator")
         task["phase"] = "master"
         task["incubator_step"] = "completed"

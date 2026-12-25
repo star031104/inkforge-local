@@ -10,7 +10,20 @@ from copy import deepcopy
 from typing import Any
 
 from app.story.debate import plan_debate_entry
-from app.storage.schema.planning import _strings, ensure_planning_defaults, normalize_route
+from app.storage.schema.planning import (
+    _strings,
+    ensure_planning_defaults,
+    normalize_mystery_answers,
+    normalize_route,
+)
+
+
+# Written by the volume contract step.  The route planner, the chapter prompts
+# and the rolling re-plan all read them, so normalising must not drop them.
+VOLUME_CONTRACT_FIELDS = (
+    "theme_test", "primary_arena", "time_span", "irreversible_change",
+    "character_choice", "new_story_question",
+)
 
 
 def _allocate_counts(raw_volumes: list[dict[str, Any]], total: int) -> list[int]:
@@ -68,6 +81,7 @@ def normalize_master_plan(raw: dict[str, Any], target_chapters: int) -> dict[str
                 "must_avoid": _strings(item.get("must_avoid")),
                 "ending_state": str(item.get("ending_state", "")).strip(),
                 "bridge_to_next": str(item.get("bridge_to_next", "")).strip(),
+                **{key: str(item.get(key, "")).strip() for key in VOLUME_CONTRACT_FIELDS},
                 "chapters": [],
             }
         )
@@ -93,6 +107,7 @@ def normalize_master_plan(raw: dict[str, Any], target_chapters: int) -> dict[str
         "historical_nodes",
     ):
         master[key] = _strings(raw.get(key), 12)
+    master["mystery_answers"] = normalize_mystery_answers(raw.get("mystery_answers"))
     return {"version": 1, "master": master, "volumes": volumes}
 
 
@@ -593,4 +608,6 @@ def apply_volume_routes(project: dict[str, Any], volume_id: str) -> dict[str, An
             previous_route_id or not chapter.get("scene_goal")
         ):
             chapter["scene_goal"] = route["goal"]
+        if not chapter.get("content") and not str(chapter.get("story_date", "") or "").strip():
+            chapter["story_date"] = str(route.get("story_date", "") or "")
     return result

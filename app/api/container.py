@@ -205,6 +205,7 @@ def local_quality_known_context(project: dict[str, Any], chapter: dict[str, Any]
     """
     memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
     payload = {
+        "author_text": project.get("production_spec", ""),
         "premise": project.get("premise", ""),
         "outline": project.get("outline", ""),
         "author_intent": project.get("author_intent", ""),
@@ -442,6 +443,7 @@ chapter_audit = editorial_routes.chapter_audit
 
 director_planning = create_director_planning_service(structured_completion)
 director_seed_brief = director_planning.seed_brief
+director_author_facts = director_planning.author_facts
 director_seed_cast = director_planning.seed_cast
 director_character_card = director_planning.character_card
 director_seed_world = director_planning.seed_world
@@ -449,6 +451,7 @@ director_master_bible = director_planning.master_bible
 director_master_contract = director_planning.master_contract
 director_master_volume_core = director_planning.master_volume_core
 director_master_volume_details = director_planning.master_volume_details
+director_volume_beats = director_planning.volume_beats
 director_plan_chapter_route = director_planning.plan_chapter_route
 _director_full_outline = director_planning.full_outline
 _generate_incubator_core = director_planning.generate_incubator_core
@@ -467,6 +470,7 @@ director_runtime = create_director_runtime(
         chapter_audit=lambda: chapter_audit,
         chapter_memory=lambda: chapter_memory,
         chapter_plan=lambda: chapter_plan,
+        director_author_facts=lambda: director_author_facts,
         director_character_card=lambda: director_character_card,
         director_master_bible=lambda: director_master_bible,
         director_master_contract=lambda: director_master_contract,
@@ -476,6 +480,7 @@ director_runtime = create_director_runtime(
         director_seed_brief=lambda: director_seed_brief,
         director_seed_cast=lambda: director_seed_cast,
         director_seed_world=lambda: director_seed_world,
+        director_volume_beats=lambda: director_volume_beats,
         find_chapter=lambda: find_chapter,
         launch_director=lambda: _launch_director,
     ),

@@ -1021,11 +1021,11 @@ def validate_director_seed_brief(
         raise ValueError("自动导演硬规则不足 5 条")
 
 
-def validate_director_cast(result: dict[str, Any]) -> None:
+def validate_director_cast(result: dict[str, Any], *, maximum: int = 5) -> None:
     require_schema("characters", list_fields=("characters",))(result)
     characters = result["characters"]
-    if not 3 <= len(characters) <= 5:
-        raise ValueError("自动导演主要人物名单必须为 3-5 人")
+    if not 3 <= len(characters) <= maximum:
+        raise ValueError(f"自动导演主要人物名单必须为 3-{maximum} 人")
     names: list[str] = []
     for index, character in enumerate(characters, start=1):
         if not isinstance(character, dict):
@@ -1066,11 +1066,12 @@ def validate_director_character_card(result: dict[str, Any]) -> None:
         raise ValueError("人物卡 dialogue_examples 必须是数组")
 
 
-def validate_director_world(result: dict[str, Any]) -> None:
+def validate_director_world(result: dict[str, Any], *, minimum: int = 3) -> None:
+    """``minimum`` is lower when the author's own settings already fill the book."""
     require_schema("world_entries", list_fields=("world_entries",))(result)
     entries = result["world_entries"]
-    if not 3 <= len(entries) <= 5:
-        raise ValueError("自动导演世界书必须包含 3-5 个必要条目")
+    if not minimum <= len(entries) <= 5:
+        raise ValueError(f"自动导演世界书必须包含 {minimum}-5 个必要条目")
     for index, entry in enumerate(entries, start=1):
         if not isinstance(entry, dict):
             raise ValueError(f"世界书第 {index} 项不是对象")

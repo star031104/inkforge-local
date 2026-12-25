@@ -9,6 +9,8 @@ from typing import Any, Callable
 from app.core.routing import RouteTable, ServiceError
 
 from app.storage.schema.project import ensure_project_defaults
+from app.story.authority_text import render_lore, render_open_notes, render_people, render_relationships
+from app.story.calendar import countdown_lines
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
 from app.story.chapter_moves import render_recent_moves
 from app.story.focus import active_guidance
@@ -17,7 +19,9 @@ from app.story.thread_ledger import open_threads
 from app.review.literary_review import literary_advice
 from app.writing.craft_study import render_structure_hints
 from app.writing.craft_settings import craft_setting
+from app.planning.beats import chapter_beat_text
 from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
+from app.planning.route_validation import volume_beat
 from app.planning.genre_profiles import (
     batch_slot_roles,
     custom_structure,
@@ -38,6 +42,7 @@ from app.planning.model import (
     apply_volume_routes,
     fallback_chapter_plan,
     fallback_master_plan,
+    find_planning_for_chapter,
     find_volume,
     normalize_master_plan,
     planned_volume_count,
@@ -137,18 +142,34 @@ def build_planning_handlers(
         )
         focus = active_guidance(project.get("current_focus", ""), index + 1)
         previous = project.get("chapters", [])[max(0, index - 4) : index]
+        volume, route = find_planning_for_chapter(project, index)
+        beat = volume_beat(volume or {}, index + 1)
+        local = is_local_endpoint(project.get("settings", {}))
+        # Whoever the route, the beat or the author names is on stage here.
+        scene_text = "\n".join([
+            json.dumps(route or chapter.get("route") or {}, ensure_ascii=False),
+            json.dumps(beat, ensure_ascii=False), chapter.get("title", ""), query,
+        ])
+        dates = countdown_lines(
+            chapter.get("story_date") or beat.get("date"), project.get("planning", {}).get("fixed_dates", [])
+        )
         context = f"""【长期作者意图】
     {bounded_excerpt(project.get('author_intent', ''), 2500)}
     【近期焦点】
     {bounded_excerpt(focus, 2500)}
     【不可违背规则】
     {bounded_excerpt(project.get('book_rules', ''), 5000)}
-    【人物权威状态】
-    {bounded_excerpt(json.dumps(project.get('characters', []), ensure_ascii=False), 8000)}
+    【本章人物（设定与现状；身份、伤残、识字与否、年龄和数字不得改写）】
+    {render_people(project, scene_text, index + 1, 5000 if local else 9000, secrets=True)}
+    【相关设定】
+    {render_lore(project, scene_text, index, 1800 if local else 3600) or '没有触发的设定。'}
     【人物与读者知情边界】
     {bounded_excerpt(render_epistemic_context(project, index, query), 7000)}
     【分层规划】
     {bounded_excerpt(render_planning_context(project, index), 8000)}
+    {chapter_beat_text(project, beat)}
+    【故事日历】
+    本章日期：{chapter.get('story_date') or beat.get('date') or '承接上一章'}{"；" + "；".join(dates) if dates else ''}
     【最近章节】
     {chr(10).join(f"- {item.get('title','')}：{item.get('summary','')}" for item in previous)}
     【{PREVIOUS_ENDING_TITLE}】
@@ -164,12 +185,9 @@ def build_planning_handlers(
     【伏笔与暗线治理议程】
     {bounded_excerpt(thread_agenda, 6000) or '当前没有必须处理的开放线索。'}
     【动态关系状态】
-    {bounded_excerpt(json.dumps(project.get('memory', {}).get('relationships', []), ensure_ascii=False), 4000)}
+    {render_relationships(project, scene_text, 2400) or '暂无记录。'}
     【待确认连续性备注】
-    {json.dumps([
-        item for item in project.get('memory', {}).get('continuity_notes', [])
-        if isinstance(item, dict) and not item.get('resolved', False)
-    ], ensure_ascii=False)}
+    {render_open_notes(project, scene_text) or '没有。'}
     【当前章节】
     标题：{chapter.get('title','')}
     场景目标：{chapter.get('scene_goal','')}

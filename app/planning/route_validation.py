@@ -493,12 +493,34 @@ def _director_routes_before_volume(
     return routes
 
 
+def volume_beat(volume: dict[str, Any], number: int) -> dict[str, Any]:
+    """The beat-sheet row of one chapter; ``{}`` for volumes planned without one."""
+    return next(
+        (
+            item for item in volume.get("beats") or []
+            if isinstance(item, dict) and int(item.get("number", 0) or 0) == number
+        ),
+        {},
+    )
+
+
 def _director_assigned_turn(
     volume: dict[str, Any], position: int, count: int
 ) -> str:
+    """The volume turning point this chapter must carry.
+
+    The beat sheet decides when it still matches the turning points.  Older
+    volumes, and volumes whose turning points were edited later, keep the even
+    spread they were planned with.
+    """
     turning_points = [str(item) for item in volume.get("turning_points", [])]
     if not turning_points:
         return ""
+    placed = [
+        str(turn) for item in volume.get("beats") or [] if isinstance(item, dict) for turn in item.get("turns", [])
+    ]
+    if placed and set(turning_points) == set(placed):
+        return "；".join(volume_beat(volume, int(volume["chapter_start"]) + position).get("turns", []))
     turn_positions = [
         round((turn_index + 1) * (count - 1) / len(turning_points))
         for turn_index in range(len(turning_points))
@@ -506,6 +528,28 @@ def _director_assigned_turn(
     if position not in turn_positions:
         return ""
     return turning_points[turn_positions.index(position)]
+
+
+def guarded_outcomes(
+    volume: dict[str, Any], number: int, ignore_names: Iterable[str] = ()
+) -> list[str]:
+    """End-of-volume results this chapter may not deliver yet.
+
+    From the climax on the results are due, and a chapter whose assigned turn
+    is itself such a result has to deliver it.
+    """
+    start, end = int(volume["chapter_start"]), int(volume["chapter_end"])
+    climax = next(
+        (int(item["number"]) for item in volume.get("beats") or [] if isinstance(item, dict) and item.get("climax")), 0
+    )
+    if number >= end or (climax and number >= climax):
+        return []
+    turn = _director_assigned_turn(volume, number - start, end - start + 1)
+    outcomes = (
+        str(volume.get(key, "")) for key in ("goal", "ending_state", "irreversible_change", "bridge_to_next")
+    )
+    names = list(ignore_names)
+    return [item for item in outcomes if not _director_outcome_reserved_by_turn(item, turn, names)]
 
 
 def _director_outcome_reserved_by_turn(
@@ -588,16 +632,11 @@ def _audit_route_checkpoint_prefix(
             normalized = validate_director_route_structure(
                 {"route": dict(route)}, number
             )
-            forbidden = [] if number == end else [
-                str(volume.get("goal", "")), str(volume.get("ending_state", "")),
-                str(volume.get("irreversible_change", "")),
-                str(volume.get("bridge_to_next", "")),
-            ]
             validate_route_batch(
                 {"chapters": [normalized]},
                 [number],
                 earlier_routes + accepted,
-                forbidden,
+                guarded_outcomes(volume, number, names),
                 ignore_terms=names,
             )
             seed = _director_chapter_seed(

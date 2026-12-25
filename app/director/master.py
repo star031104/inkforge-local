@@ -25,6 +25,7 @@ def install(ctx: DirectorContext) -> None:
     director_master_volume_core = ctx.director_master_volume_core
     director_master_volume_details = ctx.director_master_volume_details
     director_plan_chapter_route = ctx.director_plan_chapter_route
+    director_volume_beats = ctx.director_volume_beats
     _director_event = ctx._director_event
     _save_director_task = ctx._save_director_task
     _record_planning_debt = ctx._record_planning_debt
@@ -116,7 +117,7 @@ def install(ctx: DirectorContext) -> None:
                 f"全书规划 3/3：正在生成第 {index + 1}/{len(specs)} 卷转折与人物弧",
             )
             details, detail_warnings = await director_master_volume_details(
-                project, bible, contracts, specs, index, core
+                project, bible, contracts, specs, index, core, expanded
             )
             contract_fields = {
                 key: contracts[index].get(key, "")
@@ -155,6 +156,7 @@ def install(ctx: DirectorContext) -> None:
         planning = normalize_master_plan(raw_planning, target)
         planning["fallback"] = False
         planning["warnings"] = []
+        planning["fixed_dates"] = project.get("planning", {}).get("fixed_dates", [])
         project["planning"] = planning
         if planning.get("master", {}).get("full_outline"):
             project["outline"] = planning["master"]["full_outline"]
@@ -241,6 +243,21 @@ def install(ctx: DirectorContext) -> None:
                     f"恢复前复核发现旧检查点问题：{checkpoint_issue}；已保留前 "
                     f"{valid_count} 条，从第 {valid_count + 1} 条自动重建",
                     "warning",
+                )
+            if not routes and not volume.get("beats"):
+                task = _save_director_task(
+                    task,
+                    f"正在为第 {index + 1}/{len(volumes)} 卷排章节节拍表：日期、转折、支线和谜团逐章落位",
+                )
+                beats, beat_warnings = await director_volume_beats(project, volume)
+                volume["beats"] = beats
+                project = store.save(project["id"], project, reason=f"director-volume-{index + 1}-beats")
+                volumes = project["planning"]["volumes"]
+                volume = volumes[index]
+                for warning in beat_warnings:
+                    _director_event(task, warning, "warning")
+                task = _save_director_task(
+                    task, f"第 {index + 1} 卷节拍表已保存（{len(beats)} 章）", "success"
                 )
             for chapter_number in range(
                 int(volume["chapter_start"]) + len(routes),

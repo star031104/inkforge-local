@@ -17,17 +17,13 @@ from app.planning.validation import (
     _validate_director_stage_boundary,
     character_name_bigrams,
     validate_asset_authority,
-    validate_director_cast,
     validate_director_chapter_forbidden_terms,
     validate_director_chapter_seed,
-    validate_director_character_card,
     validate_director_master_bible,
-    validate_director_seed_brief,
     validate_director_volume_contract,
     validate_director_volume_core,
     validate_director_volume_details,
     validate_director_volume_domain,
-    validate_director_world,
     validate_incubator_assets,
     validate_incubator_core_result,
     validate_route_batch,
@@ -37,17 +33,18 @@ from app.planning.route_validation import (
     _director_chapter_job,
     _director_historicalize_context,
     _director_job_prohibition,
-    _director_outcome_reserved_by_turn,
     _director_routes_before_volume,
     _director_state_dimension,
     _route_safe_volume_synopsis,
     _route_similarity_score,
+    guarded_outcomes,
     validate_director_assigned_turn,
     validate_director_future_turns,
     validate_director_penultimate_bridge,
     validate_director_route_language,
     validate_director_route_role,
     validate_director_route_structure,
+    volume_beat,
 )
 from app.llm.client import chat_once
 from app.planning.narrative_policy import (
@@ -56,22 +53,25 @@ from app.planning.narrative_policy import (
     route_guidance,
 )
 from app.planning.model import planning_constraints
+from app.planning.beats import (
+    beat_repeats_earlier,
+    earlier_volumes,
+    numbered_volumes,
+    plan_volume_beats,
+    render_beats,
+    volume_ledger,
+)
+from app.planning.opening import author_block, create_opening_steps
 from app.planning.prompts import (
     DIRECTOR_CHAPTER_ROUTE_PROMPT,
     DIRECTOR_MASTER_BIBLE_PROMPT,
     DIRECTOR_VOLUME_CONTRACT_PROMPT,
     DIRECTOR_VOLUME_CORE_PROMPT,
     DIRECTOR_VOLUME_DETAILS_PROMPT,
-)
-from app.planning.prompts import (
-    DIRECTOR_CAST_PROMPT,
-    DIRECTOR_CHARACTER_CARD_PROMPT,
-    DIRECTOR_SEED_BRIEF_PROMPT,
-    DIRECTOR_WORLD_PROMPT,
     INCUBATOR_ASSETS_PROMPT,
     INCUBATOR_PROMPT,
 )
-from app.llm.providers import settings_for_workload
+from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.llm.errors import bounded_excerpt, planning_exception_detail
 from app.llm.structured_output import parse_json_response
 
@@ -79,6 +79,7 @@ from app.llm.structured_output import parse_json_response
 @dataclass(frozen=True)
 class DirectorPlanningService:
     seed_brief: Callable[..., Any]
+    author_facts: Callable[..., Any]
     seed_cast: Callable[..., Any]
     character_card: Callable[..., Any]
     seed_world: Callable[..., Any]
@@ -86,6 +87,7 @@ class DirectorPlanningService:
     master_contract: Callable[..., Any]
     master_volume_core: Callable[..., Any]
     master_volume_details: Callable[..., Any]
+    volume_beats: Callable[..., Any]
     plan_chapter_route: Callable[..., Any]
     full_outline: Callable[..., str]
     generate_incubator_core: Callable[..., Any]
@@ -97,172 +99,30 @@ def create_director_planning_service(
 ) -> DirectorPlanningService:
     """Bind structured generation once and expose cohesive planning operations."""
     structured_completion = structured_completion_callback
-
-    async def director_seed_brief(
-        project: dict[str, Any], config: dict[str, Any]
-    ) -> tuple[dict[str, Any], list[str]]:
-        target_chapters = max(3, int(config.get("target_chapters", 30) or 30))
-        story_mode = "short" if config.get("story_mode") == "short" else "long"
-        spine_hint = (
-            "这是3-5章短篇：story_spine可压缩到约140-300字，但必须明确写出开篇、发展、"
-            "关键转折/高潮和结局四个因果节点；多个节点可以落在同一章。"
-            if story_mode == "short" and target_chapters <= 5
-            else "story_spine必须覆盖开篇、发展、关键转折、高潮和结局，不能只写开篇阶段。"
-        )
-        context = f"""【作者核心灵感】
-    {bounded_excerpt(config.get('seed', ''), 8000)}
-    【必须保留与禁区】
-    {bounded_excerpt(config.get('preferences', ''), 6000) or '没有额外补充。'}
-    【作品形态】
-    {'短篇/中短篇' if config.get('story_mode') == 'short' else '长篇/连载'}；计划约 {config.get('target_chapters', 30)} 章
-    【故事骨架长度提示】
-    {spine_hint}
-
-    这是自动导演的第一检查点。这里只建立一套因果清楚、可继续扩写的故事骨架；详细分卷、逐章路线、人物卡和世界书会由后续独立步骤完成。"""
-        return await structured_completion(
-            project.get("settings", {}),
-            [
-                {"role": "system", "content": DIRECTOR_SEED_BRIEF_PROMPT},
-                {"role": "user", "content": context},
-            ],
-            temperature=0.58,
-            max_tokens=2100,
-            timeout_seconds=300,
-            validate=lambda payload: validate_director_seed_brief(
-                payload,
-                target_chapters=target_chapters,
-                story_mode=story_mode,
-            ),
-            token_ceiling=2400,
-        )
-
-
-    def _director_brief_context(
-        brief: dict[str, Any], config: dict[str, Any]
-    ) -> str:
-        return f"""【已确认故事骨架】
-    书名：{brief.get('title', '')}
-    题材：{brief.get('genre', '')}
-    核心构想：{brief.get('premise', '')}
-    贯穿冲突：{brief.get('central_conflict', '')}
-    故事发动机：{brief.get('story_engine', '')}
-    故事主脊：{brief.get('story_spine', '')}
-    开篇钩子：{brief.get('opening_hook', '')}
-    前期故事弧：{brief.get('first_arc', '')}
-    硬规则：{json.dumps(brief.get('book_rules', []), ensure_ascii=False)}
-    【作者禁区】
-    {bounded_excerpt(config.get('preferences', ''), 3000) or '没有额外补充。'}"""
-
-
-    async def director_seed_cast(
-        project: dict[str, Any], config: dict[str, Any], brief: dict[str, Any]
-    ) -> tuple[dict[str, Any], list[str]]:
-        context = _director_brief_context(brief, config)
-        return await structured_completion(
-            project.get("settings", {}),
-            [
-                {"role": "system", "content": DIRECTOR_CAST_PROMPT},
-                {"role": "user", "content": context},
-            ],
-            temperature=0.55,
-            max_tokens=900,
-            timeout_seconds=240,
-            validate=validate_director_cast,
-            token_ceiling=1100,
-        )
-
-
-    async def director_character_card(
-        project: dict[str, Any],
-        config: dict[str, Any],
-        brief: dict[str, Any],
-        cast: list[dict[str, Any]],
-        target: dict[str, Any],
-    ) -> tuple[dict[str, Any], list[str]]:
-        compact_cast = [
-            {
-                key: item.get(key, "")
-                for key in ("name", "role", "narrative_function", "relationship_seed", "core_conflict")
-            }
-            for item in cast
-        ]
-        context = f"""{_director_brief_context(brief, config)}
-    【全部主要人物名单】
-    {json.dumps(compact_cast, ensure_ascii=False)}
-    【本次只写此人】
-    {json.dumps(target, ensure_ascii=False)}
-
-    姓名和身份必须服从指定项。本次只返回这一张人物卡。"""
-        def validate_card(payload: dict[str, Any]) -> None:
-            validate_director_character_card(payload)
-            validate_asset_authority(payload, project)
-
-        result, warnings = await structured_completion(
-            project.get("settings", {}),
-            [
-                {"role": "system", "content": DIRECTOR_CHARACTER_CARD_PROMPT},
-                {"role": "user", "content": context},
-            ],
-            temperature=0.58,
-            max_tokens=1250,
-            timeout_seconds=240,
-            validate=validate_card,
-            token_ceiling=1450,
-        )
-        # 姓名与功能由已验证的名单锁定，避免模型在扩写卡片时悄悄改名。
-        result["name"] = str(target.get("name", result.get("name", ""))).strip()
-        result["role"] = str(target.get("role", result.get("role", ""))).strip()
-        result.setdefault("aliases", [])
-        result.setdefault("dialogue_examples", [])
-        return result, warnings
-
-
-    async def director_seed_world(
-        project: dict[str, Any],
-        config: dict[str, Any],
-        brief: dict[str, Any],
-        cast: list[dict[str, Any]],
-    ) -> tuple[dict[str, Any], list[str]]:
-        compact_cast = [
-            {"name": item.get("name", ""), "role": item.get("role", "")}
-            for item in cast
-        ]
-        context = f"""{_director_brief_context(brief, config)}
-    【主要人物】
-    {json.dumps(compact_cast, ensure_ascii=False)}
-
-    本次只返回开篇必须保持一致的世界书条目。"""
-        def validate_world(payload: dict[str, Any]) -> None:
-            validate_director_world(payload)
-            validate_asset_authority(payload, project)
-
-        return await structured_completion(
-            project.get("settings", {}),
-            [
-                {"role": "system", "content": DIRECTOR_WORLD_PROMPT},
-                {"role": "user", "content": context},
-            ],
-            temperature=0.52,
-            max_tokens=1400,
-            timeout_seconds=240,
-            validate=validate_world,
-            token_ceiling=1650,
-        )
-
+    opening = create_opening_steps(structured_completion)
 
     def _director_master_context(project: dict[str, Any], instruction: str = "") -> str:
         narrative = project.get("narrative", {})
+        local = is_local_endpoint(project.get("settings", {}))
+        people, size = (8, 220) if local else (16, 420)
         characters = [
             {
-                key: str(item.get(key, ""))[:220]
-                for key in ("name", "role", "description", "personality", "values", "goal")
+                key: str(item.get(key, ""))[:size]
+                for key in ("name", "role", "description", "secrets", "values", "goal")
+                if str(item.get(key, "")).strip()
             }
-            for item in project.get("characters", [])[:8]
+            for item in project.get("characters", [])[:people]
         ]
         world = [
-            {"title": str(item.get("title", ""))[:80], "content": str(item.get("content", ""))[:240]}
-            for item in project.get("world_entries", [])[:8]
+            {"title": str(item.get("title", ""))[:80], "content": str(item.get("content", ""))[:size]}
+            for item in project.get("world_entries", [])[:people]
         ]
+        planning = project.get("planning", {})
+        dates = "；".join(f"{item['date']}：{item['event']}" for item in planning.get("fixed_dates", []))
+        mysteries = "\n".join(
+            f"- {item.get('title', '')}" for item in project.get("memory", {}).get("plot_threads", [])
+            if isinstance(item, dict) and item.get("source") == "author"
+        )
         return f"""【作品】
     书名：{project.get('title', '')}
     题材：{project.get('genre', '')}
@@ -272,7 +132,7 @@ def create_director_planning_service(
     【作者控制】
     长期意图：{project.get('author_intent', '')}
     硬规则：{project.get('book_rules', '')}
-    作者指定生产规格（若含编号分卷，顺序、卷名和阶段事件均高于模型自行发挥）：
+    作者原文（人物身份、数字、日期和制度以这里为准；若含编号分卷，顺序、卷名和阶段事件均高于模型自行发挥）：
     {bounded_excerpt(project.get('production_spec', ''), 12000)}
     核心问题：{narrative.get('central_question', '')}
     结局方向：{narrative.get('ending_direction', '')}
@@ -281,6 +141,10 @@ def create_director_planning_service(
     {json.dumps(characters, ensure_ascii=False)}
     【必要世界设定】
     {json.dumps(world, ensure_ascii=False)}
+    【作者留下的谜团】
+    {mysteries or '没有单独列出。'}
+    【作者定下的日期】
+    {dates or '没有单独列出。'}
     【时间线与人物登场硬约束】
     {planning_constraints(project) or '无'}
     【本次补充】
@@ -297,10 +161,10 @@ def create_director_planning_service(
                 {"role": "user", "content": _director_master_context(project, instruction)},
             ],
             temperature=0.38,
-            max_tokens=1800,
+            max_tokens=3000,
             timeout_seconds=300,
             validate=validate_director_master_bible,
-            token_ceiling=2100,
+            token_ceiling=4200,
         )
 
 
@@ -321,7 +185,8 @@ def create_director_planning_service(
             )
         }
         mandate = mandates.get(index + 1, {})
-        context = f"""【全书故事圣经】
+        context = f"""{author_block(project, production_spec, 6000, 1800)}
+    【全书故事圣经】
     {json.dumps(bible, ensure_ascii=False)}
     【已有故事主脊】
     {bounded_excerpt(project.get('outline', ''), 2600)}
@@ -361,10 +226,10 @@ def create_director_planning_service(
                 project.get("settings", {}),
                 messages,
                 temperature=0.44,
-                max_tokens=1200,
+                max_tokens=1600,
                 timeout_seconds=240,
                 validate=validate_with_mandate,
-                token_ceiling=1450,
+                token_ceiling=2200,
             )
         except ValueError as first_error:
             # Local 8-12B models often understand the story but repeat the same
@@ -386,10 +251,10 @@ def create_director_planning_service(
                 project.get("settings", {}),
                 repair_messages,
                 temperature=0.62,
-                max_tokens=1250,
+                max_tokens=1700,
                 timeout_seconds=240,
                 validate=validate_with_mandate,
-                token_ceiling=1500,
+                token_ceiling=2300,
             )
             warnings.insert(0, f"分卷契约已进入深度差异化修复：{planning_exception_detail(first_error)}")
         return result["contract"], warnings
@@ -430,19 +295,13 @@ def create_director_planning_service(
     ) -> tuple[dict[str, Any], list[str]]:
         contract = contracts[index]
         spec = specs[index]
-        previous = [
-            {
-                "number": pos + 1,
-                "title": item.get("title", ""),
-                "ending_state": item.get("ending_state", ""),
-                "bridge_to_next": item.get("bridge_to_next", ""),
-            }
-            for pos, item in enumerate(completed)
-        ]
+        previous = volume_ledger(numbered_volumes(completed, contracts), chapters=False)
+        final = index == len(contracts) - 1
         bible_core = {
             key: bible.get(key, "")
             for key in (
-                "theme", "central_conflict", "story_engine", "pacing_plan",
+                "theme", "central_conflict", "story_engine", "pacing_plan", "mystery_answers",
+                *(("ending_state",) if final else ()),
             )
         }
         next_boundary = (
@@ -453,14 +312,15 @@ def create_director_planning_service(
             if index + 1 < len(contracts)
             else {"number": "终卷", "title": "无下一卷"}
         )
-        context = f"""【精简故事圣经】
+        context = f"""{author_block(project, project.get('production_spec', ''), 5000, 1200)}
+    【精简故事圣经（谜团真相只供你安排线索，没到揭开时机不得写成人物已经知道）】
     {json.dumps(bible_core, ensure_ascii=False)}
     【本次固定范围】
     {json.dumps(spec, ensure_ascii=False)}
     【本次必须扩写的契约】
     {json.dumps(_compact_volume_contracts([contract], 0)[0], ensure_ascii=False)}
-    【前卷已确定的结局与衔接】
-    {json.dumps(previous, ensure_ascii=False)}
+    【前面各卷已经发生（只能承接后果，不得再写一遍）】
+    {previous or '这是第一卷，前面没有内容。'}
     【下一卷边界；只能由 bridge_to_next 触发，不得在本卷实际展开】
     {json.dumps(next_boundary, ensure_ascii=False)}
     【作者硬规则】
@@ -487,10 +347,10 @@ def create_director_planning_service(
                 project.get("settings", {}),
                 messages,
                 temperature=0.42,
-                max_tokens=850,
+                max_tokens=1300,
                 timeout_seconds=210,
                 validate=validate_core_with_stage_boundary,
-                token_ceiling=1050,
+                token_ceiling=1900,
             )
         except ValueError as first_error:
             repair_messages = [dict(message) for message in messages]
@@ -510,10 +370,10 @@ def create_director_planning_service(
                 project.get("settings", {}),
                 repair_messages,
                 temperature=0.52,
-                max_tokens=950,
+                max_tokens=1400,
                 timeout_seconds=240,
                 validate=validate_core_with_stage_boundary,
-                token_ceiling=1150,
+                token_ceiling=2000,
             )
             warnings.insert(
                 0,
@@ -534,10 +394,22 @@ def create_director_planning_service(
         specs: list[dict[str, int]],
         index: int,
         core: dict[str, Any],
+        completed: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], list[str]]:
-        context = f"""【全书主题；只用于检验本卷选择，不得摘要后续人物弧】
+        earlier = volume_ledger(numbered_volumes(completed or [], contracts), chapters=False)
+        used_subplots = "；".join(
+            str(text) for item in completed or [] for text in item.get("subplots", []) if str(text).strip()
+        )
+        context = f"""{author_block(project, project.get('production_spec', ''), 5000, 1200)}
+    【全书主题；只用于检验本卷选择，不得摘要后续人物弧】
     {bounded_excerpt(str(bible.get('theme', '')), 500)}
-    【本卷范围与契约】
+    【全书支线】
+    {json.dumps(bible.get('subplots', []), ensure_ascii=False)}
+    【前面各卷已经写过的支线进展】
+    {bounded_excerpt(used_subplots, 900) or '还没有。'}
+    【前面各卷已经发生（只能承接后果，不得再写一遍）】
+    {earlier or '这是第一卷，前面没有内容。'}
+    【本卷范围与契约{'（最后一卷，全部支线都要收）' if index == len(contracts) - 1 else ''}】
     {json.dumps(specs[index], ensure_ascii=False)}
     {json.dumps(_compact_volume_contracts([contracts[index]], 0)[0], ensure_ascii=False)}
     【已经确定的本卷剧情核心，不得复述或改变】
@@ -566,10 +438,10 @@ def create_director_planning_service(
                 project.get("settings", {}),
                 messages,
                 temperature=0.38,
-                max_tokens=850,
+                max_tokens=1400,
                 timeout_seconds=210,
                 validate=validate_details_with_stage_boundary,
-                token_ceiling=1050,
+                token_ceiling=2100,
             )
         except ValueError as first_error:
             repair_messages = [dict(message) for message in messages]
@@ -588,10 +460,10 @@ def create_director_planning_service(
                 project.get("settings", {}),
                 repair_messages,
                 temperature=0.52,
-                max_tokens=900,
+                max_tokens=1500,
                 timeout_seconds=240,
                 validate=validate_details_with_stage_boundary,
-                token_ceiling=1100,
+                token_ceiling=2200,
             )
             warnings.insert(
                 0,
@@ -599,6 +471,12 @@ def create_director_planning_service(
                 + planning_exception_detail(first_error),
             )
         return result["volume_details"], warnings
+
+
+    async def director_volume_beats(
+        project: dict[str, Any], volume: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        return await plan_volume_beats(project, volume, structured_completion)
 
 
     async def director_plan_chapter_route(
@@ -612,6 +490,7 @@ def create_director_planning_service(
         count = end - start + 1
         final = chapter_number == end
         assigned_turn = _director_assigned_turn(volume, position, count)
+        beat = volume_beat(volume, chapter_number)
         chapter_seed = _director_chapter_seed(
             project, int(volume.get("number", 0) or 0), chapter_number
         )
@@ -666,11 +545,29 @@ def create_director_planning_service(
             }
             for item in previous_routes
         ]
+        previous_volumes = earlier_volumes(project, volume)
+        last_volume = len(previous_volumes) + 1 >= len(project.get("planning", {}).get("volumes", []))
+        climax = next((int(item["number"]) for item in volume.get("beats", []) if item.get("climax")), 0)
+        if final:
+            ending_note = (
+                "这是全书最后一章：写出结局和人物付出的代价，不再开新的悬念" if last_volume
+                else "这是卷末章：必须完成卷目标并形成下一卷触发"
+            )
+        elif climax and chapter_number == climax:
+            ending_note = "这是全书高潮：核心对抗在本章见分晓，结局和余波留给后面的章"
+        elif climax and chapter_number > climax:
+            ending_note = "高潮已经过去：写结果怎样落到具体的人身上，不再重打一遍核心对抗"
+        else:
+            ending_note = "这不是卷末章：严禁提前兑现卷目标、卷末状态或下一卷桥梁"
         characters = [
-            {"name": item.get("name", ""), "role": item.get("role", "")}
-            for item in project.get("characters", [])[:8]
+            {
+                "name": item.get("name", ""), "role": item.get("role", ""),
+                "facts": bounded_excerpt(str(item.get("description", "")), 160),
+            }
+            for item in project.get("characters", [])[:16]
         ]
-        context = f"""【全书方向】
+        context = f"""{author_block(project, project.get('production_spec', ''), 4000, 900)}
+    【全书方向】
     核心主题：{bounded_excerpt(master.get('theme', ''), 260)}
     全书核心冲突：{bounded_excerpt(master.get('central_conflict', ''), 360)}
     【本卷】
@@ -689,6 +586,7 @@ def create_director_planning_service(
     【本卷事件材料白名单】
     {json.dumps(volume_event_palette, ensure_ascii=False)}
     本章主要地点、人物、器物和对抗方式必须来自上述本卷材料；前卷专属的地点、物件和事件只能作为一句因果背景，不得再次成为本章主要事件。
+    {render_beats(volume, chapter_number)}
     【题材结构】
     {genre_note if genre_note not in effective_job else '已并入下方本章岗位说明'}
     【本卷已经保存的因果链】
@@ -706,27 +604,18 @@ def create_director_planning_service(
     岗位与状态维度只是内部导演指令，title、goal、conflict、turning_point、ending_hook 中不得复述“形成两难、可选方案集合、主动放弃退路、外部社会后果、关系裂痕、信誉受损”等节拍术语；必须写成点名人物围绕本书题材中的具体对象采取了什么行动，章末实际改变了什么。
     本章承载转折：{assigned_turn or '本章不兑现卷级关键转折，只完成岗位规定的局部状态变化'}
     如果“本章承载转折”给出了具体事件，title、goal、conflict 或 turning_point 中必须直接保留该事件至少两个具体对象或动作（如地名、人物、器物或行动），不得换回前卷已经用过的事件。
-    这是卷末章：{'是，必须完成卷目标并形成下一卷触发' if final else '否，严禁提前兑现卷目标、卷末状态或下一卷桥梁'}
-    【历史隔离】
-    全书此前已有 {len(comparison_routes)} 条路线。其文本故意不提供，避免把旧卷地点、人物和物件污染到本卷；服务端会自动检查重名与同功能重复，若撞车会在修订轮只指出那一条。
+    {ending_note}
+    【前面各卷已经发生（只能承接后果；不得再发现、再揭穿或再争一次，也不得把当时的地点和物件搬回来当主要事件）】
+    {volume_ledger(previous_volumes, 2600) or '这是第一卷，前面没有内容。'}
     【可用人物】
     {json.dumps(characters, ensure_ascii=False)}
-    以上是当前可用人物。临时配角应符合本书题材和时代；未列出的原作或历史实名人物不得擅自加入或改写身份。
+    以上是当前可用人物，facts 里的身份、伤残、识字与否和数字不得改写。临时配角应符合本书题材和时代；未列出的原作或历史实名人物不得擅自加入或改写身份。
     【全书硬规则】
     {bounded_excerpt(project.get('book_rules', ''), 1600)}"""
         context = _director_historicalize_context(project, context)
         name_terms = character_name_bigrams(project)
 
-        forbidden = [] if final else [
-            outcome
-            for outcome in (
-                str(volume.get("goal", "")),
-                str(volume.get("ending_state", "")),
-                str(volume.get("irreversible_change", "")),
-                str(volume.get("bridge_to_next", "")),
-            )
-            if not _director_outcome_reserved_by_turn(outcome, assigned_turn, name_terms)
-        ]
+        forbidden = guarded_outcomes(volume, chapter_number, name_terms)
         base_messages = [
             {"role": "system", "content": DIRECTOR_CHAPTER_ROUTE_PROMPT},
             {"role": "user", "content": context},
@@ -829,6 +718,9 @@ def create_director_planning_service(
                 )
                 result = parse_json_response(raw)
                 candidate = validate_director_route_structure(result, chapter_number)
+                candidate["story_date"] = str(beat.get("date", "") or candidate.get("story_date", ""))
+                if beat.get("reader_learns"):
+                    candidate["reader_learns"] = str(beat["reader_learns"])
                 previous_candidate = candidate
             except Exception as exc:
                 last_error = exc
@@ -860,6 +752,12 @@ def create_director_planning_service(
                         candidate,
                     )
                 validate_director_chapter_seed(candidate, chapter_seed, name_terms)
+                if not chapter_seed and (told := beat_repeats_earlier(
+                    f"{candidate['goal']}{candidate['turning_point']}", previous_volumes
+                )):
+                    raise ValueError(
+                        "重复前卷事件：前面已经发生过“" + bounded_excerpt(told, 90) + "”，本章只能写它带来的新后果"
+                    )
                 validate_director_chapter_forbidden_terms(
                     candidate, chapter_forbidden_terms
                 )
@@ -1040,14 +938,16 @@ def create_director_planning_service(
         return option, [f"第 {index} 套资产：{warning}" for warning in warnings]
 
     return DirectorPlanningService(
-        seed_brief=director_seed_brief,
-        seed_cast=director_seed_cast,
-        character_card=director_character_card,
-        seed_world=director_seed_world,
+        seed_brief=opening.seed_brief,
+        author_facts=opening.author_facts,
+        seed_cast=opening.seed_cast,
+        character_card=opening.character_card,
+        seed_world=opening.seed_world,
         master_bible=director_master_bible,
         master_contract=director_master_contract,
         master_volume_core=director_master_volume_core,
         master_volume_details=director_master_volume_details,
+        volume_beats=director_volume_beats,
         plan_chapter_route=director_plan_chapter_route,
         full_outline=_director_full_outline,
         generate_incubator_core=_generate_incubator_core,

@@ -4,7 +4,62 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.story.memory import relevance
+from app.story.memory import lexical_similarity, relevance
+
+LIMITED_POV = {"first", "third_limited"}
+_HIDING = re.compile(r"隐瞒|瞒着|瞒住|没有告诉|未告诉|没告诉|不知|未察觉|没有察觉|不敢告诉")
+
+
+def pick_ledger(entries: list[Any], query: str, limit: int = 16) -> list[Any]:
+    """The newest entries plus older ones about this chapter, in story order.
+
+    Taking only the newest made people forget what they learned early in a long
+    book as soon as enough had happened since.
+    """
+    if len(entries) <= limit:
+        return entries
+    recent = max(1, limit // 3)
+    older = entries[:-recent]
+
+    def text(item: Any) -> str:
+        return str(item.get("text", "")) if isinstance(item, dict) else str(item)
+
+    ranked = sorted(range(len(older)), key=lambda index: (relevance(query, text(older[index])), index), reverse=True)
+    chosen = sorted(ranked[: limit - recent])
+    return [older[index] for index in chosen] + entries[-recent:]
+
+
+def _names(character: dict[str, Any]) -> list[str]:
+    aliases = character.get("aliases", [])
+    if isinstance(aliases, str):
+        aliases = re.split(r"[,，\n]", aliases)
+    return [name for name in (str(character.get("name", "")).strip(), *(str(item).strip() for item in aliases)) if name]
+
+
+def knows_fact(
+    character: dict[str, Any], fact: dict[str, Any], known: list[str], pov_by_chapter: dict[str, str]
+) -> bool:
+    """Whether ``character`` plainly knows ``fact`` although ``known_by`` forgot them.
+
+    They act in it, were told it, lived through it as the viewpoint character,
+    or already know the same thing in other words.
+    """
+    text = str(fact.get("text", "")).strip()
+    names = _names(character)
+    if any(name in [str(value) for value in fact.get("known_by", [])] for name in names):
+        return True
+    if fact.get("author_only", False):
+        return False
+    if any(text.startswith(name) for name in names) and not _HIDING.search(text):
+        return True
+    if any(
+        re.search(rf"(?:告诉|告知|转告|提醒|对|向|交给|递给|留给|写给){re.escape(name)}", text) for name in names
+    ) and not _HIDING.search(text):
+        return True
+    source = str(fact.get("source_chapter_id") or fact.get("chapter_id") or "")
+    if fact.get("reader_known", False) and pov_by_chapter.get(source, "") in names:
+        return True
+    return any(lexical_similarity(text, item) >= 0.5 for item in known)
 
 
 def _active_character_names(project: dict[str, Any], query: str) -> set[str]:
@@ -85,6 +140,11 @@ def render_epistemic_context(
     )[:8]
     reader_lines = [str(item.get("text", "")).strip() for item in ranked_reader]
 
+    limited = str(project.get("narrative", {}).get("pov", "auto")) in LIMITED_POV
+    pov_by_chapter = {
+        str(chapter.get("id", "")): str((chapter.get("plan") or {}).get("pov_character", "")).strip()
+        for chapter in chapters if limited and isinstance(chapter, dict)
+    }
     character_blocks: list[str] = []
     for character in project.get("characters", []):
         name = str(character.get("name", "")).strip()
@@ -122,14 +182,14 @@ def render_epistemic_context(
                 item.get("author_only", False)
                 or str(item.get("visibility", "objective")) == "private"
             )
-            and name not in [str(value) for value in item.get("known_by", [])]
+            and not knows_fact(character, item, confirmed + suspected, pov_by_chapter)
             and (
                 relevance(query, str(item.get("text", ""))) > 0
                 or int(item.get("importance", 3) or 3) >= 5
             )
         ][:6]
         lines = [f"【{name}】"]
-        lines.append("可作为行动依据：" + ("；".join(confirmed[-12:]) or "暂无明确记录"))
+        lines.append("可作为行动依据：" + ("；".join(pick_ledger(confirmed, query, 14)) or "暂无明确记录"))
         if suspected:
             lines.append("仅可当作猜测：" + "；".join(suspected[-8:]))
         if forbidden:
