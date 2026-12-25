@@ -35,7 +35,7 @@ from app.story.core_facts import render_core_facts
 from app.story.continuity_state import render_continuity_state
 from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
-from app.story.matters import chapter_day, render_matters
+from app.story.matters import chapter_day, render_matters, unchanged
 from app.story.memory import normalize_thread_status
 from app.story.minor_people import render_minor_people
 from app.story.standing_errors import error_line, standing_errors
@@ -155,16 +155,17 @@ item_updates 最多{items}项，injury_updates 最多{injuries}项；只写本�
         label="期限与没办完的事",
         fields=("matters",),
         schema="""{{
-  "matters":[{{"id":"输入里已有的事照抄编号，例如 K2；新的事留空","what":"什么事，不超过25字；已有的事沿用旧说法","who":"谁要办","to":"谁定的，或者谁在等","days":0,"due":"正文写明的到期日，例如 六月三十；没写日子就留空","progress":"章末办到哪一步，写出数量，例如 抄到四月、十七册捆好十六册","count":0,"status":"open/done/dropped","evidence":"正文连续原句8-30字"}}]
+  "matters":[{{"id":"输入里已有的事照抄编号，例如 K2；新的事留空","what":"什么事，不超过25字；已有的事沿用旧说法","who":"谁要办","to":"谁定的，或者谁在等","days":0,"due":"正文写明的到期日，例如 九月初一；没写日子就留空","progress":"章末办到哪一步，写出数量，例如 二十箱搬了十二箱、修到第三段","count":0,"status":"open/done/dropped/same","evidence":"正文连续原句8-30字"}}]
 }}
-matters 最多{matters}项，只记三类事：
+只记三类事：
 1. 有期限的：谁限谁几日之内办成什么，约好哪一天来。正文写几日就填 days（三日之内填 3），写了哪一天就填 due。
-2. 要办好几章的活：抄写、测量、修补、查找、筹钱，progress 写到章末的进度。
-3. 每天加一的数：第几夜、第几天。count 填本章写到的数，what 写清数的是什么。
-输入里列出的每一件旧事都要对照一遍：本章有进展、办完了、作废了或者改了期限，就照抄编号写一条；本章没提到的不写。""",
+2. 要办好几章的活：抄写、测量、修补、查找、筹钱，progress 写到章末的进度，册数、页数、户数都写在这里。
+3. 每天加一的数：正文写“第三夜”“第五天”这种，count 填那个数，what 写清数的是什么；别的数目不填 count。
+输入里列出的每一件旧事都要按编号回答：本章没提到、没有变化的只写 {{"id":"K2","status":"same"}}；有进展、改了期限的照抄编号写全；办完了、交出去了、用不着再办了的写 done 或 dropped，并写 evidence。
+新的事先和旧事比一比，只是换了说法的就用旧编号。新的事最多{matters}条。""",
         caps={"matters": 5},
         state_keys=("matters",),
-        max_tokens=1300,
+        max_tokens=1700,
         settled=True,
     ),
     MemoryStage(
@@ -172,7 +173,7 @@ matters 最多{matters}项，只记三类事：
         label="没有人物卡的配角",
         fields=("minor_people",),
         schema="""{{
-  "minor_people":[{{"name":"正文里怎么叫他，例如 李观保、瘦脸书手","who":"他是谁：做什么的、跟谁一伙、和主角什么关系，不超过30字","look":"一眼认得出他的特征，没写就留空","did":"他在本章做了什么、说定了什么，不超过40字","clash":"输入里已有同名的人而身份对不上时，写明哪里不同；否则留空","evidence":"正文连续原句8-30字"}}]
+  "minor_people":[{{"name":"正文里怎么叫他，例如 何三、瘸腿车夫","who":"他是谁：做什么的、跟谁一伙、和主角什么关系，不超过30字","look":"一眼认得出他的特征，没写就留空","did":"他在本章做了什么、说定了什么，不超过40字","clash":"输入里已有同名的人而身份对不上时，写明哪里不同；否则留空","evidence":"正文连续原句8-30字"}}]
 }}
 minor_people 最多{people}项。只记“已有角色”名单以外、有名字或固定称呼、以后可能再出现的人；一闪而过的路人和泛指的“士兵”“村民”不记。
 输入里已经有的人再出场，照抄原来的称呼；同一个人不要换一个新称呼再记一遍。""",
@@ -281,7 +282,13 @@ def _trim_to_caps(stage: MemoryStage, result: dict[str, Any], caps: dict[str, in
         value = result[key]
         limit = limits.get(key)
         if isinstance(value, list) and limit:
-            value = value[: max(limit, 1)]
+            if key == "matters":
+                # An answer about an old matter never crowds out a new one, or the other way round.
+                value = [item for item in value if not unchanged(item)]
+                known = [item for item in value if isinstance(item, dict) and str(item.get("id", "") or "").strip()]
+                value = [*known, *[item for item in value if item not in known][:limit]]
+            else:
+                value = value[: max(limit, 1)]
         picked[key] = value
     return picked
 

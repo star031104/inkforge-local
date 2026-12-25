@@ -18,7 +18,7 @@ from typing import Any
 
 from app.story.calendar import days_between, later_day, parse_story_dates
 from app.story.clock import clock_orders
-from app.story.day_count import day_table, distance_label
+from app.story.day_count import day_table, distance_label, read_number
 from app.story.memory import relevance
 from app.story.standing_errors import render_standing_errors
 
@@ -27,6 +27,10 @@ STATUSES = {
     "未完": "open", "进行中": "open", "已完成": "done", "完成": "done", "办完": "done", "作废": "dropped", "取消": "dropped",
 }
 CODE = re.compile(r"^\W*K?(\d{1,3})\W*$", re.IGNORECASE)
+# The answer for an old matter the chapter did not touch.
+UNCHANGED = "same"
+# 第三夜 goes on by itself; seventeen registers and three missing pages do not.
+_DAILY = re.compile(r"第\s*(?P<number>\d{1,3}|[一二两三四五六七八九十百廿卅]{1,5})\s*个?(?:夜|晚|天|日|宿)")
 LINES = 12
 # Without a deadline, a matter nobody has touched for this many chapters is no longer pressing.
 QUIET_CHAPTERS = 10
@@ -37,6 +41,17 @@ RECENT_CHAPTERS = 5
 def _integer(value: Any) -> int:
     match = re.search(r"\d+", str(value if value is not None else ""))
     return int(match.group()) if match else 0
+
+
+def running_count(item: dict[str, Any]) -> int:
+    """The number of a count that grows by one a day, when the matter's own words show it is one."""
+    count = _integer(item.get("count"))
+    said = " ".join(str(item.get(key, "") or "") for key in ("what", "progress", "evidence"))
+    return count if count and any(read_number(match["number"]) == count for match in _DAILY.finditer(said)) else 0
+
+
+def unchanged(raw: Any) -> bool:
+    return isinstance(raw, dict) and str(raw.get("status", "") or "").strip().lower() == UNCHANGED
 
 
 def _due(raw: dict[str, Any], today: str) -> str:
@@ -86,7 +101,7 @@ def apply_matter_updates(
     today = str(chapter.get("story_date", "") or "")
     warnings = []
     for raw in result.get("matters", []) or []:
-        if not isinstance(raw, dict):
+        if not isinstance(raw, dict) or unchanged(raw):
             continue
         states = matter_states(memory)
         code = _known_code(raw, states)
@@ -103,7 +118,7 @@ def apply_matter_updates(
             "code": code, "what": what,
             "who": str(raw.get("who", "") or "").strip()[:24], "to": str(raw.get("to", "") or "").strip()[:24],
             "due": _due(raw, today), "progress": str(raw.get("progress", "") or "").strip()[:60],
-            "count": min(_integer(raw.get("count")), 9999),
+            "count": running_count({**raw, "evidence": quote}),
             "status": STATUSES.get(str(raw.get("status", "") or "").strip().lower(), "open"),
             **({} if code in states else {"set_chapter": number, "set_date": today}),
             "date": today, "chapter_number": number, "source_chapter_id": chapter_id, "evidence": quote,
@@ -123,7 +138,7 @@ def _due_text(due: str, today: str) -> str:
 
 def _count_text(item: dict[str, Any], today: str) -> str:
     """Where a count that grows by one a day stands today."""
-    count, passed = int(item.get("count", 0) or 0), days_between(item.get("date"), today)
+    count, passed = running_count(item), days_between(item.get("date"), today)
     if not count:
         return ""
     if passed is None or passed <= 0:

@@ -13,7 +13,7 @@ from app.story.day_count import correct_day_counts, day_slips, day_table, han_nu
 from app.story.deadlines import countdown_doubts, deadlines_set
 from app.story.fact_slips import check_fact_slips
 from app.story.matters import apply_matter_updates, matter_states, open_matters, render_matters, render_reckoning
-from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs
+from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs, extract_staged_memory
 from app.story.recalls import recall_sentences, render_recalls
 
 
@@ -139,6 +139,38 @@ def test_matters_keep_their_code_their_day_and_their_progress():
     assert "数到第 3，照每天都算，今天是第 14" in lines and "抄四月的旧簿" not in lines
     assert "已经过期" not in render_matters(project, 5, "定波七年六月十五"), "chapter 6 does not see its own result"
     assert open_matters(project, 25) and all(item.get("due") for item in open_matters(project, 25)), "quiet ones drop out"
+
+
+def test_only_nights_and_days_count_on_by_themselves():
+    memory: dict = {}
+    chapter = _chapter(7, "定波七年五月十二", "这十七册，今日入箱上锁。八月缺三页，签上写明。他守到第三夜。")
+    assert _settle(
+        memory, chapter, 7,
+        {"what": "旧簿封箱上锁", "count": 17, "progress": "十七册已经入箱", "evidence": "这十七册，今日入箱上锁"},
+        {"what": "旧簿缺了三页", "count": 3, "evidence": "八月缺三页"},
+        {"what": "在台上守夜", "count": 3, "evidence": "他守到第三夜"},
+        {"id": "K9", "status": "same"},
+    ) == []
+    assert [item["count"] for item in memory["matters"]] == [0, 0, 3]
+    memory["matters"][0]["count"] = 17  # written by an earlier version
+    project = _project([_chapter(number) for number in range(1, 7)] + [chapter, _chapter(8, "定波七年五月廿二")], memory=memory)
+    lines = render_matters(project, 7, "定波七年五月廿二").splitlines()
+    assert ["照每天都算" in line for line in lines] == ["守夜" in line for line in lines]
+    assert "今天是第 13" in next(line for line in lines if "守夜" in line)
+
+
+def test_every_old_matter_is_answered_for_and_none_pushes_out_a_new_one():
+    stage = next(item for item in MEMORY_STAGES if item.name == "matters")
+    old = [{"id": f"K{number}", "status": "same"} for number in range(1, 9)]
+    changed = [{"id": f"K{number}", "status": "done", "evidence": "原句"} for number in range(9, 13)]
+    new = [{"id": "", "what": f"第{number}件新事"} for number in range(7)]
+
+    async def completion(*_args, **_options):
+        return {"matters": [*old, *new, *changed]}, []
+
+    result = asyncio.run(extract_staged_memory({}, "S", {}, completion=completion, only=["matters"]))
+    assert [item["id"] for item in result["matters"]] == ["K9", "K10", "K11", "K12", "", "", "", "", ""]
+    assert '"status":"same"' in stage.schema.format(**stage.caps)
 
 
 def test_the_reckoning_reaches_the_extractor_and_every_reader():
