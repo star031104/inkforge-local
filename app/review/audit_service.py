@@ -43,12 +43,8 @@ from app.story.history import apply_history_issues, character_names, check_histo
 from app.story.power_system import check_power_system, payoff_gap_issue
 from app.story.world_rules import check_world_rules, render_world_rules
 from app.review.manuscript_quality import jargon_policy, prior_manuscript_text
-from app.story.memory import (
-    render_memories,
-    render_thread_agenda,
-    retrieve_memories,
-    select_thread_agenda,
-)
+from app.story.memory import render_thread_agenda, select_thread_agenda
+from app.story.retrieval import render_memories, retrieve_memories
 from app.planning.narrative_policy import route_guidance
 from app.review.prompts import AUDIT_PROMPT
 from app.story.epistemics import render_epistemic_context
@@ -310,7 +306,7 @@ def install_audit_routes(ctx: Any) -> None:
         draft = body.draft.strip()
         if len(draft) < 80:
             raise ServiceError(400, "候选草稿至少需要 80 字")
-        query = draft[-4000:] + "\n" + body.instruction
+        query = f"{draft}\n{body.instruction}"
         memories = retrieve_memories(
             project,
             query,

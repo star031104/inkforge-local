@@ -17,6 +17,7 @@ from app.story.chapter_boundary import (
     previous_ending_text,
 )
 from app.llm.budget import estimate_tokens, safety_margin
+from app.llm.providers import is_local_endpoint
 from app.story.debate import render_debate_for_prompt
 from app.story.continuity_state import render_continuity_state
 from app.story.focus import active_guidance
@@ -27,14 +28,8 @@ from app.story.minor_people import render_minor_people
 from app.story.knowledge import render_knowledge_context
 from app.story.lore import activate_lore
 from app.review.manuscript_quality import prompt_repetition_guard
-from app.story.memory import (
-    MemoryHit,
-    relevance,
-    render_memories,
-    render_thread_agenda,
-    retrieve_memories,
-    select_thread_agenda,
-)
+from app.story.memory import relevance, render_thread_agenda, select_thread_agenda
+from app.story.retrieval import MemoryHit, render_memories, retrieve_memories
 from app.planning.narrative_policy import guidance as narrative_guidance
 from app.planning.model import render_planning_context
 from app.writing.prompt_policy import apply_task_prompt_policy, creative_freedom_rule
@@ -631,7 +626,6 @@ def _fit_sections(
     return sections, warnings
 
 
-MEMORY_HIT_CHARS = 420
 MAX_CONTINUITY_NOTES = 4
 
 
@@ -752,21 +746,6 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
     lore, lore_warnings = _budget_lore(
         lore, max(500, int(settings.get("lore_budget", 4500)))
     )
-    memories = retrieve_memories(
-        project,
-        query,
-        current_index,
-        int(settings.get("memory_items", 12)),
-        indexed_hits=request.get("_indexed_memory_hits", []),
-    )
-    recent_ids = {str(chapter.get("id", "")) for chapter in chapters[max(0, current_index - 5) : current_index]}
-    agenda_ids = {str(thread.get("id", "")) for thread in thread_agenda_entries}
-    # Recent summaries and agenda threads have their own sections.
-    shown_memories = [
-        hit for hit in memories
-        if not (hit.kind == "chapter" and str(hit.source_id) in recent_ids)
-        and not (hit.kind == "thread" and str(hit.source_id) in agenda_ids)
-    ]
     activated_skills = activate_writing_skills(
         project,
         query,
@@ -814,6 +793,19 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         f"- {chapter.get('title', '章节')}：{chapter.get('summary', '').strip()}"
         for chapter in chapters[max(0, current_index - 5) : current_index]
         if chapter.get("summary", "").strip()
+    )
+    earlier_story = _earlier_story(project, current_index)
+    memories = retrieve_memories(
+        project,
+        query,
+        current_index,
+        int(settings.get("memory_items", 12)),
+        indexed_hits=request.get("_indexed_memory_hits", []),
+        # A small local context may cut the recap, so there a summary may come back.
+        shown="\n".join([
+            recent_summaries, thread_agenda, knowledge_context, epistemic_context,
+            "" if is_local_endpoint(settings) else earlier_story,
+        ]),
     )
     continuity_notes = _open_continuity_notes(project)
     target_words = int(request.get("target_words") or settings.get("target_words", 1200))
@@ -977,7 +969,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         PromptSection("激活的世界书", "\n\n".join(lore_groups["after"]), 89),
         PromptSection(
             "全书滚动进展",
-            _earlier_story(project, current_index),
+            earlier_story,
             93,
             min_chars=500,
         ),
@@ -986,7 +978,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             continuity_notes and f"作者还没定下来的疑点：绕开它写，不要替作者下结论，也不要专门解释。\n{continuity_notes}",
             80,
         ),
-        PromptSection("相关长期记忆", render_memories(shown_memories, MEMORY_HIT_CHARS), 92, min_chars=500),
+        PromptSection("相关长期记忆", render_memories(memories), 92, min_chars=500),
         PromptSection(
             "伏笔与暗线治理议程",
             thread_agenda,

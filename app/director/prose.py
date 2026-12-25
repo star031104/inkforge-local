@@ -39,7 +39,7 @@ from app.writing.prose import (
     _trim_incomplete_prose_tail,
 )
 from app.story.history import render_story_date
-from app.story.memory import render_memories, retrieve_memories
+from app.story.retrieval import render_memories, retrieve_memories
 from app.story.names_apart import keep_apart
 from app.writing.context_builder import build_prompt
 from app.llm.budget import estimate_tokens

@@ -9,11 +9,37 @@ import sqlite3
 from typing import Any
 
 from app.storage.search_index import (
-    _fts_match_query,
+    _match_any,
+    _ordered_search_lexemes,
     _project_search_documents,
 )
 from app.storage.schema.project import ensure_project_defaults
 from app.core.clock import utc_now
+
+# More words than this slow the search down without changing what it finds.
+QUERY_LEXEMES = 160
+
+
+def _telling_lexemes(db: sqlite3.Connection, text: str, limit: int = QUERY_LEXEMES) -> list[str]:
+    """The words of ``text`` the index knows, the rarest first.
+
+    A chapter plan or a draft has hundreds of them.  The first few are a
+    standing instruction or an opening line and lead to no particular page.
+    """
+    lexemes = _ordered_search_lexemes(text)
+    try:
+        db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_vocabulary USING fts5vocab(main, search_documents_fts, row)")
+        known = {
+            str(row["term"]): int(row["doc"])
+            for start in range(0, len(lexemes), 500)
+            for row in db.execute(
+                "SELECT term, doc FROM temp.search_vocabulary WHERE term IN "
+                f"({','.join('?' * len(lexemes[start:start + 500]))})", lexemes[start:start + 500],
+            )
+        }
+    except sqlite3.OperationalError:
+        return lexemes[:limit]
+    return sorted((word for word in lexemes if word in known), key=lambda word: known[word])[:limit]
 
 
 class ProjectSearchMixin:
@@ -94,13 +120,13 @@ class ProjectSearchMixin:
         """Search only story state that existed before the chapter being written."""
         if not self.fts_enabled:
             return []
-        match_query = _fts_match_query(query)
-        if not match_query:
-            return []
         current_number = max(1, int(current_chapter_number or 1))
         safe_limit = min(80, max(1, int(limit or 24)))
         try:
             with self._connect() as db:
+                match_query = _match_any(_telling_lexemes(db, query))
+                if not match_query:
+                    return []
                 rows = db.execute(
                     """
                     SELECT source_id, kind, title, content, tags, chapter_number,

@@ -36,9 +36,8 @@ def _ordered_search_lexemes(text: str, *, maximum: int = 4000) -> list[str]:
     return result
 
 
-def _fts_match_query(text: str) -> str:
-    values = _ordered_search_lexemes(text, maximum=64)
-    return " OR ".join(f'"{value}"' for value in values)
+def _match_any(lexemes: list[str]) -> str:
+    return " OR ".join(f'"{value}"' for value in lexemes)
 
 
 def _text_chunks(text: str, size: int = 900, overlap: int = 140) -> list[str]:

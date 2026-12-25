@@ -29,6 +29,8 @@ from app.story.hook_ledger import evaluate_hook_admission
 from app.story.matters import render_reckoning
 from app.story.minor_people import render_roster
 from app.story.names_apart import render_later_people
+from app.story.retrieval import render_memories, retrieve_memories
+from app.story.story_digest import render_story_digest
 from app.story.thread_ledger import open_threads
 from app.review.literary_review import literary_advice
 from app.writing.craft_study import render_structure_hints
@@ -57,12 +59,7 @@ from app.planning.genre_profiles import (
     volume_batch_size,
     volume_batches,
 )
-from app.story.memory import (
-    render_memories,
-    render_thread_agenda,
-    retrieve_memories,
-    select_thread_agenda,
-)
+from app.story.memory import render_thread_agenda, select_thread_agenda
 from app.planning.prompts import MASTER_CORE_PROMPT, MASTER_VOLUMES_PROMPT, VOLUME_PLAN_PROMPT
 from app.planning.model import (
     apply_volume_routes,
@@ -144,39 +141,31 @@ def build_planning_handlers(
         index, chapter = find_chapter(project, body.chapter_id)
         project = chapter_context(project, index)
         chapter = project["chapters"][index]
-        query = "\n".join(
-            [
-                body.instruction,
-                project.get("current_focus", ""),
-                chapter.get("scene_goal", ""),
-                chapter.get("content", "")[-3000:],
-            ]
-        )
-        memories = retrieve_memories(
-            project,
-            query,
-            index,
-            int(project.get("settings", {}).get("memory_items", 12)),
-            indexed_hits=_indexed_retrieval_hits(
-                project,
-                query,
-                index,
-                int(project.get("settings", {}).get("memory_items", 12)),
-            ),
-        )
-        thread_agenda = render_thread_agenda(
-            select_thread_agenda(project, query, index, limit=8), planning=True
-        )
-        focus = active_guidance(project.get("current_focus", ""), index + 1)
-        previous = project.get("chapters", [])[max(0, index - 4) : index]
         volume, route = find_planning_for_chapter(project, index)
         beat = volume_beat(volume or {}, index + 1)
         local = is_local_endpoint(project.get("settings", {}))
-        # Whoever the route, the beat or the author names is on stage here.
+        # Whoever the route, the beat or the author names is on stage here, and
+        # what they are about decides which memories, threads and facts matter.
         scene_text = "\n".join([
             json.dumps(route or chapter.get("route") or {}, ensure_ascii=False),
-            json.dumps(beat, ensure_ascii=False), chapter.get("title", ""), query,
+            json.dumps(beat, ensure_ascii=False), chapter.get("title", ""),
+            body.instruction, project.get("current_focus", ""), chapter.get("scene_goal", ""), chapter.get("content", "")[-3000:],
         ])
+        earlier = project.get("chapters", [])[: max(0, index - 4)]
+        previous = project.get("chapters", [])[len(earlier) : index]
+        recap = render_story_digest({**project, "chapters": earlier}, 1500 if local else 4000)
+        recent = "\n".join(f"- {item.get('title', '')}：{item.get('summary', '')}" for item in previous)
+        epistemic = bounded_excerpt(render_epistemic_context(project, index, scene_text), 7000)
+        limit = int(project.get("settings", {}).get("memory_items", 12))
+        memories = retrieve_memories(
+            project, scene_text, index, limit,
+            indexed_hits=_indexed_retrieval_hits(project, scene_text, index, limit),
+            shown="\n".join([recap, recent, epistemic]),
+        )
+        thread_agenda = render_thread_agenda(
+            select_thread_agenda(project, scene_text, index, limit=8), planning=True
+        )
+        focus = active_guidance(project.get("current_focus", ""), index + 1)
         dates = countdown_lines(
             chapter.get("story_date") or beat.get("date"), project.get("planning", {}).get("fixed_dates", [])
         )
@@ -201,7 +190,7 @@ def build_planning_handlers(
     【相关设定】
     {render_lore(project, scene_text, index, 1800 if local else 3600) or '没有触发的设定。'}
     【人物与读者知情边界】
-    {bounded_excerpt(render_epistemic_context(project, index, query), 7000)}
+    {epistemic}
     【分层规划】
     {bounded_excerpt(render_planning_context(project, index), 8000)}
     {chapter_beat_text(project, volume or {}, index + 1)}
@@ -211,8 +200,10 @@ def build_planning_handlers(
     {render_reckoning(project, index, scene_text) or '没有。'}
     【读者快忘了的事】
     {render_quiet_anchors(project, index) or '没有。'}
+    【更早的章节（已经发生，不要重演，也不要写得和它相反）】
+    {recap or '没有。'}
     【最近章节】
-    {chr(10).join(f"- {item.get('title','')}：{item.get('summary','')}" for item in previous)}
+    {recent}
     【{PREVIOUS_ENDING_TITLE}】
     {previous_ending_text(project, index) or '（本章之前没有正文）'}
     【近章推进方式】
