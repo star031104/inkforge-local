@@ -599,4 +599,3 @@ def beat_repeats_earlier(text: str, volumes: list[dict[str, Any]]) -> str:
             if event and lexical_similarity(text, event) >= SAME_AS_EARLIER:
                 return event
     return ""
-
