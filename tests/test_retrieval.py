@@ -6,6 +6,8 @@ import asyncio
 from app.planning.service import build_planning_handlers
 from app.storage.project_store import ProjectStore
 from app.storage.schema.project import default_project
+from app.story.epistemics import render_epistemic_context
+from app.story.knowledge import render_knowledge_context
 from app.story.retrieval import EXCERPT_CHARS, excerpt, render_memories, retrieve_memories
 from app.writing.requests import ChapterActionRequest
 
@@ -140,3 +142,26 @@ def test_the_planner_sees_the_whole_book_so_far():
     assert "老周去后屋取铜钥匙开药箱" in looked_up[0], "the search is about this chapter, not about the instruction"
     assert "【更早的章节" in text and "第1章·第1天：老周第1天开门" in text and text.count("老周第2天开门，伙计卸下门板。") == 1
     assert "药箱的铜钥匙挂在后屋钉子上" in text and KEY in text and "知道钥匙挂在哪里" in text
+
+
+def test_a_fact_stands_once_among_the_hard_facts_and_what_the_reader_knows():
+    project = _book()
+    project["characters"] = [{"id": "a", "name": "老周", "importance": "main"}, {"id": "b", "name": "伙计", "importance": "supporting"}]
+    facts = [
+        {"id": f"g{number}", "text": f"第{number}件旧事说的是{WEATHER[number % 8]}", "reader_known": True, "source_chapter_id": "c1", "visibility": "private"}
+        for number in range(8)
+    ]
+    secret = {"id": "s", "text": "老周偷偷配过一把药箱的铜钥匙", "reader_known": True, "source_chapter_id": "c3", "visibility": "private"}
+    project["memory"]["facts"] = [*facts, secret]
+    text = render_epistemic_context(project, 8, QUERY, {"伙计"})
+    forbidden = next(line for line in text.splitlines() if line.startswith("明确不可知"))
+    assert forbidden.split("：", 1)[1].startswith(secret["text"]), "what the chapter could let slip comes first"
+    assert text.count(secret["text"]) == 2
+    assert render_epistemic_context(project, 8, QUERY, {"伙计"}, shown=f"- 老周｜章节事实｜{secret['text']}").count(secret["text"]) == 1
+
+
+def test_the_source_of_a_fact_is_a_chapter_number():
+    project = _book()
+    project["knowledge"] = {"facts": [{"subject": "老周", "predicate": "章节事实", "object": "药箱锁着", "source_ref": "chapter:c3", "evidence": "药箱锁着"}]}
+    text, _names = render_knowledge_context(project, QUERY, ["老周"])
+    assert "｜来源=第3章｜证据=药箱锁着" in text and "chapter:" not in text

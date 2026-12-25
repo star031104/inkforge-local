@@ -81,8 +81,12 @@ def render_epistemic_context(
     current_index: int,
     query: str = "",
     active_character_names: set[str] | None = None,
+    shown: str = "",
 ) -> str:
-    """Render explicit author/reader/character knowledge boundaries for one chapter."""
+    """Render explicit author/reader/character knowledge boundaries for one chapter.
+
+    Facts that stand in ``shown``, another section of the prompt, are not listed again for the reader.
+    """
     chapters = project.get("chapters", [])
     current_number = current_index + 1
     current = chapters[current_index] if 0 <= current_index < len(chapters) else {}
@@ -131,6 +135,7 @@ def render_epistemic_context(
             item
             for item in facts
             if item.get("reader_known", False) and not item.get("author_only", False)
+            and (not shown or str(item.get("text", "")).strip() not in shown)
         ),
         key=lambda item: (
             relevance(query, str(item.get("text", ""))),
@@ -175,18 +180,15 @@ def render_epistemic_context(
                 text = str(fact.get("text", "")).strip()
                 if text and text not in confirmed:
                     confirmed.append(text)
-        forbidden = [
-            str(item.get("text", "")).strip()
+        hidden = [
+            (relevance(query, str(item.get("text", ""))), int(item.get("importance", 3) or 3), str(item.get("text", "")).strip())
             for item in facts
-            if (
-                item.get("author_only", False)
-                or str(item.get("visibility", "objective")) == "private"
-            )
+            if (item.get("author_only", False) or str(item.get("visibility", "objective")) == "private")
             and not knows_fact(character, item, confirmed + suspected, pov_by_chapter)
-            and (
-                relevance(query, str(item.get("text", ""))) > 0
-                or int(item.get("importance", 3) or 3) >= 5
-            )
+        ]
+        # What this chapter could let slip comes first, not what was hidden first.
+        forbidden = [
+            text for close, importance, text in sorted(hidden, key=lambda item: item[:2], reverse=True) if close > 0 or importance >= 5
         ][:6]
         lines = [f"【{name}】"]
         lines.append("可作为行动依据：" + ("；".join(pick_ledger(confirmed, query, 14)) or "暂无明确记录"))

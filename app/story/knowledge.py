@@ -377,6 +377,18 @@ def relevant_relations(
     return result
 
 
+def _source_label(project: dict[str, Any], source: Any) -> str:
+    """第3章 for ``chapter:<id>``; the id itself tells a model nothing."""
+    kind, _, chapter_id = _clean(source).partition(":")
+    if kind != "chapter":
+        return _clean(source)
+    number = next((
+        place for place, item in enumerate(project.get("chapters", []), 1)
+        if isinstance(item, dict) and str(item.get("id", "")) == chapter_id
+    ), 0)
+    return f"第{number}章" if number else ""
+
+
 def render_knowledge_context(
     project: dict[str, Any], query: str, active_entities: Sequence[str] = (), *, max_chars: int = 3500
 ) -> tuple[str, list[str]]:
@@ -400,8 +412,8 @@ def render_knowledge_context(
         lines.append("\n已确认事实：")
         for fact in facts:
             line = f"- {fact.get('subject')}｜{fact.get('predicate')}｜{fact.get('object')}"
-            if fact.get("source_ref"):
-                line += f"｜来源={fact.get('source_ref')}"
+            if source := _source_label(project, fact.get("source_ref")):
+                line += f"｜来源={source}"
             if fact.get("evidence"):
                 line += f"｜证据={_clean(fact.get('evidence'))[:100]}"
             lines.append(line)

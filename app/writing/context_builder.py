@@ -782,7 +782,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
     if minor := render_minor_people(project, current_index, query + json.dumps(current.get("plan") or {}, ensure_ascii=False), 6):
         characters += f"\n\n【没有卡片的配角｜名字和身份照旧，新出场的人另起名字】\n{minor}"
     epistemic_context = render_epistemic_context(
-        project, current_index, query, stage or active_character_names
+        project, current_index, query, stage or active_character_names, shown=knowledge_context
     )
     character_examples = _character_voice_examples(project, query, stage)
     professional_context = render_professional_context(project, stage or active_character_names)
