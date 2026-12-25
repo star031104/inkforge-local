@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_ANSWERS_PROMPT
 from app.planning.sides import cast_lines, cleared_lines, cleared_people, names_of
@@ -97,15 +98,18 @@ def _own_name(name: str, identity: str) -> str:
 
 
 def _newcomers(project: dict[str, Any], people: Any, truth: str) -> list[dict[str, str]]:
-    """People of an answer who have no card yet; they have to be met before they are unmasked."""
+    """The guilty whom neither a card nor the author's text knows; they have to be met before they are unmasked."""
     known = {name for item in project.get("characters", []) if isinstance(item, dict) for name in names_of(item)}
+    author = f"{project.get('production_spec', '')}{project.get('premise', '')}"
     rows: list[dict[str, str]] = []
     for item in people if isinstance(people, list) else []:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or item.get("harm") is not True:
             continue
         identity = str(item.get("identity", "") or "").strip()
         name = _own_name(str(item.get("name", "") or "").strip(), identity)
-        if 2 <= len(name) <= 6 and name in truth and not any(name in other or other in name for other in known):
+        if not 2 <= len(name) <= 6 or name not in truth or name in author:
+            continue
+        if not any(name in other or other in name for other in known):
             rows.append({"name": name, "identity": identity[:40]})
     return rows
 
@@ -201,7 +205,7 @@ async def settle_answers(
                 project.get("settings", {}),
                 [{"role": "system", "content": DIRECTOR_ANSWERS_PROMPT}, {"role": "user", "content": context}],
                 temperature=0.2, max_tokens=700 + 380 * len(answers), timeout_seconds=240, workload="planning",
-                schema=ANSWERS_SCHEMA, validate=_check(project, answers, cleared), think=True,
+                schema=ANSWERS_SCHEMA, validate=_check(project, answers, cleared), think=CHECK,
             )
             break
         except Exception as exc:  # noqa: BLE001 - the book can be planned on the first answers

@@ -6,8 +6,9 @@ from copy import deepcopy
 
 import pytest
 
-from app.planning.conflicts import accepted_conflicts
 from app.planning.answers import settle_answers, titles, unnamed_people
+from app.planning.beat_review import climax_cut
+from app.planning.conflicts import accepted_conflicts
 from app.planning.sides import cleared_people
 from app.planning.core_facts import (
     bible_rows,
@@ -148,13 +149,39 @@ def test_the_author_decides_who_cannot_be_guilty():
     assert "宋九是主角，不用判断" in asked[0] and "推宋九" not in asked[0].split("【人物表")[1], "no answer is shown before"
     assert asyncio.run(cleared_people(_project(characters=CAST[:1]), model)) == {}
 
+    async def with_aliases(_settings, _messages, **options):
+        rows = _sides(钟四娘=("受害", WRONGED))["people"]
+        return _checked(options, {"people": [{**row, "name": f"{row['name']}／四娘" if row["name"] == "钟四娘" else row["name"]} for row in rows]})
+
+    known = [{**item, "aliases": ["四娘"]} if item["name"] == "钟四娘" else item for item in CAST]
+    assert list(asyncio.run(cleared_people(_project(characters=known, production_spec=AUTHOR + WRONGED), with_aliases))) == ["钟四娘"]
+
+
+def test_an_earlier_plan_says_nothing_about_a_new_one():
+    """Its core facts would stand among the author's words, and the old culprit with them."""
+    project = _project(characters=CAST, production_spec=AUTHOR + WRONGED)
+    project["planning"]["master"]["core_facts"] = [{"line": "宇字塘段长与闸官合谋推宋九", "wrong": "", "secret": True}]
+    assert "宇字塘段长与闸官合谋" in author_block(project, AUTHOR)
+    asked = []
+
+    async def model(_settings, messages, **_options):
+        asked.append(messages[1]["content"])
+        raise ValueError("没有回答")
+
+    asyncio.run(settle_bible(project, _bible(), model))
+    assert len(asked) >= 4 and not any("宇字塘段长与闸官合谋" in text for text in asked)
+    assert project["planning"]["master"]["core_facts"], "the saved plan is left alone"
+
 
 def test_an_answer_names_people_and_accuses_nobody_the_author_clears():
     project = _project(characters=CAST, production_spec=AUTHOR + WRONGED)
     accused = {**ANSWER, "truth": "宇字塘段长与闸官约宋九上望潮台，怕他查缺页，把他推下去"}
     right = {
-        "number": 1, "people": [{"name": "闸官冯七", "identity": "宇字塘的闸官", "harm": True, "why": "怕缺页的事露出来"}],
-        "problem": "钟四娘是受害的人", "truth": "冯七约宋九上望潮台，怕他查缺页，把他推下去", "reveal": "崔守拙说出来",
+        "number": 1, "people": [
+            {"name": "闸官冯七", "identity": "宇字塘的闸官", "harm": True, "why": "怕缺页的事露出来"},
+            {"name": "老梁", "identity": "宋九从前的同事", "harm": False, "why": "没有回来"},
+        ],
+        "problem": "钟四娘是受害的人", "truth": "冯七约宋九上望潮台，怕他查缺页，把他推下去，老梁并不知情", "reveal": "崔守拙说出来",
     }
     guilty = {"name": "钟四娘", "identity": "宇字塘段长", "harm": True, "why": "怕连累盐户"}
     together = {**right, "truth": "钟四娘与冯七合谋约宋九上望潮台，把他推下去"}
@@ -365,3 +392,15 @@ def test_written_and_locked_chapters_are_read_but_not_rewritten():
     assert "第1章：宋九做第1件事" in asked[0] and fixed[4]["goal"] == "宋九带豆子去看宇字塘" and "逐章路线" in notes[0]
     assert with_line(routes, "2.keep1", "新的底线")[1]["must_keep"] == ["新的底线"] and routes[1]["must_keep"] == ["右手两指不能使力"]
     assert accepted_conflicts({}, route_rows(routes), "") == []
+
+
+def test_no_correction_takes_a_part_out_of_the_climax():
+    told = "宋九在望潮台上敲鼓，用左手写下实测的潮时，韩敬斋下令撤人，钟四娘带盐户往高处走，大潮提前到了"
+    laid = [{"number": 26, "event": "宋九量水"}, {"number": 27, "event": told}]
+
+    def with_event(number: int, event: str) -> list[dict]:
+        return [{**item, "event": event} if item["number"] == number else item for item in laid]
+
+    assert climax_cut(with_event(27, "钟四娘带盐户往高处走，大潮提前到了"), laid, 27)
+    assert not climax_cut(with_event(27, told.replace("提前到了", "比官历早一个多时辰到")), laid, 27)
+    assert not climax_cut(with_event(26, "豆子点灯"), laid, 27) and not climax_cut(laid, laid, 0)

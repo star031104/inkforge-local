@@ -23,6 +23,7 @@ from app.planning.schedule import (
     settle_dates,
     take_fixed_day,
 )
+from app.planning.validation import _chinese_bigrams
 from app.story.calendar import days_outside, parse_story_dates, runs_backwards
 from app.story.chapter_moves import SEATED_KINDS, about_records
 from app.story.clock import clock_problems
@@ -33,6 +34,7 @@ SAME_AS_EARLIER = 0.5
 MAX_DUTIES = 2
 OPENING_CHAPTERS = 3
 CLIMAX_FROM, CLIMAX_TO = 0.6, 0.88
+CLIMAX_KEEPS = 0.75
 # Devices that turn a volume into one long cat-and-mouse game when overused.
 DEVICES = {
     "限期逼迫": re.compile(r"限[他她其]?[一二三四五六七八九十两半]{1,2}(?:日|天|个?时辰)|[三五七十]日之内|[三五七十]日内"),
@@ -206,6 +208,14 @@ def review_beats(
 def badness(problems: list[str]) -> tuple[int, int]:
     """Fewer problems first, then fewer chapters named in them."""
     return len(problems), sum(len(re.findall(r"\d+", text)) for text in problems)
+
+
+def climax_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], peak: int) -> bool:
+    """Whether a correction took away a part of what happens in the climax chapter."""
+    now, then = (
+        _chinese_bigrams(next((item["event"] for item in rows if item["number"] == peak), "")) for rows in (beats, laid)
+    )
+    return len(now & then) < CLIMAX_KEEPS * len(then)
 
 
 def _repair_dates(beats: list[dict[str, Any]], before: str) -> None:

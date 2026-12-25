@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
 from app.planning.answers import settle_answers, unnamed_people
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
@@ -196,7 +197,7 @@ async def settle_core_facts(
                 ) if part)},
             ],
             temperature=0.2, max_tokens=1400, timeout_seconds=180, workload="planning", schema=CORE_FACTS_SCHEMA,
-            validate=validate,
+            validate=validate, think=CHECK,
         )
     except Exception as exc:  # noqa: BLE001 - the author's sentences stand in for the list
         if not usable:
@@ -229,7 +230,7 @@ async def agree_with_author(
                         f"\n\n【程序对照人物表找到的（说的是不是这个人，逐条核对）】\n{doubts}" if doubts else ""
                     )},
                 ],
-                temperature=0.1, max_tokens=1800, timeout_seconds=180, workload="planning", schema=CONFLICT_SCHEMA, think=True,
+                temperature=0.1, max_tokens=1800, timeout_seconds=180, workload="planning", schema=CONFLICT_SCHEMA, think=CHECK,
             )
         except Exception as exc:  # noqa: BLE001 - an unchecked bible is still usable
             notes.append(f"全书规划没有和作者原文逐句核对：{str(exc)[:120]}")
@@ -252,8 +253,12 @@ async def settle_bible(
 ) -> tuple[dict[str, Any], list[str]]:
     """Answers, core facts and the rest of the bible, each settled on the one before.
 
-    No step can stop planning: without it the bible stays as it was.
+    No step can stop planning: without it the bible stays as it was.  What an
+    earlier plan of the same book took for settled is left out: its answers
+    would stand among the author's own words.
     """
+    planning = project.get("planning", {})
+    project = {**project, "planning": {**planning, "master": {**(planning.get("master") or {}), "core_facts": []}}}
     notes: list[str] = []
     for step in (settle_answers, settle_core_facts, agree_with_author):
         bible, found = await step(project, bible, completion)

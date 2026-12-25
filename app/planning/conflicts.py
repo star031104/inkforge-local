@@ -26,6 +26,7 @@ MIN_REST = 8
 # 第12章事件（定波七年六月初五）：… is how a line was shown, not part of its text.
 _LABEL = re.compile(r"^第\s*\d+\s*(?:章|场)[^，。；！？：:（(]{0,6}(?:[（(][^）)]*[）)])?\s*[：:]\s*")
 _CODE = re.compile(r"^\[[A-Za-z0-9_.]+\]\s*")
+_NOTE = re.compile(r"[（(]([^；;）)]+)")
 
 _TEXT = {"type": "string"}
 CONFLICT_SCHEMA = object_schema({
@@ -42,6 +43,8 @@ def bare_line(text: Any, label: str = "") -> str:
     for mark in ("：", ":"):
         if label and line.startswith(label + mark):
             line = line[len(label) + 1:]
+    if noted := _NOTE.search(label):  # the date the line was shown with
+        line = re.sub(rf"^[（(]?{re.escape(noted[1])}[）)：:]+\s*", "", line)
     return line.strip()
 
 

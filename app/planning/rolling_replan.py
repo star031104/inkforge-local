@@ -24,6 +24,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.llm.json_schemas import REPLAN_SCHEMA
+from app.llm.structured_output import PLAN
 from app.planning.route_validation import _audit_route_checkpoint_prefix, volume_beat
 from app.story.authority_text import render_events
 from app.story.calendar import countdown_lines
@@ -203,6 +204,7 @@ async def rolling_replan(
             timeout_seconds=150,
             workload="planning",
             schema=REPLAN_SCHEMA,
+            think=PLAN,
         )
         report["warnings"].extend(warnings)
     except Exception as exc:  # noqa: BLE001 - re-planning is best effort

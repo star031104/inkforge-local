@@ -17,9 +17,11 @@ from typing import Any
 from app.core.text import bounded_excerpt
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
+from app.llm.structured_output import PLAN
 from app.planning.beat_review import (
     SAME_AS_EARLIER,
     badness,
+    climax_cut,
     complete_beats,
     review_beats,
     settle_climax,
@@ -483,7 +485,7 @@ async def plan_volume_beats(
                     settings, call, temperature=0.4 + 0.05 * attempt,
                     max_tokens=900 + 210 * len(numbers), timeout_seconds=300,
                     validate=_validate_shape(numbers), token_ceiling=1600 + 320 * len(numbers),
-                    schema=BEATS_SCHEMA,
+                    schema=BEATS_SCHEMA, think=PLAN,
                 )
             except (ValueError, KeyError, TypeError) as exc:
                 warnings.append(f"第 {numbers[0]}-{numbers[-1]} 章节拍表第 {attempt + 1} 次生成失败：{str(exc)[:120]}")
@@ -508,13 +510,14 @@ async def plan_volume_beats(
     for item in done:
         item["event"] = settled.get(item["number"]) or item["event"]
     bound = frozenset(settled)
+    laid, peak = done, finale.climax if finale else next((item["number"] for item in done if item["climax"]), 0)
     done, notes = await read_through(project, done, Reading(
         what=f"第 {index + 1} 卷的节拍表",
         rows=lambda rows: beat_rows(rows, {item["code"]: item["text"] for item in duties if item["kind"] in "TE"}),
         faults=lambda rows: len(review_beats(
             rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
             scenes=scenes, finale=finale,
-        )),
+        )) + climax_cut(rows, laid, peak),
         before="\n".join(part for part in (
             volume_ledger(earlier_volumes(project, volume), 6000),
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),

@@ -457,7 +457,7 @@ def install_audit_routes(ctx: Any) -> None:
                     ),
                     int(craft_setting(project, "critic_risk_threshold", craft_config)),
                 )
-                budget = choose_budget(budget_setting, risk)
+                budget = choose_budget(budget_setting, risk, project.get("settings", {}))
                 result, warnings = await run_focused_critics(
                     project.get("settings", {}),
                     critic_blocks,

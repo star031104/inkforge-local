@@ -16,8 +16,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
+from app.llm.errors import planning_exception_detail
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
+from app.llm.structured_output import CHECK
 from app.planning.answers import unnamed_people
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
@@ -205,7 +207,7 @@ async def find_clashes(
             )},
         ],
         temperature=0.1, max_tokens=3000, timeout_seconds=240, workload="planning", schema=READ_SCHEMA,
-        validate=validate, think=True,
+        validate=validate, think=CHECK,
     )
     return accepted_conflicts(result, rows, f"{settled}\n{listed}")
 
@@ -305,7 +307,7 @@ async def read_through(
             if isinstance(failed, asyncio.CancelledError):
                 raise failed
             if isinstance(failed, BaseException):
-                notes.append(f"{reading.what}没有通读完，照原计划继续：{str(failed)[:120]}")
+                notes.append(f"{reading.what}没有通读完，照原计划继续：{planning_exception_detail(failed)[:120]}")
         items, taken, again = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
         for change in clashes if isinstance(clashes, list) else []:
             number, key = change["code"].split(".")

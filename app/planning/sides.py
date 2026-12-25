@@ -8,10 +8,12 @@ an answer may not turn the hero's friends or the wronged into the guilty.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_SIDES_PROMPT
 from app.story.evidence import verify_quote
@@ -67,13 +69,15 @@ async def cleared_people(project: dict[str, Any], completion: Completion) -> dic
     if not seed.strip() or len(people) < 2:
         return {}
     lead = names_of(_lead(people))[0]
-    others = [names_of(item)[0] for item in people if names_of(item)[0] != lead]
+    others = {names_of(item)[0]: names_of(item) for item in people if names_of(item)[0] != lead}
+
+    def person(item: Any) -> str:
+        """The first name on the card; an answer may carry the aliases along (钟四娘／四娘)."""
+        given = {part.strip() for part in re.split(r"[／/、|]", str(item.get("name", "")))} if isinstance(item, dict) else set()
+        return next((name for name, names in others.items() if given & set(names)), "")
 
     def validate(result: dict[str, Any]) -> None:
-        judged = {
-            str(item.get("name", "")).strip() for item in result.get("people", [])
-            if isinstance(item, dict) and str(item.get("side", "")).strip() in SIDES
-        }
+        judged = {person(item) for item in result.get("people", []) if person(item) and str(item.get("side", "")).strip() in SIDES}
         if missing := [name for name in others if name not in judged]:
             raise ValueError(f"没有写{'、'.join(missing)}站在哪一边")
 
@@ -88,14 +92,15 @@ async def cleared_people(project: dict[str, Any], completion: Completion) -> dic
             ) if part)},
         ],
         temperature=0.1, max_tokens=300 + 110 * len(others), timeout_seconds=180, workload="planning",
-        schema=SIDES_SCHEMA, validate=validate, think=True,
+        schema=SIDES_SCHEMA, validate=validate, think=CHECK,
     )
     text = f"{seed}\n{project.get('book_rules', '')}"
     cleared: dict[str, dict[str, str]] = {}
     for item in result["people"]:
-        name, side = str(item.get("name", "")).strip(), str(item.get("side", "")).strip()
-        quote = str(item.get("quote", "") or "").strip()
-        if name in others and side in CLEARED and len(quote) >= MIN_QUOTE:
+        if not (name := person(item)):
+            continue
+        side, quote = str(item.get("side", "")).strip(), str(item.get("quote", "") or "").strip()
+        if side in CLEARED and len(quote) >= MIN_QUOTE:
             found = verify_quote(text, quote, QUOTE_MATCH)
             if found["verified"]:
                 cleared[name] = {"side": side, "quote": found["quote"][:80]}

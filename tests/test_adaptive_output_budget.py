@@ -6,12 +6,15 @@ import asyncio
 from app.llm import structured_output, telemetry as model_telemetry
 
 
-def _record(model: str, workload: str, finish: str, completion: int, count: int) -> None:
+def _record(model: str, workload: str, finish: str, completion: int, count: int, reasoning: int = 0) -> None:
     for _ in range(count):
         call = model_telemetry.Call({"model": model, "_workload": workload}, [{"content": "x"}])
         model_telemetry.observe({
             "choices": [{"finish_reason": finish, "delta": {"reasoning_content": "想" * 40}}],
-            "usage": {"prompt_tokens": 100, "completion_tokens": completion},
+            "usage": {
+                "prompt_tokens": 100, "completion_tokens": completion,
+                "completion_tokens_details": {"reasoning_tokens": reasoning},
+            },
         })
         call.finish()
 
@@ -30,6 +33,8 @@ def test_adaptive_budget_only_for_truncating_model(tmp_path, monkeypatch):
     assert 2000 <= raised <= 2700
     profile = model_telemetry.output_profile("chatty-flash", "extraction")
     assert profile["truncation_rate"] == 0.7
+    _record("deep-flash", "critic", "length", 9000, 8, reasoning=8400)
+    assert model_telemetry.output_profile("deep-flash", "critic")["p90_output"] == 600, "reasoning is not part of the answer"
 
     import sqlite3
     import json

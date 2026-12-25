@@ -175,6 +175,10 @@ def test_small_slips_of_form_do_not_lose_a_correction():
     assert accepted[0]["after"] == "崔守拙硬撑着敲完，豆子跑上去扶他；宋九从豆子口中问出右眼的事"
     whole = {**half, "rewrite": "崔守拙敲到一半停了手，豆子跑上去扶他；宋九这才看出他右眼也不行了"}
     assert accepted_conflicts({"conflicts": [whole]}, rows, settled)[0]["after"] == whole["rewrite"]
+    for shown in ("（六月初五）", "六月初五：", "(六月初五)："):  # the date stands next to the line, not in it
+        assert accepted_conflicts({"conflicts": [{**whole, "rewrite": shown + whole["rewrite"]}]}, rows, settled)[0]["after"] == whole["rewrite"]
+    dated = {**whole, "rewrite": "六月初五那天" + whole["rewrite"]}
+    assert accepted_conflicts({"conflicts": [dated]}, rows, settled)[0]["after"] == dated["rewrite"]
 
 
 def test_contradicting_lines_are_corrected_and_the_rest_stays():

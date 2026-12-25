@@ -83,7 +83,7 @@ from app.planning.prompts import (
 )
 from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.llm.errors import bounded_excerpt, planning_exception_detail
-from app.llm.structured_output import parse_json_response
+from app.llm.structured_output import PLAN, parse_json_response
 
 # Rounds a chapter route gets when its dated beat already fixes the event.
 BEAT_ROUTE_ROUNDS = 3
@@ -180,6 +180,7 @@ def create_director_planning_service(
             timeout_seconds=300,
             validate=validate_director_master_bible,
             token_ceiling=4600 if local else 8000,
+            think=PLAN,
         )
         bible["reader_anchors"] = author_anchors(bible.get("reader_anchors"), project)
         bible, notes = await settle_bible(project, bible, structured_completion)
@@ -402,6 +403,7 @@ def create_director_planning_service(
                 timeout_seconds=210,
                 validate=validate_core_with_stage_boundary,
                 token_ceiling=1900,
+                think=PLAN,
             )
         except ValueError as first_error:
             repair_messages = [dict(message) for message in messages]
@@ -425,6 +427,7 @@ def create_director_planning_service(
                 timeout_seconds=240,
                 validate=validate_core_with_stage_boundary,
                 token_ceiling=2000,
+                think=PLAN,
             )
             warnings.insert(
                 0,

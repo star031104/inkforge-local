@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
 from app.planning.conflicts import bare_line
 from app.planning.prompts import DIRECTOR_REPEATS_PROMPT
 from app.planning.validation import _chinese_bigrams
@@ -120,6 +121,6 @@ async def judge_pairs(
         settings,
         [{"role": "system", "content": DIRECTOR_REPEATS_PROMPT}, {"role": "user", "content": f"{context}\n\n{listed}"}],
         temperature=0.2, max_tokens=600 + 260 * len(pairs), timeout_seconds=240, workload="planning",
-        schema=REPEATS_SCHEMA, validate=validate, think=True,
+        schema=REPEATS_SCHEMA, validate=validate, think=CHECK,
     )
     return _verdicts(result, pairs, lines, free)

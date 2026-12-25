@@ -14,7 +14,8 @@ Keys (settings):
     critic_mode             str   – "focused" (category checkers) or "single"
     rolling_replan          bool  – re-plan the next chapters after each settlement (default True)
     rolling_replan_window   int   – how many following chapters to re-plan (default 3)
-    critic_budget           str   – "auto" (risk-gated), "full" (5 checkers) or "light" (1 merged)
+    critic_budget           str   – "auto" (1 merged checker where it can reason first, else risk-gated),
+                                    "full" (5 checkers) or "light" (1 merged)
     critic_risk_threshold   int   – auto mode: risk score at/above which all 5 checkers run (default 40)
     hook_ledger             bool  – track planned ending hooks and hook debts (default True)
     hook_window             int   – chapters a hook may wait before it becomes a debt (default 2)
@@ -28,6 +29,8 @@ Keys (settings):
     critic_second_look      bool  – a second reading of serious findings before they count (default True)
     think_checks            bool  – let DeepSeek and GLM reason before they answer a check that
                                     compares many lines; prose is never affected (default True)
+    think_plans             bool  – the same before the story bible, a volume's synopsis, its beat sheet, a
+                                    batch of routes, each chapter plan and each rolling re-plan (default True)
     literary_review         bool  – director adds a non-blocking literary note per chapter (default True)
     story_upkeep            bool  – at the end of an arc, write its digest and settle old threads (default True)
     scene_writing           bool  – director writes planned scenes one by one (default False)
@@ -62,6 +65,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "plan_facts": True,
     "critic_second_look": True,
     "think_checks": True,
+    "think_plans": True,
     "literary_review": True,
     "story_upkeep": True,
     "scene_writing": False,

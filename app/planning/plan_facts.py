@@ -14,6 +14,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.llm.providers import is_local_endpoint
+from app.llm.structured_output import CHECK
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.plan_review import scene_beat
@@ -146,7 +147,7 @@ async def check_plan_facts(
                 {"role": "system", "content": PLAN_FACTS_SYSTEM},
                 {"role": "user", "content": f"{settled}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}"},
             ],
-            temperature=0.1, max_tokens=1500, timeout_seconds=180, workload="planning", schema=CONFLICT_SCHEMA,
+            temperature=0.1, max_tokens=1500, timeout_seconds=180, workload="planning", schema=CONFLICT_SCHEMA, think=CHECK,
         )
     except Exception as exc:  # noqa: BLE001 - an unchecked plan is still usable
         return {**plan, "review": {**review, "facts": counted, "facts_error": str(exc)[:160]}}

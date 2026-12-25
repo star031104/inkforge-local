@@ -62,9 +62,6 @@ LEGACY_CLOUD_BASE_URLS = {
     "xai": "https://api.x.ai/v1",
 }
 
-# How long DeepSeek may reason before a checked answer (``settings.think_effort``).
-REASONING_EFFORTS = ("low", "high", "max")
-
 # Workloads routed to the planning model. Everything else uses the writing model.
 PLANNING_WORKLOADS = frozenset(
     {"planning", "critic", "extraction", "research", "reasoning", "incubation", "audit"}
@@ -86,8 +83,6 @@ class ServerCapabilities:
     chat_template_kwargs: bool = False
     reasoning_budget: bool = False
     thinking_object: bool = False
-    # DeepSeek also takes how long to reason, as ``reasoning_effort``.
-    reasoning_effort: bool = False
     detected: bool = False
 
     def as_dict(self) -> dict[str, Any]:
@@ -109,9 +104,7 @@ def capabilities_for(server: str, *, detected: bool) -> ServerCapabilities:
     if server in {"zhipu", "deepseek"}:
         # Both default to thinking mode server-side; only the nested
         # ``thinking`` switch turns it off.
-        return ServerCapabilities(
-            server=server, thinking_object=True, reasoning_effort=server == "deepseek", detected=detected,
-        )
+        return ServerCapabilities(server=server, thinking_object=True, detected=detected)
     return ServerCapabilities(server=server or "generic", detected=detected)
 
 
@@ -489,8 +482,6 @@ def build_chat_payload(
         if thinking:
             # DeepSeek takes no smaller top_p while it reasons.
             payload["top_p"] = max(0.95, payload["top_p"])
-    if thinking and json_mode and caps.reasoning_effort and settings.get("think_effort") in REASONING_EFFORTS:
-        payload["reasoning_effort"] = settings["think_effort"]
 
     if stream and wants_stream_usage(settings, caps):
         payload["stream_options"] = {"include_usage": True}

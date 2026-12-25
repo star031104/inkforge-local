@@ -61,7 +61,7 @@ def _reading(**extra) -> Reading:
 
 def _answering(verdicts: list[dict], asked: list[str]):
     async def model(_settings, messages, **options):
-        assert options["think"] is True
+        assert options["think"] == structured_output.CHECK
         if "pairs" not in options["schema"]["properties"]:
             return {"conflicts": []}, []
         asked.append(messages[1]["content"])
@@ -179,13 +179,6 @@ def test_only_a_check_that_asks_for_it_reasons_first():
     assert payload({**DEEPSEEK, "enable_thinking": True})["thinking"] == {"type": "disabled"}, "the writer's switch is not the checks'"
     assert payload({**DEEPSEEK, "enable_thinking": True}, json_mode=False)["top_p"] == 0.95
     assert "thinking" not in payload({**DEEPSEEK, "base_url": "https://api.example.com/v1"}, PayloadOptions(think=True))
-    # How long to reason goes along only when a check reasons, and only to DeepSeek.
-    deep, check = {**DEEPSEEK, "think_effort": "low"}, PayloadOptions(think=True)
-    assert payload(deep, check)["reasoning_effort"] == "low" and "reasoning_effort" not in thought
-    zhipu = {**deep, "base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4.6"}
-    writer = {**deep, "enable_thinking": True}
-    for sent in (payload(deep), payload(writer, json_mode=False), payload(zhipu, check), payload({**deep, "think_effort": "lots"}, check)):
-        assert "reasoning_effort" not in sent
 
 
 def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
@@ -199,10 +192,10 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
             raise reply
         return reply
 
-    def ask(settings: dict = DEEPSEEK, **extra):
+    def ask(settings: dict = DEEPSEEK, think: str = structured_output.CHECK, **extra):
         calls.clear()
         return asyncio.run(structured_output.structured_completion(
-            settings, [{"role": "user", "content": "核对"}], max_tokens=1000, timeout_seconds=60, temperature=0.1, think=True, **extra,
+            settings, [{"role": "user", "content": "核对"}], max_tokens=1000, timeout_seconds=60, temperature=0.1, think=think, **extra,
         ))
 
     monkeypatch.setattr(structured_output, "chat_once", fake)
@@ -210,6 +203,14 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     assert ask()[0] == {"ok": 1} and calls == [(True, 1000 + structured_output.THINKING_TOKENS, structured_output.THINKING_SECONDS)]
     replies[:] = [ModelOutputTruncatedError("到上限"), '{"ok": 2}']
     assert ask()[0] == {"ok": 2} and [call[0] for call in calls] == [True, False] and calls[1][1] < 2000
+    for stalled in (httpx.ReadTimeout("停住了"), asyncio.TimeoutError()):
+        replies[:] = [stalled, '{"ok": 6}']
+        result, warnings = ask()
+        assert result == {"ok": 6} and calls == [(True, 1000 + structured_output.THINKING_TOKENS, structured_output.THINKING_SECONDS), (False, 1000, 60)]
+        assert "思考太久" in warnings[0]
+        replies[:] = [stalled]
+        with pytest.raises(type(stalled)):
+            ask({**DEEPSEEK, "think_checks": False})
     refused = httpx.HTTPStatusError("400", request=httpx.Request("POST", "https://x"), response=httpx.Response(400))
     replies[:] = [refused, '{"ok": 3}']
     result, warnings = ask()
@@ -217,3 +218,12 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     for settings in ({**DEEPSEEK, "think_checks": False}, {**DEEPSEEK, "context_budget": 4000}, {**DEEPSEEK, "base_url": "http://127.0.0.1:8080/v1"}):
         replies[:] = ['{"ok": 4}']
         assert ask(settings)[0] == {"ok": 4} and calls[0][0] is False and calls[0][1] == 1000 and calls[0][2] == 60
+    # Plans have a switch of their own; what asks for nothing never reasons.
+    for settings, purpose, thinks in (
+        ({**DEEPSEEK, "think_checks": False}, structured_output.PLAN, True),
+        ({**DEEPSEEK, "think_plans": False}, structured_output.PLAN, False),
+        ({**DEEPSEEK, "think_plans": False}, structured_output.CHECK, True),
+        (DEEPSEEK, "", False),
+    ):
+        replies[:] = ['{"ok": 5}']
+        assert ask(settings, purpose)[0] == {"ok": 5} and calls[0][0] is thinks

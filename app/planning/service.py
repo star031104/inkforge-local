@@ -82,7 +82,7 @@ from app.llm.budget import estimate_tokens
 from app.story.epistemics import render_epistemic_context
 from app.story.debate import plan_debate_entry
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
-from app.llm.structured_output import require_schema
+from app.llm.structured_output import PLAN, require_schema
 from app.llm.json_schemas import CHAPTER_PLAN_SCHEMA
 from app.story.temporal_context import chapter_context
 from app.planning.validation import (
@@ -258,6 +258,7 @@ def build_planning_handlers(
                 ),
                 workload="planning",
                 schema=CHAPTER_PLAN_SCHEMA,
+                think=PLAN,
             )
             route = chapter.get("route", {}) if isinstance(chapter.get("route"), dict) else {}
 
@@ -684,6 +685,7 @@ def build_planning_handlers(
                         timeout_seconds=max(240, 80 * len(expected_numbers)),
                         validate=check_batch,
                         workload="planning",
+                        think=PLAN,
                     )
                     retry_warnings.extend(batch_warnings)
                     if batch_attempt:

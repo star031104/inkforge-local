@@ -18,11 +18,13 @@ import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from app.llm.budget import estimate_tokens
 from app.llm.json_schemas import _ISSUE, object_schema
-from app.llm.providers import is_local_endpoint
+from app.llm.providers import is_local_endpoint, settings_for_workload
+from app.llm.structured_output import CHECK, reasons_first
 from app.review.same_findings import merge_same
 from app.review.second_look import second_look
 from app.story.evidence import (
@@ -115,7 +117,7 @@ CHECKER_SYSTEM = """你是长篇小说一致性审计组的成员。每次只负
 严重度：high=与权威事实明确矛盾或泄露被禁止的真相；medium=有较强证据表明可能断裂；low=轻微问题。
 判定“矛盾”须同时满足三条：前文或设定明确说过（写进 authority_evidence）；本稿对同一人物/物件在同一时间点说法相反（用 evidence_ids 指出）；本稿没有交代变化的过渡叙述（transition 写“无”；若有，写出那句过渡并改报 low 或不报）。成长、揭秘、伤愈等有交代的变化不是矛盾。
 候选草稿每句前有编号，如 [P3-S2]。每个问题必须在 evidence_ids 里给出 1-3 个真实存在的句子编号（连续多句写 "P3-S2~P3-S4"）；evidence 只可选填不超过30字的逐字摘录。
-单一类别最多返回3个问题，多类别合并审计最多6个；message 不超过60字，suggestion 不超过40字。没有问题就返回空数组。
+单一类别最多返回3个问题，多类别合并审计最多8个；message 不超过60字，suggestion 不超过40字。没有问题就返回空数组。
 多类别合并审计时每个问题须用 checker 字段写明类别代号。若最后一条消息列出了带编号的章末钩子，用 hook_status 逐条给出 paid/advanced/ignored；没有钩子就省略。若最后一条消息的章节合同列出 C1、C2 等任务，用 contract_status 逐项回答 done/partial/missing，done 和 partial 要给出能证明的句子编号；没有合同就省略。
 只输出 JSON：{"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","transition":"无/过渡句","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}],"contract_status":[{"id":"C1","status":"done/partial/missing","evidence_ids":["P3-S2"]}]}"""
 
@@ -158,7 +160,7 @@ MERGED_CAP_SHARE = 0.5
 # A cloud model reads far more than this without losing anything: cutting the
 # cast to a few hundred characters is what let contradictions pass unseen.
 CLOUD_CAP_FACTOR = 2.5
-MERGED_MAX_ISSUES = 6
+MERGED_MAX_ISSUES = 8
 
 
 _HOOK_STATUS = {
@@ -684,13 +686,21 @@ def score_critic_risk(signals: dict[str, Any], threshold: int = DEFAULT_RISK_THR
     }
 
 
-def choose_budget(setting: str, risk: dict[str, Any] | None) -> str:
-    """``"full"`` or ``"merged"`` for a ``critic_budget`` setting and a risk score."""
+def choose_budget(setting: str, risk: dict[str, Any] | None, settings: dict[str, Any] | None = None) -> str:
+    """``"full"`` or ``"merged"`` for a ``critic_budget`` setting and a risk score.
+
+    One reading that reasons first finds what five short ones find, for half
+    the price, so an endpoint that can reason needs no risk to be weighed.
+    """
     if setting == "full":
         return "full"
-    if setting == "light":
+    if setting == "light" or (settings and critic_reasons(settings)):
         return "merged"
     return "full" if risk and risk.get("level") == "high" else "merged"
+
+
+def critic_reasons(settings: dict[str, Any]) -> bool:
+    return reasons_first(settings_for_workload(settings, "critic"), CHECK)
 
 
 def _sort_and_score(
@@ -741,14 +751,27 @@ class NoAnswer:
     reason: str
 
 
+async def _all_answers(settings: dict[str, Any], jobs: list[Callable[[], Awaitable[Any]]]) -> list[Any]:
+    """Every result in order: a cloud endpoint is asked all at once, a local model has one slot.
+
+    An error goes on only when all calls have ended, so none is left running behind it.
+    """
+    if not _roomy(settings):
+        return [await job() for job in jobs]
+    answers = await asyncio.gather(*(job() for job in jobs), return_exceptions=True)
+    for answer in answers:
+        if isinstance(answer, BaseException):
+            raise answer
+    return answers
+
+
 async def _ask_checkers(
     settings: dict[str, Any], jobs: list[tuple[Checker, list[dict[str, str]]]], completion: Completion
 ) -> list[tuple[dict[str, Any], list[str]] | NoAnswer]:
     """The answer of every checker, in order.
 
-    All of them read the same draft first.  A cloud endpoint answers one
-    checker alone, which puts that text into its cache, and the rest at once;
-    a local model has one slot and takes them in turn.
+    All of them read the same draft first: one checker is answered alone, which
+    puts that text into the endpoint's cache.
     """
     async def ask(checker: Checker, messages: list[dict[str, str]]) -> tuple[dict[str, Any], list[str]] | NoAnswer:
         try:
@@ -762,6 +785,7 @@ async def _ask_checkers(
                 validate=_validate_checker,
                 schema=CHECKER_SCHEMA,
                 workload="critic",
+                think=CHECK,
             )
         except Exception as exc:  # noqa: BLE001 - one failing checker must not sink the audit
             from app.llm.errors import recoverable_model_error
@@ -771,14 +795,7 @@ async def _ask_checkers(
             return NoAnswer(str(exc))
 
     first = [await ask(*job) for job in jobs[:1]]
-    if not _roomy(settings):
-        return first + [await ask(*job) for job in jobs[1:]]
-    # All calls end before an error goes on, so none is left running behind it.
-    others = await asyncio.gather(*(ask(*job) for job in jobs[1:]), return_exceptions=True)
-    for answer in others:
-        if isinstance(answer, BaseException):
-            raise answer
-    return first + others
+    return first + await _all_answers(settings, [partial(ask, *job) for job in jobs[1:]])
 
 
 async def _run_checkers(
@@ -850,11 +867,12 @@ async def _run_merged(
             settings,
             messages,
             temperature=0.1,
-            max_tokens=1200,
+            max_tokens=1600,
             timeout_seconds=180,
             validate=_validate_checker,
             schema=MERGED_SCHEMA,
             workload="critic",
+            think=CHECK,
         )
     except Exception as exc:  # noqa: BLE001 - escalation to the full set handles it
         from app.llm.errors import recoverable_model_error
@@ -965,7 +983,8 @@ async def _full_audit(
         merged = await _run_merged({**settings, "_critic_budget": "merged"}, blocks, numbered_draft, completion=completion, prepare=prepare)
         calls += 1
         warnings.extend(merged["warnings"])
-        triggers = [item for item in merged["issues"] if _escalates(item, escalate_on, draft)]
+        # A finding that was reasoned out goes to the second look, not to five more readings.
+        triggers = [] if critic_reasons(settings) else [item for item in merged["issues"] if _escalates(item, escalate_on, draft)]
         if merged["failures"] or triggers:
             escalated = True
             merged_report = [{**merged["report"][0], "status": "escalated"}]
@@ -1016,6 +1035,7 @@ async def _verify_prior(
         validate=_validate_verification,
         schema=VERIFY_SCHEMA,
         workload="critic",
+        think=CHECK,
     )
     raw = result.get("results", []) if isinstance(result.get("results"), list) else []
     verdicts = {
@@ -1041,10 +1061,18 @@ async def _verify_audit(
     warnings: list[str] = []
     report: list[dict[str, Any]] = []
     verdicts: dict[str, dict[str, Any]] = {}
-    calls = 0
+    jobs: list[Callable[[], Awaitable[Any]]] = []
     if prior:
-        verdicts, call_warnings = await _verify_prior(settings, prior, numbered_draft, completion=completion, prepare=prepare)
-        calls += 1
+        jobs.append(partial(_verify_prior, settings, prior, numbered_draft, completion=completion, prepare=prepare))
+    if changed:
+        jobs.append(partial(
+            _run_merged, {**settings, "_critic_budget": "verify"}, blocks, numbered_draft, completion=completion, prepare=prepare,
+            messages=delta_messages(blocks, numbered_draft, changed, roomy=_roomy(settings)),
+        ))
+    answers = await _all_answers(settings, jobs)
+    calls = len(jobs)
+    if prior:
+        verdicts, call_warnings = answers[0]
         warnings.extend(call_warnings)
     carried: list[dict[str, Any]] = []
     resolved: list[dict[str, Any]] = []
@@ -1062,11 +1090,7 @@ async def _verify_audit(
     new_issues: list[dict[str, Any]] = []
     dropped = 0
     if changed:
-        delta = await _run_merged(
-            {**settings, "_critic_budget": "verify"}, blocks, numbered_draft, completion=completion, prepare=prepare,
-            messages=delta_messages(blocks, numbered_draft, changed, roomy=_roomy(settings)),
-        )
-        calls += 1
+        delta = answers[-1]
         if delta["failures"]:
             return None
         warnings.extend(delta["warnings"])

@@ -5,6 +5,7 @@ injected by callers, which keeps the transport and story rules separate.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Callable
@@ -27,10 +28,12 @@ __all__ = [
     "structured_completion",
 ]
 
+# What a call may reason for, named after the setting that switches it off.
+CHECK, PLAN = "think_checks", "think_plans"
 # Reasoning counts as output: this much on top of the answer, or none at all.
 THINKING_TOKENS = 32000
 MIN_THINKING_TOKENS = 4000
-THINKING_SECONDS = 600
+THINKING_SECONDS = 420
 
 
 def _escape_control_chars_in_json_strings(text: str) -> str:
@@ -107,9 +110,14 @@ def parse_json_response(raw: str) -> dict[str, Any]:
     return parsed
 
 
-def _thinking_room(settings: dict[str, Any], messages: list[dict[str, str]], answer_tokens: int) -> int:
-    """Tokens to reason with before the answer; 0 without a switch for it or without the space."""
-    if settings.get("think_checks", True) is False or not resolve_capabilities(settings).thinking_object:
+def reasons_first(settings: dict[str, Any], purpose: str) -> bool:
+    """Whether a call may reason first: the author lets it, and the provider has a switch for it."""
+    return bool(purpose) and settings.get(purpose, True) is not False and resolve_capabilities(settings).thinking_object
+
+
+def _thinking_room(settings: dict[str, Any], messages: list[dict[str, str]], answer_tokens: int, purpose: str) -> int:
+    """Tokens to reason with before the answer; 0 when it may not or when there is no space for it."""
+    if not reasons_first(settings, purpose):
         return 0
     room = fit_output_tokens(settings, messages, answer_tokens + THINKING_TOKENS) - answer_tokens
     return room if room >= MIN_THINKING_TOKENS else 0
@@ -127,15 +135,16 @@ async def structured_completion(
     workload: str = "planning",
     error_detail: Callable[[Exception], str] = str,
     schema: dict[str, Any] | None = None,
-    think: bool = False,
+    think: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
     """Generate validated JSON and retry once for malformed or rejected output.
 
     ``schema`` enables constrained decoding when the endpoint supports it
     (llama.cpp ``json_schema`` / vLLM ``response_format``); other endpoints
-    keep ``json_object`` plus the bounded repair below.  ``think`` lets the
-    model reason first where the provider has a switch for it: for checks that
-    compare many lines, not for prose or plain extraction.
+    keep ``json_object`` plus the bounded repair below.  ``think`` (``CHECK`` or
+    ``PLAN``) lets the model reason first where the provider has a switch for
+    it: for checks that compare many lines and for plans, not for prose or
+    plain extraction.
     """
     routed = settings_for_workload(settings, workload)
     routed["_workload"] = workload
@@ -159,16 +168,19 @@ async def structured_completion(
         max_tokens = adapted
     requested_tokens = max_tokens
     max_tokens = fit_output_tokens(routed, messages, max_tokens)
-    room = _thinking_room(routed, messages, max_tokens) if think else 0
+    room = _thinking_room(routed, messages, max_tokens, think)
     if room:
         options = replace(options or PayloadOptions(), think=True)
-        timeout_seconds = max(timeout_seconds, THINKING_SECONDS)
     schema_state = {"options": options}
+
+    def seconds() -> float:
+        thinking = schema_state["options"] is not None and schema_state["options"].think
+        return max(timeout_seconds, THINKING_SECONDS) if thinking else timeout_seconds
 
     async def ask(call_messages: list[dict[str, str]], **kwargs: Any) -> str:
         try:
             return await chat_once(
-                routed, call_messages, json_mode=True, timeout_seconds=timeout_seconds,
+                routed, call_messages, json_mode=True, timeout_seconds=seconds(),
                 options=schema_state["options"], **kwargs,
             )
         except httpx.HTTPStatusError as exc:
@@ -181,14 +193,23 @@ async def structured_completion(
             schema_state["options"] = None
             warnings.append(f"模型服务拒绝了 {refused}（400），已改用普通 JSON 模式")
             return await chat_once(
-                routed, call_messages, json_mode=True, timeout_seconds=timeout_seconds,
+                routed, call_messages, json_mode=True, timeout_seconds=seconds(),
                 options=None, **kwargs,
             )
 
     if max_tokens < requested_tokens:
         warnings.append(f"保留全部输入，按剩余上下文将本批输出预算调整为 {max_tokens} tokens")
     try:
-        raw = await ask(messages, temperature=temperature, max_tokens=max_tokens + room)
+        try:
+            raw = await ask(messages, temperature=temperature, max_tokens=max_tokens + room)
+        except (httpx.TimeoutException, asyncio.TimeoutError):
+            if not room:
+                raise
+            # A stalled train of thought is not worth a second wait.
+            room = 0
+            schema_state["options"] = options and replace(options, think=False)
+            warnings.append("思考太久没有写出答案，已改为直接回答")
+            raw = await ask(messages, temperature=temperature, max_tokens=max_tokens)
         result = parse_json_response(raw)
         if validate:
             validate(result)

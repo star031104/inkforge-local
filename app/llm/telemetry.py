@@ -530,8 +530,10 @@ def output_profile(model: str, workload: str) -> dict[str, Any]:
                 str(call.get("finish_reason", "")).lower() in TRUNCATION_REASONS
                 for call in calls
             )
+            # What a call reasoned before its answer has an allowance of its own.
             outputs = sorted(
-                int(call.get("completion_tokens") or call.get("estimated_completion_tokens") or 0)
+                max(0, int(call.get("completion_tokens") or call.get("estimated_completion_tokens") or 0)
+                    - int(call.get("reasoning_tokens") or 0))
                 for call in calls
             )
             index = min(len(outputs) - 1, max(0, int(round(0.9 * (len(outputs) - 1)))))

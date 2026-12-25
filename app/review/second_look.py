@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
 from app.story.evidence import (
     CONTRADICTION_CHECKERS,
     _parse_ids,
@@ -163,6 +164,7 @@ async def second_look(
             validate=_validate,
             schema=SECOND_LOOK_SCHEMA,
             workload="critic",
+            think=CHECK,
         )
     except Exception as exc:  # noqa: BLE001 - without a second look the first reading stands
         from app.llm.errors import recoverable_model_error
