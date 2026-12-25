@@ -13,6 +13,7 @@ from typing import Any
 from app.story.continuity_state import INJURY_STATE_LABELS, injury_states, render_items
 from app.story.epistemics import _active_character_names, pick_ledger
 from app.story.lore import activate_lore
+from app.story.matters import render_reckoning
 from app.story.memory import relevance
 
 LEDGER_ITEMS = 8
@@ -244,6 +245,7 @@ def render_settled(project: dict[str, Any], scene_text: str, index: int, *, scal
         ("东西现在在哪", render_items(project, index, scene_text)),
         ("没好的伤", render_injuries(project, index)),
         ("设定", render_lore(project, scene_text, index, size(2400))),
+        ("日子、期限和没办完的事（天数由程序按日期算好）", render_reckoning(project, index, scene_text)),
         ("已经发生的事", render_events(project, scene_text, index, size(3600))),
         ("已经确定的事实", render_facts(project, scene_text, size(2000))),
         ("上一章", before),

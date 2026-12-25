@@ -1,0 +1,197 @@
+"""Things left unfinished: deadlines, work in progress, and running counts.
+
+A long story forgets these first.  Four days are given to move the registers,
+and three chapters later there are four days left again; the April sheets are
+copied twice; the seventh night stays the seventh.  Each chapter's extraction
+notes who owes what to whom and how far it has come, the program works out
+the day it falls due and where a count stands today, and planner, writer and
+critics read the same lines.
+
+Stored as an append-only, chapter-stamped log in ``memory.matters`` like the
+item events, so the view of any earlier chapter stays correct.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any
+
+from app.story.calendar import days_between, later_day, parse_story_dates
+from app.story.day_count import day_table, distance_label
+from app.story.memory import relevance
+
+STATUSES = {
+    "open": "open", "done": "done", "dropped": "dropped",
+    "未完": "open", "进行中": "open", "已完成": "done", "完成": "done", "办完": "done", "作废": "dropped", "取消": "dropped",
+}
+CODE = re.compile(r"^\W*K?(\d{1,3})\W*$", re.IGNORECASE)
+LINES = 12
+# Without a deadline, a matter nobody has touched for this many chapters is no longer pressing.
+QUIET_CHAPTERS = 10
+MAX_DAYS = 400
+RECENT_CHAPTERS = 5
+
+
+def _integer(value: Any) -> int:
+    match = re.search(r"\d+", str(value if value is not None else ""))
+    return int(match.group()) if match else 0
+
+
+def _due(raw: dict[str, Any], today: str) -> str:
+    """The day it falls due: as written, or counted from the chapter's own day."""
+    written = parse_story_dates(raw.get("due"))
+    if written and written[-1].exact:
+        return str(raw["due"]).strip()[:40]
+    days = _integer(raw.get("days"))
+    return later_day(today, days) if 0 < days <= MAX_DAYS else ""
+
+
+def matter_states(memory: dict[str, Any], before_number: int = 0) -> dict[str, dict[str, Any]]:
+    """The latest entry of every matter from chapters before ``before_number``."""
+    states: dict[str, dict[str, Any]] = {}
+    entries = sorted(
+        (item for item in memory.get("matters", []) if isinstance(item, dict) and item.get("code")),
+        key=lambda item: int(item.get("chapter_number", 0) or 0),
+    )
+    for item in entries:
+        if before_number and int(item.get("chapter_number", 0) or 0) >= before_number:
+            continue
+        earlier = states.get(item["code"], {})
+        kept = {key: item.get(key) or earlier.get(key, "") for key in ("what", "who", "to", "due", "set_chapter", "set_date")}
+        states[item["code"]] = {**earlier, **item, **kept}
+    return states
+
+
+def _known_code(raw: dict[str, Any], states: dict[str, dict[str, Any]]) -> str:
+    match = CODE.match(str(raw.get("id", "") or ""))
+    code = f"K{int(match.group(1))}" if match else ""
+    return code if code in states else ""
+
+
+def apply_matter_updates(
+    memory: dict[str, Any],
+    chapter: dict[str, Any],
+    number: int,
+    result: dict[str, Any],
+    verify: Callable[[Any], tuple[str, bool]],
+) -> list[str]:
+    """Append the matters of one accepted chapter; settling it again replaces them."""
+    chapter_id = str(chapter.get("id", ""))
+    memory["matters"] = [
+        item for item in memory.get("matters", [])
+        if isinstance(item, dict) and str(item.get("source_chapter_id", "")) != chapter_id
+    ]
+    today = str(chapter.get("story_date", "") or "")
+    warnings = []
+    for raw in result.get("matters", []) or []:
+        if not isinstance(raw, dict):
+            continue
+        states = matter_states(memory)
+        code = _known_code(raw, states)
+        what = str(raw.get("what", "") or "").strip()[:60]
+        if len(what) < 4 and not code:
+            continue
+        quote, verified = verify(raw.get("evidence"))
+        if not verified:
+            warnings.append(f"“{what or code}”的期限或进度缺少可核验正文证据，未写入")
+            continue
+        if not code:
+            code = f"K{max((int(item[1:]) for item in states), default=0) + 1}"
+        memory["matters"].append({
+            "code": code, "what": what,
+            "who": str(raw.get("who", "") or "").strip()[:24], "to": str(raw.get("to", "") or "").strip()[:24],
+            "due": _due(raw, today), "progress": str(raw.get("progress", "") or "").strip()[:60],
+            "count": min(_integer(raw.get("count")), 9999),
+            "status": STATUSES.get(str(raw.get("status", "") or "").strip().lower(), "open"),
+            **({} if code in states else {"set_chapter": number, "set_date": today}),
+            "date": today, "chapter_number": number, "source_chapter_id": chapter_id, "evidence": quote,
+        })
+    memory["matters"] = memory["matters"][-400:]
+    return warnings
+
+
+def _due_text(due: str, today: str) -> str:
+    gap = days_between(today, due) if due else None
+    if not due:
+        return ""
+    if gap is None:
+        return f"{due}到期"
+    return f"{due}到期，" + (f"已经过期 {-gap} 天" if gap < 0 else distance_label(gap))
+
+
+def _count_text(item: dict[str, Any], today: str) -> str:
+    """Where a count that grows by one a day stands today."""
+    count, passed = int(item.get("count", 0) or 0), days_between(item.get("date"), today)
+    if not count:
+        return ""
+    if passed is None or passed <= 0:
+        return f"数到第 {count}"
+    return f"{item.get('date')}数到第 {count}，照每天都算，今天是第 {count + passed}"
+
+
+def matter_line(item: dict[str, Any], today: str) -> str:
+    where = f"第{item.get('set_chapter') or item.get('chapter_number')}章"
+    if item.get("set_date"):
+        where += f"，{item['set_date']}定下"
+    people = "，".join(part for part in (
+        f"{item['who']}来办" if item.get("who") else "", f"{item['to']}在等" if item.get("to") else ""
+    ) if part)
+    parts = [f"{item.get('what')}（{where}{'；' + people if people else ''}）"]
+    if due := _due_text(str(item.get("due", "") or ""), today):
+        parts.append(due)
+    if item.get("progress"):
+        parts.append(f"到第{item.get('chapter_number')}章：{item['progress']}")
+    if counted := _count_text(item, today):
+        parts.append(counted)
+    return "；".join(parts)
+
+
+def open_matters(project: dict[str, Any], index: int, focus: str = "", limit: int = LINES) -> list[dict[str, Any]]:
+    """What is still open before chapter ``index + 1``: the chapter's own things first."""
+    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
+    rows = [
+        item for item in matter_states(memory, index + 1).values()
+        if item.get("status") == "open"
+        and (item.get("due") or index + 1 - int(item.get("chapter_number", 0) or 0) <= QUIET_CHAPTERS)
+    ]
+    rows.sort(
+        key=lambda item: (relevance(focus, f"{item.get('what')}{item.get('who')}{item.get('to')}") if focus else 0,
+                          int(item.get("chapter_number", 0) or 0)),
+        reverse=True,
+    )
+    return rows[:limit]
+
+
+def render_matters(project: dict[str, Any], index: int, today: str, focus: str = "", *, codes: bool = False) -> str:
+    """One line per open matter, with its days counted from ``today``."""
+    lines = []
+    for item in open_matters(project, index, focus):
+        code = f"[{item['code']}] " if codes else ""
+        lines.append(f"- {code}{matter_line(item, today)}")
+    return "\n".join(lines)
+
+
+def chapter_day(project: dict[str, Any], index: int) -> str:
+    """The story day of a chapter, or of the last dated chapter before it."""
+    chapters = project.get("chapters", [])
+    for chapter in reversed(chapters[: index + 1]):
+        if parse_story_dates(chapter.get("story_date")):
+            return str(chapter["story_date"])
+    return ""
+
+
+def render_reckoning(project: dict[str, Any], index: int, *texts: str) -> str:
+    """Every day and deadline chapter ``index + 1`` touches, counted from its own day."""
+    chapters = project.get("chapters", [])
+    today = chapter_day(project, index)
+    fixed = [
+        (str(item.get("date", "")), str(item.get("event", ""))) for item in project.get("planning", {}).get("fixed_dates", [])
+        if isinstance(item, dict)
+    ]
+    behind = [
+        (str(chapter.get("story_date", "")), f"第{number}章")
+        for number, chapter in enumerate(chapters[max(0, index - RECENT_CHAPTERS): index], start=max(0, index - RECENT_CHAPTERS) + 1)
+    ]
+    table = day_table(today, texts, [*fixed, *reversed(behind)])
+    matters = render_matters(project, index, today, "\n".join(texts))
+    return "\n".join(part for part in (table, f"没办完的事：\n{matters}" if matters else "") if part)

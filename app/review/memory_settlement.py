@@ -15,6 +15,7 @@ from app.story.chapter_moves import normalize_moves
 from app.story.memory import normalize_thread_status, normalize_thread_timing
 from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
 from app.story.continuity_state import apply_continuity_updates
+from app.story.matters import apply_matter_updates
 from app.story.thread_ledger import find_same_thread, new_thread_allowance, open_threads, thread_tier
 from app.story.temporal_context import DYNAMIC_FIELDS, finish_memory_rebuild, prepare_memory_rebuild
 
@@ -106,6 +107,7 @@ def _retire_provisional_memory(project: dict[str, Any], chapter: dict[str, Any],
     keep("description_ledger", lambda item: item.get("chapter_id") == chapter_id)
     keep("item_events", lambda item: item.get("source_chapter_id") == chapter_id)
     keep("injury_events", lambda item: item.get("source_chapter_id") == chapter_id)
+    keep("matters", lambda item: item.get("source_chapter_id") == chapter_id)
     keep("plot_threads", lambda item: (
         item.get("chapter_id") == chapter_id and item.get("last_chapter_id") == chapter_id
     ))
@@ -627,6 +629,12 @@ def _apply_director_memory(
             result,
             lambda evidence: _verified_evidence(accepted_content, evidence),
             prose=accepted_content,
+        )
+    )
+    # Deadlines, unfinished work and running counts, dated by the chapter's own day.
+    warnings.extend(
+        apply_matter_updates(
+            memory, chapter, number, result, lambda evidence: _verified_evidence(accepted_content, evidence)
         )
     )
     # Only evidence-backed updates from an accepted chapter are projected into

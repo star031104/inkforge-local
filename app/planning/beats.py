@@ -17,37 +17,31 @@ from typing import Any
 from app.core.text import bounded_excerpt
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
+from app.planning.beat_review import (
+    SAME_AS_EARLIER,
+    badness,
+    complete_beats,
+    review_beats,
+    settle_climax,
+    staged,
+)
 from app.planning.incidents import imagine_incidents
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
 from app.planning.reveals import known_words, leaks, split_answers
-from app.planning.route_validation import takes_turn, volume_beat
+from app.planning.route_validation import volume_beat
+from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
-from app.story.calendar import gap_days, parse_story_dates, runs_backwards
-from app.story.clock import clock_problems
-from app.story.chapter_moves import SEATED_KINDS, about_records, move_kind
+from app.story.calendar import StoryDate, gap_days, parse_story_dates
+from app.story.chapter_moves import move_kind
 from app.story.memory import lexical_similarity, terms
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 CLOUD_BATCH = 24
+# Days a fixed day may lie outside a volume and still belong to it.
+DAY_SLACK = 3
 LOCAL_BATCH = 8
-SAME_IN_VOLUME = 0.55
-SAME_AS_EARLIER = 0.5
-MAX_DUTIES = 2
-OPENING_CHAPTERS = 3
-CLIMAX_FROM, CLIMAX_TO = 0.6, 0.88
-# Devices that turn a volume into one long cat-and-mouse game when overused.
-DEVICES = {
-    "限期逼迫": re.compile(r"限[他她其]?[一二三四五六七八九十两半]{1,2}(?:日|天|个?时辰)|[三五七十]日之内|[三五七十]日内"),
-    "查抄搜检": re.compile(r"查抄|搜检|搜查|抄没|查封|搜屋"),
-    "藏匿转移": re.compile(r"藏[好起在入进匿]|藏匿|转移|调包|掉包"),
-    "偷听尾随": re.compile(r"偷听|窃听|尾随|跟踪"),
-}
-MAX_DEVICE_USES = 2
-# Shares of a volume that may turn on documents, or on people sitting and talking.
-RECORDS_SHARE = 1 / 3
-SEATED_SHARE = 0.6
 CLOUD_ROUNDS, LOCAL_ROUNDS = 3, 2
 LATER_LIMIT = 30
 # A later event is close to a chapter when this much of its wording is on stage.
@@ -119,23 +113,40 @@ def numbered_volumes(expanded: list[dict[str, Any]], contracts: list[dict[str, A
     ]
 
 
-def dates_in_volume(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[str, str]]:
-    """The author's fixed days that fall inside this volume."""
-    fixed = project.get("planning", {}).get("fixed_dates", [])
-    index, total = _position(project, volume)
+def _inside(date: StoryDate, volume: dict[str, Any], slack: int = 0) -> bool:
     span = parse_story_dates(volume.get("time_span"))
+    if len(span) < 2:
+        return False
+    after, before = gap_days(span[0], date), gap_days(date, span[-1])
+    return after is not None and before is not None and after >= -slack and before >= -slack
+
+
+def dates_in_volume(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[str, str]]:
+    """The author's fixed days that fall inside this volume.
+
+    A day just outside every span belongs to the volume it is nearest to; one
+    that an earlier volume already lived through is over.
+    """
+    index, total = _position(project, volume)
+    volumes = project.get("planning", {}).get("volumes", [])
     inside = []
-    for item in fixed:
+    for item in project.get("planning", {}).get("fixed_dates", []):
         dates = parse_story_dates(item.get("date"))
-        if not dates:
+        if not dates or any(_inside(dates[0], other) for other in volumes[:index]):
             continue
-        if len(span) >= 2:
-            after, before = gap_days(span[0], dates[0]), gap_days(dates[0], span[-1])
-            if after is not None and before is not None and after >= -3 and before >= -3:
-                inside.append(item)
-        elif index == total - 1:
+        near = _inside(dates[0], volume, DAY_SLACK) and not any(_inside(dates[0], other) for other in volumes[index + 1:])
+        undated = index == total - 1 and len(parse_story_dates(volume.get("time_span"))) < 2
+        if near or undated:
             inside.append(item)
     return inside
+
+
+def volume_finale(project: dict[str, Any], volume: dict[str, Any]) -> Finale | None:
+    """The author's last fixed day when it closes the book."""
+    index, total = _position(project, volume)
+    if index != total - 1:
+        return None
+    return plan_finale(dates_in_volume(project, volume), volume.get("time_span"), *_span(volume))
 
 
 def _names(item: dict[str, Any]) -> list[str]:
@@ -214,7 +225,11 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
     add("P", [f"让{item['name']}（{str(item.get('role', ''))[:40]}）出场，并且真正影响一件事" for item in unused_people(project, volume)])
     if index == total - 1:
         ending = planning.get("master", {}).get("ending_state") or volume.get("ending_state", "")
-        add("E", [f"高潮之后写结局与代价：{str(ending)[:160]}"] if ending else [])
+        finale = volume_finale(project, volume)
+        chapters = len(finale.after) + 1 if finale else max(1, ending_chapters(start, end))
+        for number, part in enumerate(ending_parts(ending, chapters), start=1):
+            when = f"{finale.date}当天的结果" if finale and number == 1 else "高潮之后的后果，单独写一章"
+            duties.append({"code": f"E{number}", "kind": "E", "text": f"{when}：{part}", "part": part})
     return duties
 
 
@@ -250,214 +265,6 @@ def normalize_beats(raw: Any, numbers: list[int], codes: set[str]) -> list[dict[
         }
     empty = {"date": "", "scene": "", "event": "", "method": "", "covers": [], "reader_learns": "", "climax": False}
     return [rows.get(number) or {"number": number, **empty, "covers": []} for number in numbers]
-
-
-def _climax_window(start: int, end: int) -> tuple[int, int]:
-    count = end - start + 1
-    low = start + math.ceil(count * CLIMAX_FROM) - 1
-    high = start + max(math.floor(count * CLIMAX_TO) - 1, 0)
-    return min(low, end), max(min(low, end), min(high, end - 1 if count > 1 else end))
-
-
-def _staging_problems(beats: list[dict[str, Any]]) -> list[str]:
-    """Too much paperwork, too much sitting down, or no scene at all."""
-    problems: list[str] = []
-    records = [item for item in beats if about_records(item["event"])]
-    limit = max(1, math.ceil(len(beats) * RECORDS_SHARE))
-    if len(records) > limit:
-        # A chapter without a turn of its own is the easier one to change.
-        loose = sorted(records, key=lambda item: any(code[0] in "TD" for code in item["covers"]))[: len(records) - limit]
-        problems.append(
-            f"第 {'、'.join(str(item['number']) for item in records)} 章都围着簿册、记录、抄件打转，最多 {limit} 章。"
-            f"把第 {'、'.join(str(number) for number in sorted(item['number'] for item in loose))} 章换成现场出的事或人物动手做的事，"
-            "纸面的东西不再出现在 event 里"
-        )
-    seated = [item["number"] for item in beats if item["method"] in SEATED_KINDS]
-    room = max(1, math.floor(len(beats) * SEATED_SHARE))
-    if len(seated) > room:
-        problems.append(
-            f"第 {'、'.join(map(str, seated))} 章都是坐下来说话或看文书，合起来最多 {room} 章；"
-            f"至少再有 {len(seated) - room} 章改成动手做成、救人照料、外出奔走、逃离转移、武力冲突或应付意外，event 也要跟着改"
-        )
-    bare = [str(item["number"]) for item in beats if len(item["scene"]) < 6]
-    if bare:
-        problems.append(f"第 {'、'.join(bare)} 章没有写 scene：在哪里，正赶上什么看得见的事")
-    return problems
-
-
-def _early_answers(beats: list[dict[str, Any]], duties: list[dict[str, str]], known: set[str]) -> list[str]:
-    """Chapters whose event tells the answer of a mystery that is answered later."""
-    problems = []
-    for duty in duties:
-        if duty["kind"] != "M" or not duty["truth"]:
-            continue
-        placed = [item["number"] for item in beats if duty["code"] in item["covers"]]
-        until = max(placed, default=0) if duty["revealed"] else beats[-1]["number"] + 1
-        for item in beats:
-            if item["number"] < until and leaks([item["event"]], [{**duty, "reveal_chapter": until}], known):
-                problems.append(f"第 {item['number']} 章把谜团“{duty['question']}”的答案写出来了，这一章只能露出一条线索")
-    return problems
-
-
-def review_beats(
-    beats: list[dict[str, Any]], duties: list[dict[str, str]], *,
-    span: tuple[int, int], final: bool, before: str = "", earlier: list[str] | None = None,
-    names: Iterable[str] = (), known: set[str] | None = None,
-) -> list[str]:
-    """What is wrong with a sheet, in words the planner can act on."""
-    problems: list[str] = []
-    empty = [str(item["number"]) for item in beats if len(item["event"]) < 10]
-    if empty:
-        problems.append(f"第 {'、'.join(empty)} 章没有写出具体事件")
-    placed = [code for item in beats for code in item["covers"]]
-    missing = [item for item in duties if item["code"] not in placed]
-    if missing:
-        problems.append("还有必排事项没有落到任何一章：" + "；".join(f"{item['code']} {item['text'][:60]}" for item in missing))
-    turns = [
-        (item["number"], duty["text"]) for item in beats for duty in duties
-        if duty["kind"] == "T" and duty["code"] in item["covers"]
-    ]
-    for item in beats:
-        taken = next(((number, turn) for number, turn in turns if number > item["number"] and takes_turn(item["event"], turn, names)), None)
-        if taken:
-            problems.append(
-                f"第 {item['number']} 章把第 {taken[0]} 章的关键转折提前写掉了（{taken[1][:40]}），它只能写到那之前的一步"
-            )
-    crowded = [str(item["number"]) for item in beats if len([c for c in item["covers"] if c[0] != "R"]) > MAX_DUTIES + 1]
-    if crowded:
-        problems.append(f"第 {'、'.join(crowded)} 章塞了太多必排事项，挪一些到别的章")
-    previous = before
-    for item in beats:
-        if item["date"] and previous and runs_backwards(previous, item["date"]):
-            problems.append(f"第 {item['number']} 章的日期 {item['date']} 早于前面的 {previous}")
-        previous = item["date"] or previous
-    undated = [str(item["number"]) for item in beats if not parse_story_dates(item["date"])]
-    if undated and len(undated) < len(beats):
-        problems.append(f"第 {'、'.join(undated)} 章没有写清日期")
-    for position, item in enumerate(beats):
-        twin = next(
-            (other for other in beats[:position] if lexical_similarity(item["event"], other["event"]) >= SAME_IN_VOLUME),
-            None,
-        )
-        if twin:
-            problems.append(f"第 {item['number']} 章和第 {twin['number']} 章写的是同一件事")
-        told = next((text for text in earlier or [] if lexical_similarity(item["event"], text) >= SAME_AS_EARLIER), "")
-        if told:
-            problems.append(f"第 {item['number']} 章重复了前面各卷已经发生的事：{told[:50]}")
-    for position in range(2, len(beats)):
-        methods = [beats[position - step]["method"] for step in range(3)]
-        if methods[0] and len(set(methods)) == 1:
-            problems.append(f"第 {beats[position - 2]['number']}-{beats[position]['number']} 章连续用“{methods[0]}”推进")
-            break
-    for name, pattern in DEVICES.items():
-        used = [str(item["number"]) for item in beats if pattern.search(f"{item['event']}{item['method']}")]
-        if len(used) > MAX_DEVICE_USES:
-            problems.append(f"“{name}”在第 {'、'.join(used)} 章反复使用，最多保留两次，其余换一种推进")
-    problems += _staging_problems(beats) + _early_answers(beats, duties, known or set())
-    problems += clock_problems(item["event"] for item in beats)
-    start, end = span
-    if final and end - start >= 5:
-        low, high = _climax_window(start, end)
-        climax = [item["number"] for item in beats if item["climax"]]
-        if beats[-1]["number"] >= low and (not climax or not low <= climax[0] <= high):
-            problems.append(f"高潮要放在第 {low}-{high} 章之间，后面留出结局和各人的代价，不能堆在最后一章")
-    opening = [item for item in beats if start == 1 and item["number"] <= OPENING_CHAPTERS]
-    unexplained = [str(item["number"]) for item in opening if len(item["reader_learns"]) < 8]
-    if unexplained:
-        problems.append(f"第 {'、'.join(unexplained)} 章没有写 reader_learns，读者会不清楚主角是谁、为什么着急")
-    return problems
-
-
-def _badness(problems: list[str]) -> tuple[int, int]:
-    """Fewer problems first, then fewer chapters named in them."""
-    return len(problems), sum(len(re.findall(r"\d+", text)) for text in problems)
-
-
-def _repair_dates(beats: list[dict[str, Any]], before: str) -> None:
-    """A date that runs back is worse than none: clear it."""
-    previous = before
-    for item in beats:
-        if item["date"] and previous and runs_backwards(previous, item["date"]):
-            item["date"] = ""
-        previous = item["date"] or previous
-
-
-def _slot(beats: list[dict[str, Any]], wanted: int, *, turn: bool = False) -> dict[str, Any]:
-    """The chapter nearest to ``wanted`` that still has room."""
-    def cost(item: dict[str, Any]) -> tuple[int, int]:
-        load = len(item["covers"])
-        blocked = turn and any(code.startswith("T") for code in item["covers"])
-        return (99 if blocked else max(0, load - 1)), abs(item["number"] - wanted)
-    return min(beats, key=cost)
-
-
-def _give_turn(beats: list[dict[str, Any]], turns: list[dict[str, str]], duty: dict[str, str], wanted: int) -> dict[str, Any]:
-    """The chapter that carries a turn the model left out, in the order of the turns.
-
-    A chapter nothing else depends on gives its event up; two events in one
-    chapter would leave no room for either.
-    """
-    order = turns.index(duty)
-    where = {code: item["number"] for item in beats for code in item["covers"]}
-    low = max([where[item["code"]] for item in turns[:order] if item["code"] in where], default=0)
-    high = min([where[item["code"]] for item in turns[order + 1:] if item["code"] in where], default=beats[-1]["number"] + 1)
-    between = [item for item in beats if low < item["number"] < high] or beats
-    free = [item for item in between if not item["covers"]]
-    if not free:
-        return _slot(between, wanted, turn=True)
-    target = min(free, key=lambda item: abs(item["number"] - wanted))
-    target.update({"event": duty["text"][:200], "scene": "", "method": ""})
-    return target
-
-
-def complete_beats(
-    beats: list[dict[str, Any]], duties: list[dict[str, str]], *,
-    span: tuple[int, int], final: bool, before: str = "",
-) -> list[dict[str, Any]]:
-    """Place by code whatever the model left out."""
-    _repair_dates(beats, before)
-    start, end = span
-    placed = {code for item in beats for code in item["covers"]}
-    turns = [item for item in duties if item["kind"] == "T"]
-    last_turn = _climax_window(start, end)[1] if final and end - start >= 5 else end
-    for duty in duties:
-        if duty["code"] in placed:
-            continue
-        order = [item for item in duties if item["kind"] == duty["kind"]].index(duty)
-        same = len([item for item in duties if item["kind"] == duty["kind"]])
-        if duty["kind"] == "R":
-            target = beats[0]
-        elif duty["kind"] == "E":
-            target = beats[-1]
-        elif duty["kind"] == "D":
-            dates = parse_story_dates(duty["text"].split("：")[0])
-            target = next(
-                (
-                    item for item in beats
-                    if (own := parse_story_dates(item["date"])) and dates
-                    and (gap := gap_days(dates[0], own[-1])) is not None and gap >= 0
-                ),
-                beats[-1],
-            )
-        else:
-            wanted = start + round((order + 1) * (last_turn - start) / max(1, len(turns) if duty["kind"] == "T" else same + 1))
-            target = _give_turn(beats, turns, duty, wanted) if duty["kind"] == "T" else _slot(beats, wanted)
-        target["covers"].append(duty["code"])
-    return beats
-
-
-def settle_climax(beats: list[dict[str, Any]], *, span: tuple[int, int], final: bool) -> None:
-    """Exactly one climax in the last volume, early enough to leave an ending."""
-    start, end = span
-    low, high = _climax_window(start, end)
-    chosen = None
-    if final and end - start >= 5:
-        inside = [item for item in beats if low <= item["number"] <= high]
-        with_turn = [item for item in inside if any(code.startswith("T") for code in item["covers"])]
-        marked = [item for item in inside if item["climax"]]
-        chosen = (marked or with_turn[-1:] or inside[-1:] or [None])[0]
-    for item in beats:
-        item["climax"] = item is chosen
 
 
 def _year_prefix(*texts: Any) -> str:
@@ -546,6 +353,17 @@ def settled_event(project: dict[str, Any], volume: dict[str, Any], number: int) 
     return str(chapter.get("summary", ""))[:300] if str(chapter.get("content", "")).strip() else ""
 
 
+def _last_day(volumes: list[dict[str, Any]]) -> str:
+    """The last day the sheets of these volumes reach."""
+    return next(
+        (
+            str(row.get("date", "")) for item in reversed(volumes)
+            for row in reversed(item.get("beats", [])) if parse_story_dates(row.get("date"))
+        ),
+        "",
+    )
+
+
 def beats_context(
     project: dict[str, Any], volume: dict[str, Any], duties: list[dict[str, str]],
     numbers: list[int], done: list[dict[str, Any]], incidents: list[str],
@@ -564,6 +382,8 @@ def beats_context(
     settled = "\n".join(f"第{number}章：{text}" for number in numbers if (text := settled_event(project, volume, number)))
     earlier_rows = "\n".join(f"第{item['number']}章 {item['date']}：{item['event']}" for item in done)
     happenings = "\n".join(f"{number}. {text}" for number, text in enumerate(incidents, start=1))
+    finale = volume_finale(project, volume)
+    division = "\n".join(finale_lines(finale, start, _last_day(volumes[:index]))) if finale else ""
     return f"""{author_block(project, project.get('production_spec', ''), 5000, 1500)}
 【全书方向】
 核心冲突：{str(master.get('central_conflict', ''))[:360]}
@@ -582,7 +402,7 @@ def beats_context(
 冲突：{volume.get('conflict', '')}
 梗概：{volume.get('synopsis', '')}
 卷末状态：{volume.get('ending_state', '')}
-【下一卷（本卷不得写到）】
+{f"【章数和日子怎么分】{chr(10)}{division}{chr(10)}" if division else ''}【下一卷（本卷不得写到）】
 {f"《{following.get('title', '')}》：{str(following.get('goal', ''))[:160]}" if following else '没有下一卷'}
 【必排事项】
 {listed or '无'}
@@ -603,18 +423,14 @@ async def plan_volume_beats(
     chapters = list(range(start, end + 1))
     groups = [chapters[offset: offset + size] for offset in range(0, len(chapters), size)]
     duties = volume_duties(project, volume)
+    finale = volume_finale(project, volume)
     names, known = character_name_bigrams(project), known_words(project)
     earlier = [
         text for item in earlier_volumes(project, volume)
         for number in range(_span(item)[0], _span(item)[1] + 1) if (text := _chapter_event(item, number))
     ]
-    before = next(
-        (
-            str(row.get("date", "")) for item in reversed(earlier_volumes(project, volume))
-            for row in reversed(item.get("beats", [])) if parse_story_dates(row.get("date"))
-        ),
-        "",
-    )
+    scenes = [(int(row["number"]), staged(row)) for item in earlier_volumes(project, volume) for row in item.get("beats", [])]
+    before = _last_day(earlier_volumes(project, volume))
     done: list[dict[str, Any]] = []
     written = [text for number in chapters if (text := settled_event(project, volume, number))]
     incidents, warnings = await imagine_incidents(project, volume, earlier + written, completion)
@@ -627,7 +443,7 @@ async def plan_volume_beats(
             {"role": "user", "content": beats_context(project, volume, share, numbers, done, incidents)},
         ]
         last_date = next((item["date"] for item in reversed(done) if item["date"]), before)
-        checks = {"span": (start, end), "final": final, "before": last_date}
+        checks = {"span": (start, end), "final": final, "before": last_date, "names": names, "finale": finale}
         told = earlier + [item["event"] for item in done]
         best: list[dict[str, Any]] | None = None
         found: list[str] = []
@@ -649,8 +465,11 @@ async def plan_volume_beats(
                 break
             warnings.extend(notes)
             beats = normalize_beats(result, numbers, codes)
-            problems = review_beats(beats, share, earlier=told, names=names, known=known, **checks)
-            if best is None or _badness(problems) < _badness(found):
+            problems = review_beats(
+                beats, share, earlier=told, known=known,
+                scenes=[*scenes, *((item["number"], staged(item)) for item in done)], **checks,
+            )
+            if best is None or badness(problems) < badness(found):
                 best, found = beats, problems
             if not found:
                 break
@@ -663,7 +482,7 @@ async def plan_volume_beats(
         done.extend(rows)
     for item in done:
         item["event"] = settled_event(project, volume, item["number"]) or item["event"]
-    settle_climax(done, span=(start, end), final=final)
+    settle_climax(done, span=(start, end), final=final, finale=finale)
     fixed = project.get("planning", {}).get("fixed_dates", [])
     carry_year(done, _year_prefix(before, volume.get("time_span"), *(item.get("date") for item in fixed)))
     return saved_beats(done, duties), warnings

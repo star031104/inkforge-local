@@ -18,8 +18,10 @@ from app.llm.providers import is_local_endpoint
 from app.planning.plan_review import scene_beat
 from app.planning.rolling_replan import route_is_locked
 from app.story.authority_text import render_settled
+from app.story.day_count import correct_day_counts
 from app.story.evidence import verify_quote
 from app.story.fact_slips import slip_lines
+from app.story.matters import chapter_day
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -53,7 +55,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 2. 做过的事：计划把前面已经发生的事当作头一回再安排一遍（再交一次、再发现一次、再揭穿一次、再定一次期限）。
 3. 人物：计划让人物做设定写明做不到的事，或者改了设定里的身份、数字、物件的来历和含义。
 4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事。
-5. 时间：计划的日期、早晚、限期的第几天，和上一章结束的时间接不上。
+5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上。本章日期以程序给的为准，不要改早也不要改晚。
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
 不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到）；事实里没有提到的事；写法可以更好。拿不准就不报。
 改写要求：
@@ -93,6 +95,23 @@ def _set_row(plan: dict[str, Any], code: str, text: str) -> None:
     if code == "ending_hook" and plan.get("exit_state") == plan.get("ending_hook"):
         plan["exit_state"] = text
     plan[code] = text
+
+
+def _count_days(project: dict[str, Any], index: int, plan: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """The plan with every 只剩几天 worked out from the chapter's own day."""
+    today = chapter_day(project, index)
+    fixed, changed = deepcopy(plan), []
+    for code, label, text in plan_rows(plan):
+        right = correct_day_counts(text, today)
+        if right == text or (_route_field(code) and route_is_locked(project, project["chapters"][index])):
+            continue
+        _set_row(fixed, code, right)
+        changed.append({"code": code, "label": label, "before": text, "after": right, "fact": f"本章是{today}，天数由程序算出"})
+    if not changed:
+        return plan, []
+    if fixed.get("scenes"):
+        fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
+    return fixed, changed
 
 
 def _route_field(code: str) -> str:
@@ -139,12 +158,13 @@ async def check_plan_facts(
     for the chapters after this one.  Lines of a route the author locked are
     reported and left alone.
     """
+    plan, counted = _count_days(project, index, plan)
     rows = plan_rows(plan)
     review = dict(plan.get("review") or {})
     listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     slips = slip_lines(project, index, listed)
     if not rows or (index == 0 and not later and not slips):
-        return plan
+        return {**plan, "review": {**review, "facts": counted}} if counted else plan
     settings = project.get("settings", {})
     settled = render_settled(project, listed, index, scale=0.55 if is_local_endpoint(settings) else 1.0)
     if slips:
@@ -161,11 +181,11 @@ async def check_plan_facts(
             temperature=0.1, max_tokens=1500, timeout_seconds=180, workload="planning", schema=CONFLICT_SCHEMA,
         )
     except Exception as exc:  # noqa: BLE001 - an unchecked plan is still usable
-        return {**plan, "review": {**review, "facts_error": str(exc)[:160]}}
+        return {**plan, "review": {**review, "facts": counted, "facts_error": str(exc)[:160]}}
     conflicts = accepted_conflicts(result, rows, settled)
     locked = bool(conflicts) and route_is_locked(project, project["chapters"][index])
     fixed = deepcopy(plan)
-    applied, kept = [], []
+    applied, kept = list(counted), []
     for item in conflicts:
         if locked and _route_field(item["code"]):
             kept.append(item)

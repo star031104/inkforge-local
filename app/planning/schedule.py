@@ -1,0 +1,265 @@
+"""The days of a volume, checked and settled by the program.
+
+The author's last fixed day is usually the climax of the book.  A model that
+fills in one line per chapter puts it into the last line together with every
+consequence, and telling it not to does not help, because the day itself is
+fixed.  So the program says which chapter carries that day and hands the
+ending out to the chapters behind it.  Turning points name days as well,
+written as 八月初 or 七月中旬; the chapter that carries one has to fall inside.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from app.planning.retelling import retold
+from app.story.calendar import days_outside, exact_day, gap_days, later_day, leading_date, parse_story_dates, runs_backwards
+
+MIN_CHAPTERS = 6
+# Chapters a last volume keeps for what the climax costs.
+ENDING_SHARE = 0.2
+# The last fixed day closes the book only when it comes this late in the volume.
+CLOSING_SHARE = 0.6
+TURN_SLACK = 2
+_SENTENCE = re.compile(r"[^。！？\n]+[。！？]?")
+_CLAUSE = re.compile(r"[^；;。！？\n]+[；;。！？]?")
+
+Beat = dict[str, Any]
+Duty = dict[str, str]
+
+
+@dataclass(frozen=True)
+class Finale:
+    """The chapter of the last fixed day and the chapters that live with it."""
+
+    date: str
+    event: str
+    climax: int
+    after: tuple[int, ...]
+
+
+def ending_chapters(start: int, end: int) -> int:
+    count = end - start + 1
+    return max(1, round(count * ENDING_SHARE)) if count >= MIN_CHAPTERS else 0
+
+
+def plan_finale(fixed: list[dict[str, str]], time_span: Any, start: int, end: int) -> Finale | None:
+    """Where the last fixed day of a closing volume belongs, or ``None`` when no day closes the book."""
+    kept = ending_chapters(start, end)
+    dated = [(dates[0], item) for item in fixed if (dates := parse_story_dates(item.get("date"))) and item.get("event")]
+    if not kept or not dated:
+        return None
+    last, item = dated[0]
+    for date, other in dated[1:]:
+        gap = gap_days(last, date)
+        if gap is not None and gap > 0:
+            last, item = date, other
+    span = parse_story_dates(time_span)
+    if len(span) >= 2:
+        length, position = gap_days(span[0], span[-1]), gap_days(span[0], last)
+        if length and position is not None and position < length * CLOSING_SHARE:
+            return None
+    climax = end - kept
+    return Finale(str(item["date"]), str(item["event"]), climax, tuple(range(climax + 1, end + 1)))
+
+
+def ending_parts(text: Any, count: int) -> list[str]:
+    """The ending in up to ``count`` portions of similar length, in the order it is written."""
+    source = str(text or "").strip()
+    pieces = [part.strip() for part in _SENTENCE.findall(source) if part.strip()]
+    if len(pieces) < count:
+        pieces = [part.strip() for part in _CLAUSE.findall(source) if part.strip()]
+    if count <= 1 or len(pieces) <= 1:
+        return [source] if source else []
+    while len(pieces) > count:
+        # Join the shortest neighbours until every chapter has one portion.
+        position = min(range(len(pieces) - 1), key=lambda index: len(pieces[index]) + len(pieces[index + 1]))
+        pieces[position: position + 2] = [pieces[position] + pieces[position + 1]]
+    return pieces
+
+
+def finale_lines(finale: Finale, start: int, last_day: str) -> list[str]:
+    """The division of the volume, for the planner; ``last_day`` is where the earlier volumes stopped."""
+    before = finale.climax - 1
+    lines = [f"- 第 {start}-{before} 章：{f'{last_day}之后' if last_day else '本卷开头'}一直写到{finale.date}的前一天"] if before >= start else []
+    lines.append(
+        f"- 第 {finale.climax} 章：{finale.date}，{finale.event}。这一天就是全书高潮，正面写它怎样到来、谁在现场做了什么；"
+        "climax 标在这一章"
+    )
+    lines.append(
+        f"- 第 {finale.after[0]}-{finale.after[-1]} 章：{finale.date}之后几日到十几日，日期各自往后走。"
+        "一章写一个人或一件事的后果，要有现场，不能再回到那一天，也不能一章全交代完"
+    )
+    return lines
+
+
+def finale_problems(beats: list[Beat], finale: Finale) -> list[str]:
+    """Whether the last fixed day has its chapter, with chapters left behind it."""
+    numbers = {item["number"] for item in beats}
+    if finale.climax not in numbers and not numbers & set(finale.after):
+        return []
+    on_day = [item["number"] for item in beats if days_outside(item["date"], finale.date) == 0]
+    after = f"第 {finale.after[0]}-{finale.after[-1]} 章写这天之后几日到十几日，一章一个后果"
+    if not on_day:
+        return [f"没有一章写{finale.date}（{finale.event}）：排在第 {finale.climax} 章，{after}"]
+    problems = []
+    if on_day[0] > finale.climax or on_day[-1] >= finale.after[-1]:
+        problems.append(
+            f"{finale.date}（{finale.event}）排到了第 {on_day[0]} 章，后面没有地方写结局："
+            f"把它提前到第 {finale.climax} 章，{after}，前面删掉或合并最弱的章"
+        )
+    elif on_day[0] < finale.climax - 1:
+        problems.append(f"{finale.date}（{finale.event}）排得太早，应该在第 {finale.climax} 章")
+    return problems
+
+
+def misdated(beats: list[Beat], duties: list[Duty]) -> list[tuple[Beat, Duty, int]]:
+    """``(beat, duty, days off)`` for duties that name a day their chapter does not fall on."""
+    found = []
+    for item in beats:
+        for duty in duties:
+            if duty["code"] not in item["covers"] or duty["kind"] not in {"T", "D"} or not (own := leading_date(duty["text"])):
+                continue
+            missed = days_outside(item["date"], own)
+            if missed and (duty["kind"] == "D" or abs(missed) > TURN_SLACK):
+                found.append((item, duty, missed))
+    return found
+
+
+def date_problems(beats: list[Beat], duties: list[Duty]) -> list[str]:
+    problems = []
+    for item, duty, _missed in misdated(beats, duties):
+        own = leading_date(duty["text"])
+        problems.append(
+            f"第 {item['number']} 章的日期是{item['date']}，它落实的 {duty['code']} 写明是“{own}”："
+            + ("这件事只能排在那一天的章" if duty["kind"] == "D" else "把这一章的日期改到那时候，或者把它换到日期合适的章")
+        )
+    vague = [
+        str(item["number"]) for item in beats
+        if (dates := parse_story_dates(item["date"])) and not dates[-1].exact
+    ]
+    if vague:
+        problems.append(f"第 {'、'.join(vague)} 章的日期没有写到哪一天")
+    return problems
+
+
+def _fits(beats: list[Beat], position: int, date: str, before: str) -> bool:
+    """Whether ``date`` keeps the order around ``position``."""
+    earlier = next((item["date"] for item in reversed(beats[:position]) if parse_story_dates(item["date"])), before)
+    later = next((item["date"] for item in beats[position + 1:] if parse_story_dates(item["date"])), "")
+    return not (earlier and runs_backwards(earlier, date)) and not (later and runs_backwards(date, later))
+
+
+def _day_in(date: str, period: str, day: int) -> str:
+    """Day ``day`` of the month ``period`` names, in the year ``date`` is written in."""
+    year = match.group() if (match := re.match(r"^.*?年", date)) else ""
+    month = re.search(r"闰?(?:\d{1,2}|[正冬腊]|[一二三四五六七八九十]{1,2})月", period)
+    return exact_day(year + month.group(), day) if month else ""
+
+
+def _take_day(beats: list[Beat], position: int, before: str, options: Iterable[str]) -> None:
+    """Give a chapter the first of ``options`` that keeps the order of the days."""
+    for date in options:
+        if parse_story_dates(date) and _fits(beats, position, date, before):
+            beats[position]["date"] = date
+            return
+
+
+def settle_dates(beats: list[Beat], duties: list[Duty], before: str = "") -> None:
+    """Repair what the model left wrong: duties on other days, months without a day."""
+    for item, duty, _missed in misdated(beats, duties):
+        if duty["kind"] == "D":
+            item["covers"].remove(duty["code"])
+            continue
+        period = leading_date(duty["text"])
+        own = parse_story_dates(period)[0]
+        _take_day(beats, beats.index(item), before, (
+            _day_in(item["date"], period, day) for day in (own.first, own.day, own.last)
+        ))
+    for position, item in enumerate(beats):
+        dates = parse_story_dates(item["date"])
+        if dates and not dates[-1].exact:
+            vague = dates[-1]
+            # The middle first, then every other day of the period.
+            days = sorted(range(max(1, vague.first), vague.last + 1), key=lambda value: abs(value - vague.day))
+            _take_day(beats, position, before, (exact_day(item["date"], day) for day in days))
+
+
+def take_fixed_day(beats: list[Beat], date: str, before: str = "") -> Beat | None:
+    """The chapter of a fixed day; the nearest one moves there when none has it."""
+    own = parse_story_dates(date)
+    if not own or not beats:
+        return None
+    found = next((item for item in beats if days_outside(item["date"], date) == 0), None)
+    if found:
+        return found
+    distances = []
+    for position, item in enumerate(beats):
+        gap = days_outside(item["date"], date)
+        fixed = any(code[0] == "D" for code in item["covers"])
+        if gap is not None and not fixed and _fits(beats, position, date, before):
+            distances.append((abs(gap), position))
+    if distances:
+        item = beats[min(distances)[1]]
+        item["date"] = date
+        return item
+    return next((item for item in beats if (days_outside(item["date"], date) or -1) > 0), beats[-1])
+
+
+def make_room(
+    beats: list[Beat], finale: Finale, endings: list[tuple[str, str]], ignore: Iterable[str] = ()
+) -> list[int]:
+    """Move the last fixed day forward when the model kept it for the end.
+
+    ``endings`` are the codes and texts of the ending, the first one for the
+    day itself.  Chapters nothing depends on give their place up.  Returns the
+    numbers of the chapters that were written anew.
+    """
+    numbers = [item["number"] for item in beats]
+    if finale.climax not in numbers or numbers[-1] != finale.after[-1]:
+        return []
+    day = next((position for position, item in enumerate(beats) if days_outside(item["date"], finale.date) == 0), None)
+    wanted = numbers.index(finale.climax)
+    if day is None or day <= wanted:
+        return []
+
+    def weight(position: int) -> tuple[int, int, int]:
+        covers = beats[position]["covers"]
+        return (
+            sum(code[0] in "TD" for code in covers), sum(code[0] in "ME" for code in covers), len(covers)
+        )
+
+    head, tail = list(range(day)), beats[day:]
+    # The opening of the volume and the chapter right before the day stay.
+    while len(head) > wanted:
+        loose = [position for position in head[1:-1] if weight(position)[0] == 0] or head[1:-1] or head
+        lightest = min(loose, key=lambda position: (weight(position), -position))
+        neighbour = beats[head[head.index(lightest) - 1]]
+        neighbour["covers"] += [code for code in beats[lightest]["covers"] if code not in neighbour["covers"]]
+        head.remove(lightest)
+    rows = [beats[position] for position in head] + tail
+    words = set(ignore)
+    consequences = [text for _code, text in endings[1:]]
+    main = rows[wanted]
+    if repeated := retold([main["event"]], consequences, words):
+        kept = [part for part in re.split(r"(?<=[，；。])", main["event"]) if part.strip("，；。 ") not in repeated]
+        main["event"] = "".join(kept).strip("，； ") or main["event"]
+    codes = {code for code, _text in endings[1:]}
+    written = []
+    while len(rows) < len(numbers):
+        index = len(rows) - wanted - 1
+        code, text = endings[1:][index] if index < len(endings) - 1 else ("", "")
+        date = later_day(finale.date, 2 + 3 * index)
+        rows.append({
+            "date": date, "scene": "", "event": text or "日常重新开始，各人带着后果去做眼前的事", "method": "",
+            "covers": [code] if code else [], "reader_learns": "", "climax": False,
+        })
+        written.append(numbers[len(rows) - 1])
+    for item in rows[: wanted + 1]:
+        item["covers"] = [code for code in item["covers"] if code not in codes]
+    for number, item in zip(numbers, rows, strict=True):
+        item["number"] = number
+    beats[:] = rows
+    return written

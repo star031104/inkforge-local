@@ -57,8 +57,10 @@ CHECKERS: tuple[Checker, ...] = (
     Checker(
         "facts", "事实细节",
         "外貌与可变外观、人名/称谓/地名写法、数量与数字、道具归属与状态、伤势是否与既有事实或人物设定矛盾；"
-        "快慢、早晚、多少这类说法前后是否自相矛盾；以及是否原样复用近期显著描写。",
-        ("characters", "facts", "continuity_state", "description_ledger"),
+        "快慢、早晚、多少这类说法前后是否自相矛盾；同一件东西在本章里先后写在两个地方、同一个动作做了两遍、前面说已经画押后面又说不画押，都算。"
+        "“正文提到的往事”逐条对照下面的前文原文：前文没有这件事，或者说话的人、次序、数目不一样，报 medium，"
+        "authority_evidence 抄写最接近的那句原文；以及是否原样复用近期显著描写。",
+        ("characters", "facts", "continuity_state", "matters", "recalls", "description_ledger"),
     ),
     Checker(
         "pov", "视角与语气",
@@ -67,11 +69,13 @@ CHECKERS: tuple[Checker, ...] = (
     ),
     Checker(
         "timeline", "时间线、因果与弃坑",
-        "事件时间先后与已知时间线是否矛盾、因果是否成立、是否完成章节合同里的任务、是否提前写出后续事件；"
+        "事件时间先后与已知时间线是否矛盾；正文里的还剩几天、几天前、昨天、第几夜、限期、活计办到哪一步，逐个和“日子与没办完的事”核对，"
+        "那里的天数是程序算好的，对不上就报 medium，authority_evidence 抄写那一行；"
+        "因果是否成立、是否完成章节合同里的任务、是否提前写出后续事件；"
         "合同里的目标或转折在正文里完全没有发生时报 high，authority_evidence 抄写合同原句，"
         "evidence_ids 指向正文中最接近的句子；"
         "只有合同里列为任务的伏笔才算本章应推进，其余没写到不是问题；是否违规提前回收伏笔；若列出上章钩子，逐条判断承接情况。",
-        ("route", "facts", "threads", "hooks"),
+        ("route", "matters", "facts", "threads", "hooks"),
     ),
     Checker(
         "world", "世界规则与地理",
@@ -116,6 +120,8 @@ BLOCK_LABELS = {
     "relationships": "动态关系状态",
     "facts": "相关历史事实",
     "continuity_state": "物品与伤势状态",
+    "matters": "日子与没办完的事（天数由程序按日期算好）",
+    "recalls": "正文提到的往事，和前文最接近的原文",
     "description_ledger": "近期已经用过的显著描写",
     "narrative": "叙事策略与视角",
     "existing_tail": "当前章节已有正文结尾",
@@ -136,7 +142,7 @@ def _block_label(key: str) -> str:
 # Per-block character caps keep every checker small for local models.
 BLOCK_CAPS = {
     "characters": 2600, "epistemic": 2400, "relationships": 1200,
-    "facts": 2400, "continuity_state": 1000, "description_ledger": 1000,
+    "facts": 2400, "continuity_state": 1000, "matters": 1000, "recalls": 1200, "description_ledger": 1000,
     "narrative": 900, "existing_tail": 900, "route": 2600, "threads": 2200,
     "rules": 2200, "world": 1800, "hooks": 900, "debate": 1800,
 }
@@ -194,7 +200,9 @@ MERGED_SCHEMA = object_schema(
 
 
 # Rendered most relevant first, so what does not fit is cut from the end.
-RANKED_BLOCKS = {"characters", "relationships", "continuity_state", "description_ledger", "world", "rules"}
+RANKED_BLOCKS = {
+    "characters", "relationships", "continuity_state", "matters", "recalls", "description_ledger", "world", "rules",
+}
 
 
 def block_cap(key: str, *, roomy: bool = False, merged: bool = False) -> int:

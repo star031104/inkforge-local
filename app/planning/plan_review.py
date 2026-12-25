@@ -13,7 +13,9 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
-from app.story.chapter_moves import MOVE_KINDS, move_kind, overused_means, plan_means
+from app.planning.model import find_planning_for_chapter
+from app.planning.route_validation import volume_beat
+from app.story.chapter_moves import MOVE_KINDS, about_records, move_kind, overused_means, plan_means
 from app.story.memory import lexical_similarity
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -88,6 +90,20 @@ def _earlier_texts(project: dict[str, Any], index: int) -> list[tuple[int, str]]
     return rows
 
 
+def _drifts_to_paper(project: dict[str, Any], index: int, scenes: list[dict[str, str]]) -> str:
+    """The chapter's dated event when it happens on site but most scenes stay with documents."""
+    event = str(volume_beat(find_planning_for_chapter(project, index)[0] or {}, index + 1).get("event", "") or "").strip()
+    if not event or about_records(event, 1):
+        return ""
+    paper = [str(number) for number, scene in enumerate(scenes, start=1) if about_records(" ".join(scene.values()))]
+    if len(paper) * 2 <= len(scenes):
+        return ""
+    return (
+        f"这一章安排的是“{event[:80]}”，第 {'、'.join(paper)} 场却都围着簿册、抄件、账目转；"
+        "把这件事放回现场，由人物当场去做，纸面的东西最多留一场"
+    )
+
+
 def review_plan(
     project: dict[str, Any], index: int, plan: dict[str, Any], target_words: int
 ) -> list[dict[str, str]]:
@@ -119,6 +135,9 @@ def review_plan(
     ]
     if repeated:
         add("重复前文", f"目标和转折与第 {'、'.join(map(str, repeated))} 章很接近，本章必须写出不同的过程和新的结果")
+    drifted = _drifts_to_paper(project, index, scenes)
+    if drifted:
+        add("偏离安排", drifted)
     staged = " ".join(scene["choice"] for scene in scenes) or " ".join(plan.get("scene_beats") or [])
     for name in sorted(plan_means(plan, staged) & set(overused_means(project, index))):
         add("手段重复", f"最近几章多次靠“{name}”推进，本章的关键场景换一种手段")

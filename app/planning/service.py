@@ -25,6 +25,7 @@ from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
 from app.story.focus import active_guidance
 from app.story.hook_ledger import evaluate_hook_admission
+from app.story.matters import render_reckoning
 from app.story.thread_ledger import open_threads
 from app.review.literary_review import literary_advice
 from app.writing.craft_study import render_structure_hints
@@ -197,6 +198,8 @@ def build_planning_handlers(
     {chapter_beat_text(project, volume or {}, index + 1)}
     【故事日历】
     本章日期：{chapter.get('story_date') or beat.get('date') or '承接上一章'}{"；" + "；".join(dates) if dates else ''}
+    【日子、期限和没办完的事（天数由程序按日期算好；写到还剩几天、第几夜、抄到哪里时照它，不要自己另算）】
+    {render_reckoning(project, index, scene_text) or '没有。'}
     【读者快忘了的事】
     {render_quiet_anchors(project, index) or '没有。'}
     【最近章节】

@@ -24,15 +24,24 @@ _DATE = re.compile(
 _ISO = re.compile(r"(?P<year>\d{4})[-/.](?P<month>\d{1,2})[-/.](?P<day>\d{1,2})")
 _MONTHS = {"正": 1, "冬": 11, "腊": 12}
 _PARTS = {"初": 3, "上": 5, "中": 15, "下": 25, "末": 29, "底": 29}
+_PART_DAYS = {"初": (1, 10), "上": (1, 10), "中": (11, 20), "下": (21, 30), "末": (25, 30), "底": (25, 30)}
+_DAY_WORDS = (
+    "初一 初二 初三 初四 初五 初六 初七 初八 初九 初十 十一 十二 十三 十四 十五 十六 十七 十八 十九 二十 "
+    "廿一 廿二 廿三 廿四 廿五 廿六 廿七 廿八 廿九 三十"
+).split()
 
 
 @dataclass(frozen=True)
 class StoryDate:
+    """One day, or the days ``first`` to ``last`` of a month when only 八月初 is written."""
+
     month: int
     day: int
     year: int | None = None
     era: str = ""
     exact: bool = True
+    first: int = 0
+    last: int = 0
 
     @property
     def in_year(self) -> int:
@@ -61,14 +70,14 @@ def _number(text: str) -> int:
     return total + current
 
 
-def parse_story_dates(text: Any) -> list[StoryDate]:
-    """Every readable date in a short date field, in the order written."""
-    source = re.sub(r"\s+", "", str(text or ""))
-    found: list[tuple[int, StoryDate]] = []
+def find_dates(text: Any) -> list[tuple[StoryDate, int, int]]:
+    """Every readable date of a text with its place in it, in the order written."""
+    source = str(text or "")
+    found: list[tuple[StoryDate, int, int]] = []
     for match in _ISO.finditer(source):
         month, day = int(match.group("month")), int(match.group("day"))
         if 1 <= month <= 12 and 1 <= day <= 31:
-            found.append((match.start(), StoryDate(month, day, int(match.group("year")))))
+            found.append((StoryDate(month, day, int(match.group("year")), first=day, last=day), *match.span()))
     for match in _DATE.finditer(source):
         month = _MONTHS.get(match.group("month")) or _number(match.group("month"))
         if not 1 <= month <= 12:
@@ -80,8 +89,21 @@ def parse_story_dates(text: Any) -> list[StoryDate]:
         exact = 1 <= day <= 31
         if not exact:
             day = _PARTS.get(part, 15)
-        found.append((match.start(), StoryDate(month, day, year, match.group("era") or "", exact)))
-    return [item for _start, item in sorted(found, key=lambda row: row[0])]
+        first, last = (day, day) if exact else _PART_DAYS.get(part, (1, 30))
+        found.append((StoryDate(month, day, year, match.group("era") or "", exact, first, last), *match.span()))
+    return sorted(found, key=lambda row: row[1])
+
+
+def parse_story_dates(text: Any) -> list[StoryDate]:
+    """Every readable date in a short date field, in the order written."""
+    return [date for date, _start, _end in find_dates(re.sub(r"\s+", "", str(text or "")))]
+
+
+def leading_date(text: Any) -> str:
+    """The date a line opens with: ``八月初`` of 八月初，崔守拙开口; ``""`` when it opens otherwise."""
+    source = str(text or "").strip()
+    match = _DATE.match(source) or _ISO.match(source)
+    return match.group().strip() if match and parse_story_dates(match.group()) else ""
 
 
 def gap_days(left: StoryDate, right: StoryDate) -> int | None:
@@ -102,6 +124,52 @@ def days_between(earlier: Any, later: Any) -> int | None:
     """Estimated days between two date texts; negative when it runs back."""
     left, right = parse_story_dates(earlier), parse_story_dates(later)
     return gap_days(left[-1], right[0]) if left and right else None
+
+
+def days_outside(date: Any, period: Any) -> int | None:
+    """Days by which ``date`` misses the first date of ``period``: 0 inside, negative when too early.
+
+    七月二十 misses 八月初 by -10 days and lies inside 七月中旬.
+    """
+    left, right = parse_story_dates(date), parse_story_dates(period)
+    if not left or not right:
+        return None
+    middle = gap_days(right[0], left[-1])
+    if middle is None:
+        return None
+    first, last = right[0].first - right[0].day, right[0].last - right[0].day
+    return middle - first if middle < first else middle - last if middle > last else 0
+
+
+def exact_day(text: Any, day: int) -> str:
+    """``五月中旬`` with a day of the month put in: ``五月十五``."""
+    source = str(text or "").strip()
+    match = next((item for item in _DATE.finditer(source) if not item.group("day")), None)
+    if match is None or not 1 <= day <= 30:
+        return source
+    month = source[match.start("month"): match.end("month")]
+    word = f"{day}日" if month.isdigit() else _DAY_WORDS[day - 1]
+    return source[: match.end("month")] + "月" + word + source[match.end():]
+
+
+def later_day(text: Any, days: int) -> str:
+    """The date ``days`` after ``text``, written the same way; ``""`` when it cannot be read."""
+    dates = parse_story_dates(text)
+    if not dates or not dates[-1].exact:
+        return ""
+    source, base = str(text).strip(), dates[-1]
+    total = base.in_year - 1 + days
+    if not 0 <= total < 360:
+        return ""
+    month, day = total // 30 + 1, total % 30 + 1
+    if _ISO.search(source):
+        return f"{base.year}-{month:02d}-{day:02d}"
+    if re.search(r"\d\s*月", source):
+        return f"{month}月{day}日"
+    names = "正 二 三 四 五 六 七 八 九 十 十一 十二".split()
+    if re.search(r"[冬腊]月", source):
+        names[10:] = ["冬", "腊"]
+    return f"{names[month - 1]}月{_DAY_WORDS[day - 1]}"
 
 
 def runs_backwards(earlier: Any, later: Any) -> bool:

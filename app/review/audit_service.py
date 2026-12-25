@@ -35,6 +35,8 @@ from app.story.authority_text import (
 )
 from app.story.calendar import countdown_lines
 from app.story.fact_slips import check_fact_slips
+from app.story.matters import render_reckoning
+from app.story.recalls import render_recalls
 from app.story.history import apply_history_issues, character_names, check_history, render_story_date
 from app.story.power_system import check_power_system, payoff_gap_issue
 from app.story.world_rules import check_world_rules, render_world_rules
@@ -350,6 +352,10 @@ def install_audit_routes(ctx: Any) -> None:
     {contract_text}
     【相关历史事实】
     {bounded_excerpt(render_memories(memories), 6000)}
+    【日子与没办完的事（天数由程序按日期算好）】
+    {render_reckoning(project, index, contract_text, draft)}
+    【正文提到的往事，和前文最接近的原文】
+    {render_recalls(project, index, draft)}
     【伏笔与暗线治理议程】
     {bounded_excerpt(thread_agenda, 7000)}
     【动态关系状态】
@@ -406,6 +412,8 @@ def install_audit_routes(ctx: Any) -> None:
                     ),
                     "facts": render_memories(memories),
                     "continuity_state": render_continuity_state(project, index, contract_text),
+                    "matters": render_reckoning(project, index, contract_text, draft),
+                    "recalls": render_recalls(project, index, draft),
                     "description_ledger": render_description_ledger(
                         project, scene_text, block_cap("description_ledger", roomy=roomy)
                     ),

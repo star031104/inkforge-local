@@ -20,6 +20,7 @@ from app.story.continuity_state import render_continuity_state
 from app.story.focus import active_guidance
 from app.story.calendar import countdown_lines
 from app.story.history import render_story_date
+from app.story.matters import render_reckoning
 from app.story.knowledge import render_knowledge_context
 from app.story.lore import activate_lore
 from app.review.manuscript_quality import prompt_repetition_guard
@@ -860,7 +861,9 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             "被感官观察到或由角色明确说出的内容；人物猜测必须写成未证实的猜测。"
         )
 
-    continuity_state = render_continuity_state(project, current_index, render_contract(current))
+    contract_lines = render_contract(current)
+    continuity_state = render_continuity_state(project, current_index, contract_lines)
+    reckoning = render_reckoning(project, current_index, contract_lines)
     # Needed while the opening is still being written; later the chapter's own
     # text is the anchor.  Local rewrites never need it.
     opening_open = len(current_content.strip()) < 800
@@ -934,6 +937,12 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             continuity_state,
             97,
             required=bool(continuity_state),
+        ),
+        PromptSection(
+            "日子与没办完的事",
+            reckoning and f"天数由程序按日期算好，写到还剩几天、几天前、第几夜、活计办到哪里时照它，不要自己另算。\n{reckoning}",
+            97,
+            required=False,
         ),
         PromptSection(
             "事件溯源人物与关系状态",

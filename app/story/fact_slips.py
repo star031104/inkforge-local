@@ -10,6 +10,8 @@ import re
 from typing import Any
 
 from app.story.clock import clock_slips
+from app.story.day_count import day_slips
+from app.story.matters import chapter_day
 
 # Longer words first: 副主任 before 主任.  Forms of address (大人, 先生, 掌柜) are free.
 OFFICES = tuple(sorted((
@@ -129,6 +131,17 @@ def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[di
             "source": SLIPS,
         }
         for item in clock_slips(draft)[:3]
+    ]
+    today = chapter_day(project, index)
+    issues += [
+        {
+            "severity": "medium", "category": "天数算错",
+            "message": f"本章是{today}，到{item['day']}还有{item['right']}，正文写成“{item['said']}”",
+            "suggestion": f"把“{item['said']}”改成“{item['right']}”；这句话说的如果不是今天，就写清是从哪一天算起。",
+            "evidence": [item["quote"]], "authority_evidence": f"{today}到{item['day']}有{item['right']}",
+            "source": SLIPS,
+        }
+        for item in day_slips(draft, today)[:3]
     ]
     return issues
 

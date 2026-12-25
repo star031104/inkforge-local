@@ -1,0 +1,137 @@
+"""Count the days a sentence names, so that nobody has to guess them.
+
+A model writes 六月三十只剩三十一天 on the eighth of the sixth month, plans the
+next chapter around it, and the critics excuse the number because the plan
+says so.  The program knows the day of the chapter: a stated distance to a
+named day is checked, corrected in plans, and reported in prose with the
+right number.  What only a reader can judge, such as 三天前他送来的信, gets a
+table of the real distances instead.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import Any
+
+from app.story.calendar import find_dates, gap_days, parse_story_dates
+
+_NUMBER = r"(?:\d{1,3}|[零〇一二两三四五六七八九十百廿卅]{1,5})"
+_DIGITS = "零一二三四五六七八九"
+_AHEAD = re.compile(
+    r"^(?P<middle>[^，。；！？\n]{0,8}?)[，,]?"
+    r"(?P<only>(?:就|还|只|仅|仅仅|眼看|眼下|如今|总共|一共|满打满算){0,3})"
+    r"(?P<verb>剩下|剩|差|余|有|是|约|大约|约莫|不到|不足)?(?:了|着|约|大约|约莫|整整|足足|不到|不足|将近|近|的)?"
+    rf"(?P<count>{_NUMBER})(?P<more>多|来|余)?(?P<unit>天|日)"
+    r"(?!的|内|之内|以内|后|之后|以后|前|之前|以前|里|限|期|为|一|没|不|未)"
+)
+_TOWARDS = re.compile(r"(?:离|距|距离|到|等到|距着|离着)$")
+_SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
+SLACK = 2
+
+
+def han_number(value: int) -> str:
+    """31 as 三十一; plain digits from a thousand on."""
+    if not 0 <= value < 1000:
+        return str(value)
+    if value < 10:
+        return _DIGITS[value]
+    if value < 100:
+        tens, ones = divmod(value, 10)
+        return ("" if tens == 1 else _DIGITS[tens]) + "十" + (_DIGITS[ones] if ones else "")
+    hundreds, rest = divmod(value, 100)
+    if not rest:
+        return _DIGITS[hundreds] + "百"
+    return _DIGITS[hundreds] + "百" + ("零" + _DIGITS[rest] if rest < 10 else ("一" if rest < 20 else "") + han_number(rest))
+
+
+def read_number(text: str) -> int:
+    """三十一, 廿二 or 31; 0 when it is none of these."""
+    if text.isdigit():
+        return int(text)
+    total = current = 0
+    for char in text.replace("廿", "二十").replace("卅", "三十").replace("两", "二").replace("〇", "零"):
+        if char == "百":
+            total, current = total + (current or 1) * 100, 0
+        elif char == "十":
+            total, current = total + (current or 1) * 10, 0
+        elif char in _DIGITS:
+            current = _DIGITS.index(char)
+        else:
+            return 0
+    return total + current
+
+
+def _stated(sentence: str, date_end: int, lead: str) -> re.Match[str] | None:
+    """The number of days said about the date that ends at ``date_end``."""
+    match = _AHEAD.match(sentence[date_end:])
+    if match is None:
+        return None
+    towards = bool(_TOWARDS.search(lead))
+    counted = match["verb"] in {"剩下", "剩", "差", "余"} or ("还" in match["only"] and match["verb"] == "有")
+    return match if towards or counted else None
+
+
+def day_slips(text: Any, today: Any) -> list[dict[str, str]]:
+    """Stated distances from ``today`` to a named day that are plainly wrong.
+
+    Months count as thirty days, so a real one may be a day shorter for every
+    month in between; a chapter may also run into the next day.
+    """
+    now = [item for item in parse_story_dates(today) if item.exact]
+    if not now:
+        return []
+    slips = []
+    for found in _SENTENCE.finditer(str(text or "")):
+        sentence = found[0].strip()
+        for date, start, end in find_dates(sentence):
+            stated = _stated(sentence, end, sentence[:start]) if date.exact else None
+            gap = gap_days(now[-1], date) if stated else None
+            if stated is None or gap is None or gap < 0 or (date.year is not None and now[-1].year is None):
+                continue
+            said = read_number(stated["count"])
+            room = SLACK + gap // 30 + (max(3, gap // 5) if stated["more"] or re.search(r"约|不到|不足|近", stated[0]) else 0)
+            if not said or abs(said - gap) <= room:
+                continue
+            slips.append({
+                "quote": sentence, "said": f"{stated['count']}{stated['unit']}", "right": f"{han_number(gap)}{stated['unit']}",
+                "day": sentence[start:end], "whole": sentence[start: end + stated.end("unit")],
+            })
+    return slips
+
+
+def correct_day_counts(text: str, today: Any) -> str:
+    """``text`` with every wrong distance replaced by the right one."""
+    for item in day_slips(text, today):
+        text = text.replace(item["whole"], item["whole"][: -len(item["said"])] + item["right"], 1)
+    return text
+
+
+def distance_label(gap: int) -> str:
+    if gap == 0:
+        return "就是今天"
+    return f"还有 {gap} 天" if gap > 0 else f"{-gap} 天前"
+
+
+def day_table(today: Any, texts: Iterable[Any], days: Iterable[tuple[str, str]] = (), limit: int = 14) -> str:
+    """``六月三十：还有 22 天`` for the ``(day, what)`` pairs and every other day ``texts`` name."""
+    now = [item for item in parse_story_dates(today) if item.exact]
+    if not now:
+        return ""
+    rows: list[str] = []
+    seen: list[int] = []
+
+    def add(date: Any, written: str, what: str) -> None:
+        gap = gap_days(now[-1], date) if date.exact and not (date.year is not None and now[-1].year is None) else None
+        # A day of another year is history; its distance says nothing about this chapter.
+        if gap is None or abs(gap) > 200 or (gap in seen and not what):
+            return
+        seen.append(gap)
+        rows.append(f"- {written}{f'（{what}）' if what else ''}：{distance_label(gap)}")
+
+    for written, what in days:
+        for date, start, end in find_dates(str(written or ""))[:1]:
+            add(date, str(written)[start:end], str(what or "").strip()[:40])
+    for text in texts:
+        for date, start, end in find_dates(str(text or "")):
+            add(date, str(text)[start:end], "")
+    return "\n".join([f"今天是{today}。", *rows[:limit]]) if rows else ""

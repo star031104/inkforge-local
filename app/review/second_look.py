@@ -34,6 +34,7 @@ MIN_AUTHORITY = 6
 RELATED_LINES = 2
 LINE_CHARS = 320
 CONTRACT_CHARS = 4000
+RECKONING_CHARS = 2400
 
 _TEXT = {"type": "string"}
 SECOND_LOOK_SCHEMA = object_schema({
@@ -55,9 +56,13 @@ SECOND_LOOK_TASK = """【本轮为问题复判，不是重新审计】
 - 正文里写出了变化是怎样发生的（当场拆开、交还、说破、换人、改主意等），前后能接上；
 - 依据说的不是同一个人、同一件东西或同一个时候，或者资料里根本没有这句依据；
 - 两种说法可以同时成立：一方在猜、在说谎、知道得不全，或者只是详略不同；
-- 日期、天数、数量重新算过以后其实对得上（在 check 里先写出两边的数，再下判断）；
-- 章节合同就是要求这样写；
+- 日期、天数、数量重新算过以后其实对得上（在 check 里先写出两边的数，再下判断）；“日子与没办完的事”里的天数是程序算好的，以它为准；
+- 章节合同就是要求人物这样做、这样说；
 - 它只是说“可以更清楚”“没有解释”“略显突兀”，或者它说缺的内容正文里已经写到了。
+下面这些不能当作 reject 的理由，照样判 keep：
+- “合同也是这样写的”：合同里的日期、天数、数量、东西在哪，和程序算的、和前文对不上时，是合同写错了；
+- “资料没有写，不能证明它没发生过”：正文说从前有过一件事，前文原文里却找不到，就是写错了，authority 抄写最接近的那句前文；
+- “没写人物有反应，所以不矛盾”：人物亲口说出的事和前面已经认定的事相反，而正文没有交代谁弄错了，就是矛盾。
 判 keep 要同时做到：authority 逐字抄写一句资料原文（两处正文自相矛盾时，抄写其中一处正文），check 写明正文哪里和它不能同时成立。视角、人称类问题不需要 authority，check 写明越界在哪一句。
 只判断列出的问题，不提新问题，每个编号都要有结果。
 本轮输出格式改为：{"results":[{"id":"I1","check":"不超过60字","authority":"资料原文","verdict":"keep/reject"}]}"""
@@ -100,12 +105,14 @@ def second_look_messages(
     """System and draft repeat the critics' own prefix, so an endpoint can reuse its cache."""
     lines = _authority_lines(blocks)
     contract = str(blocks.get("route", "") or "").strip()[:CONTRACT_CHARS]
+    reckoning = str(blocks.get("matters", "") or "").strip()[:RECKONING_CHARS]
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
         {"role": "user", "content": (
             f"{SECOND_LOOK_TASK}\n\n"
             + (f"【章节合同（写手收到的是同一份）】\n{contract}\n\n" if contract else "")
+            + (f"【日子与没办完的事（天数由程序按日期算好）】\n{reckoning}\n\n" if reckoning else "")
             + "【要复判的问题】\n" + "\n".join(_describe(issue, draft, lines) for issue in issues)
         )},
     ]

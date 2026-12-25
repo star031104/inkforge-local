@@ -15,6 +15,7 @@ from app.planning.validation import _chinese_bigrams
 
 CLAUSE_WORDS, CLAUSE_SHARE = 5, 0.7
 SENTENCE_WORDS, SENTENCE_SHARE = 8, 0.55
+SCENE_WORDS, SCENE_SHARE = 14, 0.28
 _NUMERAL = re.compile(r"[零一二两三四五六七八九十百千万半]")
 _SENTENCE = re.compile(r"[^。；！？\n]+")
 _CLAUSE = re.compile(r"[^，、：:。；！？\n]+")
@@ -57,6 +58,17 @@ def retold(texts: Iterable[Any], told: list[str], ignore: set[str]) -> list[str]
                 if _covered(clause, known, ignore, CLAUSE_WORDS, CLAUSE_SHARE)
             ]
     return list(dict.fromkeys(found))
+
+
+def same_scene(left: str, right: str, ignore: set[str]) -> bool:
+    """Whether two chapters stage the same moment: the same steps, the same rope, the same broken lamp.
+
+    Two accidents told in other words are far apart as sentences; what they
+    share is most of the things on stage, so scene and event are compared together.
+    """
+    first, second = _words(left, ignore), _words(right, ignore)
+    shared = len(first & second)
+    return shared >= SCENE_WORDS and shared >= SCENE_SHARE * min(len(first), len(second))
 
 
 def repeat_notes(found: list[str], limit: int = 8) -> list[str]:

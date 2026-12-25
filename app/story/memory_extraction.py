@@ -33,6 +33,7 @@ from app.story.chapter_moves import MOVE_KINDS
 from app.story.continuity_state import render_continuity_state
 from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
+from app.story.matters import chapter_day, render_matters
 from app.story.memory import normalize_thread_status
 from app.story.thread_ledger import new_thread_allowance
 from app.llm.errors import planning_exception_detail, recoverable_model_error
@@ -139,12 +140,28 @@ item_updates 最多{items}项，injury_updates 最多{injuries}项；只写本�
         state_keys=("objects",),
         max_tokens=1200,
     ),
+    MemoryStage(
+        name="matters",
+        label="期限与没办完的事",
+        fields=("matters",),
+        schema="""{{
+  "matters":[{{"id":"输入里已有的事照抄编号，例如 K2；新的事留空","what":"什么事，不超过25字；已有的事沿用旧说法","who":"谁要办","to":"谁定的，或者谁在等","days":0,"due":"正文写明的到期日，例如 六月三十；没写日子就留空","progress":"章末办到哪一步，写出数量，例如 抄到四月、十七册捆好十六册","count":0,"status":"open/done/dropped","evidence":"正文连续原句8-30字"}}]
+}}
+matters 最多{matters}项，只记三类事：
+1. 有期限的：谁限谁几日之内办成什么，约好哪一天来。正文写几日就填 days（三日之内填 3），写了哪一天就填 due。
+2. 要办好几章的活：抄写、测量、修补、查找、筹钱，progress 写到章末的进度。
+3. 每天加一的数：第几夜、第几天。count 填本章写到的数，what 写清数的是什么。
+输入里列出的每一件旧事都要对照一遍：本章有进展、办完了、作废了或者改了期限，就照抄编号写一条；本章没提到的不写。""",
+        caps={"matters": 5},
+        state_keys=("matters",),
+        max_tokens=1300,
+    ),
 )
 
 ARRAY_FIELDS = (
     "character_updates", "facts", "plot_threads", "timeline",
     "relationship_updates", "continuity_notes", "description_updates",
-    "item_updates", "injury_updates",
+    "item_updates", "injury_updates", "matters",
 )
 
 StructuredCompletion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -197,6 +214,7 @@ def _trim_to_caps(stage: MemoryStage, result: dict[str, Any], caps: dict[str, in
         "timeline": caps.get("timeline"), "relationship_updates": caps.get("relations"),
         "continuity_notes": caps.get("notes"),
         "item_updates": caps.get("items"), "injury_updates": caps.get("injuries"),
+        "matters": caps.get("matters"),
     }
     picked: dict[str, Any] = {}
     for key in stage.fields:
@@ -400,6 +418,9 @@ def build_stage_inputs(
             json.dumps(memory.get("relationships", [])[-50:], ensure_ascii=False), 5000
         ),
         "objects": "【章前道具与伤势状态】\n" + (render_continuity_state(prior, chapter_index) or "暂无记录"),
+        "matters": f"【本章日期】{chapter_day(prior, chapter_index) or '没有写明'}\n【前面没办完的事】\n" + (
+            render_matters(prior, chapter_index, chapter_day(prior, chapter_index), content, codes=True) or "暂无记录"
+        ),
     }
     return shared_context, state_blocks
 
