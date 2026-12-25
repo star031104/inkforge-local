@@ -115,9 +115,14 @@ def install(ctx: DirectorContext) -> None:
             _director_record_experience(task, project, audit, chapter_id)
         except Exception as exc:  # noqa: BLE001 - bookkeeping must never stop a run
             _director_event(task, f"经验库记录跳过：{exc}", "warning")
+        dismissed = [item for item in audit.get("dismissed_issues") or [] if isinstance(item, dict)]
+        withdrawn = (
+            f"，复判撤回 {len(dismissed)} 条（{'；'.join(str(item.get('message', ''))[:40] for item in dismissed[:2])}）"
+            if dismissed else ""
+        )
         risk = audit.get("risk") if isinstance(audit.get("risk"), dict) else None
         if not risk:
-            return ""
+            return withdrawn
         task["last_critic_risk"] = {
             "score": risk.get("score"), "level": risk.get("level"),
             "reasons": list(risk.get("reasons", []))[:6],
@@ -126,7 +131,7 @@ def install(ctx: DirectorContext) -> None:
         budget = {"merged": "合并审计 1 次", "full": "分类审计", "merged→full": "合并审计后升级为分类审计"}.get(
             str(risk.get("budget_used", "")), str(risk.get("budget_used", ""))
         )
-        return f"（风险 {risk.get('score')}，{budget}）"
+        return f"（风险 {risk.get('score')}，{budget}）{withdrawn}"
 
     def _director_settle_hooks(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any],

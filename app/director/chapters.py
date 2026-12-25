@@ -775,6 +775,7 @@ def install(ctx: DirectorContext) -> None:
                     "revision_attempts": int(attempt),
                     "critic_risk": audit.get("risk"),
                     "issues": _audit_issues(audit),
+                    "dismissed_issues": list(audit.get("dismissed_issues") or [])[:8],
                     "warnings": memory_warnings,
                     "authority_state": chapter.get("authority_state", "candidate"),
                     "contract_scan": contract_result,

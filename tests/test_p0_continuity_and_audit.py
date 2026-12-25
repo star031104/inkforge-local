@@ -77,7 +77,9 @@ def book(monkeypatch, tmp_path):
         return {"goal": "找到潮汐表", "exit_state": "计划里的结尾"}
 
     async def audit(body):
-        return _audit(40 if body.chapter_id == "c2" else 95)
+        if body.chapter_id == "c2":
+            return _audit(40, dismissed_issues=[{"issue_id": "I3", "message": "日期对不上", "reason": "重新算过，日期一致"}])
+        return _audit(95)
 
     async def staged(settings, shared, blocks, **_kwargs):
         # The real chapter_memory service runs; only the model stage is replaced.
@@ -128,6 +130,8 @@ def test_unapproved_chapter_is_remembered_and_routes_follow_it(book):
     assert second["settlement"]["provisional"] is True
     assert second["execution"]["status"] == "quality_debt"
     assert second["execution"]["failure_reasons"] == ["综合 40 分，低于及格线 78 分"]
+    assert second["execution"]["dismissed_issues"][0]["reason"] == "重新算过，日期一致"
+    assert any("复判撤回 1 条（日期对不上）" in str(e.get("message")) for e in task["events"])
     # Chapter 3 was written and settled knowing chapter 2.
     assert "第2张潮汐表" in seen[3]
     assert saved["chapters"][2]["authority_state"] == "locked"
