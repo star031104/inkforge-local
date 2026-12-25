@@ -9,6 +9,7 @@ import uuid
 from copy import deepcopy
 from typing import Any
 
+from app.planning.reveals import settle_reveals
 from app.story.debate import plan_debate_entry
 from app.storage.schema.planning import (
     _strings,
@@ -583,6 +584,8 @@ def apply_volume_routes(project: dict[str, Any], volume_id: str) -> dict[str, An
     expected = int(volume["chapter_end"]) - int(volume["chapter_start"]) + 1
     if len(routes) != expected:
         raise ValueError("本卷路线尚不完整，请重新执行 AI 拆解后再批量建章")
+    # A volume planned again by hand may answer a mystery in another chapter.
+    settle_reveals(result.get("planning", {}).get("master", {}).get("mystery_answers"), volume.get("beats", []))
     chapters = result.setdefault("chapters", [])
     while len(chapters) < int(volume["chapter_end"]):
         number = len(chapters) + 1

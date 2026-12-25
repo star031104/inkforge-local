@@ -23,6 +23,10 @@ ENDING_SHARE = 0.2
 # The last fixed day closes the book only when it comes this late in the volume.
 CLOSING_SHARE = 0.6
 TURN_SLACK = 2
+# Lines an ending is cut into when the steps before the beat sheet have to leave it alone.
+CONSEQUENCES = 6
+# 交出旧潮簿 is four words long, and three of them are enough to know it by.
+CONSEQUENCE_WORDS, CONSEQUENCE_SHARE = 3, 0.75
 _SENTENCE = re.compile(r"[^。！？\n]+[。！？]?")
 _CLAUSE = re.compile(r"[^；;。！？\n]+[；;。！？]?")
 _PART = re.compile(r"[^，、；;。！？\n]+")
@@ -105,6 +109,23 @@ def ending_parts(text: Any, count: int, names: Iterable[str] = ()) -> list[str]:
     if len(pieces) < count - 1:
         return _joined([part.strip() for sentence in sentences for part in _CLAUSE.findall(sentence) if part.strip()], count)
     return [sentences[0], *_joined(pieces, count - 1)]
+
+
+def consequences(ending: Any, names: Iterable[str] = ()) -> list[str]:
+    """What the ending keeps for the time after its closing day, about one fate a line."""
+    return ending_parts(ending, CONSEQUENCES + 1, names)[1:]
+
+
+def told_too_early(story: Any, closing_day: Any, later: list[str], names: Iterable[str] = ()) -> list[str]:
+    """What a synopsis tells of the consequences before the day that brings them."""
+    sentences = [part.strip() for part in _SENTENCE.findall(str(story or "")) if part.strip()]
+    # The last mention: 推得八月十八大潮早来 speaks of the day long before it comes.
+    day = max(
+        (position for position, text in enumerate(sentences) if any(
+            days_outside(clause, closing_day) == 0 for clause in _PART.findall(text)
+        )), default=0,
+    )
+    return retold(sentences[:day], later, set(names), words=CONSEQUENCE_WORDS, share=CONSEQUENCE_SHARE)
 
 
 def finale_lines(finale: Finale, start: int, last_day: str) -> list[str]:

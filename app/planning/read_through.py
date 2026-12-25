@@ -19,8 +19,9 @@ from typing import Any
 from app.llm.errors import planning_exception_detail
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
-from app.llm.structured_output import CHECK
+from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.answers import unnamed_people
+from app.planning.beat_review import owed_route_cut
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_READ_THROUGH_PROMPT
@@ -207,7 +208,7 @@ async def find_clashes(
             )},
         ],
         temperature=0.1, max_tokens=3000, timeout_seconds=240, workload="planning", schema=READ_SCHEMA,
-        validate=validate, think=CHECK,
+        validate=validate, think=CHECK, think_tokens=LONG_READ_TOKENS,
     )
     return accepted_conflicts(result, rows, f"{settled}\n{listed}")
 
@@ -355,7 +356,7 @@ async def read_routes(
     return await read_through(project, routes, Reading(
         what=f"第 {volume.get('number', '')} 卷的逐章路线",
         rows=route_rows,
-        faults=lambda rows: -_audit_route_checkpoint_prefix(project, volume, rows)[0],
+        faults=lambda rows: owed_route_cut(rows, routes, volume) - _audit_route_checkpoint_prefix(project, volume, rows)[0],
         before="\n".join(f"第{number}章：{text}" for number, text in [*earlier, *bound]),
         earlier=tuple(earlier), kept=kept,
     ), completion)

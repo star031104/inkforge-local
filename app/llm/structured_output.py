@@ -32,6 +32,8 @@ __all__ = [
 CHECK, PLAN = "think_checks", "think_plans"
 # Reasoning counts as output: this much on top of the answer, or none at all.
 THINKING_TOKENS = 32000
+# For a call that reads a whole volume: a quarter of those used up the usual room and had no answer.
+LONG_READ_TOKENS = 60000
 MIN_THINKING_TOKENS = 4000
 THINKING_SECONDS = 420
 
@@ -115,11 +117,13 @@ def reasons_first(settings: dict[str, Any], purpose: str) -> bool:
     return bool(purpose) and settings.get(purpose, True) is not False and resolve_capabilities(settings).thinking_object
 
 
-def _thinking_room(settings: dict[str, Any], messages: list[dict[str, str]], answer_tokens: int, purpose: str) -> int:
+def _thinking_room(
+    settings: dict[str, Any], messages: list[dict[str, str]], answer_tokens: int, purpose: str, wanted: int
+) -> int:
     """Tokens to reason with before the answer; 0 when it may not or when there is no space for it."""
     if not reasons_first(settings, purpose):
         return 0
-    room = fit_output_tokens(settings, messages, answer_tokens + THINKING_TOKENS) - answer_tokens
+    room = fit_output_tokens(settings, messages, answer_tokens + wanted) - answer_tokens
     return room if room >= MIN_THINKING_TOKENS else 0
 
 
@@ -136,6 +140,7 @@ async def structured_completion(
     error_detail: Callable[[Exception], str] = str,
     schema: dict[str, Any] | None = None,
     think: str = "",
+    think_tokens: int = THINKING_TOKENS,
 ) -> tuple[dict[str, Any], list[str]]:
     """Generate validated JSON and retry once for malformed or rejected output.
 
@@ -144,7 +149,7 @@ async def structured_completion(
     keep ``json_object`` plus the bounded repair below.  ``think`` (``CHECK`` or
     ``PLAN``) lets the model reason first where the provider has a switch for
     it: for checks that compare many lines and for plans, not for prose or
-    plain extraction.
+    plain extraction.  ``think_tokens`` is the most it may reason for.
     """
     routed = settings_for_workload(settings, workload)
     routed["_workload"] = workload
@@ -168,7 +173,7 @@ async def structured_completion(
         max_tokens = adapted
     requested_tokens = max_tokens
     max_tokens = fit_output_tokens(routed, messages, max_tokens)
-    room = _thinking_room(routed, messages, max_tokens, think)
+    room = _thinking_room(routed, messages, max_tokens, think, think_tokens)
     if room:
         options = replace(options or PayloadOptions(), think=True)
     schema_state = {"options": options}

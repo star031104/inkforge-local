@@ -11,9 +11,10 @@ from app.llm import structured_output
 from app.llm.completion import ModelOutputTruncatedError
 from app.llm.providers import PayloadOptions, build_chat_payload
 from app.planning.beats import saved_beats, unmet_newcomers, volume_duties
+from app.planning.model import apply_volume_routes
 from app.planning.read_through import Reading, beat_rows, read_through
 from app.planning.repeats import ALIKE, alike, judge_pairs, likeness
-from app.planning.reveals import settle_reveals
+from app.planning.reveals import reveal_duty, settle_reveals
 from app.planning.schedule import ending_parts
 from app.planning.validation import validate_route_batch
 from app.storage.schema.planning import normalize_mystery_answers
@@ -120,8 +121,17 @@ def test_the_chapter_that_answers_a_mystery_is_the_one_whose_beat_says_so():
     saved = saved_beats([{**item, "reader_learns": "", "climax": False} for item in beats], duties)
     answers = [deepcopy(ANSWER), {"question": "没人回答的事", "reveal_chapter": 3}]
     settle_reveals(answers, saved)
-    assert [item["reveal_chapter"] for item in answers] == [5, 3]
+    assert [item["reveal_chapter"] for item in answers] == [5, 3] and answers[0]["reveal"] == SHEET[5], "told as its chapter tells it"
     settle_reveals(None, saved)
+
+
+def test_a_volume_planned_again_by_hand_moves_its_answers_too():
+    beats = [{"number": number, "date": "", "event": event, "turns": [], "duties": []} for number, event in SHEET.items()]
+    beats[4]["duties"] = [reveal_duty(ANSWER["question"])]
+    routes = [{"id": f"r{number}", "number": number, "title": f"路线{number}", "goal": event} for number, event in SHEET.items()]
+    volume = {"id": "v1", "number": 1, "title": "卷", "chapter_start": 1, "chapter_end": 6, "chapters": routes, "beats": beats}
+    applied = apply_volume_routes(_project(planning={"master": {"mystery_answers": [deepcopy(ANSWER)]}, "volumes": [volume]}), "v1")
+    assert applied["planning"]["master"]["mystery_answers"][0]["reveal_chapter"] == 5
 
 
 def test_somebody_only_the_answer_knows_is_met_before():
@@ -201,6 +211,8 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     monkeypatch.setattr(structured_output, "chat_once", fake)
     replies[:] = ['{"ok": 1}']
     assert ask()[0] == {"ok": 1} and calls == [(True, 1000 + structured_output.THINKING_TOKENS, structured_output.THINKING_SECONDS)]
+    replies[:] = ['{"ok": 1}']
+    assert ask(think_tokens=structured_output.LONG_READ_TOKENS)[0] and calls[0][1] == 1000 + structured_output.LONG_READ_TOKENS
     replies[:] = [ModelOutputTruncatedError("到上限"), '{"ok": 2}']
     assert ask()[0] == {"ok": 2} and [call[0] for call in calls] == [True, False] and calls[1][1] < 2000
     for stalled in (httpx.ReadTimeout("停住了"), asyncio.TimeoutError()):

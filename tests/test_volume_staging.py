@@ -17,6 +17,7 @@ from app.planning.incidents import incident_count, usable_incidents
 from app.planning.plan_facts import check_plan_facts
 from app.planning.retelling import retold, told_sentences, trim_retelling, without_retelling
 from app.planning.reveals import known_words, leaks, reveal_chapter, schedule_text, split_answers
+from app.planning.schedule import consequences, told_too_early
 from app.planning.volume_checks import record_notes
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import render_contract
@@ -223,6 +224,39 @@ def test_details_drop_what_the_first_volume_already_finished():
     ))
     assert len(asked) == 2 and "前面各卷已经写过这些" in asked[1]
     assert result["subplots"] == ["豆子学会看潮"] and len(result["turning_points"]) == 3 and "去掉一条" in warnings[-1]
+
+
+def test_what_only_the_climax_brings_about_is_kept_out_of_the_way_there():
+    project, asked = _project(fixed_dates=[{"date": "八月十八", "event": "大潮"}]), []
+    bible = {
+        "ending_state": "八月十八大潮早到，塘塌了半截。韩敬斋去职，把压下的三页旧潮簿交到案上。宋九戴枷上路。", "mystery_answers": [],
+    }
+    before = "七月里宋九在塘外量水，被闸官拦在外头，只好夜里上台守着铜漏。钟四娘替他挡住差役，自己挨了一扁担，还把他藏进灶棚，一连三天给他送饭。"
+    after = (
+        "八月十八午前，宋九上台敲鼓，盐户扶老携幼往高处走，差役拦不住，祭台上的人也跟着跑。大潮漫过塘顶，天字塘塌了半截，塘上已经没有人。"
+        "知府当堂问罪，宋九不辩一句，只求把那天的潮时写进官簿。钟四娘站在堂外数人，一户一户地喊名字，喊到最后一户才肯坐下。"
+    )
+
+    def core(synopsis: str) -> dict:
+        return {"volume_core": {
+            "title": "卷2", "goal": "大潮前把人撤下来", "conflict": "官府不许他说话", "synopsis": synopsis,
+            "ending_state": "塘塌了半截，人都在", "bridge_to_next": "全书收束",
+        }}
+
+    early = core(before + "韩敬斋低头认了，交出三页旧潮簿。" + after)
+    contracts = [_contract(1)["contract"], _contract(2)["contract"]]
+    result, _warnings = asyncio.run(
+        _service([early, core(before + "韩敬斋把他的折子压在砚台底下。" + after)], asked).master_volume_core(project, bible, contracts, SPECS, 1, [])
+    )
+    assert "【高潮以后才发生的事（在那之前一件也不能先发生、先办完，只能铺垫）】\n- 韩敬斋去职，把压下的三页旧潮簿交到案上。" in asked[0]
+    assert len(asked) == 2 and "这些是八月十八以后才发生的事，写到了那一天前面" in asked[1] and "“交出三页旧潮簿”" in asked[1]
+    assert "压在砚台底下" in result["synopsis"]
+    # The first volume is not told how the book ends, and a day that is only spoken of is not the day itself.
+    asyncio.run(_service([core(before + after)], asked := []).master_volume_core(project, bible, contracts, SPECS, 0, []))
+    assert "高潮以后才发生的事" not in asked[0]
+    later = consequences(bible["ending_state"], ["宋九", "韩敬斋"])
+    assert told_too_early("他算出八月十八大潮早到。韩敬斋认了，交出三页旧潮簿。八月十八，他上了台。", "八月十八", later) == ["韩敬斋认了，交出三页旧潮簿"]
+    assert told_too_early("他上了台。韩敬斋认了，交出三页旧潮簿。", "八月十八", later) == []
 
 
 # -- kept for later -----------------------------------------------------------

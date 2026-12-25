@@ -6,13 +6,15 @@ from copy import deepcopy
 
 import pytest
 
-from app.planning.answers import settle_answers, titles, unnamed_people
-from app.planning.beat_review import climax_cut
+from app.planning.answers import settle_answers, titles, unnamed_people, with_fates
+from app.planning.beat_review import complete_beats, owed_cut, owed_route_cut, review_beats
+from app.planning.beats import volume_duties
 from app.planning.conflicts import accepted_conflicts
 from app.planning.sides import cleared_people
 from app.planning.core_facts import (
     bible_rows,
     direction_lines,
+    project_rows,
     rewrite_bible,
     settle_bible,
     settle_core_facts,
@@ -394,13 +396,102 @@ def test_written_and_locked_chapters_are_read_but_not_rewritten():
     assert accepted_conflicts({}, route_rows(routes), "") == []
 
 
-def test_no_correction_takes_a_part_out_of_the_climax():
+def test_no_correction_takes_away_what_a_chapter_is_there_for():
     told = "宋九在望潮台上敲鼓，用左手写下实测的潮时，韩敬斋下令撤人，钟四娘带盐户往高处走，大潮提前到了"
-    laid = [{"number": 26, "event": "宋九量水"}, {"number": 27, "event": told}]
+    laid = [
+        _beat(24, "崔守拙把宋九拉到台后，说出推他下台的是书吏冯七", covers=["M1"]), _beat(25, "宋九量水", covers=["S1"]),
+        _beat(26, "宋九对钟四娘说自己不是原来的宋九，又讲迟报二十分钟、老梁没能撤下来的事", covers=["T4"]), _beat(27, told),
+    ]
+    duties = [
+        {"code": "T4", "kind": "T", "text": "八月十七夜，宋九说出自己不是宋九，并讲了六年前迟报二十分钟、老梁没能撤下来的事"},
+        {"code": "M1", "kind": "M", "text": "", "question": ANSWER["question"], "truth": ANSWER["truth"], "revealed": "yes"},
+        {"code": "S1", "kind": "S", "text": "量水支线：宋九每天量水"},
+    ]
 
-    def with_event(number: int, event: str) -> list[dict]:
-        return [{**item, "event": event} if item["number"] == number else item for item in laid]
+    def cut(number: int, event: str) -> int:
+        return owed_cut([{**item, "event": event} if item["number"] == number else item for item in laid], laid, duties, 27)
 
-    assert climax_cut(with_event(27, "钟四娘带盐户往高处走，大潮提前到了"), laid, 27)
-    assert not climax_cut(with_event(27, told.replace("提前到了", "比官历早一个多时辰到")), laid, 27)
-    assert not climax_cut(with_event(26, "豆子点灯"), laid, 27) and not climax_cut(laid, laid, 0)
+    assert cut(27, "钟四娘带盐户往高处走，大潮提前到了") and not cut(27, told.replace("提前到了", "比官历早一个多时辰到"))
+    assert cut(26, "宋九对钟四娘说自己不是原来的宋九，只说心里压着一件旧事，没有讲明"), "the turn itself is gone"
+    assert not cut(26, "宋九在台阶下拦住钟四娘，说自己不是原来的宋九，又讲迟报二十分钟、老梁没能撤下来的事")
+    assert cut(24, "崔守拙把宋九拉到台后，什么也不肯说") and not cut(25, "豆子点灯") and not owed_cut(laid, laid, duties, 0)
+
+    volume = {"beats": [{"number": 26, "event": laid[2]["event"], "turns": [duties[0]["text"]], "duties": []}, {"number": 27, "event": told, "climax": True}]}
+    routes = [_route(25, "宋九量水"), _route(26, laid[2]["event"]), _route(27, told)]
+    assert owed_route_cut([routes[0], _route(26, "宋九只说心里压着一件旧事"), routes[2]], routes, volume)
+    assert owed_route_cut([*routes[:2], _route(27, "豆子点灯")], routes, volume)
+    assert not owed_route_cut([_route(25, "豆子点灯"), *routes[1:]], routes, volume) and not owed_route_cut(routes, routes, {})
+
+
+def test_a_culprit_has_an_end_and_an_answer_the_chapter_that_fits_it():
+    project = _project(characters=CAST, narrative={"target_chapters": 30})
+    project["planning"]["fixed_dates"] = [{"date": "八月十八", "event": "大潮"}]
+    ending = "八月十八大潮早到，盐户都撤了。宋九戴枷上路。"
+    row = {
+        "number": 1, "truth": "冯七约宋九上望潮台，怕他查缺页，把他推下去", "reveal": "堂上清点旧物时露出来", "chapter": 28, "problem": "",
+        "people": [{"name": "冯七", "identity": "宇字塘闸官", "harm": True, "why": "怕缺页", "fate": "被收进府牢，推人和扣银两件事并案"}],
+    }
+    asked = []
+
+    async def model(_settings, messages, **options):
+        asked.append(messages[1]["content"])
+        if "people" in options["schema"]["properties"]:
+            return _checked(options, _sides())
+        return _checked(options, {"answers": [row]})
+
+    def settled(**changes) -> dict:
+        row.update(changes)
+        return asyncio.run(settle_answers(project, _bible(ending_state=ending), model))[0]
+
+    bible = settled()
+    assert bible["mystery_answers"][0]["reveal_chapter"] == 28 and "初定在第 21 章揭开" in asked[1]
+    assert "全书 30 章，八月十八（大潮）大约在第 27 章" in asked[1] and f"结局：{ending}" in asked[1]
+    assert bible["ending_state"] == "八月十八大潮早到，盐户都撤了。冯七被收进府牢，推人和扣银两件事并案。宋九戴枷上路。"
+    assert settled(chapter=31)["mystery_answers"][0]["reveal_chapter"] == 21, "a chapter the book does not have"
+    row["people"][0]["fate"] = ""
+    assert "冯七为自己做过的事受到追究。" in settled()["ending_state"]
+    # Whoever the ending speaks of, under any of his names, needs nothing more.
+    assert with_fates(ending, [(["孟川", "宋九"], "宋九走了")]) == ending and with_fates("", []) == ""
+    # A plan made before answers carried a fate gets the sentence when its last volume is laid out.
+    old = _project(planning={
+        "master": {"ending_state": ending, "mystery_answers": [{**ANSWER, "newcomers": [{"name": "冯七", "identity": "书吏"}]}]},
+        "volumes": [{"id": "v1", "number": 1, "title": "上卷", "chapter_start": 1, "chapter_end": 6, "chapters": []}],
+    })
+    parts = [item["part"] for item in volume_duties(old, old["planning"]["volumes"][0]) if item["kind"] == "E"]
+    assert sum("冯七为自己做过的事受到追究" in part for part in parts) == 1
+
+
+def test_an_answer_stays_near_the_chapter_the_bible_keeps_for_it():
+    duties = [{"code": "M1", "kind": "M", "text": "", "question": "死了多少人", "truth": "一百一十八人", "revealed": "yes", "chapter": "29"}]
+    beats = [_beat(number, f"第{number}件事", f"8月{number - 19}日") for number in range(20, 31)]
+    beats[0]["covers"] = ["M1"]
+    early = [text for text in review_beats(beats, duties, span=(20, 30), final=False) if "定在第 29 章前后揭开" in text]
+    assert early and "现在排到了第 20 章" in early[0]
+    beats[0]["covers"], beats[7]["covers"] = [], ["M1"]
+    assert not any("前后揭开" in text for text in review_beats(beats, duties, span=(20, 30), final=False))
+    beats[7]["covers"] = []
+    assert [item["number"] for item in complete_beats(beats, duties, span=(20, 30), final=False) if "M1" in item["covers"]] == [29]
+
+
+def test_what_the_first_step_wrote_is_read_against_the_author_too():
+    project = _project(premise="塘上有三千民夫。他要说服官府。", author_intent="写一个关于开口的故事。三年前他迟报二十分钟，这次他要提前开口。")
+    rows = project_rows(project, {})
+    assert ("author_intent.2", "author_intent", "三年前他迟报二十分钟，这次他要提前开口。") in rows
+    assert not any("三千民夫" in text for _code, _label, text in rows), "the author's own sentence is not up for correction"
+    assert project_rows({**project, "production_spec": ""}, {}) == [], "without a seed the author wrote these fields himself"
+    fixed = rewrite_bible(_bible(), [{"code": "author_intent.2", "after": "六年前他迟报二十分钟，这次他要提前开口"}], project)
+    assert fixed["project_text"] == {"author_intent": "写一个关于开口的故事。六年前他迟报二十分钟，这次他要提前开口。"}
+    fixed = rewrite_bible(fixed, [{"code": "author_intent.1", "after": "写一个关于担责的故事"}], project)
+    assert fixed["project_text"]["author_intent"].startswith("写一个关于担责的故事。六年前"), "the second round builds on the first"
+    assert project_rows(project, fixed)[-1][2].startswith("六年前") and "三年前" in project["author_intent"]
+
+
+def test_one_fact_is_not_listed_in_two_wordings():
+    seed = "六年前他想再核一遍，晚了二十分钟，同事老梁没能撤下来。"
+    project = _project(production_spec=seed)
+    wanted = wanted_lines(project, seed)
+    told = {"line": "六年前迟报二十分钟，老梁没能撤下来", "wrong": "他早报了二十分钟", "secret": True}
+    assert with_wanted(project, [told], wanted) == [told], "迟报 and 晚了 say the same"
+    assert len(with_wanted(project, [{**told, "line": "六年前早报二十分钟"}], wanted)) == 2
+    project["characters"][0]["secrets"] = seed
+    assert with_wanted(project, [], wanted)[0]["secret"] is True, "what a card keeps secret stays secret"

@@ -30,7 +30,7 @@ from app.llm.budget import request_budget
 from app.llm.embeddings import embed_texts, embedding_model
 from app.llm.client import validate_context_budget
 from app.llm.errors import bounded_excerpt, planning_exception_detail
-from app.llm.structured_output import structured_completion as run_structured_completion
+from app.llm.structured_output import THINKING_TOKENS, structured_completion as run_structured_completion
 from app.planning.director_planning import create_director_planning_service
 from app.storage.automatic_backup import AutomaticBackupService
 from app.storage.backup_location import BackupLocation
@@ -78,6 +78,7 @@ async def structured_completion(
     workload: str = "planning",
     schema: dict[str, Any] | None = None,
     think: str = "",
+    think_tokens: int = THINKING_TOKENS,
 ) -> tuple[dict[str, Any], list[str]]:
     """Compatibility facade while workflows migrate into dedicated services."""
     return await run_structured_completion(
@@ -92,6 +93,7 @@ async def structured_completion(
         error_detail=planning_exception_detail,
         schema=schema,
         think=think,
+        think_tokens=think_tokens,
     )
 
 

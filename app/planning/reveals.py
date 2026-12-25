@@ -73,12 +73,18 @@ def reveal_duty(question: str) -> str:
 
 
 def settle_reveals(answers: Any, beats: list[dict[str, Any]]) -> None:
-    """Give each answer the chapter whose beat reveals it: writer, critics and later volumes go by that number."""
+    """Give each answer the chapter whose beat reveals it, and what happens there.
+
+    Writer, critics and later volumes go by both; the bible's own guess of how
+    it comes out may belong to another part of the book.
+    """
     for answer in answers if isinstance(answers, list) else []:
         duty = reveal_duty(str(answer.get("question", "")))
-        told = [int(item["number"]) for item in beats if any(str(text).startswith(duty) for text in item.get("duties", []))]
+        told = [item for item in beats if any(str(text).startswith(duty) for text in item.get("duties", []))]
         if told:
-            answer["reveal_chapter"] = max(told)
+            last = max(told, key=lambda item: int(item["number"]))
+            answer["reveal_chapter"] = int(last["number"])
+            answer["reveal"] = str(last.get("event", "") or "").strip() or answer.get("reveal", "")
 
 
 def known_words(project: dict[str, Any]) -> set[str]:

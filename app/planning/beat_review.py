@@ -34,7 +34,11 @@ SAME_AS_EARLIER = 0.5
 MAX_DUTIES = 2
 OPENING_CHAPTERS = 3
 CLIMAX_FROM, CLIMAX_TO = 0.6, 0.88
-CLIMAX_KEEPS = 0.75
+# A correction may drop this much of what a chapter owes, no more, or it counts as many faults.
+OWED_KEPT = 0.75
+CUT = 100
+# Chapters an answer may move away from the one the bible keeps for it.
+REVEAL_SLACK = 3
 # Devices that turn a volume into one long cat-and-mouse game when overused.
 DEVICES = {
     "限期逼迫": re.compile(r"限[他她其]?[一二三四五六七八九十两半]{1,2}(?:日|天|个?时辰)|[三五七十]日之内|[三五七十]日内"),
@@ -92,6 +96,21 @@ def _early_answers(beats: list[dict[str, Any]], duties: list[dict[str, str]], kn
         for item in beats:
             if item["number"] < until and leaks([item["event"]], [{**duty, "reveal_chapter": until}], known):
                 problems.append(f"第 {item['number']} 章把谜团“{duty['question']}”的答案写出来了，这一章只能露出一条线索")
+    return problems
+
+
+def _moved_reveals(beats: list[dict[str, Any]], duties: list[dict[str, str]]) -> list[str]:
+    """Answers told far from the chapter the bible keeps for them: spent early, they leave the end empty."""
+    problems = []
+    first, last = beats[0]["number"], beats[-1]["number"]
+    for duty in duties:
+        wanted = int(duty.get("chapter") or 0) if duty.get("revealed") else 0
+        placed = [item["number"] for item in beats if duty["code"] in item["covers"]]
+        if placed and first <= wanted <= last and abs(max(placed) - wanted) > REVEAL_SLACK:
+            problems.append(
+                f"谜团“{duty['question']}”定在第 {wanted} 章前后揭开，现在排到了第 {max(placed)} 章："
+                f"把 {duty['code']} 挪到第 {wanted} 章前后，原来那一章只留线索或换一件事"
+            )
     return problems
 
 
@@ -188,7 +207,7 @@ def review_beats(
         used = [str(item["number"]) for item in beats if pattern.search(f"{item['event']}{item['method']}")]
         if len(used) > MAX_DEVICE_USES:
             problems.append(f"“{name}”在第 {'、'.join(used)} 章反复使用，最多保留两次，其余换一种推进")
-    problems += _staging_problems(beats) + _early_answers(beats, duties, known or set())
+    problems += _staging_problems(beats) + _early_answers(beats, duties, known or set()) + _moved_reveals(beats, duties)
     problems += clock_problems(item["event"] for item in beats)
     start, end = span
     if finale:
@@ -210,12 +229,43 @@ def badness(problems: list[str]) -> tuple[int, int]:
     return len(problems), sum(len(re.findall(r"\d+", text)) for text in problems)
 
 
-def climax_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], peak: int) -> bool:
-    """Whether a correction took away a part of what happens in the climax chapter."""
-    now, then = (
-        _chinese_bigrams(next((item["event"] for item in rows if item["number"] == peak), "")) for rows in (beats, laid)
+def _robbed(now: str, then: str, owed: set[str] | None) -> bool:
+    """Whether the new wording lost too much of the old one, or of what the old one had of ``owed``."""
+    words = _chinese_bigrams(then) if owed is None else _chinese_bigrams(then) & owed
+    return len(words & _chinese_bigrams(now)) < OWED_KEPT * len(words)
+
+
+def owed_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], duties: list[dict[str, str]], peak: int) -> int:
+    """Chapters a correction robbed of what they are there for: the climax, a turn, an answer, a part of the ending."""
+    owed = {
+        duty["code"]: _chinese_bigrams(duty["truth"] if duty["kind"] == "M" else duty.get("part") or duty["text"])
+        for duty in duties if duty["kind"] in "TE" or duty.get("revealed")
+    }
+    before = {item["number"]: item["event"] for item in laid}
+    return CUT * sum(
+        _robbed(
+            item["event"], before.get(item["number"], ""),
+            None if item["number"] == peak else set().union(*(owed.get(code, set()) for code in item["covers"])),
+        )
+        for item in beats
     )
-    return len(now & then) < CLIMAX_KEEPS * len(then)
+
+
+def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], volume: dict[str, Any]) -> int:
+    """The same for finished routes: what the beat sheet binds a chapter to has to survive a correction."""
+    def told(route: dict[str, Any]) -> str:
+        return "；".join(str(route.get(key, "")) for key in ("goal", "conflict", "turning_point", "ending_hook"))
+
+    before = {int(item["number"]): told(item) for item in laid}
+    cut = 0
+    for route in routes:
+        number = int(route["number"])
+        beat = next((item for item in volume.get("beats") or [] if int(item.get("number", 0) or 0) == number), {})
+        bound = [*beat.get("turns", []), *(str(text) for text in beat.get("duties", []) if str(text).startswith("揭开谜团"))]
+        if beat.get("climax"):
+            bound.append(str(beat.get("event", "")))
+        cut += bool(bound) and _robbed(told(route), before.get(number, ""), _chinese_bigrams("；".join(bound)))
+    return CUT * cut
 
 
 def _repair_dates(beats: list[dict[str, Any]], before: str) -> None:
@@ -297,6 +347,8 @@ def complete_beats(
             target = take_fixed_day(beats, duty["text"].split("：")[0], before) or beats[-1]
         else:
             wanted = start + round((order + 1) * (last_turn - start) / max(1, len(turns) if duty["kind"] == "T" else same + 1))
+            if duty.get("revealed") and start <= int(duty.get("chapter") or 0) <= end:
+                wanted = int(duty["chapter"])
             target = _give_turn(beats, turns, duty, wanted) if duty["kind"] == "T" else _slot(beats, wanted)
         target["covers"].append(duty["code"])
     return beats

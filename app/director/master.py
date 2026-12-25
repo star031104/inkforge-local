@@ -164,6 +164,7 @@ def install(ctx: DirectorContext) -> None:
         planning["warnings"] = []
         planning["fixed_dates"] = project.get("planning", {}).get("fixed_dates", [])
         project["planning"] = planning
+        project.update(bible.get("project_text") or {})
         if planning.get("master", {}).get("full_outline"):
             project["outline"] = planning["master"]["full_outline"]
         project = store.save(project["id"], project, reason="director-master-plan")

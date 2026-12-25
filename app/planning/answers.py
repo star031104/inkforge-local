@@ -4,14 +4,15 @@ The bible writes its answers in one breath with everything else, and an
 office slips in where a person belongs: 宇字塘段长与闸官 pushed the hero, and
 宇字塘段长 is the woman who helps him for thirty chapters.  Every volume then
 follows that answer.  So each answer is judged on its own: who did it, why,
-how it comes out.  The program knows which office belongs to whom and refuses
-an answer that names only the office, and it refuses one that makes a culprit
-of somebody the author clears.
+how and in which chapter it comes out.  The program knows which office belongs
+to whom and refuses an answer that names only the office, and it refuses one
+that makes a culprit of somebody the author clears.  A culprit the ending says
+nothing about gets a sentence in it, or nobody ever hears of him again.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
@@ -24,11 +25,15 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 _CLAUSE_END = re.compile(r"[，,。；;、：:（(\s]")
 _SENTENCE = re.compile(r"[^。；！？\n]+")
+_ENDED = re.compile(r"[^。！？\n]+[。！？\n]*")
 # 十一岁, 敲了四十年潮鼓 say something about a person, but do not name one.
 _NO_TITLE = re.compile(r"[岁年\d]|人物|主角|角色")
 _CHINESE = re.compile(r"[\u4e00-\u9fff]+")
 TITLE_LENGTH = (3, 12)
 TRUTH_LENGTH = (12, 160)
+FATE_LENGTH = (6, 60)
+# Chapters a book keeps for what its climax costs.
+AFTERMATH = 0.1
 TRIES = 2
 # 钟四娘与冯七合谋 accuses her; 钟四娘发现冯七与人合谋 does not.
 _PLOT = r"[^，,。；;]{0,12}?(?:合谋|同谋|串通|联手|指使|主使|授意)"
@@ -42,9 +47,9 @@ ANSWERS_SCHEMA = object_schema({
             {
                 "number": {"type": "integer"},
                 "people": {"type": "array", "items": object_schema(
-                    {"name": _TEXT, "identity": _TEXT, "harm": {"type": "boolean"}, "why": _TEXT},
+                    {"name": _TEXT, "identity": _TEXT, "harm": {"type": "boolean"}, "why": _TEXT, "fate": _TEXT},
                 )},
-                "problem": _TEXT, "truth": _TEXT, "reveal": _TEXT,
+                "problem": _TEXT, "truth": _TEXT, "reveal": _TEXT, "chapter": {"type": "integer"},
             },
             ["number", "people", "truth", "reveal"],
         ),
@@ -114,6 +119,34 @@ def _newcomers(project: dict[str, Any], people: Any, truth: str) -> list[dict[st
     return rows
 
 
+def with_fates(ending: str, fates: Iterable[tuple[list[str], str]]) -> str:
+    """The ending with a sentence for every culprit it says nothing about, right behind the day of the climax.
+
+    ``fates`` are ``(names of one person, what becomes of them)``.
+    """
+    sentences = _ENDED.findall(ending)
+    missing = [
+        f"{(text or f'{names[0]}为自己做过的事受到追究').rstrip('。；！？')}。"
+        for names, text in fates if not any(name in ending for name in names)
+    ]
+    return "".join([*sentences[:1], *dict.fromkeys(missing), *sentences[1:]])
+
+
+def _fates(people: Any, truth: str, aliases: dict[str, list[str]]) -> list[tuple[list[str], str]]:
+    rows = []
+    for item in people if isinstance(people, list) else []:
+        if not isinstance(item, dict) or item.get("harm") is not True:
+            continue
+        name = _own_name(str(item.get("name", "") or "").strip(), str(item.get("identity", "") or ""))
+        if not 2 <= len(name) <= 6 or name not in truth:
+            continue
+        names = next((known for known in aliases.values() if name in known), [name])
+        fate = str(item.get("fate", "") or "").strip()
+        usable = FATE_LENGTH[0] <= len(fate) <= FATE_LENGTH[1]
+        rows.append((names, fate if usable and name in fate else f"{name}{fate}" if usable else ""))
+    return rows
+
+
 def _accused(row: dict[str, Any], cleared: dict[str, dict[str, str]], aliases: dict[str, list[str]]) -> list[str]:
     """People the author clears whom this answer makes guilty, or names without saying what they did."""
     truth = str(row.get("truth", "") or "")
@@ -171,6 +204,25 @@ def _doubts(project: dict[str, Any], answers: list[dict[str, Any]], cleared: dic
     return lines
 
 
+def _frame(project: dict[str, Any], bible: dict[str, Any]) -> str:
+    """How long the book is, where its last fixed day falls, and how it ends."""
+    total = _chapters(project)
+    fixed = project.get("planning", {}).get("fixed_dates", [])
+    day = f"{fixed[-1].get('date', '')}（{fixed[-1].get('event', '')}）" if fixed else "高潮"
+    length = f"全书 {total} 章，{day}大约在第 {total - max(1, round(total * AFTERMATH))} 章，后面几章写它的后果。" if total else ""
+    return "\n".join(part for part in (length, f"结局：{bible['ending_state']}" if bible.get("ending_state") else "") if part)
+
+
+def _chapters(project: dict[str, Any]) -> int:
+    return int(project.get("narrative", {}).get("target_chapters", 0) or 0)
+
+
+def _chapter(row: dict[str, Any], total: int, before: Any) -> int:
+    """The chapter a judged answer names, or the one it had."""
+    named = row.get("chapter")
+    return named if isinstance(named, int) and not isinstance(named, bool) and 1 <= named <= total else int(before or 0)
+
+
 async def settle_answers(
     project: dict[str, Any], bible: dict[str, Any], completion: Completion
 ) -> tuple[dict[str, Any], list[str]]:
@@ -188,14 +240,16 @@ async def settle_answers(
     author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 12000, 4000)
     listed = "\n".join(
         f"{number}. 问：{item['question']}\n   初步的答案：{item['truth']}\n   怎样揭开：{item.get('reveal', '')}"
+        + (f"\n   初定在第 {item['reveal_chapter']} 章揭开" if item.get("reveal_chapter") else "")
         for number, item in enumerate(answers, start=1)
     )
-    doubts = _doubts(project, answers, cleared)
+    doubts, frame = _doubts(project, answers, cleared), _frame(project, bible)
     context = "\n".join(part for part in (
         author,
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
         f"【人物表】\n{cast_lines(project)}",
         f"【作者写明清白的人】\n{cleared_lines(cleared)}" if cleared else "",
+        f"【全书的长短和结局】\n{frame}" if frame else "",
         f"【初步写好的谜底】\n{listed}",
         "【程序对照人物表找到的】\n" + "\n".join(doubts) if doubts else "",
     ) if part)
@@ -204,7 +258,7 @@ async def settle_answers(
             result, _warnings = await completion(
                 project.get("settings", {}),
                 [{"role": "system", "content": DIRECTOR_ANSWERS_PROMPT}, {"role": "user", "content": context}],
-                temperature=0.2, max_tokens=700 + 380 * len(answers), timeout_seconds=240, workload="planning",
+                temperature=0.2, max_tokens=800 + 440 * len(answers), timeout_seconds=240, workload="planning",
                 schema=ANSWERS_SCHEMA, validate=_check(project, answers, cleared), think=CHECK,
             )
             break
@@ -214,14 +268,19 @@ async def settle_answers(
             context += f"\n【上一次的结论没有通过检查】\n{str(exc)[:400]}"
     judged = _by_number(result)
     settled = []
+    fates: list[tuple[list[str], str]] = []
+    aliases = {names[0]: names for item in project.get("characters", []) if isinstance(item, dict) and (names := names_of(item))}
     for number, item in enumerate(answers, start=1):
         row = judged[number]
         truth = str(row["truth"]).strip()
         settled.append({
             **item, "truth": truth, "reveal": str(row.get("reveal", "") or "").strip() or item.get("reveal", ""),
+            "reveal_chapter": _chapter(row, _chapters(project), item.get("reveal_chapter")),
             "newcomers": _newcomers(project, row.get("people"), truth),
         })
+        fates += _fates(row.get("people"), truth, aliases)
         problem = str(row.get("problem", "") or "").strip().rstrip("。")
         if truth != str(item["truth"]).strip() and problem:
             notes.append(f"谜底“{item['question']}”改过：{problem[:80]}。现在是：{truth[:100]}")
-    return {**bible, "mystery_answers": settled}, notes
+    ending = str(bible.get("ending_state", "") or "")
+    return {**bible, "mystery_answers": settled, "ending_state": with_fates(ending, fates) if ending else ending}, notes

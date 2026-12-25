@@ -6,7 +6,9 @@ every later step builds on it.  First the answers are judged one by one, then
 a call lists what must not be turned around, each with a quote; the program
 sees to it that the author's own comparisons are on that list.  Last, the
 bible is read line by line next to the author's text, and only lines whose
-conflict can be quoted are rewritten.
+conflict can be quoted are rewritten.  What the first step of the book wrote
+in the author's name is read along: 三年前他迟报二十分钟, where it was six, would
+stand before the writer in every chapter.
 """
 from __future__ import annotations
 
@@ -28,6 +30,8 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 TEXT_FIELDS = ("central_conflict", "story_engine", "ending_state", "main_plot", "theme_progression")
 LIST_FIELDS = ("stakes_ladder", "major_character_arcs", "subplots", "historical_nodes")
+# Written from the seed by the first step, never by the author of a book that has one.
+PROJECT_FIELDS = ("premise", "author_intent")
 MAX_FACTS = 8
 MAX_WANTED = 4
 CHECK_ROUNDS = 2
@@ -44,6 +48,9 @@ _DIRECTION = re.compile(
     r"|比[^，。！？；：\n]{1,14}?(?P<than>早|晚|多|少|高|低|大|小|长|短)"
     r"|一个[^，。！？；：\n]{1,4}就?是(?P<each>一[条个户年天人])"
 )
+
+# 迟报二十分钟 says the same as 晚了二十分钟.
+_SAME_WAY = (("早", "提前"), ("晚", "迟", "推迟"))
 
 _TEXT = {"type": "string"}
 CORE_FACTS_SCHEMA = object_schema({
@@ -69,7 +76,8 @@ def direction_lines(author: str) -> list[tuple[str, str, str]]:
 
 def _stands_for(line: str, clause: str, direction: str) -> bool:
     wanted = _chinese_bigrams(clause)
-    return direction in line and len(wanted & _chinese_bigrams(line)) >= COVERED * len(wanted)
+    said = next((words for words in _SAME_WAY if direction in words), (direction,))
+    return any(word in line for word in said) and len(wanted & _chinese_bigrams(line)) >= COVERED * len(wanted)
 
 
 def wanted_lines(project: dict[str, Any], author: str) -> list[tuple[str, str, str]]:
@@ -88,8 +96,9 @@ def with_wanted(
     project: dict[str, Any], facts: list[dict[str, Any]], wanted: list[tuple[str, str, str]]
 ) -> list[dict[str, Any]]:
     """The author's sentence itself for a comparison no fact covers; the last fixed day comes first."""
+    secrets = "".join(str(item.get("secrets", "") or "") for item in project.get("characters", []) if isinstance(item, dict))
     missing = [
-        {"line": (sentence if len(sentence) <= 80 else clause).rstrip("。；！？"), "wrong": "", "secret": False}
+        {"line": (sentence if len(sentence) <= 80 else clause).rstrip("。；！？"), "wrong": "", "secret": clause in secrets}
         for sentence, clause, word in wanted if not any(_stands_for(item["line"], clause, word) for item in facts)
     ]
     day = _closing_words(project)
@@ -142,17 +151,37 @@ def bible_rows(bible: dict[str, Any]) -> list[tuple[str, str, str]]:
     ]
 
 
-def rewrite_bible(bible: dict[str, Any], changes: list[dict[str, str]]) -> dict[str, Any]:
+def project_rows(project: dict[str, Any], bible: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """What the first step wrote about the book, sentence by sentence; nothing the author wrote himself."""
+    if not (seed := str(project.get("production_spec", "") or "")):
+        return []
+    own = bible.get("project_text") or {}
+    return [
+        (f"{key}.{number}", key, part.strip())
+        for key in PROJECT_FIELDS
+        for number, part in enumerate(_SENTENCE.findall(str(own.get(key) or project.get(key, "") or "")), start=1)
+        if part.strip() and part.strip() not in seed
+    ]
+
+
+def _with_sentence(text: Any, position: int, sentence: str) -> str:
+    pieces = _SENTENCE.findall(str(text or ""))
+    end = pieces[position].strip()[-1:]
+    pieces[position] = sentence if sentence[-1:] in "。！？；" else sentence + (end if end in "。！？；" else "。")
+    return "".join(pieces)
+
+
+def rewrite_bible(bible: dict[str, Any], changes: list[dict[str, str]], project: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The bible with its lines replaced; new wording for fields of the project waits under ``project_text``."""
     fixed = {**bible}
     for change in changes:
         name, _, part = change["code"].partition(".")
-        if name in TEXT_FIELDS:
-            pieces = _SENTENCE.findall(str(fixed.get(name, "") or ""))
-            position = int(part) - 1
-            end = pieces[position].strip()[-1:]
-            text = change["after"]
-            pieces[position] = text if text[-1:] in "。！？；" else text + (end if end in "。！？；" else "。")
-            fixed[name] = "".join(pieces)
+        if name in PROJECT_FIELDS:
+            own = fixed.get("project_text") or {}
+            text = _with_sentence(own.get(name) or (project or {}).get(name), int(part) - 1, change["after"])
+            fixed["project_text"] = {**own, name: text}
+        elif name in TEXT_FIELDS:
+            fixed[name] = _with_sentence(fixed.get(name), int(part) - 1, change["after"])
         elif name in LIST_FIELDS:
             fixed[name] = [change["after"] if number == int(part) else item for number, item in enumerate(fixed[name], start=1)]
         else:
@@ -218,7 +247,7 @@ async def agree_with_author(
     changes: list[dict[str, str]] = []
     notes: list[str] = []
     for _round in range(CHECK_ROUNDS):
-        rows = [row for row in bible_rows(bible) if not row[0].startswith("answer")]
+        rows = project_rows(project, bible) + [row for row in bible_rows(bible) if not row[0].startswith("answer")]
         listed = "\n".join(f"[{code}] {text}" for code, _label, text in rows)
         doubts = "\n".join(f"- [{code}] {doubt}" for code, _label, text in rows for doubt in unnamed_people(project, text))
         try:
@@ -238,7 +267,7 @@ async def agree_with_author(
         found = accepted_conflicts(result, rows, settled)
         if not found:
             break
-        bible = rewrite_bible(bible, found)
+        bible = rewrite_bible(bible, found, project)
         changes += found
     if changes:
         notes.insert(0, (

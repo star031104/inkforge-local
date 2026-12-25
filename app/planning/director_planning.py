@@ -71,6 +71,8 @@ from app.planning.opening import author_anchors, author_block, create_opening_st
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
 from app.planning.reveals import move_reveals, schedule_text
+from app.planning.schedule import consequences, told_too_early
+from app.planning.sides import names_of
 from app.planning.volume_checks import CONTRACT_TEXTS, DETAIL_LISTS, record_notes, revise_step, volume_scope
 from app.planning.prompts import (
     DIRECTOR_CHAPTER_ROUTE_PROMPT,
@@ -194,6 +196,18 @@ def create_director_planning_service(
         return author_block({**project, "planning": {**planning, "master": master}}, seed, cloud, local)
 
 
+    def all_names(project: dict[str, Any]) -> list[str]:
+        return [name for item in project.get("characters", []) if isinstance(item, dict) for name in names_of(item)]
+
+
+    def after_climax(project: dict[str, Any], bible: dict[str, Any], final: bool) -> str:
+        """For the last volume: what only the climax brings about, so that nothing of it is told before."""
+        lines = consequences(bible.get("ending_state"), all_names(project)) if final else []
+        return "\n【高潮以后才发生的事（在那之前一件也不能先发生、先办完，只能铺垫）】\n" + "\n".join(
+            f"- {line}" for line in lines
+        ) if lines else ""
+
+
     def follow_early_answers(
         bible: dict[str, Any], found: list[tuple[dict[str, Any], str]], spec: dict[str, int]
     ) -> list[str]:
@@ -220,7 +234,7 @@ def create_director_planning_service(
         mandate = mandates.get(index + 1, {})
         total = int(specs[-1]["chapter_end"])
         answers = bible.get("mystery_answers")
-        story = {key: value for key, value in bible.items() if key not in {"mystery_answers", "core_facts"}}
+        story = {key: value for key, value in bible.items() if key not in {"mystery_answers", "core_facts", "project_text"}}
         context = f"""{told_author(project, bible, production_spec, 6000, 1800)}
     【全书故事圣经】
     {json.dumps(story, ensure_ascii=False)}
@@ -374,7 +388,7 @@ def create_director_planning_service(
     【前面各卷已经发生（只能承接后果，不得再写一遍）】
     {previous or '这是第一卷，前面没有内容。'}
     【下一卷边界；只能由 bridge_to_next 触发，不得在本卷实际展开】
-    {json.dumps(next_boundary, ensure_ascii=False)}
+    {json.dumps(next_boundary, ensure_ascii=False)}{after_climax(project, bible, final)}
     【作者硬规则】
     {bounded_excerpt(project.get('book_rules', ''), 1800)}
     【阶段禁入】
@@ -438,9 +452,16 @@ def create_director_planning_service(
             project, bible.get("mystery_answers"), spec, total, numbered_volumes(completed, contracts)
         )
 
+        fixed = project.get("planning", {}).get("fixed_dates", [])
+        later = consequences(bible.get("ending_state"), all_names(project)) if final and fixed else []
+
         def synopsis_notes(core: dict[str, Any]) -> list[str]:
             sentences = re.split(r"[。；！？\n]", str(core.get("synopsis", "")))
-            return scope.notes([core.get("synopsis", "")]) + record_notes(sentences, "synopsis ")
+            early = told_too_early(core.get("synopsis", ""), fixed[-1].get("date"), later, scope.names) if later else []
+            return scope.notes([core.get("synopsis", "")]) + record_notes(sentences, "synopsis ") + ([
+                f"这些是{fixed[-1].get('date', '高潮')}以后才发生的事，写到了那一天前面：{'；'.join(f'“{text[:50]}”' for text in early)}。"
+                "前面只写到还没有结果的那一步"
+            ] if early else [])
 
         result, notes = await revise_step(
             structured_completion, project.get("settings", {}), messages, result, "volume_core", synopsis_notes,
@@ -486,7 +507,7 @@ def create_director_planning_service(
     {json.dumps(specs[index], ensure_ascii=False)}
     {json.dumps(_compact_volume_contracts([contracts[index]], 0)[0], ensure_ascii=False)}
     【已经确定的本卷剧情核心，不得复述或改变】
-    {json.dumps(core, ensure_ascii=False)}
+    {json.dumps(core, ensure_ascii=False)}{after_climax(project, bible, index == len(contracts) - 1)}
     【作者硬规则】
     {bounded_excerpt(project.get('book_rules', ''), 1600)}
     【阶段禁入】

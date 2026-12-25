@@ -18,11 +18,12 @@ from app.core.text import bounded_excerpt
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import PLAN
+from app.planning.answers import with_fates
 from app.planning.beat_review import (
     SAME_AS_EARLIER,
     badness,
-    climax_cut,
     complete_beats,
+    owed_cut,
     review_beats,
     settle_climax,
     staged,
@@ -212,7 +213,7 @@ def _mystery_duties(project: dict[str, Any], start: int, end: int, *, last: bool
         where = f"（约第 {item['reveal_chapter']} 章）" if item["reveal_chapter"] else ""
         rows.append({
             "code": f"M{number}", "kind": "M", "question": item["question"], "truth": item["truth"],
-            "revealed": "yes" if revealed else "",
+            "revealed": "yes" if revealed else "", "chapter": str(item["reveal_chapter"] or ""),
             "text": f"谜团“{item['question']}”：" + (
                 f"本卷揭开{where}。{truth}" if revealed
                 else f"本卷只留一条具体线索，不揭开。{truth and f'（只给你看的{truth}）'}"
@@ -250,7 +251,11 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
         ),
     ])
     if index == total - 1:
-        ending = planning.get("master", {}).get("ending_state") or volume.get("ending_state", "")
+        master = planning.get("master", {})
+        ending = with_fates(
+            str(master.get("ending_state") or volume.get("ending_state", "") or ""),
+            [([item["name"]], "") for answer in master.get("mystery_answers", []) for item in answer.get("newcomers", [])],
+        )
         finale = volume_finale(project, volume)
         chapters = len(finale.after) + 1 if finale else max(1, ending_chapters(start, end))
         people = [name for item in project.get("characters", []) if isinstance(item, dict) for name in _names(item)]
@@ -517,7 +522,7 @@ async def plan_volume_beats(
         faults=lambda rows: len(review_beats(
             rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
             scenes=scenes, finale=finale,
-        )) + climax_cut(rows, laid, peak),
+        )) + owed_cut(rows, laid, duties, peak),
         before="\n".join(part for part in (
             volume_ledger(earlier_volumes(project, volume), 6000),
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),

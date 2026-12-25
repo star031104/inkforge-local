@@ -44,8 +44,14 @@ def _covered(text: str, told: list[set[str]], ignore: set[str], least: int, shar
     return len(words) >= least and any(len(words & other) >= share * len(words) for other in told)
 
 
-def retold(texts: Iterable[Any], told: list[str], ignore: set[str]) -> list[str]:
-    """The sentences and clauses that repeat something ``told`` already contains."""
+def retold(
+    texts: Iterable[Any], told: list[str], ignore: set[str], *, words: int = CLAUSE_WORDS, share: float = CLAUSE_SHARE
+) -> list[str]:
+    """The sentences and clauses that repeat something ``told`` already contains.
+
+    ``words`` and ``share`` are what a clause has to have in common with one
+    told sentence; a short list of single events may be read more strictly.
+    """
     known = [_words(sentence, ignore) for sentence in told]
     found: list[str] = []
     for text in texts if known else []:
@@ -55,7 +61,7 @@ def retold(texts: Iterable[Any], told: list[str], ignore: set[str]) -> list[str]
                 continue
             found += [
                 clause.strip() for clause in _CLAUSE.findall(sentence)
-                if _covered(clause, known, ignore, CLAUSE_WORDS, CLAUSE_SHARE)
+                if _covered(clause, known, ignore, words, share)
             ]
     return list(dict.fromkeys(found))
 
