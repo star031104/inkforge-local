@@ -53,6 +53,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 3. 人物：计划让人物做设定写明做不到的事，或者改了设定里的身份、数字、物件的来历和含义。
 4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事。
 5. 时间：计划的日期、早晚、限期的第几天，和上一章结束的时间接不上。
+6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
 不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到）；事实里没有提到的事；写法可以更好。拿不准就不报。
 改写要求：
 - 只改冲突的部分，保留这一行原来要达到的目的和长短；目的已经达成过时，改成承接已有结果的下一步。
@@ -129,20 +130,23 @@ def accepted_conflicts(raw: Any, rows: list[tuple[str, str, str]], settled: str)
 
 
 async def check_plan_facts(
-    project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion
+    project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion, later: list[str] | None = None
 ) -> dict[str, Any]:
     """The plan with contradicting lines corrected; ``plan["review"]`` says what changed.
 
-    ``project`` is the chapter-local view.  Lines of a route the author locked
-    are reported and left alone.
+    ``project`` is the chapter-local view and ``later`` what the volume keeps
+    for the chapters after this one.  Lines of a route the author locked are
+    reported and left alone.
     """
     rows = plan_rows(plan)
     review = dict(plan.get("review") or {})
-    if index == 0 or not rows:
+    if not rows or (index == 0 and not later):
         return plan
     settings = project.get("settings", {})
     listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     settled = render_settled(project, listed, index, scale=0.55 if is_local_endpoint(settings) else 1.0)
+    if later:
+        settled += "\n【留给后面各章的事】\n" + "\n".join(later)
     try:
         result, _warnings = await completion(
             settings,
@@ -185,7 +189,7 @@ def plan_facts_events(review: dict[str, Any], number: int) -> list[tuple[str, st
     applied, locked = review.get("facts") or [], review.get("facts_locked") or []
 
     def shown(items: list[dict[str, str]]) -> str:
-        return "；".join(f"{item['label']}——前文写明“{item['fact'][:50]}”" for item in items[:2])
+        return "；".join(f"{item['label']}——依据“{item['fact'][:50]}”" for item in items[:2])
 
     if applied:
         events.append((f"第 {number} 章写前核对：计划有 {len(applied)} 处和前文对不上，已改正（{shown(applied)}）", "success"))

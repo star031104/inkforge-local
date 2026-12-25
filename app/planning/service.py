@@ -31,8 +31,10 @@ from app.writing.craft_settings import craft_setting
 from app.planning.beats import (
     chapter_beat_text,
     earlier_volumes,
+    later_events,
     plan_volume_beats,
     render_batch_beats,
+    reserved_notes,
     volume_ledger,
 )
 from app.planning.opening import author_block
@@ -191,7 +193,7 @@ def build_planning_handlers(
     {bounded_excerpt(render_epistemic_context(project, index, query), 7000)}
     【分层规划】
     {bounded_excerpt(render_planning_context(project, index), 8000)}
-    {chapter_beat_text(project, beat)}
+    {chapter_beat_text(project, volume or {}, index + 1)}
     【故事日历】
     本章日期：{chapter.get('story_date') or beat.get('date') or '承接上一章'}{"；" + "；".join(dates) if dates else ''}
     【读者快忘了的事】
@@ -300,8 +302,11 @@ def build_planning_handlers(
                 )
                 plan = await improve_plan(project, index, plan, target_words, structured_completion)
             if craft_setting(project, "plan_facts", body.config):
-                plan = await check_plan_facts(project, index, plan, structured_completion)
-            return plan
+                plan = await check_plan_facts(
+                    project, index, plan, structured_completion, later_events(volume or {}, index + 1)
+                )
+            stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + json.dumps(plan, ensure_ascii=False)
+            return {**plan, "reserved": reserved_notes(project, volume or {}, index + 1, stage_text)}
         except Exception as exc:
             if recoverable_model_error(exc):
                 return fallback_chapter_plan(
@@ -672,7 +677,8 @@ def build_planning_handlers(
                 detail = planning_exception_detail(
                     last_batch_error or ValueError("未知质量检查错误")
                 )
-                if complete_drafts and planned_by_beats:
+                own_events = {item["number"] for item in beats if item.get("event")}
+                if complete_drafts and own_events.issuperset(expected_numbers):
                     # The beat sheet already keeps the events apart; a wording
                     # check alone must not throw the whole volume away.
                     batch_result = complete_drafts[-1]

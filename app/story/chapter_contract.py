@@ -74,6 +74,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
         "facts": _strings(plan.get("hard_facts"), 6),
         "knowledge": _strings(plan.get("knowledge_limits"), 4),
         "forbid": _strings(first("must_avoid"), 8),
+        "reserved": _strings(plan.get("reserved"), 4),
         "defer": _strings(plan.get("may_defer"), 3),
         "remind": _strings(plan.get("reminders"), 2),
     }
@@ -93,6 +94,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
         ("facts", "不能写错的时间、数字和物品归属"),
         ("knowledge", "谁还不知道什么"),
         ("forbid", "本章不能发生"),
+        ("reserved", "后面的章才发生，本章不能提前写到（人物身上带着相关的东西，也还没有发现）"),
         ("defer", "可以留到后面（没写到不算缺失）"),
         ("remind", "读者快忘了的事，合适时用一个动作、一样东西或一个念头带到（不解释设定；没写到不算缺失）"),
     ):

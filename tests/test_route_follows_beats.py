@@ -114,10 +114,10 @@ def test_each_chapter_gets_its_own_step_of_a_long_duty():
     volume = project["planning"]["volumes"][0]
     duties = volume_duties(project, volume)
     shown = {item["code"]: item["text"] for item in duties}
-    assert "本卷揭开。真相：潮房书吏推的" in shown["M1"] and "只留一条具体线索" in shown["M2"]
+    assert "本卷揭开（约第 2 章）。真相：潮房书吏推的" in shown["M1"] and "只留一条具体线索" in shown["M2"]
     rows = saved_beats([
-        {"number": 1, "date": "", "event": "", "method": "", "reader_learns": "", "climax": False, "covers": ["S1", "M1", "M2"]},
-        {"number": 2, "date": "", "event": "", "method": "", "reader_learns": "", "climax": False, "covers": ["S1", "M1", "T1"]},
+        {"number": 1, "date": "", "scene": "", "event": "", "method": "", "reader_learns": "", "climax": False, "covers": ["S1", "M1", "M2"]},
+        {"number": 2, "date": "", "scene": "", "event": "", "method": "", "reader_learns": "", "climax": False, "covers": ["S1", "M1", "T1"]},
     ], duties)
     first, second = "；".join(rows[0]["duties"]), "；".join(rows[1]["duties"])
     # Neither the end of the subplot nor the answer is handed to a chapter that must not reach it.
@@ -130,9 +130,9 @@ def test_a_turn_told_too_early_is_named_in_the_review():
     duties = [{"code": "T1", "kind": "T", "text": TURN}]
     beats = [
         {"number": 1, "date": "五月廿一", "event": "廖三按期上门，钟四娘以绳结账挡下四十贯赌债，宋九欠下查清真相的承诺。", "method": "a",
-         "covers": [], "reader_learns": "他是谁，为什么着急", "climax": False},
+         "scene": "潮房门口，雨刚停", "covers": [], "reader_learns": "他是谁，为什么着急", "climax": False},
         {"number": 2, "date": "六月三十", "event": "钟四娘再次来到潮房，要宋九兑现答应过的事。", "method": "b",
-         "covers": ["T1"], "reader_learns": "他欠下了什么人情", "climax": False},
+         "scene": "潮房里，天黑", "covers": ["T1"], "reader_learns": "他欠下了什么人情", "climax": False},
     ]
     text = "；".join(review_beats(beats, duties, span=(1, 2), final=False))
     assert "第 1 章把第 2 章的关键转折提前写掉了" in text

@@ -73,6 +73,8 @@ def install(ctx: DirectorContext) -> None:
             )
             contracts.append(contract)
             task["master_contracts"] = contracts
+            # A volume that answers a mystery early moves the answer in the bible.
+            task["master_bible"] = bible
             for warning in contract_warnings:
                 _director_event(task, warning, "warning")
             task = _save_director_task(
@@ -103,6 +105,7 @@ def install(ctx: DirectorContext) -> None:
                     project, bible, contracts, specs, index, expanded
                 )
                 task["master_volume_core"] = {"index": index, "data": core}
+                task["master_bible"] = bible
                 for warning in core_warnings:
                     _director_event(task, warning, "warning")
                 task = _save_director_task(
@@ -135,6 +138,7 @@ def install(ctx: DirectorContext) -> None:
             validate_director_volume_expansion({"volume": volume})
             expanded.append(volume)
             task["master_volumes"] = expanded
+            task["master_bible"] = bible
             task.pop("master_volume_core", None)
             for warning in detail_warnings:
                 _director_event(task, warning, "warning")

@@ -201,7 +201,7 @@ def _book() -> dict:
 
 
 def _beat(number: int, date: str, event: str, **extra) -> dict:
-    return {"number": number, "date": date, "event": event, "method": f"办法{number}", "covers": [], "reader_learns": "读者知道他为什么着急",
+    return {"number": number, "date": date, "scene": "塘上正在下雨", "event": event, "method": f"办法{number}", "covers": [], "reader_learns": "读者知道他为什么着急",
             "climax": False, **extra}
 
 
@@ -277,7 +277,8 @@ def test_splitting_a_volume_again_keeps_what_is_written():
         return {"beats": [_beat(number, "七月初一", EVENTS[number - 5]) for number in range(5, 15)]}, []
 
     beats, _warnings = asyncio.run(plan_volume_beats(project, volume, model))
-    assert "第5章：四娘把半份抄本还给宋九。" in asked[0]
+    # Neither the happenings nor the sheet may bring back what is already written.
+    assert "- 四娘把半份抄本还给宋九。" in asked[0] and "第5章：四娘把半份抄本还给宋九。" in asked[1]
     assert beats[0]["event"] == "四娘把半份抄本还给宋九。" and beats[1]["event"] == EVENTS[1]
 
 
@@ -290,7 +291,10 @@ def test_only_the_planner_sees_the_truth_and_the_chapter_sees_its_neighbours():
     ]
     text = render_beats(volume, 6)
     assert EVENTS[1] in text and EVENTS[0] in text and "必须写到：廖三来讨债" in text and "本章不得写到" in text
-    assert "监工推的" in chapter_beat_text(project, volume_beat(volume, 6))
+    planner = chapter_beat_text(project, volume, 6)
+    assert "监工推的" in planner and "现场：塘上正在下雨" in planner
+    # The chapter planner sees everything the volume keeps for later, not only the next chapter.
+    assert "提前发现" in planner and EVENTS[2] in planner and EVENTS[9] in planner and EVENTS[0] not in planner
     assert volume_beat(volume, 99) == {} and render_beats({"beats": []}, 6) == ""
     assert normalize_beats({"beats": [{"number": "第5章", "event": "x"}, "坏的"]}, [5, 6], set())[1]["event"] == ""
 

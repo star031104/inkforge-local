@@ -14,6 +14,7 @@ from app.planning.validation import (
     _director_stage_event_terms,
     _director_stage_forbidden_terms,
     _director_stage_location_terms,
+    _director_volume_synopsis_minimum,
     _validate_director_stage_boundary,
     character_name_bigrams,
     validate_asset_authority,
@@ -66,6 +67,9 @@ from app.planning.beats import (
     volume_ledger,
 )
 from app.planning.opening import author_anchors, author_block, create_opening_steps
+from app.planning.retelling import trim_retelling, without_retelling
+from app.planning.reveals import move_reveals, schedule_text
+from app.planning.volume_checks import CONTRACT_TEXTS, DETAIL_LISTS, record_notes, revise_step, volume_scope
 from app.planning.prompts import (
     DIRECTOR_CHAPTER_ROUTE_PROMPT,
     DIRECTOR_MASTER_BIBLE_PROMPT,
@@ -178,6 +182,13 @@ def create_director_planning_service(
         return bible, warnings
 
 
+    def follow_early_answers(
+        bible: dict[str, Any], found: list[tuple[dict[str, Any], str]], spec: dict[str, int]
+    ) -> list[str]:
+        moved = move_reveals(bible.get("mystery_answers") or [], found, int(spec["chapter_end"]))
+        return [f"谜团“{question}”改在第 {spec['number']} 卷揭开，后面各卷不再重复揭开" for question in moved]
+
+
     async def director_master_contract(
         project: dict[str, Any],
         bible: dict[str, Any],
@@ -195,9 +206,14 @@ def create_director_planning_service(
             )
         }
         mandate = mandates.get(index + 1, {})
+        total = int(specs[-1]["chapter_end"])
+        answers = bible.get("mystery_answers")
+        story = {key: value for key, value in bible.items() if key != "mystery_answers"}
         context = f"""{author_block(project, production_spec, 6000, 1800)}
     【全书故事圣经】
-    {json.dumps(bible, ensure_ascii=False)}
+    {json.dumps(story, ensure_ascii=False)}
+    【谜团在哪一章揭开】
+    {schedule_text(answers, spec["chapter_start"], spec["chapter_end"], total)}
     【已有故事主脊】
     {bounded_excerpt(project.get('outline', ''), 2600)}
     【全书固定分卷范围】
@@ -267,6 +283,17 @@ def create_director_planning_service(
                 token_ceiling=2300,
             )
             warnings.insert(0, f"分卷契约已进入深度差异化修复：{planning_exception_detail(first_error)}")
+        scope = volume_scope(project, answers, spec, total, completed)
+
+        def contract_texts(contract: dict[str, Any]) -> list[Any]:
+            return [contract.get(key, "") for key in CONTRACT_TEXTS]
+
+        result, notes = await revise_step(
+            structured_completion, project.get("settings", {}), messages, result, "contract",
+            lambda contract: scope.notes(contract_texts(contract)),
+            validate=validate_with_mandate, max_tokens=1700, token_ceiling=2300,
+        )
+        warnings += notes + follow_early_answers(bible, scope.leaks(contract_texts(result["contract"])), spec)
         return result["contract"], warnings
 
 
@@ -310,10 +337,11 @@ def create_director_planning_service(
         bible_core = {
             key: bible.get(key, "")
             for key in (
-                "theme", "central_conflict", "story_engine", "pacing_plan", "mystery_answers",
+                "theme", "central_conflict", "story_engine", "pacing_plan",
                 *(("ending_state",) if final else ()),
             )
         }
+        total = int(specs[-1]["chapter_end"])
         next_boundary = (
             {
                 "number": contracts[index + 1].get("number", index + 2),
@@ -323,8 +351,10 @@ def create_director_planning_service(
             else {"number": "终卷", "title": "无下一卷"}
         )
         context = f"""{author_block(project, project.get('production_spec', ''), 5000, 1200)}
-    【精简故事圣经（谜团真相只供你安排线索，没到揭开时机不得写成人物已经知道）】
+    【精简故事圣经】
     {json.dumps(bible_core, ensure_ascii=False)}
+    【谜团在哪一章揭开】
+    {schedule_text(bible.get("mystery_answers"), spec["chapter_start"], spec["chapter_end"], total)}
     【本次固定范围】
     {json.dumps(spec, ensure_ascii=False)}
     【本次必须扩写的契约】
@@ -390,7 +420,23 @@ def create_director_planning_service(
                 "分卷剧情核心已在长度或结构门禁后执行定向修复："
                 + planning_exception_detail(first_error),
             )
+        scope = volume_scope(
+            project, bible.get("mystery_answers"), spec, total, numbered_volumes(completed, contracts)
+        )
+
+        def synopsis_notes(core: dict[str, Any]) -> list[str]:
+            sentences = re.split(r"[。；！？\n]", str(core.get("synopsis", "")))
+            return scope.notes([core.get("synopsis", "")]) + record_notes(sentences, "synopsis ")
+
+        result, notes = await revise_step(
+            structured_completion, project.get("settings", {}), messages, result, "volume_core", synopsis_notes,
+            validate=validate_core_with_stage_boundary, max_tokens=1400, token_ceiling=2000,
+        )
         core = result["volume_core"]
+        warnings += notes + follow_early_answers(bible, scope.leaks([core.get("synopsis", "")]), spec)
+        core["synopsis"] = trim_retelling(
+            core.get("synopsis", ""), scope.told, scope.names, _director_volume_synopsis_minimum(spec["chapter_count"])
+        )
         for field in ("title", "goal", "conflict", "ending_state", "bridge_to_next"):
             core[field] = str(contract.get(field, core.get(field, ""))).strip()
         core["chapter_count"] = spec["chapter_count"]
@@ -407,6 +453,7 @@ def create_director_planning_service(
         completed: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], list[str]]:
         earlier = volume_ledger(numbered_volumes(completed or [], contracts), chapters=False)
+        total = int(specs[-1]["chapter_end"])
         used_subplots = "；".join(
             str(text) for item in completed or [] for text in item.get("subplots", []) if str(text).strip()
         )
@@ -419,6 +466,8 @@ def create_director_planning_service(
     {bounded_excerpt(used_subplots, 900) or '还没有。'}
     【前面各卷已经发生（只能承接后果，不得再写一遍）】
     {earlier or '这是第一卷，前面没有内容。'}
+    【谜团在哪一章揭开】
+    {schedule_text(bible.get("mystery_answers"), specs[index]["chapter_start"], specs[index]["chapter_end"], total)}
     【本卷范围与契约{'（最后一卷，全部支线都要收）' if index == len(contracts) - 1 else ''}】
     {json.dumps(specs[index], ensure_ascii=False)}
     {json.dumps(_compact_volume_contracts([contracts[index]], 0)[0], ensure_ascii=False)}
@@ -480,7 +529,26 @@ def create_director_planning_service(
                 "分卷执行清单已在阶段门禁后执行定向重构："
                 + planning_exception_detail(first_error),
             )
-        return result["volume_details"], warnings
+        scope = volume_scope(
+            project, bible.get("mystery_answers"), specs[index], total, numbered_volumes(completed or [], contracts)
+        )
+
+        def detail_texts(details: dict[str, Any]) -> list[Any]:
+            return [item for key in DETAIL_LISTS for item in details.get(key, [])]
+
+        result, notes = await revise_step(
+            structured_completion, project.get("settings", {}), messages, result, "volume_details",
+            lambda details: scope.notes(detail_texts(details)) + record_notes(details.get("turning_points", []), "turning_points "),
+            validate=validate_details_with_stage_boundary, max_tokens=1500, token_ceiling=2200,
+        )
+        details = result["volume_details"]
+        warnings += notes + follow_early_answers(bible, scope.leaks(detail_texts(details)), specs[index])
+        for key, keep in (("turning_points", 3), ("subplots", 0)):
+            details[key], dropped = without_retelling(
+                [str(item) for item in details.get(key, [])], scope.told, scope.names, keep
+            )
+            warnings += [f"第 {index + 1} 卷去掉一条前面已经写过的内容：{text[:60]}" for text in dropped]
+        return details, warnings
 
 
     async def director_volume_beats(

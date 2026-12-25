@@ -7,6 +7,7 @@ reminder for the planner and never blocks a chapter.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 MOVE_LABELS = {
@@ -27,7 +28,16 @@ MEANS_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 # The settlement and the plan name one of these; keywords only fill in for
 # chapters recorded before that, or for a plan that names none.
-MOVE_KINDS = (*MEANS_KEYWORDS, "动手做成", "救人照料", "谈心交底", "外出奔走")
+MOVE_KINDS = (*MEANS_KEYWORDS, "动手做成", "救人照料", "谈心交底", "外出奔走", "应付意外")
+# Chapters carried by people sitting down with each other or with a document.
+SEATED_KINDS = frozenset({"查阅文书账目", "盘问对质", "谈判交易", "公开论辩", "谈心交底"})
+# Records of any age.  A chapter may contain one; a story told through them
+# reads like office work, whatever each chapter is called.
+_RECORDS = re.compile(
+    r"簿|册(?!封)|账目|账本|对账|查账|抄[录写件本单]|誊|文书|文牍|公文|批文|呈文|卷宗|档案|存根|字据|借据|契书|契约|单子|清单|"
+    r"名录|记录|笔录|供状|缺页|夹页|底稿|签条|封条|封套|纸条|合同|文件|报告|报表|邮件|截图|录音|录像|数据"
+)
+RECORDS_IN_EVENT = 2
 # A plan that claims another kind but is full of these words is still that kind.
 STRONG_KEYWORDS = 3
 RECENT_LIMIT = 8
@@ -47,6 +57,11 @@ def normalize_moves(value: Any) -> dict[str, str]:
     moves = {key: str(value.get(key, "") or "").strip()[:80] for key in MOVE_LABELS if str(value.get(key, "") or "").strip()}
     kind = move_kind(value.get("kind"))
     return {"kind": kind, **moves} if kind else moves
+
+
+def about_records(text: Any, at_least: int = RECORDS_IN_EVENT) -> bool:
+    """Whether a planned event turns on documents: who has, reads, copies or hides them."""
+    return len(_RECORDS.findall(str(text or ""))) >= at_least
 
 
 def means_in(text: Any, at_least: int = 1) -> set[str]:

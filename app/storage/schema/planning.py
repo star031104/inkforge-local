@@ -1,6 +1,7 @@
 """Persisted shape of the planning section (master plan, volumes, chapter routes)."""
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 
@@ -110,8 +111,16 @@ def ensure_planning_defaults(value: Any) -> dict[str, Any]:
     return planning
 
 
-def normalize_mystery_answers(value: Any) -> list[dict[str, str]]:
-    """What really happened behind each mystery; seen by planners, never by the writer."""
+def _chapter_number(value: Any) -> int:
+    match = re.search(r"\d{1,4}", str(value or ""))
+    return int(match.group()) if match else 0
+
+
+def normalize_mystery_answers(value: Any) -> list[dict[str, Any]]:
+    """What really happened behind each mystery; seen by planners, never by the writer.
+
+    ``reveal_chapter`` is 0 when no chapter was named.
+    """
     answers = []
     for item in value if isinstance(value, list) else []:
         if not isinstance(item, dict):
@@ -121,6 +130,7 @@ def normalize_mystery_answers(value: Any) -> list[dict[str, str]]:
             answers.append({
                 "question": question[:120], "truth": truth[:400],
                 "reveal": str(item.get("reveal", "") or "").strip()[:200],
+                "reveal_chapter": _chapter_number(item.get("reveal_chapter")),
             })
     return answers[:8]
 
