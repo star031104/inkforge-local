@@ -83,6 +83,12 @@ def test_a_chapter_told_twice_is_rewritten_once():
     same = {**again, "rewrite": {"event": "豆子挂灯数到第三十九级时踩空摔倒了，崔守拙只好承认豆子夜盲"}}
     kept, notes = asyncio.run(read_through(_project(), _beats(), _reading(), _answering([same], [])))
     assert kept == _beats() and notes == []
+    # It is asked for once more, told that a few new words are not enough.
+    asked.clear()
+    fixed, _notes = asyncio.run(read_through(_project(), _beats(), _reading(), _answering([same, again], asked)))
+    assert fixed[5]["event"] == new and "这一次把发生的事、地点和结果一起换掉" in asked[1] and "这一次把" not in asked[0]
+    labelled = {**again, "rewrite": {"event": f"第6章事件（定波七年六月初六）：{new}"}}
+    assert asyncio.run(read_through(_project(), _beats(), _reading(), _answering([labelled], [])))[0][5]["event"] == new
     harmed = _reading(faults=lambda rows: sum("指路" in item["event"] for item in rows))
     assert asyncio.run(read_through(_project(), _beats(), harmed, _answering([again], [])))[0] == _beats()
 
@@ -102,7 +108,7 @@ def test_what_is_settled_stays_and_every_pair_needs_a_verdict():
         options["validate"]({"pairs": [{"number": 1, "both": "无", "same": False}, {"number": 2, "both": "无"}]})
 
     with pytest.raises(ValueError, match="第 2 对没有给出结论"):
-        asyncio.run(judge_pairs({}, "", [(1, 2), (1, 3)], {1: {}, 2: {}, 3: {}}, str, {1, 2, 3}, silent))
+        asyncio.run(judge_pairs({}, "", [(1, 2), (1, 3)], {1: {}, 2: {}, 3: {}}, str, {1, 2, 3}, set(), silent))
     notes = asyncio.run(read_through(_project(), _beats(), _reading(), _answering([{"number": 9}], [])))[1]
     assert len(notes) == 1 and "没有给出结论" in notes[0]
 
@@ -173,6 +179,13 @@ def test_only_a_check_that_asks_for_it_reasons_first():
     assert payload({**DEEPSEEK, "enable_thinking": True})["thinking"] == {"type": "disabled"}, "the writer's switch is not the checks'"
     assert payload({**DEEPSEEK, "enable_thinking": True}, json_mode=False)["top_p"] == 0.95
     assert "thinking" not in payload({**DEEPSEEK, "base_url": "https://api.example.com/v1"}, PayloadOptions(think=True))
+    # How long to reason goes along only when a check reasons, and only to DeepSeek.
+    deep, check = {**DEEPSEEK, "think_effort": "low"}, PayloadOptions(think=True)
+    assert payload(deep, check)["reasoning_effort"] == "low" and "reasoning_effort" not in thought
+    zhipu = {**deep, "base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4.6"}
+    writer = {**deep, "enable_thinking": True}
+    for sent in (payload(deep), payload(writer, json_mode=False), payload(zhipu, check), payload({**deep, "think_effort": "lots"}, check)):
+        assert "reasoning_effort" not in sent
 
 
 def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):

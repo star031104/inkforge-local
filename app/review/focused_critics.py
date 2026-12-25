@@ -23,6 +23,7 @@ from typing import Any
 from app.llm.budget import estimate_tokens
 from app.llm.json_schemas import _ISSUE, object_schema
 from app.llm.providers import is_local_endpoint
+from app.review.same_findings import merge_same
 from app.review.second_look import second_look
 from app.story.evidence import (
     PENALTIES,
@@ -1168,8 +1169,9 @@ async def run_focused_critics(
             verified = None
             warnings.append(f"修订复核未完成，改为完整审计：{exc}")
         if verified is not None:
-            next_issue = assign_issue_ids(verified["issues"], next_issue)
-            looked = await confirmed(verified["issues"])
+            found = merge_same(verified["issues"], _unit_ids(draft))
+            next_issue = assign_issue_ids(found, next_issue)
+            looked = await confirmed(found)
             issues = looked["kept"]
             warnings.extend(looked["warnings"])
             hook_status = list(plan["previous"].get("hook_status", []))
@@ -1197,8 +1199,9 @@ async def run_focused_critics(
         budget=budget, escalate_on=escalate_on,
     )
     warnings.extend(full["warnings"])
-    next_issue = assign_issue_ids(full["issues"], next_issue)
-    looked = await confirmed(full["issues"])
+    found = merge_same(full["issues"], _unit_ids(draft)) if draft else full["issues"]
+    next_issue = assign_issue_ids(found, next_issue)
+    looked = await confirmed(found)
     issues = looked["kept"]
     warnings.extend(looked["warnings"])
     if draft:

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.planning.conflicts import bare_line
 from app.planning.prompts import DIRECTOR_REPEATS_PROMPT
 from app.planning.validation import _chinese_bigrams
 
@@ -25,6 +26,7 @@ ALIKE = 0.06
 MAX_PAIRS = 12
 MIN_LINE = 8
 LONGEST = 1.8
+AGAIN = "（上一次判为重复，可是只换了几个词，两章还是同一件事：这一次把发生的事、地点和结果一起换掉，几行都要改）"
 
 _TEXT = {"type": "string"}
 REPEATS_SCHEMA = object_schema({
@@ -86,7 +88,7 @@ def _verdicts(raw: dict[str, Any], pairs: list[Pair], lines: dict[int, dict[str,
         rewrite = {
             key: text for name, value in asked.items()
             if (key := str(name).strip("[] ").split(".")[-1]) in lines.get(chapter, {})
-            and MIN_LINE <= len(text := str(value or "").strip()) <= max(60, int(len(lines[chapter][key]) * LONGEST))
+            and MIN_LINE <= len(text := bare_line(value)) <= max(60, int(len(lines[chapter][key]) * LONGEST))
             and text != lines[chapter][key]
         }
         if chapter in pair and chapter in free and rewrite:
@@ -96,9 +98,12 @@ def _verdicts(raw: dict[str, Any], pairs: list[Pair], lines: dict[int, dict[str,
 
 async def judge_pairs(
     settings: dict[str, Any], context: str, pairs: list[Pair], lines: dict[int, dict[str, str]],
-    shown: Callable[[int], str], free: set[int], completion: Completion,
+    shown: Callable[[int], str], free: set[int], again: set[Pair], completion: Completion,
 ) -> list[Verdict]:
-    """One verdict per pair.  Raises what the model call raises."""
+    """One verdict per pair; ``again`` are those whose last rewrite changed next to nothing.
+
+    Raises what the model call raises.
+    """
     def validate(result: dict[str, Any]) -> None:
         answered = {
             int(item["number"]) for item in result.get("pairs", [])
@@ -108,7 +113,8 @@ async def judge_pairs(
             raise ValueError(f"第 {'、'.join(missing)} 对没有给出结论")
 
     listed = "\n\n".join(
-        f"【第 {number} 对】\n{shown(first)}\n{shown(second)}" for number, (first, second) in enumerate(pairs, start=1)
+        f"【第 {number} 对】{AGAIN if (first, second) in again else ''}\n{shown(first)}\n{shown(second)}"
+        for number, (first, second) in enumerate(pairs, start=1)
     )
     result, _warnings = await completion(
         settings,

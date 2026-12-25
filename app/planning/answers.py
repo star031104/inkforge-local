@@ -4,8 +4,9 @@ The bible writes its answers in one breath with everything else, and an
 office slips in where a person belongs: 宇字塘段长与闸官 pushed the hero, and
 宇字塘段长 is the woman who helps him for thirty chapters.  Every volume then
 follows that answer.  So each answer is judged on its own: who did it, why,
-what the author's text says against it.  The program knows which office
-belongs to whom and refuses an answer that names only the office.
+how it comes out.  The program knows which office belongs to whom and refuses
+an answer that names only the office, and it refuses one that makes a culprit
+of somebody the author clears.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_ANSWERS_PROMPT
+from app.planning.sides import cast_lines, cleared_lines, cleared_people, names_of
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -23,8 +25,13 @@ _CLAUSE_END = re.compile(r"[，,。；;、：:（(\s]")
 _SENTENCE = re.compile(r"[^。；！？\n]+")
 # 十一岁, 敲了四十年潮鼓 say something about a person, but do not name one.
 _NO_TITLE = re.compile(r"[岁年\d]|人物|主角|角色")
+_CHINESE = re.compile(r"[\u4e00-\u9fff]+")
 TITLE_LENGTH = (3, 12)
 TRUTH_LENGTH = (12, 160)
+TRIES = 2
+# 钟四娘与冯七合谋 accuses her; 钟四娘发现冯七与人合谋 does not.
+_PLOT = r"[^，,。；;]{0,12}?(?:合谋|同谋|串通|联手|指使|主使|授意)"
+_ONLOOKER = re.compile(r"发现|看见|撞见|知道|识破|揭|指认|怀疑|听|被|遭|逼")
 
 _TEXT = {"type": "string"}
 ANSWERS_SCHEMA = object_schema({
@@ -34,7 +41,7 @@ ANSWERS_SCHEMA = object_schema({
             {
                 "number": {"type": "integer"},
                 "people": {"type": "array", "items": object_schema(
-                    {"name": _TEXT, "identity": _TEXT, "why": _TEXT, "against": _TEXT}, ["name", "identity", "why"],
+                    {"name": _TEXT, "identity": _TEXT, "harm": {"type": "boolean"}, "why": _TEXT},
                 )},
                 "problem": _TEXT, "truth": _TEXT, "reveal": _TEXT,
             },
@@ -42,11 +49,6 @@ ANSWERS_SCHEMA = object_schema({
         ),
     },
 })
-
-
-def _names(item: dict[str, Any]) -> list[str]:
-    aliases = item.get("aliases") if isinstance(item.get("aliases"), list) else []
-    return [name for name in (str(item.get("name", "")).strip(), *(str(value).strip() for value in aliases)) if name]
 
 
 def titles(project: dict[str, Any]) -> dict[str, list[str]]:
@@ -57,7 +59,7 @@ def titles(project: dict[str, Any]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     shared: set[str] = set()
     for item in project.get("characters", []):
-        if not isinstance(item, dict) or not (names := _names(item)):
+        if not isinstance(item, dict) or not (names := names_of(item)):
             continue
         for key in ("role", "description"):
             title = _CLAUSE_END.split(str(item.get(key, "") or "").strip(), maxsplit=1)[0]
@@ -71,41 +73,66 @@ def titles(project: dict[str, Any]) -> dict[str, list[str]]:
     return {title: names for title, names in found.items() if title not in shared}
 
 
-def unnamed_people(project: dict[str, Any], text: Any) -> list[str]:
-    """``“宇字塘段长”就是钟四娘`` for every title in a sentence that does not say whose it is."""
+def _bare_titles(project: dict[str, Any], text: Any) -> dict[str, str]:
+    """``{title: name}`` for every title in a sentence that does not say whose it is."""
     known = titles(project)
-    return list(dict.fromkeys(
-        f"“{title}”就是{names[0]}"
+    return {
+        title: names[0]
         for sentence in _SENTENCE.findall(str(text or ""))
         for title, names in known.items()
         if title in sentence and not any(name in sentence for name in names)
-    ))
+    }
 
 
-def _cast(project: dict[str, Any]) -> str:
-    return "\n".join(
-        f"- {'／'.join(_names(item))}：{str(item.get('role', ''))[:60]}。{str(item.get('description', ''))[:160]}"
-        for item in project.get("characters", [])[:16] if isinstance(item, dict) and item.get("active", True) is not False
-    )
+def unnamed_people(project: dict[str, Any], text: Any) -> list[str]:
+    """``“宇字塘段长”就是钟四娘`` for every bare title in the text."""
+    return [f"“{title}”就是{name}" for title, name in _bare_titles(project, text).items()]
+
+
+def _own_name(name: str, identity: str) -> str:
+    """冯七 for 闸官冯七, when the identity says 闸官 as well."""
+    if not _CHINESE.fullmatch(name):
+        return name
+    return next((name[cut:] for cut in range(len(name) - 2, 1, -1) if name[:cut] in identity), name)
 
 
 def _newcomers(project: dict[str, Any], people: Any, truth: str) -> list[dict[str, str]]:
     """People of an answer who have no card yet; they have to be met before they are unmasked."""
-    known = {name for item in project.get("characters", []) if isinstance(item, dict) for name in _names(item)}
-    rows = []
+    known = {name for item in project.get("characters", []) if isinstance(item, dict) for name in names_of(item)}
+    rows: list[dict[str, str]] = []
     for item in people if isinstance(people, list) else []:
-        name = str(item.get("name", "") or "").strip() if isinstance(item, dict) else ""
+        if not isinstance(item, dict):
+            continue
+        identity = str(item.get("identity", "") or "").strip()
+        name = _own_name(str(item.get("name", "") or "").strip(), identity)
         if 2 <= len(name) <= 6 and name in truth and not any(name in other or other in name for other in known):
-            rows.append({"name": name, "identity": str(item.get("identity", "") or "").strip()[:40]})
+            rows.append({"name": name, "identity": identity[:40]})
     return rows
 
 
-def _check(project: dict[str, Any], answers: list[dict[str, Any]]) -> Callable[[dict[str, Any]], None]:
+def _accused(row: dict[str, Any], cleared: dict[str, dict[str, str]], aliases: dict[str, list[str]]) -> list[str]:
+    """People the author clears whom this answer makes guilty, or names without saying what they did."""
+    truth = str(row.get("truth", "") or "")
+    judged = {str(item.get("name", "")).strip(): item for item in row.get("people", []) if isinstance(item, dict)}
+    found = []
+    for person in cleared:
+        names = aliases.get(person, [person])
+        entries = [item for name, item in judged.items() if any(own in name for own in names)]
+        plots = [match[0] for name in names for match in re.finditer(re.escape(name) + _PLOT, truth)]
+        if any(item.get("harm") is True for item in entries) or any(not _ONLOOKER.search(plot) for plot in plots):
+            found.append(f"{person}被写成了做这件事的人，可作者写的是“{cleared[person]['quote']}”，换成另一个人")
+        elif not entries and any(name in truth for name in names):
+            found.append(f"truth 提到{person}，people 里没有写他在这件事里做了什么")
+    return found
+
+
+def _check(
+    project: dict[str, Any], answers: list[dict[str, Any]], cleared: dict[str, dict[str, str]]
+) -> Callable[[dict[str, Any]], None]:
+    aliases = {names[0]: names for item in project.get("characters", []) if isinstance(item, dict) and (names := names_of(item))}
+
     def validate(result: dict[str, Any]) -> None:
-        rows = {
-            int(item["number"]): item for item in result.get("answers", [])
-            if isinstance(item, dict) and str(item.get("number", "")).strip().isdigit()
-        }
+        rows = _by_number(result)
         for number, answer in enumerate(answers, start=1):
             truth = str(rows.get(number, {}).get("truth", "") or "").strip()
             if not TRUTH_LENGTH[0] <= len(truth) <= TRUTH_LENGTH[1]:
@@ -114,7 +141,30 @@ def _check(project: dict[str, Any], answers: list[dict[str, Any]]) -> Callable[[
                 raise ValueError(
                     f"第 {number} 条谜底里{'、'.join(doubts)}：真是这个人做的就写名字，不是就另写一个人的名字和身份"
                 )
+            if accused := _accused(rows[number], cleared, aliases):
+                raise ValueError(f"第 {number} 条谜底：{'；'.join(accused)}")
     return validate
+
+
+def _by_number(result: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    return {
+        int(item["number"]): item for item in result.get("answers", [])
+        if isinstance(item, dict) and str(item.get("number", "")).strip().isdigit()
+    }
+
+
+def _doubts(project: dict[str, Any], answers: list[dict[str, Any]], cleared: dict[str, dict[str, str]]) -> list[str]:
+    """What the program sees in the first answers: whose office stands there, and whether the author clears them."""
+    lines = []
+    for number, item in enumerate(answers, start=1):
+        for title, name in _bare_titles(project, item["truth"]).items():
+            lines.append(
+                f"- 第 {number} 条写的“{title}”是{name}的职务，写的时候没有认出来。作者写明{name}是清白的："
+                f"这一条里害人、灭证、瞒人的事不是{name}做的，换成另一个人；只有受害、作证的地方才写{name}"
+                if name in cleared else
+                f"- 第 {number} 条写的“{title}”是{name}的职务：真是这个人做的就写名字，不是就换成另一个人"
+            )
+    return lines
 
 
 async def settle_answers(
@@ -125,33 +175,41 @@ async def settle_answers(
     answers = [item for item in raw if isinstance(item, dict) and item.get("question") and item.get("truth")]
     if not answers:
         return bible, []
+    notes: list[str] = []
+    try:
+        cleared = await cleared_people(project, completion)
+    except Exception as exc:  # noqa: BLE001 - the answers are judged without the list
+        cleared = {}
+        notes.append(f"没有分清人物各站在哪一边：{str(exc)[:120]}")
     author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 12000, 4000)
     listed = "\n".join(
-        f"{number}. 问：{item['question']}\n   真相：{item['truth']}\n   怎样揭开：{item.get('reveal', '')}"
+        f"{number}. 问：{item['question']}\n   初步的答案：{item['truth']}\n   怎样揭开：{item.get('reveal', '')}"
         for number, item in enumerate(answers, start=1)
     )
-    doubts = [
-        f"- 第 {number} 条写的{text}"
-        for number, item in enumerate(answers, start=1) for text in unnamed_people(project, item["truth"])
-    ]
+    doubts = _doubts(project, answers, cleared)
     context = "\n".join(part for part in (
         author,
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
-        f"【人物表】\n{_cast(project)}",
+        f"【人物表】\n{cast_lines(project)}",
+        f"【作者写明清白的人】\n{cleared_lines(cleared)}" if cleared else "",
         f"【初步写好的谜底】\n{listed}",
         "【程序对照人物表找到的】\n" + "\n".join(doubts) if doubts else "",
     ) if part)
-    try:
-        result, _warnings = await completion(
-            project.get("settings", {}),
-            [{"role": "system", "content": DIRECTOR_ANSWERS_PROMPT}, {"role": "user", "content": context}],
-            temperature=0.2, max_tokens=700 + 380 * len(answers), timeout_seconds=240, workload="planning",
-            schema=ANSWERS_SCHEMA, validate=_check(project, answers), think=True,
-        )
-    except Exception as exc:  # noqa: BLE001 - the book can be planned on the first answers
-        return bible, [f"谜底没有逐条核对，照原来的继续：{str(exc)[:160]}"]
-    judged = {int(item["number"]): item for item in result["answers"] if str(item.get("number", "")).strip().isdigit()}
-    settled, notes = [], []
+    for attempt in range(1, TRIES + 1):
+        try:
+            result, _warnings = await completion(
+                project.get("settings", {}),
+                [{"role": "system", "content": DIRECTOR_ANSWERS_PROMPT}, {"role": "user", "content": context}],
+                temperature=0.2, max_tokens=700 + 380 * len(answers), timeout_seconds=240, workload="planning",
+                schema=ANSWERS_SCHEMA, validate=_check(project, answers, cleared), think=True,
+            )
+            break
+        except Exception as exc:  # noqa: BLE001 - the book can be planned on the first answers
+            if attempt == TRIES:
+                return bible, [*notes, f"谜底没有逐条核对，照原来的继续：{str(exc)[:200]}", *(f"请留意：{line[2:]}" for line in doubts)]
+            context += f"\n【上一次的结论没有通过检查】\n{str(exc)[:400]}"
+    judged = _by_number(result)
+    settled = []
     for number, item in enumerate(answers, start=1):
         row = judged[number]
         truth = str(row["truth"]).strip()
@@ -159,7 +217,7 @@ async def settle_answers(
             **item, "truth": truth, "reveal": str(row.get("reveal", "") or "").strip() or item.get("reveal", ""),
             "newcomers": _newcomers(project, row.get("people"), truth),
         })
-        problem = str(row.get("problem", "") or "").strip()
+        problem = str(row.get("problem", "") or "").strip().rstrip("。")
         if truth != str(item["truth"]).strip() and problem:
             notes.append(f"谜底“{item['question']}”改过：{problem[:80]}。现在是：{truth[:100]}")
     return {**bible, "mystery_answers": settled}, notes

@@ -153,6 +153,30 @@ def test_conflict_needs_both_quotes_and_a_usable_rewrite():
     assert accepted_conflicts({"conflicts": "无"}, rows, settled) == [] and accepted_conflicts(None, rows, settled) == []
 
 
+def test_small_slips_of_form_do_not_lose_a_correction():
+    rows = [
+        ("12.scene", "第12章现场", "望潮台，崔守拙敲鼓时左眼一阵发黑"),
+        ("12.event", "第12章事件（六月初五）", "崔守拙硬撑着敲完，豆子跑上去扶他；宋九从豆子口中问出夜里挂灯的规矩"),
+        ("13.event", "第13章事件", "崔守拙敲鼓时左眼一阵发黑，又停了一回"),
+    ]
+    settled = "崔守拙：六十四岁，左眼瞎。宋九早就知道夜里挂灯的规矩"
+    eye = {"code": "12", "quote": "敲鼓时左眼一阵发黑", "fact": "六十四岁，左眼瞎", "rewrite": "第12章现场：望潮台，崔守拙敲鼓时右眼一阵发黑"}
+    # The code lost its field and the rewrite kept the label: the quote still finds the line.
+    accepted = accepted_conflicts({"conflicts": [eye]}, rows, settled)
+    assert [(item["code"], item["after"]) for item in accepted] == [("12.scene", "望潮台，崔守拙敲鼓时右眼一阵发黑")]
+    assert accepted_conflicts({"conflicts": [{**eye, "code": "12.event"}]}, rows, settled)[0]["code"] == "12.scene"
+    assert accepted_conflicts({"conflicts": [{**eye, "code": "14"}, {**eye, "code": "那一章"}]}, rows, settled) == []
+    # Only the quoted half was rewritten: the other half stays in the line.
+    half = {
+        "code": "12.event", "quote": "宋九从豆子口中问出夜里挂灯的规矩", "fact": "宋九早就知道夜里挂灯的规矩",
+        "rewrite": "第12章事件（六月初五）：宋九从豆子口中问出右眼的事。",
+    }
+    accepted = accepted_conflicts({"conflicts": [half]}, rows, settled)
+    assert accepted[0]["after"] == "崔守拙硬撑着敲完，豆子跑上去扶他；宋九从豆子口中问出右眼的事"
+    whole = {**half, "rewrite": "崔守拙敲到一半停了手，豆子跑上去扶他；宋九这才看出他右眼也不行了"}
+    assert accepted_conflicts({"conflicts": [whole]}, rows, settled)[0]["after"] == whole["rewrite"]
+
+
 def test_contradicting_lines_are_corrected_and_the_rest_stays():
     project, sent = _facts_project(), []
 

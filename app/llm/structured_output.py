@@ -28,7 +28,7 @@ __all__ = [
 ]
 
 # Reasoning counts as output: this much on top of the answer, or none at all.
-THINKING_TOKENS = 20000
+THINKING_TOKENS = 32000
 MIN_THINKING_TOKENS = 4000
 THINKING_SECONDS = 600
 

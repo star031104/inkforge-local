@@ -218,9 +218,12 @@ def _lines(rows: Iterable[Row]) -> dict[int, dict[str, str]]:
 
 
 async def find_repeats(
-    project: dict[str, Any], rows: list[Row], reading: Reading, done: set[Pair], completion: Completion,
+    project: dict[str, Any], rows: list[Row], reading: Reading, done: set[Pair], again: set[Pair], completion: Completion,
 ) -> list[Verdict]:
-    """Verdicts on the chapters that look alike; ``done`` learns which pairs were judged."""
+    """Verdicts on the chapters that look alike; ``done`` learns which pairs were judged.
+
+    ``again`` are pairs called the same event whose rewrite was too timid.
+    """
     names, lines = character_name_bigrams(project), _lines(rows)
     texts = {**dict(reading.earlier), **_by_chapter(rows)}
     free = set(lines) - reading.kept
@@ -234,7 +237,7 @@ async def find_repeats(
 
     found = await judge_pairs(
         project.get("settings", {}), f"{_context(project, reading.before)}\n\n【这一卷的计划（还没有动笔）】\n{_listed(rows)}",
-        pairs, lines, shown, free, completion,
+        pairs, lines, shown, free, again, completion,
     )
     done.update(pairs)
     return found
@@ -242,10 +245,11 @@ async def find_repeats(
 
 def _tell_apart(
     items: list[dict[str, Any]], reading: Reading, verdicts: list[Verdict], names: set[str], done: set[Pair]
-) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Take the rewrites that make two chapters less alike without spoiling the plan."""
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], set[Pair]]:
+    """``(items, taken, refused)``: the rewrites that make two chapters less alike without spoiling the plan."""
     taken: list[dict[str, str]] = []
     changed: set[int] = set()
+    refused: set[Pair] = set()
     for verdict in verdicts:
         if verdict.chapter in changed:
             done.discard(verdict.pair)  # its other half was just rewritten: look again
@@ -258,14 +262,15 @@ def _tell_apart(
             for version in (items, trial)
         )
         if new > old * LESS_ALIKE or reading.faults(trial) > reading.faults(items):
+            refused.add(verdict.pair)
             continue
         before = _lines(reading.rows(items))[verdict.chapter]
         first = next(iter(verdict.rewrite))
         taken.append({"label": f"第{verdict.chapter}章", "before": before[first], "after": verdict.rewrite[first]})
         items = trial
         changed.add(verdict.chapter)
-    done -= {pair for pair in done if changed & set(pair)}
-    return items, taken
+    done -= refused | {pair for pair in done if changed & set(pair)}
+    return items, taken, refused
 
 
 async def read_through(
@@ -281,6 +286,7 @@ async def read_through(
     changes: list[dict[str, str]] = []
     notes: list[str] = []
     judged: set[Pair] = set()
+    again: set[Pair] = set()
     for _round in range(ROUNDS):
         every = reading.rows(items)
         rows = [row for row in every if _chapter(row[0]) not in reading.kept]
@@ -288,7 +294,7 @@ async def read_through(
             break
         dates = {int(item["number"]): str(item.get("date") or item.get("story_date") or "") for item in items}
         twins, clashes = await asyncio.gather(
-            find_repeats(project, every, reading, judged, completion),
+            find_repeats(project, every, reading, judged, again, completion),
             find_clashes(
                 project, rows, before=reading.before, doubts=program_doubts(rows, dates, fixed, names, project),
                 completion=completion,
@@ -300,7 +306,7 @@ async def read_through(
                 raise failed
             if isinstance(failed, BaseException):
                 notes.append(f"{reading.what}没有通读完，照原计划继续：{str(failed)[:120]}")
-        items, taken = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
+        items, taken, again = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
         for change in clashes if isinstance(clashes, list) else []:
             number, key = change["code"].split(".")
             if _lines(reading.rows(items)).get(int(number), {}).get(key) != change["before"]:
@@ -310,7 +316,7 @@ async def read_through(
                 items = trial
                 taken.append(change)
         changes += taken
-        if not taken:
+        if not taken and not again:
             break
     if changes:
         notes.insert(0, f"通读{reading.what}，改正 {len(changes)} 处前后打架或重复：" + "；".join(

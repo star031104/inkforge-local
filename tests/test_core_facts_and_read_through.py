@@ -4,8 +4,11 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 
+import pytest
+
 from app.planning.conflicts import accepted_conflicts
 from app.planning.answers import settle_answers, titles, unnamed_people
+from app.planning.sides import cleared_people
 from app.planning.core_facts import (
     bible_rows,
     direction_lines,
@@ -110,46 +113,94 @@ def test_the_authors_own_comparisons_are_always_on_the_list():
     assert len(bible["core_facts"]) == 3 and "早一个多时辰" in bible["core_facts"][0]["line"], "the refused list still counts"
 
 
-def test_an_answer_names_people_and_not_an_office_that_is_somebody():
-    project = _project(characters=[
-        {"id": "a", "name": "宋九", "aliases": ["孟川"], "role": "潮房书手", "description": ""},
-        {"id": "b", "name": "钟四娘", "role": "宇字塘段长，管六十二户", "description": "宇字塘段长，二十九岁"},
-        {"id": "c", "name": "豆子", "role": "十一岁，夜里挂灯", "description": ""},
-        {"id": "d", "name": "老赵", "role": "盐户，话少", "description": ""}, {"id": "e", "name": "老钱", "role": "盐户", "description": ""},
-        {"id": "f", "name": "老孙", "role": "过塘盐户，独居", "description": ""},
-    ])
+CAST = [
+    {"id": "a", "name": "宋九", "aliases": ["孟川"], "role": "潮房书手", "description": ""},
+    {"id": "b", "name": "钟四娘", "role": "宇字塘段长，管六十二户", "description": "宇字塘段长，二十九岁"},
+    {"id": "c", "name": "豆子", "role": "十一岁，夜里挂灯", "description": ""},
+    {"id": "d", "name": "老赵", "role": "盐户，话少", "description": ""}, {"id": "e", "name": "老钱", "role": "盐户", "description": ""},
+    {"id": "f", "name": "老孙", "role": "过塘盐户，独居", "description": ""},
+]
+WRONGED = "三年前钟四娘被逼着按了手印，认下是盐户偷工"
+
+
+def _sides(**told) -> dict:
+    """What the model says about everyone but the lead; unsaid without an entry in ``told``."""
+    return {"people": [
+        {"name": item["name"], "side": told.get(item["name"], ("不明", ""))[0], "quote": told.get(item["name"], ("不明", ""))[1]}
+        for item in CAST[1:]
+    ]}
+
+
+def test_the_author_decides_who_cannot_be_guilty():
+    project = _project(characters=CAST, production_spec=AUTHOR + WRONGED + "。老孙跟着宋九量水。")
     assert titles(project) == {"潮房书手": ["宋九", "孟川"], "宇字塘段长": ["钟四娘"], "过塘盐户": ["老孙"]}
     assert unnamed_people(project, "推他的是宇字塘段长。宇字塘段长钟四娘不在场") == ["“宇字塘段长”就是钟四娘"]
-    accused = {**ANSWER, "truth": "宇字塘段长与闸官约宋九上望潮台，怕他查缺页，把他推下去"}
-    settled = {"number": 1, "people": [{"name": "冯七", "identity": "宇字塘的闸官", "why": "怕缺页的事露出来"}],
-               "problem": "宇字塘段长就是钟四娘，她是主角的同伴", "truth": "闸官冯七约宋九上望潮台，怕他查缺页，把他推下去", "reveal": "崔守拙说出来"}
-    replies = [{"answers": [{**settled, "truth": accused["truth"]}]}, {"answers": []}, {"answers": [settled]}]
     asked = []
 
     async def model(_settings, messages, **options):
+        asked.append(messages[1]["content"])
+        with pytest.raises(ValueError, match="没有写豆子、老赵"):
+            options["validate"]({"people": [{"name": name, "side": "不明", "quote": ""} for name in ("钟四娘", "老钱", "老孙")]})
+        return _checked(options, _sides(钟四娘=("受害", WRONGED), 老孙=("同伴", "老孙跟着宋九量水"), 老赵=("同伴", "老赵是他的救命恩人")))
+
+    cleared = asyncio.run(cleared_people(project, model))
+    assert cleared == {"钟四娘": {"side": "受害", "quote": WRONGED}, "老孙": {"side": "同伴", "quote": "老孙跟着宋九量水"}}
+    assert "宋九是主角，不用判断" in asked[0] and "推宋九" not in asked[0].split("【人物表")[1], "no answer is shown before"
+    assert asyncio.run(cleared_people(_project(characters=CAST[:1]), model)) == {}
+
+
+def test_an_answer_names_people_and_accuses_nobody_the_author_clears():
+    project = _project(characters=CAST, production_spec=AUTHOR + WRONGED)
+    accused = {**ANSWER, "truth": "宇字塘段长与闸官约宋九上望潮台，怕他查缺页，把他推下去"}
+    right = {
+        "number": 1, "people": [{"name": "闸官冯七", "identity": "宇字塘的闸官", "harm": True, "why": "怕缺页的事露出来"}],
+        "problem": "钟四娘是受害的人", "truth": "冯七约宋九上望潮台，怕他查缺页，把他推下去", "reveal": "崔守拙说出来",
+    }
+    guilty = {"name": "钟四娘", "identity": "宇字塘段长", "harm": True, "why": "怕连累盐户"}
+    together = {**right, "truth": "钟四娘与冯七合谋约宋九上望潮台，把他推下去"}
+    replies = [
+        {"answers": [{**right, "truth": accused["truth"]}]},
+        {"answers": [{**together, "people": [guilty, *right["people"]]}]},
+        {"answers": [{**together, "people": [{**guilty, "harm": False}, *right["people"]]}]},
+        {"answers": [{**right, "truth": "冯七怕钟四娘翻案，约宋九上望潮台，把他推下去"}]},
+        {"answers": []}, {"answers": [right]},
+    ]
+    asked, refused = [], []
+
+    async def model(_settings, messages, **options):
         asked.append((messages[1]["content"], options["think"]))
+        if "people" in options["schema"]["properties"]:
+            return _checked(options, _sides(钟四娘=("受害", WRONGED)))
         for reply in replies:
             try:
                 return _checked(options, reply)
             except ValueError as exc:
-                asked.append((str(exc), True))
+                refused.append(str(exc))
         raise ValueError("没有可用的回答")
 
     bible, notes = asyncio.run(settle_answers(project, _bible(mystery_answers=[accused]), model))
     answer = bible["mystery_answers"][0]
-    assert answer["truth"] == settled["truth"] and answer["reveal_chapter"] == 21 and "谜底“是谁推宋九下望潮台”改过" in notes[0]
-    assert answer["newcomers"] == [{"name": "冯七", "identity": "宇字塘的闸官"}]
-    assert "第 1 条写的“宇字塘段长”就是钟四娘" in asked[0][0] and "【人物表】\n- 宋九／孟川：潮房书手" in asked[0][0]
-    assert "真是这个人做的就写名字" in asked[1][0] and "没有给出结论" in asked[2][0]
+    assert answer["truth"] == right["truth"] and answer["reveal_chapter"] == 21 and "谜底“是谁推宋九下望潮台”改过" in notes[0]
+    assert answer["newcomers"] == [{"name": "冯七", "identity": "宇字塘的闸官"}], "an office is not part of a name"
+    assert len(asked) == 2 and all(think for _content, think in asked) and "【人物表】\n- 宋九／孟川：潮房书手" in asked[1][0]
+    assert f"【作者写明清白的人】\n- 钟四娘：被害、被逼的人。依据：“{WRONGED}”" in asked[1][0]
+    assert "第 1 条写的“宇字塘段长”是钟四娘的职务，写的时候没有认出来" in asked[1][0]
+    assert [marker in text for marker, text in zip(
+        ("就是钟四娘", "被写成了做这件事的人", "被写成了做这件事的人", "没有写他在这件事里做了什么", "没有给出结论"), refused, strict=True,
+    )] == [True] * 5
+    # Nothing usable twice: the first answers stand, and the author is told what is doubtful about them.
     replies.pop()
     same, notes = asyncio.run(settle_answers(project, _bible(mystery_answers=[accused]), model))
-    assert same["mystery_answers"] == [accused] and "谜底没有逐条核对" in notes[0]
+    assert same["mystery_answers"] == [accused] and "谜底没有逐条核对" in notes[0] and "请留意：第 1 条写的“宇字塘段长”" in notes[1]
+    assert "【上一次的结论没有通过检查】\n没有可用的回答" in asked[-1][0]
 
 
 def test_the_bible_is_read_against_the_author_sentence_by_sentence():
     asked = []
 
     async def model(_settings, messages, **options):
+        if "people" in options["schema"]["properties"]:
+            return _checked(options, {"people": [{"name": name, "side": "不明", "quote": ""} for name in ("崔守拙", "钟四娘")]})
         asked.append(messages[1]["content"])
         if "answers" in options["schema"]["properties"]:
             return _checked(options, {"answers": [{"number": 1, "people": [], "truth": ANSWER["truth"], "reveal": ""}]})
@@ -182,7 +233,7 @@ def test_the_bible_is_read_against_the_author_sentence_by_sentence():
         raise ValueError("没有回答")
 
     same, notes = asyncio.run(settle_bible(_project(), _bible(), broken))
-    assert {**same, "core_facts": []} == {**_bible(), "core_facts": []} and len(notes) == 3
+    assert {**same, "core_facts": []} == {**_bible(), "core_facts": []} and len(notes) == 4
     assert "早一个多时辰" in same["core_facts"][0]["line"], "the author's own sentences need no model"
     changed = rewrite_bible(_bible(), [{"code": "answer1.truth", "after": "冯七推的"}, {"code": "subplots.1", "after": "绳结是死者"}])
     assert changed["mystery_answers"][0]["truth"] == "冯七推的" and changed["subplots"][0] == "绳结是死者"
