@@ -40,6 +40,7 @@ Row = tuple[str, str, str]
 # The beat a route was made from is read along with it, or the two would part.
 BEAT_FIELDS = (("scene", "现场"), ("event", "要发生的事"))
 ROUTE_FIELDS = (("title", "章名"), ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末"))
+ROUTE_LISTS = (("keep", "must_keep", "必须保持"), ("avoid", "must_avoid", "不能写"))
 ROUNDS = 2
 MAX_DOUBTS = 14
 OLDER_LENGTH = 80
@@ -84,8 +85,9 @@ def route_rows(routes: list[dict[str, Any]]) -> list[Row]:
             for key, label in ROUTE_FIELDS if str(item.get(key, "") or "").strip()
         ]
         rows += [
-            (f"{item['number']}.keep{order}", f"第{item['number']}章必须保持", str(text).strip())
-            for order, text in enumerate(item.get("must_keep") or [], start=1) if str(text).strip()
+            (f"{item['number']}.{code}{order}", f"第{item['number']}章{label}", str(text).strip())
+            for code, key, label in ROUTE_LISTS
+            for order, text in enumerate(item.get(key) or [], start=1) if str(text).strip()
         ]
     return rows
 
@@ -94,10 +96,16 @@ def _chapter(code: str) -> int:
     return int(code.split(".")[0])
 
 
+def _forbids(code: str) -> bool:
+    return code.split(".")[1].startswith("avoid")
+
+
 def _by_chapter(rows: Iterable[Row]) -> dict[int, str]:
+    """What happens in each chapter; what it must not tell belongs to another one."""
     chapters: dict[int, str] = {}
     for code, _label, text in rows:
-        chapters[_chapter(code)] = f"{chapters.get(_chapter(code), '')}{text}。"
+        if not _forbids(code):
+            chapters[_chapter(code)] = f"{chapters.get(_chapter(code), '')}{text}。"
     return chapters
 
 
@@ -175,8 +183,9 @@ def with_line(items: list[dict[str, Any]], code: str, text: str) -> list[dict[st
     number, key = code.split(".")
     fixed = deepcopy(items)
     item = next(row for row in fixed if int(row["number"]) == int(number))
-    if key.startswith("keep"):
-        item["must_keep"][int(key.removeprefix("keep")) - 1] = text
+    listed = next(((field, key.removeprefix(name)) for name, field, _label in ROUTE_LISTS if key.startswith(name)), None)
+    if listed:
+        item[listed[0]][int(listed[1]) - 1] = text
     else:
         item[key] = text
     return fixed
@@ -243,7 +252,7 @@ async def find_repeats(
         return []
 
     def shown(number: int) -> str:
-        own = [row for row in rows if _chapter(row[0]) == number]
+        own = [row for row in rows if _chapter(row[0]) == number and not _forbids(row[0])]
         return _listed(own) if number in free else f"第{number}章（不能改）：{texts[number]}"
 
     found = await judge_pairs(

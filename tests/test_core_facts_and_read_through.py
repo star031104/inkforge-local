@@ -25,6 +25,7 @@ from app.planning.core_facts import (
 from app.planning.model import normalize_master_plan
 from app.planning.opening import author_block
 from app.planning.read_through import (
+    _by_chapter,
     ROUNDS,
     Reading,
     beat_rows,
@@ -394,6 +395,15 @@ def test_written_and_locked_chapters_are_read_but_not_rewritten():
     assert "第1章：宋九做第1件事" in asked[0] and fixed[4]["goal"] == "宋九带豆子去看宇字塘" and "逐章路线" in notes[0]
     assert with_line(routes, "2.keep1", "新的底线")[1]["must_keep"] == ["新的底线"] and routes[1]["must_keep"] == ["右手两指不能使力"]
     assert accepted_conflicts({}, route_rows(routes), "") == []
+
+
+def test_what_a_chapter_may_not_tell_is_read_but_is_no_event_of_it():
+    routes = [_route(1, "闸官冯七一眼认出木牌", must_avoid=["不得让冯七留意木牌", "不得写缺页的去向"]), _route(2, "宋九修灯")]
+    rows = route_rows(routes)
+    assert ("1.avoid1", "第1章不能写", "不得让冯七留意木牌") in rows
+    assert "一眼认出木牌" in _by_chapter(rows)[1] and "缺页的去向" not in _by_chapter(rows)[1]
+    fixed = with_line(routes, "1.avoid1", "不得让冯七承认推人")
+    assert fixed[0]["must_avoid"] == ["不得让冯七承认推人", "不得写缺页的去向"] and fixed[0]["must_keep"] == routes[0]["must_keep"]
 
 
 def test_no_correction_takes_away_what_a_chapter_is_there_for():
