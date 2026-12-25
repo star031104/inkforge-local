@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.story.evidence import CONTRADICTION_CHECKERS
+from app.story.fact_slips import SLIPS
 from app.writing.prose import _director_candidate_gate_failures
 
 
@@ -163,11 +164,15 @@ def hard_findings(audit: dict[str, Any]) -> list[dict[str, Any]]:
 
 def accepted_contradictions(audit: dict[str, Any]) -> list[dict[str, Any]]:
     """Contradictions with both sides quoted, whatever the score says."""
+    local = audit.get("local_checks")
     return [
-        item for item in _issue_list(audit.get("issues"))
+        item for item in [
+            # What a program worked out itself needs no critic to vouch for it.
+            *(row for row in _issue_list(local.get("issues") if isinstance(local, dict) else []) if row.get("source") == SLIPS),
+            *(row for row in _issue_list(audit.get("issues")) if str(row.get("checker", "")) in CONTRADICTION_CHECKERS),
+        ]
         if _severity(item) in {"high", "medium"}
         and item.get("evidence_verified") and not item.get("needs_review")
-        and str(item.get("checker", "")) in CONTRADICTION_CHECKERS
         and len(str(item.get("authority_evidence", "") or "").strip()) >= 4
     ]
 

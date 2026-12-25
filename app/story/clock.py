@@ -1,0 +1,181 @@
+"""Read clock times such as 未时三刻 and work out how far apart they are.
+
+Models keep old clock times but miscount the distance between them, and a wrong
+sum such as 辰时末刻与未时三刻差一个时辰 is then repeated for the rest of the book.
+Every time is read as a short span of minutes, so only clear mistakes are named.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+_HOURS = "子丑寅卯辰巳午未申酉戌亥"
+_COUNT = {"初": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+# 孩子正要 and 中午初次 are no clock times: without 时 or 刻 a boundary is needed on both sides.
+_CLOCK = re.compile(
+    rf"(?P<hour>[{_HOURS}])(?:"
+    r"时(?:(?P<half>初|正|中|末)刻?|(?P<quarter>[一二两三四五六七])刻)?"
+    r"|(?P<bare>初|正)(?P<bare_quarter>[初一二两三四])刻"
+    r")"
+    rf"|(?<![\u3400-\u9fff])(?P<alone>[{_HOURS}])(?P<alone_half>初|正)(?=时分|前后|到|至|[，。、；：！？”」』]|$)"
+)
+_MAYBE = re.compile(rf"[{_HOURS}](?:时|初|正)")
+_LENGTH = re.compile(
+    r"(?P<about>将近|不到|不足|近|快)?"
+    r"(?:(?P<part>大半|小半|半)个?|(?P<count>[一二两三四五六七八九十])个?(?P<half>半)?(?P<many>多)?)"
+    r"(?P<unit>时辰|刻)钟?(?P<more>半|多|有余|出头|开外)?"
+)
+_APART = re.compile(r"(?:早|晚|迟|差|提前|提早|推迟|推后|延后|相隔|相距|隔)(?:了|着|出|开|来|到|整整|足足|约莫|大约|约|上|有|去|过){0,2}$")
+_SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
+SLACK = 15
+
+
+@dataclass(frozen=True)
+class ClockTime:
+    text: str
+    start: int
+    end: int
+    exact: bool
+
+
+def clock_times(text: Any) -> list[tuple[ClockTime, int, int]]:
+    """Every clock time with its place in ``text``; minutes count from midnight."""
+    found = []
+    for match in _CLOCK.finditer(str(text or "")):
+        hour = match["hour"] or match["alone"]
+        base = (_HOURS.index(hour) * 120 - 60) % 1440
+        half = match["half"] or match["bare"] or match["alone_half"]
+        quarter = match["quarter"] or match["bare_quarter"]
+        start, length = base, 120
+        if half in {"正", "中"}:
+            start, length = base + 60, 15
+        elif half == "末":
+            start, length = base + 90, 30
+        elif half == "初":
+            length = 15
+        if quarter:
+            start, length = start + _COUNT[quarter] * 15, 15
+        found.append((ClockTime(match[0], start, start + length, bool(half or quarter)), *match.span()))
+    return found
+
+
+def _stated(sentence: str) -> list[re.Match[str]]:
+    """Lengths the sentence gives as a distance; the 三刻 of 未时三刻 is not one."""
+    taken = [(start, end) for _time, start, end in clock_times(sentence)]
+    return [
+        match for match in _LENGTH.finditer(sentence)
+        if all(match.end() <= start or match.start() >= end for start, end in taken)
+        and (_APART.search(sentence[:match.start()]) or re.match(r"(?:的|之)?差", sentence[match.end():]))
+    ]
+
+
+def _exact_times(text: str) -> list[ClockTime]:
+    """Different exact times in ``text``; none when some time in it cannot be read."""
+    read = clock_times(text)
+    if len(_MAYBE.findall(text)) > len(read):
+        return []
+    return list({time.text: time for time, _start, _end in read if time.exact}.values())
+
+
+def _length(match: re.Match[str]) -> tuple[int, int]:
+    """Shortest and longest number of minutes the words can mean."""
+    unit = 120 if match["unit"] == "时辰" else 15
+    if match["part"]:
+        low, high = {"半": (0.5, 0.5), "大半": (0.55, 0.95), "小半": (0.2, 0.5)}[match["part"]]
+    else:
+        low = high = _COUNT[match["count"]] + (0.5 if match["half"] or match["more"] == "半" else 0)
+    if match["many"] or match["more"] in {"多", "有余", "出头", "开外"}:
+        high += 0.75
+    if match["about"]:
+        low -= 0.4
+    return int(low * unit), int(high * unit)
+
+
+def _gap(left: ClockTime, right: ClockTime) -> tuple[int, int]:
+    """Shortest and longest distance between two times, the short way round the day."""
+    middle = (right.start + right.end - left.start - left.end) // 2 % 1440
+    middle = min(middle, 1440 - middle)
+    spread = (left.end - left.start + right.end - right.start) // 2
+    return max(0, middle - spread), middle + spread
+
+
+def length_label(minutes: int) -> str:
+    """295 minutes read as 约两个半时辰, 45 as 约三刻."""
+    digits = "零一两三四五六七八九十"
+    if minutes < 105:
+        quarters = max(1, round(minutes / 15))
+        return "约半个时辰" if quarters == 4 else f"约{digits[quarters]}刻"
+    halves = round(minutes / 60)
+    return f"约{digits[halves // 2]}个{'半' if halves % 2 else ''}时辰"
+
+
+def _middle(gap: tuple[int, int]) -> int:
+    return (gap[0] + gap[1]) // 2
+
+
+def clock_slips(text: Any) -> list[dict[str, str]]:
+    """Sentences that state a wrong distance between two clock times they name."""
+    sentences = [match[0].strip() for match in _SENTENCE.finditer(str(text or ""))]
+    slips: list[dict[str, str]] = []
+    for index, sentence in enumerate(sentences):
+        lengths = _stated(sentence)
+        if not lengths:
+            continue
+        # The other time is often in the sentence before.
+        for window in (sentence, (sentences[index - 1] if index else "") + sentence):
+            times = _exact_times(window)
+            if len(times) == 2:
+                break
+        else:
+            continue
+        gap = _gap(*times)
+        stated = [_length(match) for match in lengths]
+        if any(low - SLACK <= gap[1] and gap[0] <= high + SLACK for low, high in stated):
+            continue
+        slips.append({
+            "quote": sentence, "said": lengths[0][0], "right": length_label(_middle(gap)),
+            "times": f"{times[0].text}到{times[1].text}",
+        })
+    return slips
+
+
+def clock_problems(texts: Iterable[Any]) -> list[str]:
+    """The slips of planned lines, in words the planner can act on."""
+    return [
+        f"“{item['quote'][:50]}”里的差数算错了：{item['times']}相差{item['right']}，改差数，或者改其中一个时刻"
+        for item in (slip for text in texts for slip in clock_slips(text))
+    ][:4]
+
+
+def clock_notes(*texts: Any, limit: int = 3) -> list[str]:
+    """``辰时末刻到未时三刻相差约两个半时辰`` for the exact times named in ``texts``."""
+    times = list({
+        time.text: time for text in texts for time, _start, _end in clock_times(text) if time.exact
+    }.values())
+    notes = []
+    for position, left in enumerate(times):
+        for right in times[position + 1:]:
+            minutes = _middle(_gap(left, right))
+            if minutes >= 15:
+                notes.append(f"{left.text}到{right.text}相差{length_label(minutes)}")
+    return notes[:limit]
+
+
+def shifted_notes(text: Any) -> list[str]:
+    """What 未时三刻 less 一个多时辰 comes to, for lines that name one time and a distance."""
+    notes = []
+    for line in str(text or "").splitlines():
+        times, lengths = _exact_times(line), [item for item in _stated(line) if item["unit"] == "时辰"]
+        if len(times) != 1 or not lengths:
+            continue
+        before = line[max(0, lengths[0].start() - 5):lengths[0].start()]
+        early = "早" in before or "提前" in before
+        hour, rest = _HOURS.index(times[0].text[0]), times[0].text[1:]
+        steps = [
+            f"{'早' if early else '晚'}{word}个时辰是{_HOURS[(hour + (-count if early else count)) % 12]}{rest}"
+            for count, word in ((1, "一"), (2, "两"))
+        ]
+        notes.append(f"比{times[0].text}" + "，".join(steps))
+    return list(dict.fromkeys(notes))[:2]

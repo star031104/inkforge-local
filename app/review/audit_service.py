@@ -34,6 +34,7 @@ from app.story.authority_text import (
     render_relationships,
 )
 from app.story.calendar import countdown_lines
+from app.story.fact_slips import check_fact_slips
 from app.story.history import apply_history_issues, character_names, check_history, render_story_date
 from app.story.power_system import check_power_system, payoff_gap_issue
 from app.story.world_rules import check_world_rules, render_world_rules
@@ -391,7 +392,8 @@ def install_audit_routes(ctx: Any) -> None:
             local_checks,
             check_power_system(project, index, draft)
             + payoff_gap_issue(project, index, draft)
-            + check_world_rules(project, draft),
+            + check_world_rules(project, draft)
+            + check_fact_slips(project, index, draft),
         )
         try:
             if craft_setting(project, "critic_mode") == "focused":
@@ -614,8 +616,8 @@ def install_audit_routes(ctx: Any) -> None:
     @router.post("/api/chapter/quality")
     async def chapter_quality(body: ChapterActionRequest) -> dict[str, Any]:
         project = ensure_project_defaults(body.project)
-        _, chapter = find_chapter(project, body.chapter_id)
-        return local_quality_check(
+        index, chapter = find_chapter(project, body.chapter_id)
+        report = local_quality_check(
             body.draft,
             quality_source_tail(chapter.get("content", ""), body.draft),
             int(project.get("settings", {}).get("target_words", 1200)),
@@ -631,6 +633,7 @@ def install_audit_routes(ctx: Any) -> None:
             jargon_policy=jargon_policy(project),
             names=_cast_names(project),
         )
+        return apply_history_issues(report, check_fact_slips(project, index, body.draft))
 
     ctx.register(
         _route_card_text,

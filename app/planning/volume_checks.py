@@ -17,6 +17,7 @@ from app.planning.retelling import repeat_notes, retold, told_sentences
 from app.planning.reveals import known_words, leak_notes, leaks, split_answers
 from app.planning.validation import character_name_bigrams
 from app.story.chapter_moves import about_records
+from app.story.clock import clock_problems
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -40,7 +41,7 @@ class VolumeScope:
         return leaks(texts, self.kept, self.known)
 
     def notes(self, texts: list[Any]) -> list[str]:
-        return leak_notes(self.leaks(texts)) + repeat_notes(retold(texts, self.told, self.names))
+        return leak_notes(self.leaks(texts)) + repeat_notes(retold(texts, self.told, self.names)) + clock_problems(texts)
 
 
 def volume_scope(

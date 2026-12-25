@@ -19,6 +19,7 @@ from app.planning.plan_review import scene_beat
 from app.planning.rolling_replan import route_is_locked
 from app.story.authority_text import render_settled
 from app.story.evidence import verify_quote
+from app.story.fact_slips import slip_lines
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -140,11 +141,14 @@ async def check_plan_facts(
     """
     rows = plan_rows(plan)
     review = dict(plan.get("review") or {})
-    if not rows or (index == 0 and not later):
+    listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
+    slips = slip_lines(project, index, listed)
+    if not rows or (index == 0 and not later and not slips):
         return plan
     settings = project.get("settings", {})
-    listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     settled = render_settled(project, listed, index, scale=0.55 if is_local_endpoint(settings) else 1.0)
+    if slips:
+        settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
     try:

@@ -24,6 +24,7 @@ from app.planning.reveals import known_words, leaks, split_answers
 from app.planning.route_validation import takes_turn, volume_beat
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
 from app.story.calendar import gap_days, parse_story_dates, runs_backwards
+from app.story.clock import clock_problems
 from app.story.chapter_moves import SEATED_KINDS, about_records, move_kind
 from app.story.memory import lexical_similarity, terms
 
@@ -353,6 +354,7 @@ def review_beats(
         if len(used) > MAX_DEVICE_USES:
             problems.append(f"“{name}”在第 {'、'.join(used)} 章反复使用，最多保留两次，其余换一种推进")
     problems += _staging_problems(beats) + _early_answers(beats, duties, known or set())
+    problems += clock_problems(item["event"] for item in beats)
     start, end = span
     if final and end - start >= 5:
         low, high = _climax_window(start, end)

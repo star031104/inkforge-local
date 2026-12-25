@@ -71,7 +71,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
         "tasks": tasks,
         "conflict": core["conflict"],
         "keep": _strings(first("must_keep"), 8),
-        "facts": _strings(plan.get("hard_facts"), 6),
+        "facts": _strings(plan.get("hard_facts"), 8),
         "knowledge": _strings(plan.get("knowledge_limits"), 4),
         "forbid": _strings(first("must_avoid"), 8),
         "reserved": _strings(plan.get("reserved"), 4),

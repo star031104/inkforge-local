@@ -19,6 +19,7 @@ from app.story.authority_text import (
     render_relationships,
 )
 from app.story.calendar import countdown_lines
+from app.story.clock import clock_notes, clock_times
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
 from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
@@ -305,8 +306,15 @@ def build_planning_handlers(
                 plan = await check_plan_facts(
                     project, index, plan, structured_completion, later_events(volume or {}, index + 1)
                 )
-            stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + json.dumps(plan, ensure_ascii=False)
-            return {**plan, "reserved": reserved_notes(project, volume or {}, index + 1, stage_text)}
+            planned = json.dumps(plan, ensure_ascii=False)
+            stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
+            fixed = json.dumps(project.get("planning", {}).get("fixed_dates", []), ensure_ascii=False)
+            # The writer gets the distance between two clock times ready worked out.
+            sums = clock_notes(planned, fixed, limit=2) if clock_times(planned) else []
+            return {
+                **plan, "hard_facts": list(dict.fromkeys([*sums, *plan["hard_facts"]])),
+                "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
+            }
         except Exception as exc:
             if recoverable_model_error(exc):
                 return fallback_chapter_plan(
