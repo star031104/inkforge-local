@@ -32,10 +32,11 @@ Keys (settings):
                                     compares many lines; prose is never affected (default True)
     think_plans             bool  – the same before the story bible, a volume's synopsis, its beat sheet, a
                                     batch of routes, each chapter plan and each rolling re-plan (default True)
-    think_prose             bool  – the same before each scene the director writes (default False)
+    think_prose             bool  – the same before each scene the director writes (default True)
     literary_review         bool  – director adds a non-blocking literary note per chapter (default True)
     story_upkeep            bool  – at the end of an arc, write its digest and settle old threads (default True)
-    scene_writing           bool  – director writes planned scenes one by one (default False)
+    scene_writing           str   – "auto" (cloud endpoints), "always" or "off": the director writes the
+                                    planned scenes one by one, each after the text of the ones before it
     small_issues            bool  – keep leftover findings per arc and warn about recurring ones (default True)
     craft_study             bool  – use the switched-on technique cards from 拆书 (default True)
     audit_votes             int   – 1, or 3 readings of each first draft with a vote (default 1)
@@ -68,10 +69,10 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "critic_second_look": True,
     "think_checks": True,
     "think_plans": True,
-    "think_prose": False,
+    "think_prose": True,
     "literary_review": True,
     "story_upkeep": True,
-    "scene_writing": False,
+    "scene_writing": "auto",
     "small_issues": True,
     "craft_study": True,
     "audit_votes": 1,
@@ -113,6 +114,10 @@ def craft_setting(
         return "all" if str(value).strip().lower() == "all" else "key"
     if key == "dialogue_rehearsal":
         text = str(value or "").strip().lower()
+        return text if text in {"auto", "always", "off"} else "auto"
+    if key == "scene_writing":
+        # A switch until v0.38: true and false in older books keep their meaning.
+        text = {"true": "always", "false": "off"}.get(str(value).strip().lower(), str(value).strip().lower())
         return text if text in {"auto", "always", "off"} else "auto"
     if key == "critic_budget":
         text = str(value or "").strip().lower()

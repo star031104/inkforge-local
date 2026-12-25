@@ -44,7 +44,7 @@ from app.story.names_apart import keep_apart
 from app.writing.context_builder import build_prompt
 from app.llm.budget import estimate_tokens
 from app.story.epistemics import render_epistemic_context
-from app.llm.providers import settings_for_workload
+from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.llm.structured_output import THINKING_TOKENS, thinking_room
 from app.writing.antislop import apply_antislop, prose_stream_options
 from app.writing.candidate_selection import candidate_count_for, select_best_candidate
@@ -66,6 +66,11 @@ def _planned_scenes(chapter: dict[str, Any]) -> list[dict[str, str]]:
     return normalize_scenes(plan.get("scenes"))
 
 
+def _by_scene(project: dict[str, Any], config: dict[str, Any]) -> bool:
+    setting = craft_setting(project, "scene_writing", config)
+    return setting == "always" or (setting == "auto" and not is_local_endpoint(project.get("settings", {})))
+
+
 def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: int) -> str:
     """What to write now, and where to stop."""
     lines = [
@@ -73,8 +78,18 @@ def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: in
         f"本章分场写作，现在只写第 {number}/{len(scenes)} 场：{scene_beat(scenes[number - 1])}",
         "这一场必须让读者看到人物怎样选择，以及选择带来的结果；不要用概述带过。",
     ]
+    if number > 1:
+        lines.append(
+            "本章前面几场就在上文里，从它的最后一句接下去。说过的话、问过的问题、讲定的事、做完的动作都算数，"
+            "不换个说法再来一遍；走开的人已经不在场，放下的东西已经不在手里。"
+            "这一场计划里如果有一件上文已经写了，跳过它往下写。"
+        )
     if number < len(scenes):
-        lines.append("写到这一场的结果为止。后面的场次、章末结果和结尾类型都还没轮到，不要提前写，也不要收束全章。")
+        lines.append(
+            "写到这一场的结果为止。下一场才轮到的事，这里不要让它发生，也不要让人物先说出来："
+            f"{scene_beat(scenes[number])}"
+        )
+        lines.append("章末结果和结尾类型也还没轮到，不要收束全章。")
     else:
         lines.append("这是最后一场，写到章节合同的章末结果就停。")
     return "\n".join(line for line in lines if line)
@@ -193,7 +208,7 @@ def install(ctx: DirectorContext) -> None:
             )
 
         planned_scenes = _planned_scenes(chapter)
-        if mode != "rewrite" and len(planned_scenes) >= 2 and craft_setting(project, "scene_writing", config):
+        if mode != "rewrite" and len(planned_scenes) >= 2 and _by_scene(project, config):
             return await _write_scene_by_scene(
                 project, chapter, planned_scenes, target_chars, receive,
                 instruction=instruction, rehearsal=rehearsal, lookback=lookback, experience_lines=experience_lines,

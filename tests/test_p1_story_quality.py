@@ -9,6 +9,7 @@ import pytest
 from app.api import container
 from app.director.arc_upkeep import run_arc_upkeep
 from app.director.draft_choice import keep_first_draft
+from app.director.prose import _by_scene, scene_instruction
 from app.llm.structured_output import THINKING_TOKENS
 import app.director.service as director_runtime
 from app.planning.plan_review import improve_plan, review_plan
@@ -323,6 +324,21 @@ def test_the_writer_reasons_first_only_when_switched_on_and_possible(monkeypatch
     asyncio.run(container._run_auto_director(_start(store, project)))
     assert asked and all(bool(item.get("enable_thinking")) is thinks for item in asked)
     assert all((item["max_tokens"] > THINKING_TOKENS) is thinks for item in asked)
+
+
+def test_a_scene_goes_on_from_the_last_line_and_leaves_the_next_scene_alone():
+    first, last = scene_instruction("写好这一章。", SCENES, 1), scene_instruction("写好这一章。", SCENES, len(SCENES))
+    assert SCENES[1]["outcome"] in first.split("下一场才轮到的事")[1] and "最后一句接下去" not in first
+    assert "最后一句接下去" in last and "下一场才轮到" not in last and "章末结果就停" in last
+
+
+@pytest.mark.parametrize(("setting", "address", "by_scene"), [
+    (None, "https://api.example.com/v1", True), (None, "http://127.0.0.1:8080/v1", False),
+    (False, "https://api.example.com/v1", False), ("always", "http://127.0.0.1:8080/v1", True),
+])
+def test_scenes_are_written_one_by_one_where_the_model_is_remote(setting, address, by_scene):
+    settings = {"base_url": address} if setting is None else {"base_url": address, "scene_writing": setting}
+    assert _by_scene({"settings": settings}, {}) is by_scene
 
 
 def test_director_writes_scene_by_scene_and_stores_the_literary_note(monkeypatch, store):
