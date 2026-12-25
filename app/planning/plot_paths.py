@@ -16,7 +16,7 @@ from typing import Any
 from app.core.clock import utc_now
 from app.llm.json_schemas import object_schema
 from app.planning.plan_review import review_plan
-from app.planning.rolling_replan import ADJUSTABLE_FIELDS, apply_replan_changes, replan_targets
+from app.planning.rolling_replan import ADJUSTABLE_FIELDS, apply_replan_changes, route_is_locked
 from app.story.chapter_moves import render_recent_moves
 from app.story.focus import active_guidance
 from app.story.story_digest import render_story_digest
@@ -60,10 +60,33 @@ gain 写读者会得到什么，cost 写人物付出的代价，risk 写这样�
 只输出 JSON：{"paths":[{"name":"4-10字","premise":"60字内","gain":"","cost":"","risk":"","steps":[{"number":章号,"goal":"","conflict":"","turning_point":"","ending_hook":""}]}]}"""
 
 
+def _with_routes(project: dict[str, Any]) -> dict[str, Any]:
+    """Copy in which chapters the author added by hand also have a route card."""
+    updated = deepcopy(project)
+    for number, chapter in enumerate(updated.get("chapters", []), start=1):
+        if not chapter.get("route") and not str(chapter.get("content", "")).strip():
+            chapter["route"] = {
+                "number": number, "title": str(chapter.get("title", "")), "goal": str(chapter.get("scene_goal", "") or ""),
+            }
+    return updated
+
+
 def path_targets(project: dict[str, Any], span: int) -> tuple[int, list[int]]:
-    """``(index of the last written chapter, indexes a path may change)``."""
+    """``(index of the last written chapter, indexes a path may change)``.
+
+    ``project`` must come from ``_with_routes``.
+    """
+    chapters = project.get("chapters", [])
     last_written = next_chapter_index(project) - 1
-    return last_written, replan_targets(project, last_written, max(1, min(MAX_SPAN, int(span or DEFAULT_SPAN))))
+    first = last_written + 1
+    targets = []
+    for index in range(first, min(len(chapters), first + max(1, min(MAX_SPAN, int(span or DEFAULT_SPAN))))):
+        # Never plan across a volume boundary.
+        if str(chapters[index].get("volume_id", "") or "") != str(chapters[first].get("volume_id", "") or ""):
+            break
+        if not route_is_locked(project, chapters[index]):
+            targets.append(index)
+    return last_written, targets
 
 
 def _context(project: dict[str, Any], last_written: int, targets: list[int], wish: str) -> str:
@@ -121,9 +144,10 @@ def _warnings(project: dict[str, Any], steps: list[dict[str, Any]], target_words
 async def propose_paths(
     project: dict[str, Any], completion: Completion, *, span: int = DEFAULT_SPAN, wish: str = ""
 ) -> dict[str, Any]:
+    project = _with_routes(project)
     last_written, targets = path_targets(project, span)
     if not targets:
-        raise ValueError("后面没有可以推演的章节：请先规划好后续章节路线，并确认它们没有被锁定")
+        raise ValueError("后面没有可以推演的章节：请先新建后续章节，并确认它们的路线没有被锁定")
     allowed = {index + 1 for index in targets}
     result, _warnings_list = await completion(
         project.get("settings", {}),
@@ -181,6 +205,7 @@ def choose_path(project: dict[str, Any], path_id: str) -> tuple[dict[str, Any], 
     index = int(session.get("after_chapter", 0) or 0) - 1
     if next_chapter_index(project) - 1 != index:
         raise ValueError("推演之后又写了新章节，请重新推演")
+    project = _with_routes(project)
     chapters = project.get("chapters", [])
     changes = []
     for step in path["steps"]:

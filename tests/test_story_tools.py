@@ -23,6 +23,7 @@ from app.review.small_issues import (
 )
 from app.storage.project_store import ProjectStore
 from app.storage.schema.project import ensure_project_defaults
+from app.story.chapter_contract import render_contract
 from app.story.thread_board import apply_action, thread_board
 from app.writing.context_builder import build_prompt
 from app.writing.context_report import compare_reports, context_report
@@ -143,6 +144,20 @@ def test_choosing_a_path_changes_only_open_future_routes():
         choose_path(project, session["paths"][0]["id"])
 
 
+def test_paths_work_for_hand_added_chapters_without_a_route():
+    project = _project(3, 2)
+    project["chapters"][2]["volume_id"] = "v1"
+    for number, chapter in enumerate(project["chapters"][3:], start=4):
+        chapter.pop("route")
+        chapter.update(scene_goal=f"手写目标{number}", plan={"goal": "", "scene_beats": []})
+    seen: list[str] = []
+    project["plot_paths"] = asyncio.run(propose_paths(project, _completion(_paths([4, 5]), seen), span=3))
+    assert "手写目标4" in seen[0] and not project["chapters"][3].get("route")
+    updated, changed = choose_path(project, project["plot_paths"]["paths"][0]["id"])
+    assert changed == [4, 5]
+    assert "硬闯4" in render_contract(updated["chapters"][3]) and "手写目标4" not in render_contract(updated["chapters"][3])
+
+
 def test_incomplete_paths_are_rejected():
     with pytest.raises(ValueError, match="两条以上"):
         asyncio.run(propose_paths(_project(3, 3), _completion(_paths([4, 6])), span=3))
@@ -203,7 +218,8 @@ def test_small_issues_recur_as_advice_and_close_when_fixed():
         _accepted(project, index, f"数清了第{index + 1}排粮袋")
     assert recurring_advice(project, 3) == ""
     _accepted(project, 2)
-    assert "最近 3 章都有" in recurring_advice(project, 3) and "绕开重点" in recurring_advice(project, 3)
+    advice = recurring_advice(project, 3)
+    assert "最近 3 章都出现过" in advice and "第3章对白太直白" in advice and "绕开重点" not in advice
     assert "近期反复出现的小问题" in "\n".join(
         item["content"] for item in build_prompt(project, {"chapter_id": "c4", "mode": "instruction"}).messages)
     assert small_issue_board(project)["counts"]["open"] == 3

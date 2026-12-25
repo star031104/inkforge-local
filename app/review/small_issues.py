@@ -108,7 +108,11 @@ def recurring_advice(project: dict[str, Any], index: int) -> str:
         if count < REPEATED_IN:
             break
         latest = found[max(found)]
-        lines.append(f"- {category}（最近 {count} 章都有）：{latest.get('suggestion') or latest.get('message', '')}")
+        # The example belongs to an earlier chapter; it shows the kind of slip, not a task.
+        lines.append(
+            f"- {category}：最近 {count} 章都出现过。写本章时避免同类问题，"
+            f"不要去改前文（例：第 {max(found)} 章，{str(latest.get('message', ''))[:80]}）"
+        )
     return "\n".join(lines)
 
 

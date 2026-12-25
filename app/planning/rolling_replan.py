@@ -69,7 +69,7 @@ def _volume_route(project: dict[str, Any], chapter: dict[str, Any]) -> dict[str,
     return None
 
 
-def _route_locked(project: dict[str, Any], chapter: dict[str, Any]) -> bool:
+def route_is_locked(project: dict[str, Any], chapter: dict[str, Any]) -> bool:
     """Locked on the chapter copy, or edited/locked in the volume route editor."""
     route = chapter.get("route")
     if not isinstance(route, dict) or _locked(route, chapter):
@@ -95,7 +95,7 @@ def replan_targets(project: dict[str, Any], index: int, window: int) -> list[int
             continue
         if volume_id and str(chapter.get("volume_id", "")) != volume_id:
             break  # never re-plan across a volume boundary
-        if _route_locked(project, chapter):
+        if route_is_locked(project, chapter):
             continue
         targets.append(number)
     return targets
@@ -265,7 +265,7 @@ def apply_replan_changes(
             continue
         chapter = updated["chapters"][number - 1]
         route = chapter.get("route")
-        if not isinstance(route, dict) or _route_locked(updated, chapter):
+        if not isinstance(route, dict) or route_is_locked(updated, chapter):
             continue
         diff = {}
         for key, values in (change.get("fields") or {}).items():
