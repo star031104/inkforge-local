@@ -1,0 +1,399 @@
+"""Item ledger, plan check, second look, reader anchors and worn gestures."""
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+
+import pytest
+
+from app.director.final_fixes import correct_passed_draft, correction_event
+from app.planning.plan_facts import (
+    accepted_conflicts,
+    check_plan_facts,
+    plan_facts_events,
+    plan_rows,
+    route_changes,
+)
+from app.planning.plan_review import review_plan
+from app.review.editorial_policy import accepted_contradictions, _targeted_refinement_findings
+from app.review.focused_critics import carry_prior_issue, run_focused_critics, _last_runs, _memory_issue
+from app.review.second_look import CONFIRMED, second_look
+from app.storage.schema.project import ensure_project_defaults
+from app.story.anchors import quiet_anchors, reminders, render_quiet_anchors
+from app.story.authority_text import render_events, render_settled
+from app.story.chapter_contract import build_contract, render_contract
+from app.story.chapter_moves import move_kind, normalize_moves, overused_means, plan_means
+from app.story.continuity_state import (
+    apply_continuity_updates,
+    crowded_items_note,
+    item_states,
+    render_continuity_state,
+    render_items,
+)
+from app.story.evidence import number_draft
+from app.story.memory_extraction import MEMORY_STAGES
+from app.writing.worn_words import worn_words, worn_words_note
+
+DRAFT = (
+    "天刚亮，宋九走进潮房。\n他把铜钥匙交给陈书手。\n陈书手当面写了收据，两人各按了手印。\n"
+    "宋九说，八月十八的大潮会早一个时辰。\n陈书手没有信他，把门关上了。"
+)
+
+
+def _item(name: str, chapter: int, **extra) -> dict:
+    return {"id": f"{name}-{chapter}", "item": name, "state": "active", "holder": "", "place": "", "access": "",
+            "note": "", "chapter_number": chapter, "source_chapter_id": f"c{chapter}", "evidence": "原句", **extra}
+
+
+def _project(count: int = 4, **memory) -> dict:
+    chapters = [
+        {"id": f"c{number}", "title": f"章{number}", "summary": f"第{number}章的摘要。",
+         "content": f"第{number}章正文，宋九守着潮房。" * 20,
+         "plan": {"time_location": f"五月初{number}，潮房"},
+         "settlement": {"closing_state": f"第{number}章末，宋九离开潮房。"}}
+        for number in range(1, count + 1)
+    ]
+    chapters.append({"id": "next", "title": "下一章", "content": "", "route": {
+        "id": "r-next", "goal": "宋九把潮房钥匙交给陈书手", "conflict": "陈书手不肯收", "turning_point": "他说出大潮的日子",
+        "ending_hook": "宋九离开潮房", "must_keep": ["右手两指不能使力"]}, "route_id": "r-next"})
+    return ensure_project_defaults({
+        "id": "p", "title": "潮信", "chapters": chapters, "memory": memory,
+        "characters": [
+            {"id": "a", "name": "宋九", "role": "潮房书手", "description": "二十三岁，右手食指中指夹断。"},
+            {"id": "b", "name": "钟四娘", "role": "段长", "description": "不识字，靠绳结记数。"},
+        ],
+    })
+
+
+def _plan(**extra) -> dict:
+    scenes = [
+        {"place": "潮房", "want": "交出钥匙", "obstacle": "陈书手推辞", "choice": "宋九把钥匙放在桌上", "outcome": "陈书手收下钥匙"},
+        {"place": "塘上", "want": "看水", "obstacle": "天黑", "choice": "他点了红灯", "outcome": "豆子跟着他走"},
+    ]
+    return {
+        "goal": "宋九把潮房钥匙交给陈书手", "conflict": "陈书手不肯收", "turning_point": "他说出大潮的日子",
+        "ending_hook": "宋九离开潮房", "exit_state": "宋九离开潮房", "must_keep": ["右手两指不能使力"],
+        "must_avoid": [], "scenes": scenes, "scene_beats": ["旧拍一", "旧拍二"], "hard_facts": [], **extra,
+    }
+
+
+# -- item ledger ------------------------------------------------------------
+
+def test_ledger_says_where_a_thing_is_and_how_to_get_it_back():
+    project = _project()
+    chapter = project["chapters"][2]
+    chapter["content"] = "他把半份抄本塞进石角暗格，工房的灰浆随即灌了进去。"
+    apply_continuity_updates(project["memory"], chapter, 3, {"item_updates": [{
+        "item": "抄本（后半）", "state": "active", "holder": "无", "place": "第三级石阶的暗格",
+        "access": "撬开灰浆", "evidence": "他把半份抄本塞进石角暗格",
+    }]}, lambda quote: (quote, True))
+    state = item_states(project["memory"], 9)["抄本（后半）"]
+    assert state["place"] == "第三级石阶的暗格" and state["access"] == "撬开灰浆"
+    line = render_items(project, 4)
+    assert "放在：第三级石阶的暗格" in line and "再拿到它要先：撬开灰浆" in line and "在谁手里" not in line
+
+
+def test_ledger_shows_what_the_scene_is_about_first_and_warns_when_crowded():
+    events = [_item(f"旧信{number}", number % 4 + 1, holder="钟四娘") for number in range(12)]
+    project = _project(item_events=[_item("潮房钥匙", 1, holder="陈书手"), *events])
+    assert render_items(project, 4, "宋九要拿潮房钥匙开门").splitlines()[0].startswith("- 【潮房钥匙】")
+    assert "13 件" in crowded_items_note(project, 4)
+    assert crowded_items_note(_project(item_events=[_item("潮房钥匙", 1)]), 4) == ""
+    assert "不会自己回到谁手里" in render_continuity_state(project, 4)
+
+
+def test_every_extraction_stage_renders_its_schema():
+    for stage in MEMORY_STAGES:
+        text = stage.schema.format(kinds="甲/乙", **stage.caps)
+        assert "{{" not in text and "{kinds}" not in text
+    objects = next(stage for stage in MEMORY_STAGES if stage.name == "objects")
+    assert '"place"' in objects.schema and '"access"' in objects.schema
+
+
+# -- plan against settled facts ---------------------------------------------
+
+def _facts_project() -> dict:
+    return _project(
+        item_events=[_item("潮房钥匙", 3, holder="陈书手", state="transferred")],
+        timeline=[
+            {"time": "五月初三夜", "event": "陈书手奉命取走潮房钥匙", "effects": "宋九不能再进潮房", "chapter_number": 3},
+        ],
+        facts=[{"id": "f1", "text": "钟四娘的绳上有一百一十八个结，是水里死的人", "valid_from_chapter": 2, "active": True}],
+    )
+
+
+def test_settled_text_holds_everything_a_plan_can_contradict():
+    text = render_settled(_facts_project(), "宋九 钟四娘 潮房钥匙", 4)
+    for wanted in ("不识字，靠绳结记数", "潮房钥匙", "陈书手奉命取走潮房钥匙", "一百一十八个结", "五月初4，潮房", "第4章末"):
+        assert wanted in text
+
+
+def test_older_events_are_listed_only_when_related():
+    rows = [{"time": f"初{number}", "event": f"第{number}天修塘", "chapter_number": number} for number in range(1, 9)]
+    project = _project(8, timeline=[*rows, {"time": "旧", "event": "钟四娘按下手印", "chapter_number": 1}])
+    text = render_events(project, "钟四娘再按一次手印", 8, 4000)
+    assert "钟四娘按下手印" in text and "第8天修塘" in text and text.index("手印") < text.index("第8天")
+    assert "手印" not in render_events(project, "豆子点灯", 8, 4000)
+
+
+def test_conflict_needs_both_quotes_and_a_usable_rewrite():
+    plan, settled = _plan(), "- 第3章｜五月初三夜：陈书手奉命取走潮房钥匙"
+    rows = plan_rows(plan)
+    good = {"code": "[goal]", "quote": "潮房钥匙交给陈书手", "fact": "陈书手奉命取走潮房钥匙", "rewrite": "宋九向陈书手讨回进潮房的机会"}
+    bad = [
+        {**good, "code": "scene9.want"},
+        {**good, "quote": "他把银子还给廖三"},
+        {**good, "fact": "知府下令封了塘门"},
+        {**good, "rewrite": "宋九" * 60},
+        {**good, "rewrite": plan["goal"]},
+    ]
+    assert accepted_conflicts({"conflicts": bad}, rows, settled) == []
+    accepted = accepted_conflicts({"conflicts": [good, good]}, rows, settled)
+    assert len(accepted) == 1 and accepted[0]["before"] == plan["goal"] and accepted[0]["label"] == "目标"
+    assert accepted_conflicts({"conflicts": "无"}, rows, settled) == [] and accepted_conflicts(None, rows, settled) == []
+
+
+def test_contradicting_lines_are_corrected_and_the_rest_stays():
+    project, sent = _facts_project(), []
+
+    async def completion(_settings, messages, **options):
+        sent.append((messages[-1]["content"], options))
+        fact = "陈书手奉命取走潮房钥匙"
+        return {"conflicts": [
+            {"code": "goal", "quote": "把潮房钥匙交给陈书手", "fact": fact, "rewrite": "宋九说服陈书手开门让他看水尺"},
+            {"code": "scene1.want", "quote": "交出钥匙", "fact": fact, "rewrite": "让陈书手开门"},
+            {"code": "ending_hook", "quote": "宋九离开潮房", "fact": "宋九不能再进潮房", "rewrite": "陈书手把门关上，宋九留在门外"},
+        ]}, []
+
+    plan = _plan()
+    before = deepcopy(plan)
+    fixed = asyncio.run(check_plan_facts(project, 4, plan, completion))
+    assert plan == before, "the plan passed in is not changed"
+    assert fixed["goal"] == "宋九说服陈书手开门让他看水尺" and fixed["scenes"][0]["want"] == "让陈书手开门"
+    assert fixed["exit_state"] == fixed["ending_hook"] == "陈书手把门关上，宋九留在门外"
+    assert fixed["scene_beats"][0].startswith("潮房——想要让陈书手开门")
+    assert fixed["scenes"][1] == before["scenes"][1] and fixed["turning_point"] == before["turning_point"]
+    assert route_changes(fixed)["goal"] == {"before": before["goal"], "after": fixed["goal"]}
+    assert "[scene1.want] 第1场想要：交出钥匙" in sent[0][0] and "东西现在在哪" in sent[0][0]
+    message, level = plan_facts_events(fixed["review"], 5)[0]
+    assert "第 5 章写前核对" in message and "3 处" in message and level == "success"
+
+
+def test_locked_route_lines_are_reported_but_not_changed():
+    project = _facts_project()
+    project["chapters"][4]["route"]["author_locked"] = True
+
+    async def completion(*_args, **_kwargs):
+        fact = "陈书手奉命取走潮房钥匙"
+        return {"conflicts": [
+            {"code": "goal", "quote": "潮房钥匙交给陈书手", "fact": fact, "rewrite": "宋九说服陈书手开门"},
+            {"code": "scene1.want", "quote": "交出钥匙", "fact": fact, "rewrite": "让陈书手开门"},
+        ]}, []
+
+    fixed = asyncio.run(check_plan_facts(project, 4, _plan(), completion))
+    assert fixed["goal"] == _plan()["goal"] and fixed["scenes"][0]["want"] == "让陈书手开门"
+    assert [item["code"] for item in fixed["review"]["facts_locked"]] == ["goal"] and route_changes(fixed) == {}
+    assert any(level == "warning" and "你锁定的路线" in text for text, level in plan_facts_events(fixed["review"], 5))
+
+
+def test_plan_check_never_stops_a_chapter():
+    async def broken(*_args, **_kwargs):
+        raise ValueError("模型没有返回 JSON")
+
+    plan = _plan(review={"revised": False, "findings": []})
+    kept = asyncio.run(check_plan_facts(_facts_project(), 4, plan, broken))
+    assert kept["goal"] == plan["goal"] and "没有返回" in kept["review"]["facts_error"]
+    assert "没有完成" in plan_facts_events(kept["review"], 5)[0][0]
+    # Nothing happened before the first chapter.
+    assert asyncio.run(check_plan_facts(_facts_project(), 0, plan, broken)) is plan
+
+
+# -- how chapters move ------------------------------------------------------
+
+def test_kind_of_a_chapter_does_not_depend_on_its_wording():
+    project = _project(5)
+    for chapter in project["chapters"][:5]:
+        chapter["settlement"]["moves"] = {"kind": "查阅文书账目", "means": "翻册逐行往下看"}
+    assert overused_means(project, 5) == {"查阅文书账目": [1, 2, 3, 4, 5]}
+    assert normalize_moves({"kind": "别的", "means": "求人"}) == {"means": "求人"}
+    assert move_kind("主要是动手做成") == "动手做成"
+    assert plan_means({"means_kind": "谈心交底"}, "两人在灯下核对") == {"谈心交底"}
+    # Naming another kind does not hide a chapter full of paperwork.
+    assert "查阅文书账目" in plan_means({"means_kind": "谈心交底"}, "核对账册，翻抄本，比照旧簿")
+    scenes = [{"place": "库房", "want": "a", "obstacle": "b", "choice": "求库吏放行", "outcome": "门开了"},
+              {"place": "河边", "want": "a", "obstacle": "b", "choice": "下水救人", "outcome": "人活了"}]
+    plan = {"goal": "g", "key_choice": "k", "scenes": scenes, "means_kind": "查阅文书账目"}
+    assert "手段重复" in {item["kind"] for item in review_plan(project, 5, plan, 1200)}
+    assert "手段重复" not in {item["kind"] for item in review_plan(project, 5, {**plan, "means_kind": "救人照料"}, 1200)}
+
+
+# -- reader anchors ---------------------------------------------------------
+
+def _anchored(count: int = 5) -> dict:
+    project = _project(count)
+    project["planning"]["master"]["reader_anchors"] = [
+        {"text": "宋九其实是水文观测员孟川", "words": ["孟川", "潮位站", "宋九"]},
+        {"text": "八月十八的大潮会冲垮石塘", "words": ["八月十八"]},
+        {"text": "他欠着廖三的债", "words": ["廖三"]},
+    ]
+    return project
+
+
+def test_anchor_is_quiet_when_the_page_forgot_it():
+    project = _anchored()
+    assert quiet_anchors(project, 0) == []
+    project["chapters"][1]["content"] += "孟川想起潮位站的灯。"
+    project["chapters"][3]["content"] += "离八月十八还有三个月。"
+    quiet = quiet_anchors(project, 5)
+    assert [(item["text"][:2], item["last_chapter"]) for item in quiet] == [("他欠", 0), ("宋九", 2)]
+    assert "正文还没写到过" in render_quiet_anchors(project, 5) and "第2章以后没再提" in render_quiet_anchors(project, 5)
+    assert len(reminders(project, 5)) == 2
+
+
+def test_reminders_reach_the_contract_without_becoming_tasks():
+    chapter = {"plan": {"goal": "看水", "reminders": ["他欠着廖三的债"]}, "route": {}}
+    assert [item["kind"] for item in build_contract(chapter)["tasks"]] == ["目标"]
+    text = render_contract(chapter)
+    assert "他欠着廖三的债" in text and "没写到不算缺失" in text
+
+
+# -- second look ------------------------------------------------------------
+
+BLOCKS = {
+    "route": "C1 目标：宋九把钥匙交给陈书手", "facts": "- 第2章：潮房钥匙一直在宋九手里",
+    "characters": "【钟四娘】段长\n设定（不可改写）：不识字，靠绳结记数。",
+}
+
+
+def _issue(number: int, **extra) -> dict:
+    return {"issue_id": f"I{number}", "checker": "facts", "category": "事实细节", "severity": "high",
+            "message": "钥匙归属矛盾", "suggestion": "改正", "evidence_ids": ["P2-S1"],
+            "authority_evidence": "潮房钥匙一直在宋九手里", "transition": "无", **extra}
+
+
+def _look(issues: list[dict], results, **options) -> tuple[dict, list]:
+    calls = []
+
+    async def completion(settings, messages, **_kwargs):
+        calls.append((settings, messages))
+        if isinstance(results, Exception):
+            raise results
+        return {"results": results}, []
+
+    outcome = asyncio.run(second_look(
+        {}, issues, BLOCKS, number_draft(DRAFT), draft=DRAFT, system="审校", completion=completion, **options))
+    return outcome, calls
+
+
+def test_second_look_dismisses_kept_and_unanswered_findings():
+    outcome, calls = _look([_issue(1), _issue(2), _issue(3, severity="low"), _issue(4)], [
+        {"id": "I1", "verdict": "reject", "check": "正文写了当面交接"},
+        {"id": "[i2]", "verdict": "keep", "check": "对不上", "authority": "潮房钥匙一直在宋九手里"},
+    ])
+    assert [item["issue_id"] for item in outcome["kept"]] == ["I2", "I3", "I4"]
+    assert outcome["kept"][0]["second_look"] == CONFIRMED and "second_look" not in outcome["kept"][2]
+    assert outcome["dismissed"][0]["reason"] == "正文写了当面交接" and outcome["calls"] == 1
+    prompt = calls[0][1][-1]["content"]
+    assert "P2-S1「他把铜钥匙交给陈书手。」" in prompt and "潮房钥匙一直在宋九手里" in prompt and "[I3]" not in prompt
+    assert calls[0][0]["_critic_budget"] == "second_look"
+
+
+def test_contradiction_confirmed_without_any_source_is_left_to_the_author():
+    outcome, _calls = _look([_issue(1)], [{"id": "I1", "verdict": "keep", "authority": "知府昨日已经罢官"}])
+    assert outcome["kept"][0]["severity"] == "medium" and outcome["kept"][0]["needs_review"]
+    # A point-of-view slip has no authority line to quote.
+    outcome, _calls = _look([_issue(1, checker="pov")], [{"id": "I1", "verdict": "keep"}])
+    assert outcome["kept"][0]["severity"] == "high"
+
+
+def test_second_look_is_skipped_or_harmless():
+    outcome, calls = _look([_issue(1, severity="low"), _issue(2, second_look=CONFIRMED)], [])
+    assert len(outcome["kept"]) == 2 and calls == []
+    outcome, _calls = _look([_issue(1)], ValueError("模型输出不是 JSON"))
+    assert len(outcome["kept"]) == 1 and "复判未完成" in outcome["warnings"][0]
+
+
+def test_audit_counts_only_what_survives_the_second_look():
+    _last_runs.clear()
+
+    async def completion(settings, messages, **_kwargs):
+        if settings.get("_critic_budget") == "second_look":
+            return {"results": [{"id": "I1", "verdict": "reject", "check": "当面交接，写清楚了"}]}, []
+        if "本轮只负责：事实细节" in messages[-1]["content"]:
+            return {"issues": [{key: value for key, value in _issue(1).items() if key != "issue_id"}]}, []
+        return {"issues": []}, []
+
+    async def run(recheck: bool) -> dict:
+        result, _warnings = await run_focused_critics(
+            {}, BLOCKS, number_draft(DRAFT), completion=completion, draft=DRAFT, recheck=recheck)
+        return result
+
+    assert asyncio.run(run(False))["verdict"] == "revise"
+    result = asyncio.run(run(True))
+    assert result["issues"] == [] and result["verdict"] == "pass" and result["dismissed_issues"][0]["issue_id"] == "I1"
+
+
+def test_contradiction_keeps_its_authority_through_a_revision_check():
+    remembered = _memory_issue(DRAFT, {**_issue(1), "second_look": CONFIRMED})
+    carried = carry_prior_issue(remembered, {"status": "unresolved", "evidence_ids": ["P2-S1"]}, DRAFT, ["P2-S1"])
+    assert carried["authority_evidence"] == "潮房钥匙一直在宋九手里" and carried["second_look"] == CONFIRMED
+
+
+# -- contradictions in a chapter that passes --------------------------------
+
+def _audit(*issues: dict, score: int = 90) -> dict:
+    return {"score": score, "verdict": "pass", "issues": list(issues), "local_checks": {"issues": []}}
+
+
+def _found(number: int = 1, **extra) -> dict:
+    return _issue(number, severity="medium", evidence_verified=True, evidence=[{"quote": "他把铜钥匙交给陈书手。", "start": 12}], **extra)
+
+
+def test_only_quoted_contradictions_are_corrected_after_passing():
+    keep = [_found(1)]
+    skip = [_found(2, needs_review=True), _found(3, checker="pov"), _found(4, authority_evidence=""),
+            {**_found(5), "evidence_verified": False}, {**_found(6), "severity": "low"}]
+    assert [item["issue_id"] for item in accepted_contradictions(_audit(*keep, *skip))] == ["I1"]
+    assert _targeted_refinement_findings({"issues": keep})[0]["authority"] == "潮房钥匙一直在宋九手里"
+
+
+@pytest.mark.parametrize(("after", "expected"), [
+    (_audit(), "新稿"),                                  # corrected
+    (_audit(_found(1)), "旧稿"),                         # still wrong
+    (_audit(score=60), "旧稿"),                          # corrected but no longer passes
+])
+def test_corrected_draft_counts_only_when_it_is_better(after, expected):
+    best = {"draft": "旧稿", "audit": _audit(_found(1)), "contract": {"passed": True}}
+
+    async def patch(_text, wrong):
+        assert [item["issue_id"] for item in wrong["issues"]] == ["I1"]
+        return "新稿"
+
+    async def read(text):
+        return {"draft": text, "audit": after, "contract": {"passed": True}}
+
+    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 80, patch=patch, read=read))
+    assert chosen["draft"] == expected
+    text, level = correction_event(3, corrected, left)
+    assert ("又改正了 1 处" in text and level == "success") if expected == "新稿" else (not corrected and level == "warning")
+
+
+def test_clean_chapter_costs_no_extra_call():
+    async def never(*_args):
+        raise AssertionError("no call expected")
+
+    best = {"draft": "稿", "audit": _audit(), "contract": {"passed": True}}
+    assert asyncio.run(correct_passed_draft(best, 80, patch=never, read=never)) == (best, [], [])
+
+
+# -- worn gestures ----------------------------------------------------------
+
+def test_worn_gestures_and_silences_are_named_with_their_counts():
+    project = _project(3)
+    for chapter in project["chapters"][:3]:
+        chapter["content"] = "他用左手拿起笔，写了一行字，又放下。对面的人没答，天慢慢黑了下来，远处有人在喊潮。" * 12
+    worn, silences = worn_words(project, 3)
+    assert worn == [("左手", 36)] and silences == 36
+    note = worn_words_note(project, 3)
+    assert "“左手”36次" in note and "36 次" in note
+    assert worn_words_note(_project(3), 3) == ""
