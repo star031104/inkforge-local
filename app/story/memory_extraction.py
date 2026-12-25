@@ -58,6 +58,8 @@ class MemoryStage:
     state_keys: tuple[str, ...]
     max_tokens: int
     required: bool = False
+    # Read next to what the core stage settled, so nothing that moved is missed.
+    settled: bool = False
 
 
 MEMORY_STAGES: tuple[MemoryStage, ...] = (
@@ -101,6 +103,7 @@ character_updates 最多{characters}项，每人 knowledge_gains 最多{gains}�
         caps={"characters": 5, "gains": 2},
         state_keys=("characters",),
         max_tokens=1700,
+        settled=True,
     ),
     MemoryStage(
         name="threads",
@@ -139,11 +142,13 @@ relationship_updates 最多{relations}项，只写本章真正发生变化的关
 }}
 item_updates 最多{items}项，injury_updates 最多{injuries}项；只写本章真正发生变化的重要道具与伤势，普通物件不要输出。
 钥匙、信物、文书、钱、兵器这类以后还会用到的东西，只要在本章换了人、换了地方、被藏起、封存、交还、打开，就写一条。
-一件东西分成几份、去了不同地方时，每份各写一条，名称里写明是哪一份，例如“账册（前半）”“账册（后半）”。
+不在主角手里的也一样要写：被别人拿走、收起、封箱上锁、扣下、毁掉的，写明现在归谁、放在哪、再拿到它要先做什么。先对照“本章结算”，里面动过的每一件东西都要有一条，再补正文里另外的。
+成批的东西写明一共几件，例如“药箱（三只）”；一件东西分成几份、去了不同地方时，每份各写一条，名称里写明是哪一份，例如“账册（前半）”“账册（后半）”。
 旧状态里已有的东西沿用旧名称，不要换说法。""",
-        caps={"items": 6, "injuries": 3},
+        caps={"items": 8, "injuries": 3},
         state_keys=("objects",),
-        max_tokens=1200,
+        max_tokens=1500,
+        settled=True,
     ),
     MemoryStage(
         name="matters",
@@ -160,6 +165,7 @@ matters 最多{matters}项，只记三类事：
         caps={"matters": 5},
         state_keys=("matters",),
         max_tokens=1300,
+        settled=True,
     ),
     MemoryStage(
         name="people",
@@ -242,6 +248,23 @@ def real_clashes(notes: list[Any], text: str) -> list[str]:
     ]
 
 
+def settled_block(summary: Any, settlement: Any) -> str:
+    """What a chapter changed for good, as a checklist for the stages that keep the books.
+
+    The page is long and its hero fills it: what other people lock away or
+    carry off is told in half a sentence and was left out of the ledger.
+    """
+    settlement = settlement if isinstance(settlement, dict) else {}
+    changes = settlement.get("irreversible_changes")
+    lines = [
+        str(summary or "").strip(),
+        *(str(item).strip() for item in (changes if isinstance(changes, list) else [])),
+        str(settlement.get("closing_state") or "").strip(),
+    ]
+    lines = list(dict.fromkeys(line for line in lines if line))
+    return "【本章结算（前一步从同一段正文得出；逐条对照，不要漏掉，也不要写出正文没有的事）】\n- " + "\n- ".join(lines) if lines else ""
+
+
 def _trim_to_caps(stage: MemoryStage, result: dict[str, Any], caps: dict[str, int]) -> dict[str, Any]:
     limits = {
         "facts": caps.get("facts"), "description_updates": caps.get("descriptions"),
@@ -286,7 +309,8 @@ async def extract_staged_memory(
 
     ``shared_context`` contains the protocol and chapter text and is sent as
     an identical first user message for every stage.  ``state_blocks`` maps a
-    stage's ``state_keys`` to rendered prior state.
+    stage's ``state_keys`` to rendered prior state; its ``settled`` block stands
+    in for the core stage when a repair runs without it.
 
     Raises the core stage's exception when the mandatory stage cannot be
     recovered, so callers can apply their existing local fallback.
@@ -323,6 +347,9 @@ async def extract_staged_memory(
             state = "\n".join(
                 state_blocks.get(key, "") for key in stage.state_keys if state_blocks.get(key)
             )
+            if stage.settled:
+                known = settled_block(merged.get("summary"), merged["scene_settlement"]) or state_blocks.get("settled", "")
+                state = "\n".join(part for part in (state, known) if part)
             instruction = (
                 f"【当前阶段：{stage.label}】\n"
                 + (f"{state}\n" if state else "")

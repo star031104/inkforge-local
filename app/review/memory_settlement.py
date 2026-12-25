@@ -851,7 +851,7 @@ async def repair_incomplete_memory(
     Returns ``{"status": "noop" | "repaired" | "partial", "stages": [...],
     "remaining": [...], "warnings": [...]}``.
     """
-    from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs, extract_staged_memory
+    from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs, extract_staged_memory, settled_block
 
     index, chapter = next(
         (
@@ -896,6 +896,7 @@ async def repair_incomplete_memory(
     )
     content = str(chapter.get("content", ""))
     shared_context, state_blocks = build_stage_inputs(project, index, content)
+    state_blocks["settled"] = settled_block(chapter.get("summary"), chapter.get("settlement"))
     result = await extract_staged_memory(
         settings if settings is not None else project.get("settings", {}),
         shared_context,

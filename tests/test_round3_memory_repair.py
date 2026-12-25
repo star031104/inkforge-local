@@ -162,3 +162,31 @@ def test_a_repair_keeps_what_the_other_stages_settled():
     assert [item["item"] for item in memory["item_events"]] == ["火漆信"]
     assert [item["what"] for item in memory["matters"]] == ["拆开那封信"]
     assert [item["name"] for item in memory["minor_people"]] == ["送信人"]
+
+
+def _seen_by_stage(blocks: dict, only: list[str] | None = None) -> dict[str, str]:
+    seen: dict[str, str] = {}
+
+    async def fake(settings, messages, **kwargs):
+        text = messages[-1]["content"]
+        seen[text.split("】", 1)[0].removeprefix("【当前阶段：")] = text
+        return {
+            "summary": "掌柜把六只药箱封好，锁进后屋。", "story_so_far": "前情。",
+            "scene_settlement": {"irreversible_changes": ["六只药箱锁进后屋，钥匙归掌柜"], "closing_state": "掌柜带着钥匙走了"},
+        }, []
+
+    asyncio.run(extract_staged_memory({}, "S", blocks, completion=fake, only=only))
+    return seen
+
+
+def test_the_books_are_kept_next_to_what_the_chapter_settled():
+    seen = _seen_by_stage({})
+    for label in ("道具与伤势状态", "期限与没办完的事", "人物章末状态与知情"):
+        assert "六只药箱锁进后屋，钥匙归掌柜" in seen[label] and "掌柜带着钥匙走了" in seen[label]
+    assert "六只药箱" not in seen["原子事实与描写账本"] and "六只药箱" not in seen["摘要与场景结算"]
+    assert "不在主角手里的也一样要写" in seen["道具与伤势状态"]
+
+
+def test_a_repair_without_the_core_stage_uses_what_was_settled():
+    seen = _seen_by_stage({"settled": "【本章结算】\n- 旧摘要"}, ["objects"])
+    assert list(seen) == ["道具与伤势状态"] and "- 旧摘要" in seen["道具与伤势状态"]
