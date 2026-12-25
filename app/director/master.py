@@ -171,9 +171,10 @@ def install(ctx: DirectorContext) -> None:
     async def _run_volumes_phase(task: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         """Break every volume into checkpointed, re-audited chapter routes."""
         project = store.get(task["project_id"])
-        volumes = project.get("planning", {}).get("volumes", [])
-        for index in range(int(task.get("volume_index", 0)), len(volumes)):
-            volume = volumes[index]
+        total = len(project.get("planning", {}).get("volumes", []))
+        for index in range(int(task.get("volume_index", 0)), total):
+            # Every save returns a new project, so the volume is looked up again.
+            volume = project["planning"]["volumes"][index]
             task["current_volume"] = index + 1
             expected = int(volume["chapter_end"]) - int(volume["chapter_start"]) + 1
             checkpoints = task.get("route_checkpoints")
@@ -247,13 +248,12 @@ def install(ctx: DirectorContext) -> None:
             if not routes and not volume.get("beats"):
                 task = _save_director_task(
                     task,
-                    f"正在为第 {index + 1}/{len(volumes)} 卷排章节节拍表：日期、转折、支线和谜团逐章落位",
+                    f"正在为第 {index + 1}/{total} 卷排章节节拍表：日期、转折、支线和谜团逐章落位",
                 )
                 beats, beat_warnings = await director_volume_beats(project, volume)
                 volume["beats"] = beats
                 project = store.save(project["id"], project, reason=f"director-volume-{index + 1}-beats")
-                volumes = project["planning"]["volumes"]
-                volume = volumes[index]
+                volume = project["planning"]["volumes"][index]
                 for warning in beat_warnings:
                     _director_event(task, warning, "warning")
                 task = _save_director_task(
@@ -269,7 +269,7 @@ def install(ctx: DirectorContext) -> None:
                 task["route_total"] = expected
                 task = _save_director_task(
                     task,
-                    f"正在拆解第 {index + 1}/{len(volumes)} 卷《{volume.get('title', '')}》：第 {len(routes) + 1}/{expected} 条章节路线",
+                    f"正在拆解第 {index + 1}/{total} 卷《{volume.get('title', '')}》：第 {len(routes) + 1}/{expected} 条章节路线",
                 )
                 route, route_warnings = await director_plan_chapter_route(
                     project, volume, chapter_number, routes
