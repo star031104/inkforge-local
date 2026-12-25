@@ -30,6 +30,10 @@ _LENGTH = re.compile(
 _APART = re.compile(r"(?:早|晚|迟|差|提前|提早|推迟|推后|延后|相隔|相距|隔)(?:了|着|出|开|来|到|整整|足足|约莫|大约|约|上|有|去|过){0,2}$")
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
 _COMPARED = re.compile(r"早|晚|迟|差|先|后|提前|推")
+# Two times of the sentence before are meant only when they are pointed at.
+_BOTH = re.compile(r"中间|之间|两者|两下|两个时[刻辰]|两处|前后|这一来一去")
+# 比昨日早了两刻 measures against a time that is not on the page.
+_OTHER_DAY = re.compile(r"比(?:昨|前|上|往|平日|平时|去年|头|早先|先前)[^，。；！？]{0,8}?(?:早|晚|迟|提|推)")
 SLACK = 15
 
 
@@ -122,14 +126,13 @@ def clock_slips(text: Any) -> list[dict[str, str]]:
     slips: list[dict[str, str]] = []
     for index, sentence in enumerate(sentences):
         lengths = _stated(sentence)
-        if not lengths:
+        if not lengths or _OTHER_DAY.search(sentence):
             continue
-        # The other time is often in the sentence before.
-        for window in (sentence, (sentences[index - 1] if index else "") + sentence):
-            times = _exact_times(window)
-            if len(times) == 2:
-                break
-        else:
+        times = _exact_times(sentence)
+        if len(times) != 2 and index and (len(times) == 1 or (not times and _BOTH.search(sentence))):
+            # The other time is often in the sentence before.
+            times = _exact_times(sentences[index - 1] + sentence)
+        if len(times) != 2:
             continue
         gap = _gap(*times)
         stated = [_length(match) for match in lengths]

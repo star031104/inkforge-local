@@ -25,6 +25,8 @@ _AHEAD = re.compile(
     r"(?!的|内|之内|以内|后|之后|以后|前|之前|以前|里|限|期|为|一|没|不|未)"
 )
 _TOWARDS = re.compile(r"(?:离|距|距离|到|等到|距着|离着)$")
+# 今日五月初三，还有五十七天: that day is where the count starts, not what it leads to.
+_NOW = re.compile(r"(?:今日|今天|今儿|今夜|今晚|这天|这日|眼下|如今|现在|已|已经|才|刚|刚刚)(?:便|就|也|都)?(?:是|到|到了|过)?[，,]?$")
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
 SLACK = 2
 
@@ -64,7 +66,7 @@ def read_number(text: str) -> int:
 def _stated(sentence: str, date_end: int, lead: str) -> re.Match[str] | None:
     """The number of days said about the date that ends at ``date_end``."""
     match = _AHEAD.match(sentence[date_end:])
-    if match is None:
+    if match is None or _NOW.search(lead):
         return None
     towards = bool(_TOWARDS.search(lead))
     counted = match["verb"] in {"剩下", "剩", "差", "余"} or ("还" in match["only"] and match["verb"] == "有")
@@ -88,6 +90,8 @@ def day_slips(text: Any, today: Any) -> list[dict[str, str]]:
             gap = gap_days(now[-1], date) if stated else None
             if stated is None or gap is None or gap < 0 or (date.year is not None and now[-1].year is None):
                 continue
+            if gap == 0 and not _TOWARDS.search(sentence[:start]):
+                continue  # the day of the chapter itself: the number leads to some other day
             said = read_number(stated["count"])
             room = SLACK + gap // 30 + (max(3, gap // 5) if stated["more"] or re.search(r"约|不到|不足|近", stated[0]) else 0)
             if not said or abs(said - gap) <= room:

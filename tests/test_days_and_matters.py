@@ -72,6 +72,9 @@ def test_a_wrong_distance_to_a_named_day_is_found_and_corrected():
     ):
         assert day_slips(fine, today) == [], fine
     assert day_slips("六月三十只剩三十一天。", "六月中") == [], "without an exact day nothing is counted"
+    for start in ("今日五月初三，还有五十七天。", "眼下五月初三，还剩五十七天。", "已是五月初三，只剩五十七天。", "五月初三，还有五十七天。"):
+        assert day_slips(start, "定波七年五月初三") == [], "the count starts on that day"
+    assert day_slips("离五月初三还有五十七天。", "定波七年五月初三"), "but a distance to today is wrong"
 
 
 def test_the_table_lists_named_days_from_today():

@@ -57,6 +57,11 @@ def test_a_wrong_distance_between_two_hours_is_named():
     assert not clock_slips("辰时三刻出门，走了半个时辰，未时三刻才到。")
     # A third time in the sentence leaves open which two are meant.
     assert not clock_slips("头年是未正二刻，次年是未正，可今日卯初就有潮，卯初离未时三刻，隔了足足四个多时辰。")
+    # The distance is not the one between the two times of the sentence before.
+    assert not clock_slips("卯时三刻涨，辰时二刻平。官颁是卯时初、辰时正。差了一个时辰上下。")
+    assert not clock_slips("官历写卯时初。鼓在卯时三刻敲的，比昨日早了一个时辰。")
+    assert clock_slips("官历写卯时初，鼓在卯时三刻敲。两者差了一个时辰。")[0]["right"] == "约三刻"
+    assert clock_slips("官历写卯时初。鼓在卯时三刻敲的，晚了两个时辰。")[0]["right"] == "约三刻"
     assert clock_notes("辰时末刻封册", "八月十八未时三刻大潮") == ["辰时末刻比未时三刻早约两个半时辰"]
 
 

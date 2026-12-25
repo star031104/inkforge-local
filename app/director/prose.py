@@ -39,10 +39,12 @@ from app.writing.prose import (
 )
 from app.story.history import render_story_date
 from app.story.memory import render_memories, retrieve_memories
+from app.story.names_apart import keep_apart
 from app.writing.context_builder import build_prompt
 from app.llm.budget import estimate_tokens
 from app.story.epistemics import render_epistemic_context
 from app.llm.providers import settings_for_workload
+from app.llm.structured_output import THINKING_TOKENS, thinking_room
 from app.writing.antislop import apply_antislop, prose_stream_options
 from app.writing.candidate_selection import candidate_count_for, select_best_candidate
 from app.writing.craft_settings import craft_setting
@@ -172,6 +174,10 @@ def install(ctx: DirectorContext) -> None:
             if not isinstance(checkpoint, dict) or checkpoint.get("chapter_id") != chapter["id"]:
                 checkpoint = {}
             prose_settings = settings_for_workload(settings, "prose")
+            if craft_setting(project, "think_prose", config):
+                answer = int(prose_settings["max_tokens"])
+                if room := thinking_room(prose_settings, messages, answer, "think_prose", THINKING_TOKENS):
+                    prose_settings = {**prose_settings, "enable_thinking": True, "max_tokens": answer + room}
             # llama.cpp: bias distinctive cliché tokens down while generating.
             stream_options = await prose_stream_options(project, prose_settings, config)
             stream = (
@@ -722,6 +728,9 @@ def install(ctx: DirectorContext) -> None:
             task, project, chapter, mode=mode, instruction=instruction,
             selection=selection, rehearsal=rehearsal, lookback=lookback,
         )
+        text, renamed = keep_apart(project, _chapter_number(project, chapter) - 1, text)
+        for old, new, like in renamed:
+            _record_task_event(task, f"正文里新出现的“{old}”和“{like}”名字太像，容易看成一个人，已改叫“{new}”", "info")
         try:
             revised, report = await apply_antislop(
                 text, project, project.get("settings", {}), run_structured_completion,

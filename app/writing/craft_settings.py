@@ -32,6 +32,7 @@ Keys (settings):
                                     compares many lines; prose is never affected (default True)
     think_plans             bool  – the same before the story bible, a volume's synopsis, its beat sheet, a
                                     batch of routes, each chapter plan and each rolling re-plan (default True)
+    think_prose             bool  – the same before each scene the director writes (default False)
     literary_review         bool  – director adds a non-blocking literary note per chapter (default True)
     story_upkeep            bool  – at the end of an arc, write its digest and settle old threads (default True)
     scene_writing           bool  – director writes planned scenes one by one (default False)
@@ -67,6 +68,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "critic_second_look": True,
     "think_checks": True,
     "think_plans": True,
+    "think_prose": False,
     "literary_review": True,
     "story_upkeep": True,
     "scene_writing": False,

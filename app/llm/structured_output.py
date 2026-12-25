@@ -123,7 +123,7 @@ def reasons_first(settings: dict[str, Any], purpose: str) -> bool:
     return bool(purpose) and settings.get(purpose, True) is not False and resolve_capabilities(settings).thinking_object
 
 
-def _thinking_room(
+def thinking_room(
     settings: dict[str, Any], messages: list[dict[str, str]], answer_tokens: int, purpose: str, wanted: int
 ) -> int:
     """Tokens to reason with before the answer; 0 when it may not or when there is no space for it."""
@@ -179,7 +179,7 @@ async def structured_completion(
         max_tokens = adapted
     requested_tokens = max_tokens
     max_tokens = fit_output_tokens(routed, messages, max_tokens)
-    room = _thinking_room(routed, messages, max_tokens, think, think_tokens)
+    room = thinking_room(routed, messages, max_tokens, think, think_tokens)
     if room:
         options = replace(options or PayloadOptions(), think=True)
     schema_state = {"options": options}

@@ -335,6 +335,15 @@ def test_contradiction_confirmed_without_any_source_is_left_to_the_author():
     assert outcome["kept"][0]["severity"] == "high"
 
 
+def test_what_turns_the_ground_of_the_book_around_is_never_a_medium_finding(monkeypatch):
+    monkeypatch.setitem(BLOCKS, "grounds", "- 真正的大潮比官历早一个多时辰（写反的样子：大潮比官历晚）")
+    keep = {"id": "I1", "verdict": "keep", "check": "写成了晚", "authority": "真正的大潮比官历早一个多时辰"}
+    outcome, _calls = _look([_issue(1, severity="medium")], [keep])
+    assert outcome["kept"][0]["severity"] == "high" and outcome["kept"][0]["original_severity"] == "medium"
+    outcome, _calls = _look([_issue(1, severity="medium")], [{**keep, "authority": "潮房钥匙一直在宋九手里"}])
+    assert outcome["kept"][0]["severity"] == "medium"
+
+
 def test_second_look_is_skipped_or_harmless():
     outcome, calls = _look([_issue(1, severity="low"), _issue(2, second_look=CONFIRMED)], [])
     assert len(outcome["kept"]) == 2 and calls == []

@@ -9,6 +9,7 @@ import pytest
 from app.api import container
 from app.director.arc_upkeep import run_arc_upkeep
 from app.director.draft_choice import keep_first_draft
+from app.llm.structured_output import THINKING_TOKENS
 import app.director.service as director_runtime
 from app.planning.plan_review import improve_plan, review_plan
 from app.review.literary_review import literary_advice, review_chapter
@@ -298,6 +299,32 @@ def store(monkeypatch, tmp_path):
     return store
 
 
+@pytest.mark.parametrize(("switch", "address", "thinks"), [
+    (True, "https://api.deepseek.com/v1", True), (False, "https://api.deepseek.com/v1", False), (True, "http://127.0.0.1:8080/v1", False),
+])
+def test_the_writer_reasons_first_only_when_switched_on_and_possible(monkeypatch, store, switch, address, thinks):
+    project = _three_chapter_project(store)
+    project["settings"].update(
+        think_prose=switch, base_url=address, model="deepseek-flash", context_budget=200000, rolling_replan=False, dialogue_rehearsal="off", lookback_tools="off",
+    )
+    project = store.save(project["id"], project, reason="settings")
+    asked: list[dict] = []
+
+    async def structured(_settings, _messages, **_kwargs):
+        return {"rewrites": []}, []
+
+    async def stream(settings, _messages, *_args, **kwargs):
+        asked.append(settings)
+        yield f"第{'一二三四五六'[len(asked) - 1]}次落笔。" + BODY
+        kwargs["outcome"].observe({"choices": [{"finish_reason": "stop"}]})
+
+    _install_fakes(monkeypatch, lambda: "", structured)
+    monkeypatch.setattr(director_runtime, "chat_stream", stream)
+    asyncio.run(container._run_auto_director(_start(store, project)))
+    assert asked and all(bool(item.get("enable_thinking")) is thinks for item in asked)
+    assert all((item["max_tokens"] > THINKING_TOKENS) is thinks for item in asked)
+
+
 def test_director_writes_scene_by_scene_and_stores_the_literary_note(monkeypatch, store):
     project = _three_chapter_project(store)
     project["genre"] = "都市悬疑"
@@ -315,8 +342,11 @@ def test_director_writes_scene_by_scene_and_stores_the_literary_note(monkeypatch
     async def plan(_body):
         return {"goal": "拿到底册", "ending_hook": "证人留下", "scenes": SCENES}
 
-    async def stream(_settings, messages, *_args, **kwargs):
+    asked: list[dict] = []
+
+    async def stream(settings, messages, *_args, **kwargs):
         prompts.append(messages[-1]["content"])
+        asked.append(settings)
         yield f"第{'一二三四五六'[len(prompts) - 1]}次落笔。" + BODY
         kwargs["outcome"].observe({"choices": [{"finish_reason": "stop"}]})
 
@@ -327,7 +357,7 @@ def test_director_writes_scene_by_scene_and_stores_the_literary_note(monkeypatch
 
     task = store.get_director_task(task_id)
     assert task["status"] == "completed", task.get("message")
-    assert len(prompts) == 6
+    assert len(prompts) == 6 and not any(item.get("enable_thinking") for item in asked)
     assert "现在只写第 1/2 场" in prompts[0] and "现在只写第 2/2 场" in prompts[1]
     assert "第一次落笔" in prompts[1]
     chapters = store.get(project["id"])["chapters"]

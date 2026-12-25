@@ -37,7 +37,7 @@ QUOTES = 6
 SLIPS = "fact_slips"
 
 
-def _surname(name: str) -> str:
+def surname_of(name: str) -> str:
     if len(name) > 2 and name[:2] in _COMPOUND:
         return name[:2]
     return name[0] if 2 <= len(name) <= 4 and name[0] in _SURNAMES else ""
@@ -62,7 +62,7 @@ def _people(project: dict[str, Any]) -> dict[str, list[tuple[str, list[str], str
         name = str(item["name"]).strip()
         card = "\n".join(str(item.get(key, "") or "") for key in ("role", "description", "state", "goal", "secrets", "origin"))
         own = _offices("\n".join([str(item.get("role", "") or ""), *aliases]))
-        for surname in {_surname(value) for value in (name, *aliases)} - {""}:
+        for surname in {surname_of(value) for value in (name, *aliases)} - {""}:
             people.setdefault(surname, []).append((name, own, card + "\n" + "\n".join(aliases)))
     return people
 

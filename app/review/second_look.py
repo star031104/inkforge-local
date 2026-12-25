@@ -63,7 +63,9 @@ SECOND_LOOK_TASK = """【本轮为问题复判，不是重新审计】
 下面这些不能当作 reject 的理由，照样判 keep：
 - “合同也是这样写的”：合同里的日期、天数、数量、东西在哪，和程序算的、和前文对不上时，是合同写错了；
 - “资料没有写，不能证明它没发生过”：正文说从前有过一件事，前文原文里却找不到，就是写错了，authority 抄写最接近的那句前文；
-- “没写人物有反应，所以不矛盾”：人物亲口说出的事和前面已经认定的事相反，而正文没有交代谁弄错了，就是矛盾。
+- “没写人物有反应，所以不矛盾”：人物亲口说出的事和前面已经认定的事相反，而正文没有交代谁弄错了，就是矛盾；
+- “资料没有专门写这一条”：正文写到另一个时代、另一处地方、另一门行当，却用了只有本书这个世界才有的东西和规矩，常识就是依据，authority 写成“常识：……”；
+- “合同这一章没有列”：作者规则写明每一章都要有、整本都要守的事，这一章没有做到就是没有做到，authority 抄写那条规则。
 判 keep 要同时做到：authority 逐字抄写一句资料原文（两处正文自相矛盾时，抄写其中一处正文），check 写明正文哪里和它不能同时成立。视角、人称类问题不需要 authority，check 写明越界在哪一句。
 只判断列出的问题，不提新问题，每个编号都要有结果。
 本轮输出格式改为：{"results":[{"id":"I1","check":"不超过60字","authority":"资料原文","verdict":"keep/reject"}]}"""
@@ -117,6 +119,11 @@ def second_look_messages(
             + "【要复判的问题】\n" + "\n".join(_describe(issue, draft, lines) for issue in issues)
         )},
     ]
+
+
+def _against_the_ground(quote: str, blocks: dict[str, str]) -> bool:
+    """Whether the authority is one of the few facts the whole book stands on."""
+    return bool(verify_quote(str(blocks.get("grounds", "") or ""), quote, AUTHORITY_MATCH).get("verified"))
 
 
 def _serious(issue: dict[str, Any]) -> bool:
@@ -194,6 +201,8 @@ async def second_look(
         found = verify_quote(sources, authority, AUTHORITY_MATCH) if len(authority) >= MIN_AUTHORITY else {}
         if found.get("verified"):
             confirmed["authority_evidence"] = found["quote"]
+            if _against_the_ground(found["quote"], blocks) and str(issue.get("severity", "")).lower() == "medium":
+                confirmed.update(original_severity="medium", severity="high", note="和全书的底相反，由中升为高")
         elif str(issue.get("checker", "")) in CONTRADICTION_CHECKERS:
             confirmed["needs_review"] = True
             if str(issue.get("severity", "")).lower() == "high":
