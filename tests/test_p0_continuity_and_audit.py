@@ -314,12 +314,20 @@ def test_one_oversized_paragraph_starts_at_a_sentence():
 
 # --- hard findings and reminders ------------------------------------------------
 
-def test_remembering_alone_is_only_a_reminder():
+def _past(report):
+    return [(i["category"], i["severity"]) for i in report["issues"] if "往事" in i["category"] or "新设定" in i["category"]]
+
+
+def test_only_a_past_the_book_does_not_know_is_reported():
     base = "许澄推开门，雨声涌进来。" * 20
-    recall = local_quality_check(base + "他想起灯还亮着。", "", 250)
-    assert {i["severity"] for i in recall["issues"] if "往事" in i["category"] or "新设定" in i["category"]} == {"low"}
-    invented = local_quality_check(base + "他记得三年前父亲来过这里。", "", 250)
-    assert any(i["category"] == "疑似新增往事" and i["severity"] == "medium" for i in invented["issues"])
+    assert _past(local_quality_check(base + "他想起灯还亮着，记得水是凉的。", "", 250)) == []
+    invented = base + "他记得三年前父亲来过这里。"
+    assert _past(local_quality_check(invented, "", 250)) == [("疑似新增往事", "medium")]
+    # What happened then is told in the setting; whether this fits is for the critics to say.
+    setting = "三年前塘口决堤，她替全塘按过一回手印。"
+    assert _past(local_quality_check(base + "“三年前我按过一回，这回不按。”", "", 250, known_context=setting)) == []
+    assert _past(local_quality_check(base + "“七年前我按过一回，这回不按。”", "", 250, known_context=setting)) == [("疑似新增往事", "medium")]
+    assert _past(local_quality_check(base + "“三天前我在渡口见过他。”", "", 250, known_context=setting)) == [("待确认新设定", "low")]
 
 
 def test_reminders_lower_the_score_but_do_not_reject_a_chapter():

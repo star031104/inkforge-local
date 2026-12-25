@@ -111,3 +111,50 @@ def test_chat_with_tools_sends_tools_and_returns_message(monkeypatch):
     assert captured["tools"][0]["function"]["name"] == "search_manuscript"
     assert captured["stream"] is False and captured["tool_choice"] == "auto"
     assert message["tool_calls"][0]["function"]["name"] == "read_chapter"
+
+
+def test_every_look_up_is_answered_and_a_later_failure_keeps_what_was_found(monkeypatch):
+    monkeypatch.setenv("INKFORGE_LOOKBACK", "")
+    project = _project()
+    project["settings"]["base_url"] = "https://strict.example.com/v1"
+    asked = [
+        {"id": str(number), "type": "function", "function": {"name": "search_manuscript", "arguments": json.dumps({"query": query})}}
+        for number, query in enumerate(["青霜剑", "船舷", "沈鸢", "师父", "渡口"])
+    ]
+
+    class Refused(Exception):
+        class response:
+            status_code = 400
+
+    async def chat_tools(settings, messages, tools):
+        if messages[-1]["role"] == "user":
+            return {"content": None, "reasoning_content": "先查剑在哪里", "tool_calls": asked}
+        turn = next(item for item in messages if item["role"] == "assistant")
+        answered = [item["tool_call_id"] for item in messages if item["role"] == "tool"]
+        # An endpoint refuses a history in which a call has no answer.
+        assert [item["id"] for item in turn["tool_calls"]] == answered == ["0", "1", "2", "3", "4"]
+        assert turn["reasoning_content"] == "先查剑在哪里"
+        raise Refused("busy")
+
+    report = asyncio.run(lookback.run_lookback(project, 2, chat_tools=chat_tools))
+    assert len(report["calls"]) == 5 and "青霜剑" in report["material"] and report["skipped"] == "busy"
+    # The tools worked, so the next chapter may look back again.
+    assert lookback.should_lookback(project, 2, "continue") is True
+
+
+def test_a_long_list_of_look_ups_is_cut_in_the_history_too():
+    project = _project()
+    asked = [
+        {"id": str(number), "type": "function", "function": {"name": "read_chapter", "arguments": json.dumps({"chapter_number": 1})}}
+        for number in range(lookback.MAX_CALLS + 4)
+    ]
+    histories = []
+
+    async def chat_tools(settings, messages, tools):
+        histories.append(messages)
+        return {"content": "", "tool_calls": asked}
+
+    report = asyncio.run(lookback.run_lookback(project, 2, chat_tools=chat_tools))
+    assert len(report["calls"]) == lookback.MAX_CALLS and len(histories) == 1
+    turn = next(item for item in histories[0] if item["role"] == "assistant")
+    assert len(turn["tool_calls"]) == lookback.MAX_CALLS

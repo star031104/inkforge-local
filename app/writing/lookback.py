@@ -26,6 +26,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.llm.errors import planning_exception_detail
 from app.llm.providers import is_local_endpoint, normalize_base_url
 from app.story.temporal_context import chapter_context
 from app.writing.craft_settings import craft_setting
@@ -33,7 +34,8 @@ from app.writing.craft_settings import craft_setting
 ToolChat = Callable[..., Awaitable[dict[str, Any]]]
 
 MAX_ROUNDS = 4
-MAX_MATERIAL_CHARS = 2400
+MAX_CALLS = 8
+MAX_MATERIAL_CHARS = 3600
 _REJECTED_ENDPOINTS: set[str] = set()
 
 TOOLS: list[dict[str, Any]] = [
@@ -80,7 +82,7 @@ TOOLS: list[dict[str, Any]] = [
 
 SYSTEM = (
     "你是长篇小说作者，动笔写下一章之前先核对前文。根据本章任务，"
-    f"最多调用 {MAX_ROUNDS} 次工具查清会用到的人物状态、物件下落和前文措辞；"
+    f"用工具查清会用到的物件下落、约定的原话、地方的样子和前文措辞，最多查 {MAX_CALLS} 处，可以一次查几处；"
     "查清后直接回复“已核对”。不要写正文，不要编造工具没有返回的内容。"
 )
 
@@ -208,7 +210,10 @@ def chapter_brief(project: dict[str, Any], index: int, instruction: str = "") ->
     names = [str(c.get("name", "")) for c in project.get("characters", []) if isinstance(c, dict) and c.get("name")]
     if names:
         lines.append("人物表：" + "、".join(names[:20]))
-    lines.append(f"可读取第 1–{index} 章。")
+    lines.append(
+        f"可读取第 1–{index} 章。上一章结尾、近几章摘要、出场人物的资料、日子和没办完的事，动笔时另外会给你，不用再查；"
+        "这里查它们没有写细的：更早说定的话、东西当时交给了谁、放在哪里、数目最初是怎么说的。"
+    )
     return "\n".join(lines)
 
 
@@ -236,19 +241,20 @@ async def run_lookback(
             message = await chat_tools(settings, messages, TOOLS)
         except Exception as exc:  # noqa: BLE001 - tools are optional
             status = getattr(getattr(exc, "response", None), "status_code", None)
-            if status in {400, 404, 422}:
+            if status in {400, 404, 422} and not calls:
                 _REJECTED_ENDPOINTS.add(_endpoint_key(settings))
-            return {"material": "\n".join(excerpts), "calls": calls, "skipped": type(exc).__name__}
-        tool_calls = message.get("tool_calls") or []
+            return {"material": _material(excerpts), "calls": calls, "skipped": planning_exception_detail(exc)}
+        # A call left without an answer makes the endpoint refuse the next round,
+        # so what is not going to be looked up is not in the history either.
+        tool_calls = [call for call in message.get("tool_calls") or [] if isinstance(call, dict)][:MAX_CALLS - len(calls)]
         if not tool_calls:
             break
-        messages.append({
-            "role": "assistant",
-            "content": message.get("content") or "",
-            "tool_calls": tool_calls,
-        })
-        for call in tool_calls[:3]:
-            function = call.get("function", {}) if isinstance(call, dict) else {}
+        turn = {"role": "assistant", "content": message.get("content") or "", "tool_calls": tool_calls}
+        if message.get("reasoning_content"):
+            turn["reasoning_content"] = message["reasoning_content"]
+        messages.append(turn)
+        for call in tool_calls:
+            function = call.get("function") if isinstance(call.get("function"), dict) else {}
             name = str(function.get("name", ""))
             try:
                 arguments = json.loads(function.get("arguments") or "{}")
@@ -265,9 +271,11 @@ async def run_lookback(
                 "tool_call_id": str(call.get("id", "")),
                 "content": result,
             })
-        if len(calls) >= MAX_ROUNDS * 2:
+        if len(calls) >= MAX_CALLS:
             break
+    return {"material": _material(excerpts), "calls": calls, "skipped": ""}
+
+
+def _material(excerpts: list[str]) -> str:
     material = "\n".join(dict.fromkeys(excerpts))
-    if len(material) > MAX_MATERIAL_CHARS:
-        material = material[:MAX_MATERIAL_CHARS].rsplit("\n", 1)[0]
-    return {"material": material, "calls": calls, "skipped": ""}
+    return material if len(material) <= MAX_MATERIAL_CHARS else material[:MAX_MATERIAL_CHARS].rsplit("\n", 1)[0]

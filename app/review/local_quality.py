@@ -33,15 +33,16 @@ AI_CLICHES = (
     "命运的齿轮",
 )
 
-RECALL_ONLY = re.compile(r"(?:想起|记起|记得|回忆起)")
+TIME_BACK = r"(?:\d+|[一二三四五六七八九十两几半]+)(?:天|周|个月|月|年)前"
+# 想起 and 记得 are not here: whoever remembers something the book does not
+# know is caught by the time or the event named with it.
 PAST_FACT_PATTERNS = (
-    r"(?:\d+|[一二三四五六七八九十两几半]+)(?:天|周|个月|月|年)前",
+    TIME_BACK,
     r"(?<![今明昨清一大每])早在",
     r"曾经",
     r"上次",
     r"当年",
     r"小时候",
-    RECALL_ONLY.pattern,
     r"明明.{0,20}(?:还在|没有|没)",
     r"以前.{0,10}(?:来过|见过|去过|住过|做过|认识|听过|读过|用过)",
 )
@@ -396,8 +397,9 @@ def local_quality_check(
 
             if _claim_supported_by_context(claim, authority_text):
                 continue
-            # "像想起了什么" / "想起什么似的" describe a gesture, not a past fact.
-            if re.search(r"(?:想起|记起)(?:了)?(?:什么|一件事|一事)", claim):
+            # 三年前 stands in the setting: what happened then is for the critic
+            # who reads the old passages next to this one, not for a word count.
+            if pattern is TIME_BACK and marker in authority_text:
                 continue
             if any(cue in claim for cue in OBSERVABLE_HISTORY_CUES):
                 # A sign, ledger, inscription, etc. is current-scene evidence.
@@ -406,12 +408,9 @@ def local_quality_check(
 
             uncertain = any(cue in claim for cue in UNCERTAINTY_CUES)
             personal = any(cue in claim for cue in PERSONAL_BACKSTORY_CUES)
-            # "他想起……" alone only says that someone remembers.  Without a
-            # stated past time or event it is a reminder, not an invented past.
-            recalling = bool(RECALL_ONLY.fullmatch(marker)) and not any(
-                re.search(other, claim) for other in PAST_FACT_PATTERNS if other != pattern
-            )
-            severity = "low" if uncertain or recalling or not personal else "medium"
+            # A few days back lies inside the story, and the critics have its calendar.
+            recent = marker.endswith(("天前", "周前"))
+            severity = "low" if uncertain or recent or not personal else "medium"
             category = "待确认新设定" if severity == "low" else "疑似新增往事"
             message_prefix = (
                 "候选稿提出尚未由现有设定确认的过去信息"

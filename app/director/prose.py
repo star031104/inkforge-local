@@ -666,6 +666,8 @@ def install(ctx: DirectorContext) -> None:
                 + "）",
                 "info",
             )
+        if report.get("skipped"):
+            _director_event(latest, f"前文回查没有做完，照已查到的写：{str(report['skipped'])[:200]}", "warning")
         saved = store.save_director_task(task["id"], latest)
         task.clear()
         task.update(saved)
