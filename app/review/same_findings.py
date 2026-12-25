@@ -20,6 +20,9 @@ SHARED_WORDS = 0.2
 TOGETHER = 0.85
 # Two critics who point at exactly the same pair of sentences rarely mean two things.
 SAME_PAIR_WORDS = 0.1
+# The same sentences held against the same fact are one mistake, whatever it is called.
+SAME_AUTHORITY = 0.7
+MIN_AUTHORITY = 5
 
 
 def cited(issue: dict[str, Any], order: list[str]) -> set[str]:
@@ -38,8 +41,12 @@ def _share(left: set[str], right: set[str]) -> float:
     return len(left & right) / min(len(left), len(right)) if left and right else 0.0
 
 
-def _same(sentences: set[str], words: set[str], places: set[str], said: set[str]) -> bool:
+def _same(left: tuple[set[str], set[str], set[str]], right: tuple[set[str], set[str], set[str]]) -> bool:
+    (sentences, words, authority), (places, said, basis) = left, right
     near, alike = _share(sentences, places), _share(words, said)
+    quoted = min(len(authority), len(basis)) >= MIN_AUTHORITY
+    if quoted and near >= SHARED_SENTENCES and _share(authority, basis) >= SAME_AUTHORITY:
+        return True
     if sentences == places and len(places) > 1:
         return alike >= SAME_PAIR_WORDS
     return near >= SHARED_SENTENCES and alike >= SHARED_WORDS and near + alike >= TOGETHER
@@ -47,19 +54,19 @@ def _same(sentences: set[str], words: set[str], places: set[str], said: set[str]
 
 def merge_same(issues: list[dict[str, Any]], order: list[str]) -> list[dict[str, Any]]:
     """The findings without repeats; the most severe report of a mistake stays and names the others."""
-    kept: list[tuple[int, dict[str, Any], set[str], set[str]]] = []
+    kept: list[tuple[int, dict[str, Any], tuple[set[str], set[str], set[str]]]] = []
     ranked = sorted(
         enumerate(issues),
         key=lambda row: (RANK.get(str(row[1].get("severity", "")).lower(), 1), not row[1].get("issue_id"), row[0]),
     )
     for position, issue in ranked:
-        sentences, words = cited(issue, order), _bigrams(str(issue.get("message", "")))
-        twin = next((other for _place, other, places, said in kept if _same(sentences, words, places, said)), None)
+        marks = cited(issue, order), _bigrams(str(issue.get("message", ""))), _bigrams(str(issue.get("authority_evidence", "") or ""))
+        twin = next((other for _place, other, known in kept if _same(marks, known)), None)
         if twin is None:
-            kept.append((position, issue, sentences, words))
+            kept.append((position, issue, marks))
             continue
         label = str(issue.get("category") or issue.get("checker") or "")
         twin["also_found_by"] = list(dict.fromkeys([*twin.get("also_found_by", []), label]))
         if issue.get("issue_id") and not twin.get("issue_id"):
             twin["issue_id"] = issue["issue_id"]  # the revision report keeps following the same number
-    return [issue for _position, issue, _sentences, _words in sorted(kept, key=lambda row: row[0])]
+    return [issue for _position, issue, _marks in sorted(kept, key=lambda row: row[0])]

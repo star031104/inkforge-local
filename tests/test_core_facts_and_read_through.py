@@ -288,7 +288,7 @@ def test_writer_critics_and_memory_read_the_same_facts():
     project = _project(chapters=[{"id": "c1", "title": "一", "content": "", "plan": {
         "goal": "量水", "grounds": ["真正的大潮比官历早一个多时辰（写反的样子：大潮比官历晚）"]}}])
     contract = render_contract(project["chapters"][0])
-    assert "全书的底，写到时不能反过来（没写到不算缺失）：\n- 真正的大潮比官历早" in contract
+    assert "全书的底，写到时不能反过来（没写到不算缺失）：\nF1 真正的大潮比官历早" in contract
     assert build_contract({"plan": {"goal": "量水"}})["grounds"] == []
     facts = next(checker for checker in CHECKERS if checker.key == "facts")
     asked = checker_messages(facts, {"grounds": render_core_facts(project, 1)}, "[P1-S1] 潮晚了三刻。", roomy=True)

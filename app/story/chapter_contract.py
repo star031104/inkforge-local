@@ -2,7 +2,8 @@
 
 The writer used to read the plan while the critics read the raw route, so a
 chapter could follow its instructions and still fail.  Both now read the same
-numbered items; the critics answer for the items marked as tasks.
+numbered items; the critics answer for every task (C1, C2 …) and for every
+fact that may not be written wrong (F1, F2 …).
 """
 from __future__ import annotations
 
@@ -12,6 +13,12 @@ from app.story.memory import normalize_thread_status
 
 CORE_KEYS = ("goal", "conflict", "turning_point", "ending_hook")
 STATUS_LABELS = {"done": "完成", "partial": "部分完成", "missing": "未完成"}
+# Checked one by one: a fact among twenty lines of plan is easily read over.
+FACT_KEYS = {
+    "grounds": "全书的底，写到时不能反过来（没写到不算缺失）",
+    "keep": "必须保持的事实",
+    "facts": "不能写错的时间、数字和物品归属",
+}
 
 
 def _strings(value: Any, limit: int) -> list[str]:
@@ -67,12 +74,13 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     task("章末结果", core["ending_hook"])
     for action in _strings(plan.get("thread_actions"), 3):
         task("伏笔", action)
+    keep = _strings(first("must_keep"), 8)
     return {
         "tasks": tasks,
         "conflict": core["conflict"],
         "grounds": _strings(plan.get("grounds"), 5),
-        "keep": _strings(first("must_keep"), 8),
-        "facts": _strings(plan.get("hard_facts"), 8),
+        "keep": keep,
+        "facts": [item for item in _strings(plan.get("hard_facts"), 8) if item not in keep],
         "knowledge": _strings(plan.get("knowledge_limits"), 4),
         "forbid": _strings(first("must_avoid"), 8),
         "reserved": _strings(plan.get("reserved"), 4),
@@ -90,10 +98,13 @@ def render_contract(chapter: dict[str, Any]) -> str:
         lines.extend(f"{item['id']} {item['kind']}：{item['text']}" for item in contract["tasks"])
     if contract["conflict"]:
         lines.append(f"主要阻力：{contract['conflict']}")
+    number = 0
+    for key, label in FACT_KEYS.items():
+        if contract[key]:
+            lines.append(f"{label}：")
+            lines.extend(f"F{number + place} {item}" for place, item in enumerate(contract[key], 1))
+            number += len(contract[key])
     for key, label in (
-        ("grounds", "全书的底，写到时不能反过来（没写到不算缺失）"),
-        ("keep", "必须保持的事实"),
-        ("facts", "不能写错的时间、数字和物品归属"),
         ("knowledge", "谁还不知道什么"),
         ("forbid", "本章不能发生"),
         ("reserved", "后面的章才发生，本章不能提前写到（人物身上带着相关的东西，也还没有发现）"),
