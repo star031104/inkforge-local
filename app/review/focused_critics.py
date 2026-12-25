@@ -22,6 +22,7 @@ from typing import Any
 from app.llm.budget import estimate_tokens
 from app.llm.json_schemas import _ISSUE, object_schema
 from app.llm.providers import is_local_endpoint
+from app.review.second_look import second_look
 from app.story.evidence import (
     PENALTIES,
     _parse_ids,
@@ -193,7 +194,7 @@ MERGED_SCHEMA = object_schema(
 
 
 # Rendered most relevant first, so what does not fit is cut from the end.
-RANKED_BLOCKS = {"characters", "relationships", "description_ledger", "world", "rules"}
+RANKED_BLOCKS = {"characters", "relationships", "continuity_state", "description_ledger", "world", "rules"}
 
 
 def block_cap(key: str, *, roomy: bool = False, merged: bool = False) -> int:
@@ -406,6 +407,9 @@ def _issue_quotes(draft: str, issue: dict[str, Any]) -> list[str]:
     return [quote[:120] for quote in dict.fromkeys(quotes)][:3]
 
 
+CARRIED_KEYS = ("authority_evidence", "transition", "second_look", "second_look_note")
+
+
 def _memory_issue(draft: str, issue: dict[str, Any]) -> dict[str, Any]:
     return {
         "issue_id": str(issue.get("issue_id", "")),
@@ -415,6 +419,8 @@ def _memory_issue(draft: str, issue: dict[str, Any]) -> dict[str, Any]:
         "message": str(issue.get("message", ""))[:200],
         "suggestion": str(issue.get("suggestion", ""))[:120],
         "quotes": _issue_quotes(draft, issue),
+        # Without its authority a contradiction would lose its weight on the next check.
+        **{key: str(issue[key])[:240] for key in CARRIED_KEYS if issue.get(key)},
     }
 
 
@@ -599,6 +605,7 @@ def carry_prior_issue(
         "severity": _DOWNGRADE[severity] if status == "partially" else severity,
         "verification": status,
         "evidence_ids": ids[:3],
+        **{key: prior[key] for key in CARRIED_KEYS if prior.get(key)},
     }
     if not ids:
         item["severity"] = "low"
@@ -1080,6 +1087,7 @@ async def run_focused_critics(
     budget: str = "full",
     escalate_on: tuple[str, ...] = ("high", "medium"),
     force_full: bool = False,
+    recheck: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """Run the category checkers and merge into the audit format.
 
@@ -1088,8 +1096,17 @@ async def run_focused_critics(
     ``escalate_on`` (or fails).  With ``audit_key`` and ``draft``, a small
     revision of the last audited draft is *verified* instead (see
     ``plan_verification``): ``audit_mode`` in the result says which happened.
-    ``force_full`` always reads the whole draft again.
+    ``force_full`` always reads the whole draft again.  ``recheck`` has every
+    serious finding judged a second time before it counts (``second_look``).
     """
+    async def confirmed(found: list[dict[str, Any]]) -> dict[str, Any]:
+        if not recheck or not draft:
+            return {"kept": found, "dismissed": [], "warnings": [], "calls": 0}
+        return await second_look(
+            settings, found, blocks, numbered_draft,
+            draft=draft, system=CHECKER_SYSTEM, completion=completion, prepare=prepare,
+        )
+
     previous = _last_runs.get(audit_key) if audit_key else None
     next_issue = int((previous or {}).get("next_issue", 1))
     warnings: list[str] = []
@@ -1109,8 +1126,10 @@ async def run_focused_critics(
             verified = None
             warnings.append(f"修订复核未完成，改为完整审计：{exc}")
         if verified is not None:
-            issues = verified["issues"]
-            next_issue = assign_issue_ids(issues, next_issue)
+            next_issue = assign_issue_ids(verified["issues"], next_issue)
+            looked = await confirmed(verified["issues"])
+            issues = looked["kept"]
+            warnings.extend(looked["warnings"])
             hook_status = list(plan["previous"].get("hook_status", []))
             remember_run(
                 audit_key, draft, verified["report"], blocks, mode=str(plan["previous"].get("mode", "full")),
@@ -1120,7 +1139,8 @@ async def run_focused_critics(
             warnings.extend(verified["warnings"])
             return _assemble(issues, ran=verified["calls"], failures=0, warnings=warnings, extra={
                 "critic_budget": "verify",
-                "critic_calls": verified["calls"],
+                "critic_calls": verified["calls"] + looked["calls"],
+                "dismissed_issues": looked["dismissed"],
                 "checkers": verified["report"],
                 "hook_status": hook_status,
                 "audit_mode": "verify",
@@ -1135,8 +1155,10 @@ async def run_focused_critics(
         budget=budget, escalate_on=escalate_on,
     )
     warnings.extend(full["warnings"])
-    issues = full["issues"]
-    next_issue = assign_issue_ids(issues, next_issue)
+    next_issue = assign_issue_ids(full["issues"], next_issue)
+    looked = await confirmed(full["issues"])
+    issues = looked["kept"]
+    warnings.extend(looked["warnings"])
     if draft:
         remember_run(
             audit_key, draft, full["memory_report"], blocks, mode=full["mode"],
@@ -1144,7 +1166,8 @@ async def run_focused_critics(
         )
     return _assemble(issues, ran=full["ran"], failures=full["failures"], warnings=warnings, extra={
         "critic_budget": full["budget_used"],
-        "critic_calls": full["calls"],
+        "critic_calls": full["calls"] + looked["calls"],
+        "dismissed_issues": looked["dismissed"],
         "checkers": full["report"],
         "hook_status": full["hook_status"],
         "contract_status": full["contract_status"],

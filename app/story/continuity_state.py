@@ -19,6 +19,8 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from app.story.memory import relevance
+
 ITEM_STATES = ("active", "lost", "destroyed", "transferred")
 INJURY_STATES = ("fresh", "healing", "healed")
 
@@ -58,6 +60,9 @@ HEALED_WORDS = (
     "伤好了", "不再疼", "没有一丝伤", "行动如常",
 )
 WINDOW = 14
+STATE_LINES = 30
+# More tracked things than this and readers stop following who holds what.
+CROWDED_ITEMS = 8
 # Characters around an item mention searched for a recovery/repair word.
 RECOVERY_WINDOW = 30
 NEGATIONS = (
@@ -178,6 +183,8 @@ def apply_continuity_updates(
             "item": name,
             "state": state,
             "holder": str(raw.get("holder", "")).strip()[:40],
+            "place": str(raw.get("place", "")).strip()[:60],
+            "access": str(raw.get("access", "")).strip()[:60],
             "note": str(raw.get("note", "")).strip()[:120],
             "chapter_number": number,
             "source_chapter_id": chapter_id,
@@ -248,15 +255,43 @@ def injury_states(memory: dict[str, Any], before_number: int) -> dict[str, dict[
     return states
 
 
-def render_continuity_state(project: dict[str, Any], current_index: int) -> str:
+def _item_line(name: str, state: dict[str, Any]) -> str:
+    parts = [ITEM_STATE_LABELS.get(str(state.get("state")), str(state.get("state")))]
+    for key, label in (("holder", "在谁手里"), ("place", "放在"), ("access", "再拿到它要先")):
+        value = str(state.get(key, "") or "").strip()
+        if value and value not in {"无", "没有", "不需要"}:
+            parts.append(f"{label}：{value}")
+    return f"- 【{name}】{'；'.join(parts)}（第{state.get('chapter_number')}章）"
+
+
+def render_items(project: dict[str, Any], current_index: int, focus: str = "", limit: int = STATE_LINES) -> str:
+    """Where every tracked thing is now: the ones ``focus`` is about first, then the latest."""
     memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
-    number = current_index + 1
-    lines: list[str] = []
-    for name, state in sorted(item_states(memory, number).items()):
-        label = ITEM_STATE_LABELS.get(str(state.get("state")), str(state.get("state")))
-        holder = f"，持有者：{state['holder']}" if state.get("holder") else ""
-        lines.append(f"- 道具【{name}】{label}{holder}（第{state.get('chapter_number')}章）")
-    for _key, state in sorted(injury_states(memory, number).items()):
+    states = item_states(memory, current_index + 1)
+    ranked = sorted(
+        states.items(),
+        key=lambda row: (relevance(focus, row[0]) if focus else 0, int(row[1].get("chapter_number", 0) or 0)),
+        reverse=True,
+    )
+    return "\n".join(_item_line(name, state) for name, state in ranked[:limit])
+
+
+def crowded_items_note(project: dict[str, Any], current_index: int) -> str:
+    """Advice for the planner once too many things are being carried around."""
+    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
+    live = [name for name, state in item_states(memory, current_index + 1).items() if state.get("state") != "destroyed"]
+    if len(live) < CROWDED_ITEMS:
+        return ""
+    return (
+        f"书里已经有 {len(live)} 件东西要读者记住，本章不要再添新的信物、文书或证物；"
+        "需要凭据时用已有的，并让其中一件派上最后的用场。"
+    )
+
+
+def render_continuity_state(project: dict[str, Any], current_index: int, focus: str = "") -> str:
+    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
+    lines = [line for line in render_items(project, current_index, focus).splitlines() if line]
+    for _key, state in sorted(injury_states(memory, current_index + 1).items()):
         if state.get("state") == "healed":
             continue
         label = INJURY_STATE_LABELS.get(str(state.get("state")), str(state.get("state")))
@@ -267,8 +302,9 @@ def render_continuity_state(project: dict[str, Any], current_index: int) -> str:
     if not lines:
         return ""
     return (
-        "以下为截至本章开始时有证据的物品与伤势状态；已遗失/已毁坏的道具不得无交代地再次使用，"
-        "新伤不得无故消失。\n" + "\n".join(lines[:30])
+        "以下为截至本章开始时有证据的物品与伤势状态。已经交出、封存或藏起来的东西不会自己回到谁手里："
+        "再用到时，要写出它从哪里、经谁的手、怎样拿到；已遗失/已毁坏的道具不得无交代地再次使用，"
+        "新伤不得无故消失。\n" + "\n".join(lines[:STATE_LINES])
     )
 
 

@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from app.story.evidence import CONTRADICTION_CHECKERS
 from app.writing.prose import _director_candidate_gate_failures
 
 
@@ -160,6 +161,17 @@ def hard_findings(audit: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def accepted_contradictions(audit: dict[str, Any]) -> list[dict[str, Any]]:
+    """Contradictions with both sides quoted, whatever the score says."""
+    return [
+        item for item in _issue_list(audit.get("issues"))
+        if _severity(item) in {"high", "medium"}
+        and item.get("evidence_verified") and not item.get("needs_review")
+        and str(item.get("checker", "")) in CONTRADICTION_CHECKERS
+        and len(str(item.get("authority_evidence", "") or "").strip()) >= 4
+    ]
+
+
 def audit_failure_reasons(
     audit: dict[str, Any], contract_result: dict[str, Any], threshold: int
 ) -> list[str]:
@@ -274,18 +286,25 @@ def _targeted_refinement_findings(audit: dict[str, Any]) -> list[dict[str, Any]]
                 located.append((quote, start if isinstance(start, int) else -1))
         if not located:
             return []
+        authority = str(item.get("authority_evidence", "") or "").strip()
         for quote, start in located[:limit]:
             known = findings.get(quote)
             if known:
                 if message not in known["message"]:
                     known["message"] += f"；{message}"
                     known["suggestion"] += f"；{item.get('suggestion', '')}"
+                    known["authority"] = _joined(known["authority"], authority)
                 continue
             findings[quote] = {
                 "quote": quote, "start": start, "category": category,
                 "message": message, "suggestion": str(item.get("suggestion", "")),
+                "authority": authority,
             }
     return list(findings.values())[:MAX_PATCH_EXCERPTS]
+
+
+def _joined(left: str, right: str) -> str:
+    return left if not right or right in left else f"{left}；{right}" if left else right
 
 
 def locate_excerpts(draft: str, findings: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
@@ -315,6 +334,7 @@ def locate_excerpts(draft: str, findings: list[dict[str, Any]]) -> list[dict[str
         elif span["end"] <= previous["end"]:
             previous["message"] += f"；{span['message']}"
             previous["suggestion"] += f"；{span['suggestion']}"
+            previous["authority"] = _joined(previous.get("authority", ""), span.get("authority", ""))
         else:
             return None
     return [{**item, "quote": draft[item["start"]:item["end"]]} for item in merged]

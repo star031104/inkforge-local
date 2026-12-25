@@ -4,7 +4,8 @@ A weak plan costs a draft, an audit and a rewrite; fixing it costs one short
 call.  The checks are deterministic and look for plans that repeat recent
 chapters, hold more than the chapter can carry, or leave the character nothing
 to decide.  The model is asked again only when a check fires, and it may change
-only the staging: the route stays the author's.
+only the staging: the route stays the author's.  Whether the plan contradicts
+what already happened is checked separately, in ``plan_facts``.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
-from app.story.chapter_moves import means_in, overused_means
+from app.story.chapter_moves import MOVE_KINDS, move_kind, overused_means, plan_means
 from app.story.memory import lexical_similarity
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -31,7 +32,7 @@ SCENE_SCHEMA = object_schema({key: _TEXT for key in SCENE_KEYS}, ["choice", "out
 REVIEW_SCHEMA = object_schema(
     {
         "scenes": {"type": "array", "items": SCENE_SCHEMA, "maxItems": MAX_SCENES},
-        "key_choice": _TEXT, "opening_beat": _TEXT, "emotional_turn": _TEXT,
+        "key_choice": _TEXT, "opening_beat": _TEXT, "emotional_turn": _TEXT, "means_kind": _TEXT,
         "thread_actions": {"type": "array", "items": _TEXT},
         "may_defer": {"type": "array", "items": _TEXT},
     },
@@ -41,8 +42,10 @@ REVIEW_SCHEMA = object_schema(
 REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计划还没有动笔，检查出了几处问题。只调整场景安排来解决它们。
 目标、阻力、转折、章末结果和各项禁令已经定稿，不能改，也不能用新的安排绕开。
 每场戏写清：在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
+要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
 装不下的内容放进 may_defer，不要硬塞。只使用计划里已经出现的人物、地点和物品。每个字段不超过60字。
-只输出 JSON：{"scenes":[{"place":"","want":"","obstacle":"","choice":"","outcome":""}],"key_choice":"","opening_beat":"","emotional_turn":"","thread_actions":[],"may_defer":[]}"""
+means_kind 写调整后本章主要靠什么推进，从这些里选一个：""" + "、".join(MOVE_KINDS) + """。
+只输出 JSON：{"scenes":[{"place":"","want":"","obstacle":"","choice":"","outcome":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
 
 
 def normalize_scenes(value: Any) -> list[dict[str, str]]:
@@ -117,7 +120,7 @@ def review_plan(
     if repeated:
         add("重复前文", f"目标和转折与第 {'、'.join(map(str, repeated))} 章很接近，本章必须写出不同的过程和新的结果")
     staged = " ".join(scene["choice"] for scene in scenes) or " ".join(plan.get("scene_beats") or [])
-    for name in sorted(means_in(staged) & set(overused_means(project, index))):
+    for name in sorted(plan_means(plan, staged) & set(overused_means(project, index))):
         add("手段重复", f"最近几章多次靠“{name}”推进，本章的关键场景换一种手段")
     return findings
 
@@ -171,6 +174,8 @@ async def improve_plan(
     for key in ("key_choice", "opening_beat", "emotional_turn"):
         if str(result.get(key, "") or "").strip():
             candidate[key] = str(result[key]).strip()[:200]
+    if move_kind(result.get("means_kind")):
+        candidate["means_kind"] = move_kind(result["means_kind"])
     known = plan.get("thread_actions") or []
     if isinstance(result.get("thread_actions"), list):
         # It may drop thread work, not invent new work.

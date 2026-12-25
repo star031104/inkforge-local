@@ -144,6 +144,13 @@ function auditVerificationNotice(r) {
   return `<div class="planning-status ${open || fresh ? "warning" : "success"}">修订复核：上轮 ${prior.length} 条问题已解决 ${resolved.length} 条、仍存 ${open} 条；改动句新增 ${fresh} 条。未改动的句子不再重新挑错。</div>${list}`;
 }
 
+/* Serious findings the second look rejected: visible, but they cost no points. */
+function auditDismissedNotice(r) {
+  const items = asArray(r?.dismissed_issues);
+  if (!items.length) return "";
+  return `<details><summary>复判后不算问题（${items.length}）</summary>${items.map(x => `<p><b>${escapeHtml(x.category || "")}</b> · ${escapeHtml(x.message || "")}<br><span class="muted">${escapeHtml(x.reason || "")}</span></p>`).join("")}</details>`;
+}
+
 if ($("#debateWorkbenchBtn")) $("#debateWorkbenchBtn").onclick = debateModal;
 if ($("#eraTermsBtn")) $("#eraTermsBtn").onclick = eraTermsModal;
 if ($("#powerSystemBtn")) $("#powerSystemBtn").onclick = powerSystemModal;
@@ -153,6 +160,7 @@ Inkforge.register("historyDebate", {
   eraTermsModal,
   powerSystemModal,
   auditVerificationNotice,
+  auditDismissedNotice,
   currentChapterDebate,
   hasDebateContent,
 });

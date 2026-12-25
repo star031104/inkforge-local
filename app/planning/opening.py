@@ -47,6 +47,7 @@ from app.planning.validation import (
     validate_director_seed_brief,
     validate_director_world,
 )
+from app.storage.schema.planning import normalize_reader_anchors
 from app.story.memory import lexical_similarity
 
 # People beyond this get a plain card made of the author's sentences.
@@ -132,8 +133,13 @@ def author_member(facts: dict[str, Any], person: dict[str, Any]) -> dict[str, An
     }
 
 
-def merge_world_entries(author: list[dict[str, Any]], model: list[Any]) -> list[dict[str, Any]]:
-    """The author's settings first, then model entries on other subjects."""
+def merge_world_entries(
+    author: list[dict[str, Any]], model: list[Any], known: str = ""
+) -> list[dict[str, Any]]:
+    """The author's settings first, then model entries on other subjects.
+
+    ``known`` is the author's whole text: a figure it contains is never a new one.
+    """
     merged: list[dict[str, Any]] = []
     used = 0
     for entry in author:
@@ -148,7 +154,7 @@ def merge_world_entries(author: list[dict[str, Any]], model: list[Any]) -> list[
             continue
         if author:
             # A supplement may fill gaps; it may not bring in other figures.
-            content = drop_conflicts(content, text)
+            content = drop_conflicts(content, text, known)
         if content:
             merged.append({**entry, "title": title, "content": content})
     return merged
@@ -405,7 +411,7 @@ def create_opening_steps(structured_completion: Callable[..., Any]) -> OpeningSt
             if not written:
                 raise
             result, warnings = {"world_entries": []}, [f"世界书补充失败，先只用作者写定的设定：{str(exc)[:120]}"]
-        return {"world_entries": merge_world_entries(written, result["world_entries"])}, list(warnings)
+        return {"world_entries": merge_world_entries(written, result["world_entries"], str(config.get("seed", "")))}, list(warnings)
 
     return OpeningSteps(
         seed_brief=director_seed_brief,
@@ -414,6 +420,16 @@ def create_opening_steps(structured_completion: Callable[..., Any]) -> OpeningSt
         character_card=director_character_card,
         seed_world=director_seed_world,
     )
+
+
+def author_anchors(value: Any, project: dict[str, Any]) -> list[dict[str, Any]]:
+    """Reader anchors whose words the author used; other words may never reach the prose."""
+    anchors = normalize_reader_anchors(value)
+    text = str(project.get("production_spec", ""))
+    if len(text) < 200:
+        return anchors
+    kept = [{**item, "words": [word for word in item["words"] if word in text]} for item in anchors]
+    return [item for item in kept if item["words"]]
 
 
 def mystery_threads(facts: dict[str, Any], make_id: Callable[[], str]) -> list[dict[str, Any]]:

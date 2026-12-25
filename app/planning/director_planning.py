@@ -61,7 +61,7 @@ from app.planning.beats import (
     render_beats,
     volume_ledger,
 )
-from app.planning.opening import author_block, create_opening_steps
+from app.planning.opening import author_anchors, author_block, create_opening_steps
 from app.planning.prompts import (
     DIRECTOR_CHAPTER_ROUTE_PROMPT,
     DIRECTOR_MASTER_BIBLE_PROMPT,
@@ -154,18 +154,20 @@ def create_director_planning_service(
     async def director_master_bible(
         project: dict[str, Any], instruction: str = ""
     ) -> tuple[dict[str, Any], list[str]]:
-        return await structured_completion(
+        bible, warnings = await structured_completion(
             project.get("settings", {}),
             [
                 {"role": "system", "content": DIRECTOR_MASTER_BIBLE_PROMPT},
                 {"role": "user", "content": _director_master_context(project, instruction)},
             ],
             temperature=0.38,
-            max_tokens=3000,
+            max_tokens=3200,
             timeout_seconds=300,
             validate=validate_director_master_bible,
-            token_ceiling=4200,
+            token_ceiling=4600,
         )
+        bible["reader_anchors"] = author_anchors(bible.get("reader_anchors"), project)
+        return bible, warnings
 
 
     async def director_master_contract(

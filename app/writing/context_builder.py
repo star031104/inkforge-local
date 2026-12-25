@@ -50,6 +50,7 @@ from app.writing.skills import (
     writing_skill_blocks,
 )
 from app.writing.workspace import preference_context, scene_context
+from app.writing.worn_words import worn_words_note
 from app.story.epistemics import _active_character_names, pick_ledger, render_epistemic_context
 from app.writing.prompts import PROMPT_CONTEXT_SCHEMA_VERSION, PROSE_PROMPT_VERSION, SYSTEM_PROMPT
 
@@ -481,7 +482,7 @@ def _repetition_guard(
         "同一情绪优先通过新的选择、动作、语气和环境互动表现，不连续复用同一种身体反应或比喻。\n"
         + ("近期高频句段起笔（本次换一种句法）：" + "、".join(dict.fromkeys(tired)) + "\n" if tired else "")
         + ("最近已经使用过的显著描写（没有变化时不要原样再写）：\n" + "\n".join(ledger_lines) + "\n" if ledger_lines else "")
-        + global_guard
+        + "\n".join(part for part in (worn_words_note(project, current_index), global_guard) if part)
     )
 
 
@@ -859,7 +860,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             "被感官观察到或由角色明确说出的内容；人物猜测必须写成未证实的猜测。"
         )
 
-    continuity_state = render_continuity_state(project, current_index)
+    continuity_state = render_continuity_state(project, current_index, render_contract(current))
     # Needed while the opening is still being written; later the chapter's own
     # text is the anchor.  Local rewrites never need it.
     opening_open = len(current_content.strip()) < 800

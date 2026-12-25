@@ -29,6 +29,7 @@ from typing import Any
 
 from app.llm.budget import ContextBudgetError
 from app.core.text import bounded_excerpt
+from app.story.chapter_moves import MOVE_KINDS
 from app.story.continuity_state import render_continuity_state
 from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
@@ -62,12 +63,12 @@ MEMORY_STAGES: tuple[MemoryStage, ...] = (
         schema="""{{
   "summary":"120-220字因果摘要，包含关键选择、结果和结尾状态",
   "story_so_far":"在已有全书进展基础上更新成300-500字滚动摘要",
-  "scene_settlement":{{"goal_achieved":"yes/partial/no","irreversible_changes":["最多{notes}条"],"open_questions":["最多{notes}条"],"closing_state":"不超过60字","moves":{{"scene":"主要场景","obstacle":"主要阻力","means":"主角靠什么手段推进","new_info":"读者新知道的事","result":"造成的结果"}}}},
+  "scene_settlement":{{"goal_achieved":"yes/partial/no","irreversible_changes":["最多{notes}条"],"open_questions":["最多{notes}条"],"closing_state":"不超过60字","moves":{{"kind":"从这些里选一个：{kinds}","scene":"主要场景","obstacle":"主要阻力","means":"主角靠什么手段推进","new_info":"读者新知道的事","result":"造成的结果"}}}},
   "continuity_notes":["可能需要作者确认的矛盾，最多{notes}条"]
 }}""",
         caps={"notes": 3},
         state_keys=("story_so_far",),
-        max_tokens=1100,
+        max_tokens=1900,
         required=True,
     ),
     MemoryStage(
@@ -81,7 +82,7 @@ MEMORY_STAGES: tuple[MemoryStage, ...] = (
 facts 最多{facts}项，description_updates 最多{descriptions}项；importance 为 1-5。""",
         caps={"facts": 6, "descriptions": 4},
         state_keys=("facts",),
-        max_tokens=1000,
+        max_tokens=1500,
     ),
     MemoryStage(
         name="characters",
@@ -91,9 +92,9 @@ facts 最多{facts}项，description_updates 最多{descriptions}项；importanc
   "character_updates":[{{"name":"人物名","state":"章末新状态，不超过35字","goal":"仅当本章改变了此人的当前目标时填写新目标，不超过40字","location":"章末位置","knowledge_gains":[{{"text":"此人新知道的原子信息","learned_how":"亲历/被告知/推断","certainty":"confirmed或suspected","evidence":"正文连续原句8-30字"}}],"items":"获得、失去或仍持有的重要道具","emotion":"结束时情绪","appearance_state":"仅记录衣着/伤势/伪装等可变外观","evidence":"能证明状态变化的正文连续原句8-30字"}}]
 }}
 character_updates 最多{characters}项，每人 knowledge_gains 最多{gains}项；只写本章真正发生变化的人物。""",
-        caps={"characters": 4, "gains": 2},
+        caps={"characters": 5, "gains": 2},
         state_keys=("characters",),
-        max_tokens=1000,
+        max_tokens=1700,
     ),
     MemoryStage(
         name="threads",
@@ -108,7 +109,7 @@ plot_threads 最多{threads}项，timeline 最多{timeline}项。既有线索只
 每条输入线索都要检查：expected_payoff 所问的事如果本章正文已经给出答案，必须改为 closed 并写明 payoff。只有正文已经兑现 expected_payoff 且满足 payoff_condition 才能 closed。""",
         caps={"threads": 4, "timeline": 4},
         state_keys=("plot_threads",),
-        max_tokens=1100,
+        max_tokens=1800,
     ),
     MemoryStage(
         name="relations",
@@ -120,20 +121,23 @@ plot_threads 最多{threads}项，timeline 最多{timeline}项。既有线索只
 relationship_updates 最多{relations}项，只写本章真正发生变化的关系。""",
         caps={"relations": 4},
         state_keys=("relationships",),
-        max_tokens=700,
+        max_tokens=1000,
     ),
     MemoryStage(
         name="objects",
         label="道具与伤势状态",
         fields=("item_updates", "injury_updates"),
         schema="""{{
-  "item_updates":[{{"item":"重要道具名（与旧状态同名）","state":"active/lost/destroyed/transferred","holder":"章末持有者，没有则留空","note":"变化原因，不超过30字","evidence":"正文连续原句8-30字"}}],
+  "item_updates":[{{"item":"重要道具名（与旧状态同名）","state":"active/lost/destroyed/transferred","holder":"章末在谁手里，没有人持有则留空","place":"章末放在哪里，例如某处暗格、某人衣襟、某只箱子；不知道就留空","access":"再拿到它要先做什么，例如撬开灰浆、当面拆封、向谁要钥匙；随手可取就留空","note":"变化原因，不超过30字","evidence":"正文连续原句8-30字"}}],
   "injury_updates":[{{"character":"人物名","injury":"伤势名称（如左臂刀伤）","state":"fresh/healing/healed","severity":"light/medium/severe","evidence":"正文连续原句8-30字"}}]
 }}
-item_updates 最多{items}项，injury_updates 最多{injuries}项；只写本章真正发生变化的重要道具与伤势，普通物件不要输出。""",
-        caps={"items": 4, "injuries": 3},
+item_updates 最多{items}项，injury_updates 最多{injuries}项；只写本章真正发生变化的重要道具与伤势，普通物件不要输出。
+钥匙、信物、文书、钱、兵器这类以后还会用到的东西，只要在本章换了人、换了地方、被藏起、封存、交还、打开，就写一条。
+一件东西分成几份、去了不同地方时，每份各写一条，名称里写明是哪一份，例如“账册（前半）”“账册（后半）”。
+旧状态里已有的东西沿用旧名称，不要换说法。""",
+        caps={"items": 6, "injuries": 3},
         state_keys=("objects",),
-        max_tokens=600,
+        max_tokens=1200,
     ),
 )
 
@@ -270,7 +274,7 @@ async def extract_staged_memory(
                 f"【当前阶段：{stage.label}】\n"
                 + (f"{state}\n" if state else "")
                 + "只返回以下结构的严格 JSON：\n"
-                + stage.schema.format(**caps)
+                + stage.schema.format(kinds="/".join(MOVE_KINDS), **caps)
             )
             call_timeout = 180.0 if left is None else max(1.0, min(180.0, left))
             try:

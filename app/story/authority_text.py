@@ -10,11 +10,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.story.continuity_state import INJURY_STATE_LABELS, injury_states, render_items
 from app.story.epistemics import _active_character_names, pick_ledger
 from app.story.lore import activate_lore
 from app.story.memory import relevance
 
 LEDGER_ITEMS = 8
+# Everything settled this many chapters back is listed; older events by relevance.
+RECENT_EVENT_CHAPTERS = 4
+OLDER_EVENTS = 10
+SETTLED_FACTS = 24
 
 
 def _text(value: Any, limit: int) -> str:
@@ -177,6 +182,73 @@ def render_lore(project: dict[str, Any], scene_text: str, index: int, limit: int
     return _fit(
         [f"【{_text(item.get('title'), 40)}】{_text(item.get('content'), 900)}" for item in sorted(entries, key=rank)], limit
     )
+
+
+def render_events(project: dict[str, Any], scene_text: str, index: int, limit: int) -> str:
+    """What has happened, by story time: all of the last chapters, older events when related."""
+    recent, older = [], []
+    for order, item in enumerate(project.get("memory", {}).get("timeline", [])):
+        if not isinstance(item, dict) or not _text(item.get("event"), 200):
+            continue
+        number = _number(item.get("chapter_number"))
+        effects = _text(item.get("effects"), 100)
+        line = f"- 第{number}章｜{_text(item.get('time'), 30)}：{_text(item.get('event'), 200)}" + (
+            f"（结果：{effects}）" if effects else ""
+        )
+        if number > index - RECENT_EVENT_CHAPTERS:
+            recent.append((number, order, line))
+        else:
+            older.append((relevance(scene_text, line), number, order, line))
+    older.sort(reverse=True)
+    picked = [(number, order, line) for score, number, order, line in older[:OLDER_EVENTS] if score > 0]
+    # The newest events survive a limit, but they are read in story order.
+    kept = _fit([line for _number_, _order, line in sorted(recent + picked, reverse=True)], limit).splitlines()
+    return "\n".join(reversed(kept))
+
+
+def render_facts(project: dict[str, Any], scene_text: str, limit: int) -> str:
+    rows = []
+    for order, item in enumerate(project.get("memory", {}).get("facts", [])):
+        if not isinstance(item, dict) or item.get("active", True) is False or not _text(item.get("text"), 120):
+            continue
+        number = _number(item.get("valid_from_chapter") or item.get("chapter_number"))
+        rows.append((relevance(scene_text, str(item["text"])), number, order, f"- 第{number}章：{_text(item['text'], 120)}"))
+    rows.sort(reverse=True)
+    return _fit([row[3] for row in rows[:SETTLED_FACTS]], limit)
+
+
+def render_injuries(project: dict[str, Any], index: int) -> str:
+    states = injury_states(project.get("memory", {}), index + 1).values()
+    return "\n".join(
+        f"- {item.get('character')}的{item.get('injury')}："
+        f"{INJURY_STATE_LABELS.get(str(item.get('state')), item.get('state'))}（第{item.get('first_chapter')}章受伤）"
+        for item in states if item.get("state") != "healed"
+    )
+
+
+def render_settled(project: dict[str, Any], scene_text: str, index: int, *, scale: float = 1.0) -> str:
+    """Everything already decided that a chapter plan could contradict, one fact per line."""
+    def size(value: int) -> int:
+        return int(value * scale)
+
+    previous = project.get("chapters", [])[index - 1] if index else {}
+    plan = previous.get("plan") if isinstance(previous.get("plan"), dict) else {}
+    settlement = previous.get("settlement") if isinstance(previous.get("settlement"), dict) else {}
+    before = "\n".join(part for part in (
+        f"上一章的时间地点：{plan['time_location']}" if plan.get("time_location") else "",
+        f"上一章结束时：{settlement['closing_state']}" if settlement.get("closing_state") else "",
+        str(previous.get("content", "")).strip()[-600:],
+    ) if part)
+    blocks = (
+        ("人物（设定不可改写）", render_people(project, scene_text, index + 1, size(6000), secrets=True)),
+        ("东西现在在哪", render_items(project, index, scene_text)),
+        ("没好的伤", render_injuries(project, index)),
+        ("设定", render_lore(project, scene_text, index, size(2400))),
+        ("已经发生的事", render_events(project, scene_text, index, size(3600))),
+        ("已经确定的事实", render_facts(project, scene_text, size(2000))),
+        ("上一章", before),
+    )
+    return "\n".join(f"【{title}】\n{text}" for title, text in blocks if text)
 
 
 def _fit(rows: list[str], limit: int) -> str:

@@ -9,10 +9,18 @@ from typing import Any, Callable
 from app.core.routing import RouteTable, ServiceError
 
 from app.storage.schema.project import ensure_project_defaults
-from app.story.authority_text import render_lore, render_open_notes, render_people, render_relationships
+from app.story.anchors import reminders, render_quiet_anchors
+from app.story.authority_text import (
+    render_injuries,
+    render_lore,
+    render_open_notes,
+    render_people,
+    render_relationships,
+)
 from app.story.calendar import countdown_lines
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
-from app.story.chapter_moves import render_recent_moves
+from app.story.chapter_moves import move_kind, render_recent_moves
+from app.story.continuity_state import crowded_items_note, render_items
 from app.story.focus import active_guidance
 from app.story.hook_ledger import evaluate_hook_admission
 from app.story.thread_ledger import open_threads
@@ -20,6 +28,7 @@ from app.review.literary_review import literary_advice
 from app.writing.craft_study import render_structure_hints
 from app.writing.craft_settings import craft_setting
 from app.planning.beats import chapter_beat_text
+from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
 from app.planning.route_validation import volume_beat
 from app.planning.genre_profiles import (
@@ -153,6 +162,10 @@ def build_planning_handlers(
         dates = countdown_lines(
             chapter.get("story_date") or beat.get("date"), project.get("planning", {}).get("fixed_dates", [])
         )
+        items = "\n".join(part for part in (
+            render_items(project, index, scene_text), render_injuries(project, index),
+            crowded_items_note(project, index),
+        ) if part)
         context = f"""【长期作者意图】
     {bounded_excerpt(project.get('author_intent', ''), 2500)}
     【近期焦点】
@@ -161,6 +174,8 @@ def build_planning_handlers(
     {bounded_excerpt(project.get('book_rules', ''), 5000)}
     【本章人物（设定与现状；身份、伤残、识字与否、年龄和数字不得改写）】
     {render_people(project, scene_text, index + 1, 5000 if local else 9000, secrets=True)}
+    【东西现在在哪、伤好了没有】
+    {items or '暂无记录。'}
     【相关设定】
     {render_lore(project, scene_text, index, 1800 if local else 3600) or '没有触发的设定。'}
     【人物与读者知情边界】
@@ -170,6 +185,8 @@ def build_planning_handlers(
     {chapter_beat_text(project, beat)}
     【故事日历】
     本章日期：{chapter.get('story_date') or beat.get('date') or '承接上一章'}{"；" + "；".join(dates) if dates else ''}
+    【读者快忘了的事】
+    {render_quiet_anchors(project, index) or '没有。'}
     【最近章节】
     {chr(10).join(f"- {item.get('title','')}：{item.get('summary','')}" for item in previous)}
     【{PREVIOUS_ENDING_TITLE}】
@@ -251,11 +268,13 @@ def build_planning_handlers(
                 "time_location": str(result.get("time_location", "")),
                 "opening_beat": str(result.get("opening_beat", "")),
                 "key_choice": str(result.get("key_choice", "") or "").strip()[:200],
+                "means_kind": move_kind(result.get("means_kind")),
                 "scenes": scenes if len(scenes) >= 2 else [],
                 "scene_beats": scene_beats,
                 "hard_facts": _joined_items(result.get("hard_facts"), 6),
                 "knowledge_limits": _joined_items(result.get("knowledge_limits"), 4),
                 "may_defer": _joined_items(result.get("may_defer"), 3),
+                "reminders": reminders(project, index),
                 "emotional_turn": str(result.get("emotional_turn", "")),
                 "thread_actions": thread_actions,
                 "exit_state": str(route_value("ending_hook", result.get("exit_state", ""))),
@@ -266,12 +285,14 @@ def build_planning_handlers(
                     project, index + 1, str(route_value("ending_hook", result.get("ending_hook", "")))
                 )["reasons"],
             }
-            if not craft_setting(project, "plan_review", body.config):
-                return plan
-            target_words = int(
-                body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200
-            )
-            return await improve_plan(project, index, plan, target_words, structured_completion)
+            if craft_setting(project, "plan_review", body.config):
+                target_words = int(
+                    body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200
+                )
+                plan = await improve_plan(project, index, plan, target_words, structured_completion)
+            if craft_setting(project, "plan_facts", body.config):
+                plan = await check_plan_facts(project, index, plan, structured_completion)
+            return plan
         except Exception as exc:
             if recoverable_model_error(exc):
                 return fallback_chapter_plan(

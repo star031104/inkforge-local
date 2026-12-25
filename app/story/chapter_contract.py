@@ -75,6 +75,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
         "knowledge": _strings(plan.get("knowledge_limits"), 4),
         "forbid": _strings(first("must_avoid"), 8),
         "defer": _strings(plan.get("may_defer"), 3),
+        "remind": _strings(plan.get("reminders"), 2),
     }
 
 
@@ -93,6 +94,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
         ("knowledge", "谁还不知道什么"),
         ("forbid", "本章不能发生"),
         ("defer", "可以留到后面（没写到不算缺失）"),
+        ("remind", "读者快忘了的事，合适时用一个动作、一样东西或一个念头带到（不解释设定；没写到不算缺失）"),
     ):
         if contract[key]:
             lines.append(f"{label}：\n- " + "\n- ".join(contract[key]))

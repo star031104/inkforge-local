@@ -37,6 +37,9 @@ from app.story.chapter_contract import unfinished_items
 from app.director.arc_upkeep import run_arc_upkeep
 from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
+from app.director.final_fixes import correct_passed_draft, correction_event
+from app.planning.plan_facts import plan_facts_events, route_changes
+from app.planning.rolling_replan import apply_replan_changes
 from app.director.draft_choice import (
     chapter_plan_brief,
     confirm_revision_audit,
@@ -96,6 +99,27 @@ def install(ctx: DirectorContext) -> None:
     _director_generate_prose = ctx._director_generate_prose
     _director_initial_draft = ctx._director_initial_draft
     _director_patch_refinement_excerpts = ctx._director_patch_refinement_excerpts
+
+    async def _read_candidate(
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int,
+        draft: str, attempt: int, *, votes: int = 1, confirm: bool = True,
+    ) -> dict[str, Any]:
+        """Audit and rank one draft.  ``confirm`` re-reads in full what passed a revision check."""
+        config = task["config"]
+        threshold = int(config["quality_threshold"])
+        request = ChapterActionRequest(
+            project=project, chapter_id=chapter["id"], draft=draft, instruction="自动导演整章审计",
+            config=_craft_overrides(task),
+        )
+        audit = await voted_audit(chapter_audit, request, votes)
+        if confirm:
+            audit = await confirm_revision_audit(chapter_audit, request, audit, threshold)
+        contract_result = scan_contracts(project, chapter, draft, index + 1)
+        merge_contract_violations(audit, contract_result, "按契约要求修订本章后重新扫描。")
+        return {
+            "draft": draft, "audit": audit, "contract": contract_result, "attempt": attempt,
+            "rank": _refinement_candidate_rank(draft, audit, contract_result, threshold, int(config["target_words"])),
+        }
 
     async def _director_volume_review(
         task: dict[str, Any], project: dict[str, Any], index: int
@@ -321,9 +345,18 @@ def install(ctx: DirectorContext) -> None:
                         f"第 {index + 1} 章 AI 细化未完成，已使用上层路线继续并记录规划债务",
                         "warning",
                     )
+                corrected_route = route_changes(plan)
+                if corrected_route:
+                    # Later steps read the route too: keep it in line with the plan.
+                    project, _applied = apply_replan_changes(
+                        project, [{"chapter": index + 1, "fields": corrected_route}], index - 1
+                    )
+                    chapter = project["chapters"][index]
                 chapter["plan"] = plan
                 chapter.pop("plan_stale", None)
                 plan_review = plan.get("review") if isinstance(plan.get("review"), dict) else {}
+                for message, level in plan_facts_events(plan_review, index + 1):
+                    _director_event(task, message, level)
                 if plan_review.get("revised") or plan_review.get("findings"):
                     _director_event(
                         task,
@@ -429,26 +462,11 @@ def install(ctx: DirectorContext) -> None:
                 best: dict[str, Any] = {}
                 for attempt in range(revision_attempt_limit + 1):
                     task = _save_director_task(task, f"第 {index + 1} 章：正在进行连续性与质量审计（第 {attempt + 1} 次）")
-                    audit_request = ChapterActionRequest(
-                        project=project, chapter_id=chapter["id"], draft=draft, instruction="自动导演整章审计",
-                        config=_craft_overrides(task),
+                    candidate = await _read_candidate(
+                        task, project, chapter, index, draft, attempt + 1,
+                        votes=craft_setting(project, "audit_votes", config) if attempt == 0 else 1,
                     )
-                    votes = craft_setting(project, "audit_votes", config) if attempt == 0 else 1
-                    audit = await confirm_revision_audit(
-                        chapter_audit, audit_request,
-                        await voted_audit(chapter_audit, audit_request, votes), threshold,
-                    )
-                    contract_result = scan_contracts(project, chapter, draft, index + 1)
-                    merge_contract_violations(
-                        audit, contract_result, "按契约要求修订本章后重新扫描。"
-                    )
-                    candidate = {
-                        "draft": draft, "audit": audit, "contract": contract_result,
-                        "attempt": attempt + 1,
-                        "rank": _refinement_candidate_rank(
-                            draft, audit, contract_result, threshold, int(config["target_words"])
-                        ),
-                    }
+                    audit, contract_result = candidate["audit"], candidate["contract"]
                     checkpoint = task.get("chapter_draft_checkpoint") or {}
                     if attempt == 0 and not int(checkpoint.get("revision_attempt", 0) or 0):
                         # Kept in the task so a resumed run still knows it.
@@ -563,6 +581,19 @@ def install(ctx: DirectorContext) -> None:
                         f"第 {index + 1} 章第 {attempt + 1} 版修订稿已保存到检查点",
                         "success",
                     )
+                if _refinement_candidate_passes(best["audit"], best["contract"], threshold):
+                    best, corrected, left = await correct_passed_draft(
+                        best, threshold,
+                        patch=lambda text, wrong: _director_patch_refinement_excerpts(
+                            project, chapter, text, wrong, int(config["target_words"])
+                        ),
+                        # The patch touches a few sentences: checking those is enough.
+                        read=lambda text: _read_candidate(
+                            task, project, chapter, index, text, best["attempt"], confirm=False
+                        ),
+                    )
+                    if corrected or left:
+                        task = _save_director_task(task, *correction_event(index + 1, corrected, left))
                 draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
                 failure_reasons = audit_failure_reasons(audit, contract_result, threshold)
                 passed = not failure_reasons

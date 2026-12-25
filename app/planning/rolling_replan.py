@@ -23,9 +23,12 @@ from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
 
-from app.story.chapter_moves import render_recent_moves
 from app.llm.json_schemas import REPLAN_SCHEMA
-from app.planning.route_validation import _audit_route_checkpoint_prefix
+from app.planning.route_validation import _audit_route_checkpoint_prefix, volume_beat
+from app.story.authority_text import render_events
+from app.story.calendar import countdown_lines
+from app.story.chapter_moves import render_recent_moves
+from app.story.continuity_state import crowded_items_note, render_items
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -36,6 +39,9 @@ REPLAN_SYSTEM = (
     "让它们承接真实的结果、人物状态和新出现的问题，避免重复已经完成的事件，也不要遗漏已经埋下的线索。"
     "只能修改 goal/conflict/turning_point/ending_hook 四个字段；不得提前完成卷目标，"
     "不得新增卷契约之外的大事件；如果原路线仍然合适就不要改。"
+    "已经办完的交接、发现、揭穿和约定，后面的路线不得再安排一次，要写成承接它的下一步；"
+    "用到某件东西时，以“东西现在在哪”为准，不在手里的先安排去拿，拿不到就换别的办法。"
+    "“节拍”里的日期和事件是全书排好的，路线可以换做法，不能换掉它们，也不能挪到别的章。"
     "只输出 JSON：{\"adjustments\":[{\"number\":章号,\"changes\":{\"goal\":\"...\"},\"reason\":\"20字内\"}]}"
 )
 
@@ -130,6 +136,24 @@ def _volume_brief(volume: dict[str, Any] | None) -> str:
     return json.dumps({key: volume.get(key, "") for key in keys if volume.get(key)}, ensure_ascii=False)
 
 
+def _beats_brief(project: dict[str, Any], volume: dict[str, Any] | None, numbers: list[int]) -> str:
+    """Dated events the target chapters have to deliver, whatever the route says."""
+    fixed = project.get("planning", {}).get("fixed_dates", [])
+    lines = []
+    for number in numbers:
+        beat = volume_beat(volume or {}, number)
+        if not beat:
+            continue
+        due = countdown_lines(beat.get("date"), fixed, 2)
+        duties = "；".join(str(item) for item in beat.get("duties", []))
+        lines.append(
+            f"第{number}章｜{beat.get('date') or '日期未定'}：{beat.get('event', '')}"
+            + (f"｜必须写到：{duties}" if duties else "")
+            + (f"｜{'；'.join(due)}" if due else "")
+        )
+    return "\n".join(lines)
+
+
 async def rolling_replan(
     project: dict[str, Any],
     index: int,
@@ -154,9 +178,18 @@ async def rolling_replan(
 
     moves = render_recent_moves(project, index + 1)
     chosen = chosen_path_brief(project, index)
+    scene_text = json.dumps(upcoming, ensure_ascii=False)
+    items = "\n".join(
+        part for part in (render_items(project, index + 1, scene_text, 16), crowded_items_note(project, index + 1)) if part
+    )
+    events = render_events(project, scene_text, index + 1, 2400)
+    beats = _beats_brief(project, volume, [number + 1 for number in targets])
     user = (
         f"【卷契约（不可修改）】\n{_volume_brief(volume)}\n\n"
-        f"【实际已经发生】\n{_happened(project, index)}\n\n"
+        + (f"【节拍（日期和事件不可改）】\n{beats}\n\n" if beats else "")
+        + f"【实际已经发生】\n{_happened(project, index)}\n\n"
+        + (f"【已经发生过的具体事情（不得再安排一次）】\n{events}\n\n" if events else "")
+        + (f"【东西现在在哪】\n{items}\n\n" if items else "")
         + (f"【近章推进方式（避免后续路线重复）】\n{moves}\n\n" if moves else "")
         + (f"【作者选定的走向（必须沿用）】\n{chosen}\n\n" if chosen else "")
         + f"【后续待写路线】\n{json.dumps(upcoming, ensure_ascii=False, indent=1)}"

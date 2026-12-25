@@ -403,7 +403,7 @@ def install_audit_routes(ctx: Any) -> None:
                         project, scene_text, block_cap("relationships", roomy=roomy)
                     ),
                     "facts": render_memories(memories),
-                    "continuity_state": render_continuity_state(project, index),
+                    "continuity_state": render_continuity_state(project, index, contract_text),
                     "description_ledger": render_description_ledger(
                         project, scene_text, block_cap("description_ledger", roomy=roomy)
                     ),
@@ -455,6 +455,7 @@ def install_audit_routes(ctx: Any) -> None:
                     # finding whose evidence resolves in the draft.
                     escalate_on=("high",) if budget_setting == "light" else ("high", "medium_verified"),
                     force_full=bool(craft_config.get("force_full_audit")),
+                    recheck=bool(craft_setting(project, "critic_second_look", craft_config)),
                 )
                 result["risk"] = {
                     **risk,

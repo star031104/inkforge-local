@@ -14,6 +14,7 @@ from app.storage.schema.planning import (
     _strings,
     ensure_planning_defaults,
     normalize_mystery_answers,
+    normalize_reader_anchors,
     normalize_route,
 )
 
@@ -108,6 +109,7 @@ def normalize_master_plan(raw: dict[str, Any], target_chapters: int) -> dict[str
     ):
         master[key] = _strings(raw.get(key), 12)
     master["mystery_answers"] = normalize_mystery_answers(raw.get("mystery_answers"))
+    master["reader_anchors"] = normalize_reader_anchors(raw.get("reader_anchors"))
     return {"version": 1, "master": master, "volumes": volumes}
 
 

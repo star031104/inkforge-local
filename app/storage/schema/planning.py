@@ -57,6 +57,7 @@ def ensure_planning_defaults(value: Any) -> dict[str, Any]:
         if not isinstance(master.get(key), list):
             master[key] = []
     master["mystery_answers"] = normalize_mystery_answers(master.get("mystery_answers"))
+    master["reader_anchors"] = normalize_reader_anchors(master.get("reader_anchors"))
     planning["fixed_dates"] = normalize_fixed_dates(planning.get("fixed_dates"))
     if not isinstance(planning.get("volumes"), list):
         planning["volumes"] = []
@@ -122,6 +123,20 @@ def normalize_mystery_answers(value: Any) -> list[dict[str, str]]:
                 "reveal": str(item.get("reveal", "") or "").strip()[:200],
             })
     return answers[:8]
+
+
+def normalize_reader_anchors(value: Any) -> list[dict[str, Any]]:
+    """What the reader must not forget, with the words that show it is on the page."""
+    anchors = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text", "") or "").strip()
+        words = item.get("words") if isinstance(item.get("words"), list) else []
+        words = list(dict.fromkeys(str(word).strip() for word in words if 2 <= len(str(word).strip()) <= 12))
+        if text and words:
+            anchors.append({"text": text[:80], "words": words[:5]})
+    return anchors[:5]
 
 
 def normalize_fixed_dates(value: Any) -> list[dict[str, str]]:

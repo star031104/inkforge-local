@@ -833,10 +833,11 @@ def install(ctx: DirectorContext) -> None:
         project: dict[str, Any], chapter: dict[str, Any], draft: str,
         audit: dict[str, Any], target_chars: int,
     ) -> str:
-        """Repair a few evidenced passages; any failure leaves the draft untouched.
+        """Repair a few evidenced passages; one that cannot be repaired stays as it is.
 
         Every passage is located before the first model call, and replacements
-        are applied back to front so earlier positions stay valid.
+        are applied back to front so earlier positions stay valid.  The next
+        audit reports what is still wrong.
         """
         findings = locate_excerpts(draft, _targeted_refinement_findings(audit))
         if not findings:
@@ -853,9 +854,10 @@ def install(ctx: DirectorContext) -> None:
                 {
                     "role": "system",
                     "content": (
-                        "你是中文小说局部精修编辑。只重写给定问题段落，不改事件事实、人物、"
-                        "时间顺序和叙事视角。输出一段可直接替换的小说正文；不要标题、说明、"
-                        "引号包裹或修改计划。"
+                        "你是中文小说局部精修编辑。只重写给定问题段落，问题之外的事件、人物、"
+                        "时间顺序和叙事视角都保持原样。给出“依据”时，段落里和它不合的说法以依据为准改正，"
+                        "写得像本来就是这样，不要在正文里解释或补一段来历。"
+                        "输出一段可直接替换的小说正文；不要标题、说明、引号包裹或修改计划。"
                     ),
                 },
                 {
@@ -863,7 +865,8 @@ def install(ctx: DirectorContext) -> None:
                     "content": (
                         f"【章节】{chapter.get('title', '')}\n"
                         f"【问题】[{finding['category']}] {finding['message']}\n"
-                        f"【修复要求】{finding['suggestion'] or '换用新的具体动作、观察与人物反应表达。'}\n"
+                        + (f"【依据（以此为准）】{finding['authority']}\n" if finding.get("authority") else "")
+                        + f"【修复要求】{finding['suggestion'] or '换用新的具体动作、观察与人物反应表达。'}\n"
                         f"【前文】{before}\n【必须替换的段落】{quote}\n【后文】{after}\n"
                         "只输出替换段落，保持与前后文自然衔接。"
                     ),
@@ -879,16 +882,17 @@ def install(ctx: DirectorContext) -> None:
                 )
                 replacement, _notes = _sanitize_generated_prose(replacement)
                 replacement = replacement.strip().strip("`\n")
-            except Exception:
-                return draft
-            replacement_chars = _prose_char_count(replacement)
+            except Exception:  # noqa: BLE001 - this passage stays; the others may still be repaired
+                continue
+            replacement_chars, quote_chars = _prose_char_count(replacement), _prose_char_count(quote)
             if (
-                replacement_chars < max(18, int(_prose_char_count(quote) * 0.45))
-                or replacement_chars > max(500, int(_prose_char_count(quote) * 2.2))
+                # A short sentence may be replaced by a short one.
+                replacement_chars < max(min(18, int(quote_chars * 0.7)), int(quote_chars * 0.45))
+                or replacement_chars > max(500, int(quote_chars * 2.2))
                 or quote in replacement
                 or _director_candidate_gate_failures(replacement, max(300, len(quote)))
             ):
-                return draft
+                continue
             replacements.append((start, end, replacement))
         patched = draft
         for start, end, replacement in reversed(replacements):
