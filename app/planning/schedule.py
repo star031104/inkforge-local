@@ -25,6 +25,8 @@ CLOSING_SHARE = 0.6
 TURN_SLACK = 2
 _SENTENCE = re.compile(r"[^。！？\n]+[。！？]?")
 _CLAUSE = re.compile(r"[^；;。！？\n]+[；;。！？]?")
+_PART = re.compile(r"[^，、；;。！？\n]+")
+_SUMMARY = re.compile(r"(?:不可逆的?)?代价(?:是|有)?[：:，]")
 
 Beat = dict[str, Any]
 Duty = dict[str, str]
@@ -65,19 +67,44 @@ def plan_finale(fixed: list[dict[str, str]], time_span: Any, start: int, end: in
     return Finale(str(item["date"]), str(item["event"]), climax, tuple(range(climax + 1, end + 1)))
 
 
-def ending_parts(text: Any, count: int) -> list[str]:
-    """The ending in up to ``count`` portions of similar length, in the order it is written."""
-    source = str(text or "").strip()
-    pieces = [part.strip() for part in _SENTENCE.findall(source) if part.strip()]
-    if len(pieces) < count:
-        pieces = [part.strip() for part in _CLAUSE.findall(source) if part.strip()]
-    if count <= 1 or len(pieces) <= 1:
-        return [source] if source else []
-    while len(pieces) > count:
-        # Join the shortest neighbours until every chapter has one portion.
+def _told_anew(sentences: list[str], names: Iterable[str]) -> list[str]:
+    """The sentences without the closing sum of what was lost, as far as it only names the same people again."""
+    kept: list[str] = []
+    for sentence in sentences:
+        if (match := _SUMMARY.match(sentence)) and kept:
+            known = [name for name in names if any(name in other for other in kept)]
+            left = [part for part in _PART.findall(sentence[match.end():]) if not any(name in part for name in known)]
+            if left:
+                kept.append("，".join(part.strip() for part in left) + "。")
+        else:
+            kept.append(sentence)
+    return kept
+
+
+def _joined(pieces: list[str], count: int) -> list[str]:
+    """Neighbours put together, the shortest first, until ``count`` portions are left."""
+    pieces = list(pieces)
+    while len(pieces) > max(1, count):
         position = min(range(len(pieces) - 1), key=lambda index: len(pieces[index]) + len(pieces[index + 1]))
         pieces[position: position + 2] = [pieces[position] + pieces[position + 1]]
     return pieces
+
+
+def ending_parts(text: Any, count: int, names: Iterable[str] = ()) -> list[str]:
+    """The ending in up to ``count`` portions, in the order it is written.
+
+    The first sentence is what the closing day itself brings and stays alone;
+    the consequences are shared out clause by clause, so that three people's
+    fates do not end up in one chapter because they stand in one sentence.
+    """
+    source = str(text or "").strip()
+    sentences = _told_anew([part.strip() for part in _SENTENCE.findall(source) if part.strip()], list(names))
+    if count <= 1 or not sentences:
+        return [source] if source else []
+    pieces = [part.strip() for sentence in sentences[1:] for part in _CLAUSE.findall(sentence) if part.strip()]
+    if len(pieces) < count - 1:
+        return _joined([part.strip() for sentence in sentences for part in _CLAUSE.findall(sentence) if part.strip()], count)
+    return [sentences[0], *_joined(pieces, count - 1)]
 
 
 def finale_lines(finale: Finale, start: int, last_day: str) -> list[str]:

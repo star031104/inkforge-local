@@ -1,10 +1,12 @@
-"""Name the facts that are easy to turn around, and check the story bible against them.
+"""Name the facts that are easy to turn around, and bring the story bible in line with them.
 
 A bible is written by a model that has just read ten thousand characters: the
 rope whose knots are the dead becomes the list of people to evacuate, and
-every later step builds on it.  One call lists what must not be turned
-around, each with a quote; a second reads the bible line by line next to the
-author's text and rewrites only lines whose conflict it can quote.
+every later step builds on it.  First the answers are judged one by one, then
+a call lists what must not be turned around, each with a quote; the program
+sees to it that the author's own comparisons are on that list.  Last, the
+bible is read line by line next to the author's text, and only lines whose
+conflict can be quoted are rewritten.
 """
 from __future__ import annotations
 
@@ -13,9 +15,11 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.planning.answers import settle_answers, unnamed_people
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
+from app.planning.validation import _chinese_bigrams
 from app.story.core_facts import render_core_facts
 from app.story.evidence import verify_quote
 
@@ -24,8 +28,21 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 TEXT_FIELDS = ("central_conflict", "story_engine", "ending_state", "main_plot", "theme_progression")
 LIST_FIELDS = ("stakes_ladder", "major_character_arcs", "subplots", "historical_nodes")
 MAX_FACTS = 8
+MAX_WANTED = 4
+CHECK_ROUNDS = 2
 QUOTE_MATCH = 0.75
+# How much of an author's clause a fact must repeat to stand for it.
+COVERED = 0.5
 _SENTENCE = re.compile(r"[^。！？；\n]+[。！？；]?")
+_CLAUSE = re.compile(r"[^，。！？；：\n]+")
+_NUMBER = "[\\d零一二两三四五六七八九十百千半几多整]"
+# 真正的大潮会早来一个多时辰, 晚了二十分钟, 一个结是一条命: turned around, they spoil the book.
+_DIRECTION = re.compile(
+    r"(?:真正|实际|其实)[^，。！？；：\n]{0,12}?(?P<real>早|晚|多|少|高|低|先|后)"
+    rf"|(?P<time>早|晚|提前|推迟)(?:来|到|了|出)?{_NUMBER}"
+    r"|比[^，。！？；：\n]{1,14}?(?P<than>早|晚|多|少|高|低|大|小|长|短)"
+    r"|一个[^，。！？；：\n]{1,4}就?是(?P<each>一[条个户年天人])"
+)
 
 _TEXT = {"type": "string"}
 CORE_FACTS_SCHEMA = object_schema({
@@ -36,6 +53,50 @@ CORE_FACTS_SCHEMA = object_schema({
         ),
     },
 })
+
+
+def direction_lines(author: str) -> list[tuple[str, str, str]]:
+    """``(sentence, clause, direction)`` for the comparisons the author states."""
+    found = []
+    for sentence in _SENTENCE.findall(author):
+        for clause in _CLAUSE.findall(sentence):
+            if match := _DIRECTION.search(clause):
+                word = next(value for value in match.groupdict().values() if value)
+                found.append((sentence.strip(), clause.strip(), word))
+    return found
+
+
+def _stands_for(line: str, clause: str, direction: str) -> bool:
+    wanted = _chinese_bigrams(clause)
+    return direction in line and len(wanted & _chinese_bigrams(line)) >= COVERED * len(wanted)
+
+
+def wanted_lines(project: dict[str, Any], author: str) -> list[tuple[str, str, str]]:
+    """The author's comparisons a book must not turn around, those of its last fixed day first."""
+    day = _closing_words(project)
+    lines = {clause: (sentence, clause, word) for sentence, clause, word in direction_lines(author)}
+    return sorted(lines.values(), key=lambda row: not day & _chinese_bigrams(row[1]))[:MAX_WANTED]
+
+
+def _closing_words(project: dict[str, Any]) -> set[str]:
+    fixed = project.get("planning", {}).get("fixed_dates", [])
+    return _chinese_bigrams(str(fixed[-1].get("event", ""))) if fixed else set()
+
+
+def with_wanted(
+    project: dict[str, Any], facts: list[dict[str, Any]], wanted: list[tuple[str, str, str]]
+) -> list[dict[str, Any]]:
+    """The author's sentence itself for a comparison no fact covers; the last fixed day comes first."""
+    missing = [
+        {"line": (sentence if len(sentence) <= 80 else clause).rstrip("。；！？"), "wrong": "", "secret": False}
+        for sentence, clause, word in wanted if not any(_stands_for(item["line"], clause, word) for item in facts)
+    ]
+    day = _closing_words(project)
+    of_day = [clause_word for clause_word in wanted if day & _chinese_bigrams(clause_word[1])]
+    return sorted(
+        [*missing, *facts],
+        key=lambda item: not any(_stands_for(item["line"], clause, word) for _sentence, clause, word in of_day),
+    )[:MAX_FACTS]
 
 
 def _answers(bible: dict[str, Any]) -> str:
@@ -102,50 +163,99 @@ def rewrite_bible(bible: dict[str, Any], changes: list[dict[str, str]]) -> dict[
     return fixed
 
 
-async def settle_core_facts(
-    project: dict[str, Any], bible: dict[str, Any], completion: Completion
-) -> tuple[dict[str, Any], list[str]]:
-    """``(bible, notes)``: the bible with ``core_facts`` and in agreement with the author.
-
-    Neither call can stop planning: without them the bible stays as it was.
-    """
-    settings, notes = project.get("settings", {}), []
-    author = "\n".join(part for part in (
+def _author(project: dict[str, Any]) -> str:
+    return "\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 12000, 4000),
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
     ) if part)
-    answers = _answers(bible)
+
+
+async def settle_core_facts(
+    project: dict[str, Any], bible: dict[str, Any], completion: Completion
+) -> tuple[dict[str, Any], list[str]]:
+    """``(bible, notes)`` with ``core_facts``; the author's own comparisons are on the list in any case."""
+    author, answers = _author(project), _answers(bible)
+    wanted = wanted_lines(project, str(project.get("production_spec", "") or project.get("premise", "")))
+    asked = "\n".join(f"- {sentence}" for sentence in dict.fromkeys(row[0] for row in wanted))
+    usable: list[dict[str, Any]] = []
+
+    def validate(result: dict[str, Any]) -> None:
+        usable[:] = usable_core_facts(result, author, answers)
+        lost = [clause for _s, clause, word in wanted if not any(_stands_for(item["line"], clause, word) for item in usable)]
+        if lost:
+            raise ValueError(f"facts 里还缺这几句，方向和数字照作者的写：{'；'.join(lost)}")
+
+    notes: list[str] = []
     try:
-        result, _warnings = await completion(
-            settings,
+        await completion(
+            project.get("settings", {}),
             [
                 {"role": "system", "content": DIRECTOR_CORE_FACTS_PROMPT},
-                {"role": "user", "content": f"{author}\n\n【已经定下的谜底】\n{answers or '没有。'}"},
+                {"role": "user", "content": "\n\n".join(part for part in (
+                    author, f"【已经定下的谜底】\n{answers or '没有。'}", f"【必须写进来的句子】\n{asked}" if asked else "",
+                ) if part)},
             ],
             temperature=0.2, max_tokens=1400, timeout_seconds=180, workload="planning", schema=CORE_FACTS_SCHEMA,
+            validate=validate,
         )
-        bible = {**bible, "core_facts": usable_core_facts(result, author, answers)}
-    except Exception as exc:  # noqa: BLE001 - the book can be planned without this list
-        notes.append(f"没有列出“不能写反的底”，照原规划继续：{str(exc)[:120]}")
-    rows = bible_rows(bible)
-    listed = "\n".join(f"[{code}] {text}" for code, _label, text in rows)
+    except Exception as exc:  # noqa: BLE001 - the author's sentences stand in for the list
+        if not usable:
+            notes.append(f"没有列出“不能写反的底”，照原规划继续：{str(exc)[:120]}")
+    return {**bible, "core_facts": with_wanted(project, usable, wanted)}, notes
+
+
+async def agree_with_author(
+    project: dict[str, Any], bible: dict[str, Any], completion: Completion
+) -> tuple[dict[str, Any], list[str]]:
+    """``(bible, notes)`` with the lines rewritten that clash with the author, the answers or the core facts."""
     facts = render_core_facts({"planning": {"master": bible}})
-    settled = author + (f"\n【不能写反的底】\n{facts}" if facts else "")
-    try:
-        result, _warnings = await completion(
-            settings,
-            [
-                {"role": "system", "content": DIRECTOR_BIBLE_CHECK_PROMPT},
-                {"role": "user", "content": f"{settled}\n\n【全书规划】\n{listed}"},
-            ],
-            temperature=0.1, max_tokens=1800, timeout_seconds=180, workload="planning", schema=CONFLICT_SCHEMA,
-        )
-    except Exception as exc:  # noqa: BLE001 - an unchecked bible is still usable
-        return bible, [*notes, f"全书规划没有和作者原文逐句核对：{str(exc)[:120]}"]
-    changes = accepted_conflicts(result, rows, settled)
+    settled = "\n".join(part for part in (
+        _author(project),
+        f"【不能写反的底】\n{facts}" if facts else "",
+        f"【已经定下的谜底】\n{_answers(bible)}" if bible.get("mystery_answers") else "",
+    ) if part)
+    changes: list[dict[str, str]] = []
+    notes: list[str] = []
+    for _round in range(CHECK_ROUNDS):
+        rows = [row for row in bible_rows(bible) if not row[0].startswith("answer")]
+        listed = "\n".join(f"[{code}] {text}" for code, _label, text in rows)
+        doubts = "\n".join(f"- [{code}] {doubt}" for code, _label, text in rows for doubt in unnamed_people(project, text))
+        try:
+            result, _warnings = await completion(
+                project.get("settings", {}),
+                [
+                    {"role": "system", "content": DIRECTOR_BIBLE_CHECK_PROMPT},
+                    {"role": "user", "content": f"{settled}\n\n【全书规划】\n{listed}" + (
+                        f"\n\n【程序对照人物表找到的（说的是不是这个人，逐条核对）】\n{doubts}" if doubts else ""
+                    )},
+                ],
+                temperature=0.1, max_tokens=1800, timeout_seconds=180, workload="planning", schema=CONFLICT_SCHEMA, think=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - an unchecked bible is still usable
+            notes.append(f"全书规划没有和作者原文逐句核对：{str(exc)[:120]}")
+            break
+        found = accepted_conflicts(result, rows, settled)
+        if not found:
+            break
+        bible = rewrite_bible(bible, found)
+        changes += found
     if changes:
-        notes.append(
-            f"全书规划有 {len(changes)} 句和作者原文相反，已改正："
+        notes.insert(0, (
+            f"全书规划有 {len(changes)} 句和作者原文或谜底相反，已改正："
             + "；".join(f"“{item['before'][:40]}”改成“{item['after'][:40]}”" for item in changes[:3])
-        )
-    return rewrite_bible(bible, changes), notes
+        ))
+    return bible, notes
+
+
+async def settle_bible(
+    project: dict[str, Any], bible: dict[str, Any], completion: Completion
+) -> tuple[dict[str, Any], list[str]]:
+    """Answers, core facts and the rest of the bible, each settled on the one before.
+
+    No step can stop planning: without it the bible stays as it was.
+    """
+    notes: list[str] = []
+    for step in (settle_answers, settle_core_facts, agree_with_author):
+        bible, found = await step(project, bible, completion)
+        notes += found
+    return bible, notes

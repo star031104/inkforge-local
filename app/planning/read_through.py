@@ -5,21 +5,24 @@ same copy is handed over in six chapters, an admission is made twice, and the
 answer to a riddle comes from nowhere.  Reading the whole plan in one go shows
 all of that.  The reader quotes the line and what it clashes with; a rewrite
 is taken only when both quotes exist and the program's own checks do not get
-worse.
+worse.  Chapters that look alike are judged pair by pair at the same time.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
+from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
+from app.planning.answers import unnamed_people
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_READ_THROUGH_PROMPT
-from app.planning.retelling import same_scene
+from app.planning.repeats import Pair, Verdict, alike, judge_pairs, likeness
 from app.planning.rolling_replan import route_is_locked
 from app.planning.route_validation import _audit_route_checkpoint_prefix, _director_routes_before_volume
 from app.planning.validation import _chinese_bigrams, character_name_bigrams
@@ -33,6 +36,14 @@ Row = tuple[str, str, str]
 ROUTE_FIELDS = (("title", "章名"), ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末"))
 ROUNDS = 2
 MAX_DOUBTS = 14
+# A rewritten chapter has to share this much less with its twin.
+LESS_ALIKE = 0.8
+READ_SCHEMA = object_schema({
+    "checked": {"type": "array", "items": object_schema(
+        {"number": {"type": "integer"}, "real": {"type": "boolean"}, "why": {"type": "string"}}, ["number", "real"],
+    )},
+    **CONFLICT_SCHEMA["properties"],
+}, ["conflicts"])
 _GIVE = r"交给|交出|交到|递给|递到|送到|送给|收下|收走|收回|取走|取回|归还|还给|换给|换得|换出|拿走|带走|留下"
 HANDED = re.compile(rf"(?:把|将)(?P<before>[^，。；！？\n把将]{{2,14}}?)(?:{_GIVE})|(?:{_GIVE})了?(?P<after>[^，。；！？\n]{{2,12}})")
 HANDED_CHAPTERS = 3
@@ -111,8 +122,7 @@ def _firsts(chapters: dict[int, str], names: set[str]) -> list[str]:
 
 
 def program_doubts(
-    rows: list[Row], dates: dict[int, str], fixed: list[tuple[str, str]], names: set[str], *,
-    earlier: list[tuple[int, str]] | None = None,
+    rows: list[Row], dates: dict[int, str], fixed: list[tuple[str, str]], names: set[str], project: dict[str, Any] | None = None,
 ) -> list[str]:
     """What the program finds suspicious; the reader decides about each line."""
     chapters = _by_chapter(rows)
@@ -123,13 +133,10 @@ def program_doubts(
         for number, date, text in dated for item in day_slips(text, date)
     ]
     doubts += countdown_doubts(dated, fixed) + _firsts(chapters, names) + _handed_around(chapters, names)
-    order = [*(earlier or []), *chapters.items()]
-    for position, (number, text) in enumerate(order):
-        twin = next(
-            (other for other, before in order[:position] if number in chapters and number - other > 1 and same_scene(text, before, names)), 0
-        )
-        if twin:
-            doubts.append(f"第 {number} 章和第 {twin} 章的场面很像，看是不是同一件事又写了一遍")
+    doubts += [
+        f"第 {number} 章里{'、'.join(found)}，说的是不是这个人" for number, text in chapters.items()
+        if project and (found := unnamed_people(project, text))
+    ]
     titles: dict[str, int] = {}
     for code, _label, text in rows:
         if code.endswith(".title"):
@@ -164,27 +171,101 @@ def with_line(items: list[dict[str, Any]], code: str, text: str) -> list[dict[st
     return fixed
 
 
+def _context(project: dict[str, Any], before: str) -> str:
+    return "\n".join(part for part in (
+        author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
+        f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
+        f"【前面已经定下，不能改】\n{before}" if before else "",
+    ) if part)
+
+
+def _listed(rows: Iterable[Row]) -> str:
+    return "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
+
+
 async def find_clashes(
     project: dict[str, Any], rows: list[Row], *, before: str, doubts: list[str], completion: Completion,
 ) -> list[dict[str, str]]:
     """The accepted rewrites of one reading.  Raises what the model call raises."""
-    author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600)
-    listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
-    settled = "\n".join(part for part in (
-        author,
-        f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
-        f"【前面已经定下，不能改】\n{before}" if before else "",
-        "【程序找到的可疑处（逐条判断，属实就改）】\n" + "\n".join(f"- {text}" for text in doubts) if doubts else "",
-    ) if part)
+    settled = _context(project, before)
+    listed = _listed(rows)
+    numbered = "\n".join(f"{number}. {text}" for number, text in enumerate(doubts, start=1))
+
+    def validate(result: dict[str, Any]) -> None:
+        judged = {str(item.get("number")) for item in result.get("checked") or [] if isinstance(item, dict)}
+        if missing := [str(number) for number in range(1, len(doubts) + 1) if str(number) not in judged]:
+            raise ValueError(f"程序找到的可疑处，第 {'、'.join(missing)} 条没有写进 checked")
+
     result, _warnings = await completion(
         project.get("settings", {}),
         [
             {"role": "system", "content": DIRECTOR_READ_THROUGH_PROMPT},
-            {"role": "user", "content": f"{settled}\n\n【这一卷的计划（还没有动笔）】\n{listed}"},
+            {"role": "user", "content": f"{settled}\n\n【这一卷的计划（还没有动笔）】\n{listed}" + (
+                f"\n\n【程序找到的可疑处（逐条判断，属实就改）】\n{numbered}" if doubts else ""
+            )},
         ],
-        temperature=0.1, max_tokens=2600, timeout_seconds=240, workload="planning", schema=CONFLICT_SCHEMA,
+        temperature=0.1, max_tokens=3000, timeout_seconds=240, workload="planning", schema=READ_SCHEMA,
+        validate=validate, think=True,
     )
     return accepted_conflicts(result, rows, f"{settled}\n{listed}")
+
+
+def _lines(rows: Iterable[Row]) -> dict[int, dict[str, str]]:
+    lines: dict[int, dict[str, str]] = {}
+    for code, _label, text in rows:
+        lines.setdefault(_chapter(code), {})[code.split(".")[1]] = text
+    return lines
+
+
+async def find_repeats(
+    project: dict[str, Any], rows: list[Row], reading: Reading, done: set[Pair], completion: Completion,
+) -> list[Verdict]:
+    """Verdicts on the chapters that look alike; ``done`` learns which pairs were judged."""
+    names, lines = character_name_bigrams(project), _lines(rows)
+    texts = {**dict(reading.earlier), **_by_chapter(rows)}
+    free = set(lines) - reading.kept
+    pairs = alike(texts, names, free, done)
+    if not pairs:
+        return []
+
+    def shown(number: int) -> str:
+        own = [row for row in rows if _chapter(row[0]) == number]
+        return _listed(own) if number in free else f"第{number}章（不能改）：{texts[number]}"
+
+    found = await judge_pairs(
+        project.get("settings", {}), f"{_context(project, reading.before)}\n\n【这一卷的计划（还没有动笔）】\n{_listed(rows)}",
+        pairs, lines, shown, free, completion,
+    )
+    done.update(pairs)
+    return found
+
+
+def _tell_apart(
+    items: list[dict[str, Any]], reading: Reading, verdicts: list[Verdict], names: set[str], done: set[Pair]
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Take the rewrites that make two chapters less alike without spoiling the plan."""
+    taken: list[dict[str, str]] = []
+    changed: set[int] = set()
+    for verdict in verdicts:
+        if verdict.chapter in changed:
+            done.discard(verdict.pair)  # its other half was just rewritten: look again
+            continue
+        trial = items
+        for key, text in verdict.rewrite.items():
+            trial = with_line(trial, f"{verdict.chapter}.{key}", text)
+        old, new = (
+            likeness({**dict(reading.earlier), **_by_chapter(reading.rows(version))}, names).get(verdict.pair, 0.0)
+            for version in (items, trial)
+        )
+        if new > old * LESS_ALIKE or reading.faults(trial) > reading.faults(items):
+            continue
+        before = _lines(reading.rows(items))[verdict.chapter]
+        first = next(iter(verdict.rewrite))
+        taken.append({"label": f"第{verdict.chapter}章", "before": before[first], "after": verdict.rewrite[first]})
+        items = trial
+        changed.add(verdict.chapter)
+    done -= {pair for pair in done if changed & set(pair)}
+    return items, taken
 
 
 async def read_through(
@@ -199,19 +280,31 @@ async def read_through(
     ]
     changes: list[dict[str, str]] = []
     notes: list[str] = []
+    judged: set[Pair] = set()
     for _round in range(ROUNDS):
-        rows = [row for row in reading.rows(items) if _chapter(row[0]) not in reading.kept]
+        every = reading.rows(items)
+        rows = [row for row in every if _chapter(row[0]) not in reading.kept]
         if not rows:
             break
         dates = {int(item["number"]): str(item.get("date") or item.get("story_date") or "") for item in items}
-        doubts = program_doubts(rows, dates, fixed, names, earlier=list(reading.earlier))
-        try:
-            found = await find_clashes(project, rows, before=reading.before, doubts=doubts, completion=completion)
-        except Exception as exc:  # noqa: BLE001 - a plan nobody read through can still be written
-            notes.append(f"{reading.what}没有通读完，照原计划继续：{str(exc)[:120]}")
-            break
-        taken = []
-        for change in found:
+        twins, clashes = await asyncio.gather(
+            find_repeats(project, every, reading, judged, completion),
+            find_clashes(
+                project, rows, before=reading.before, doubts=program_doubts(rows, dates, fixed, names, project),
+                completion=completion,
+            ),
+            return_exceptions=True,
+        )
+        for failed in (twins, clashes):
+            if isinstance(failed, asyncio.CancelledError):
+                raise failed
+            if isinstance(failed, BaseException):
+                notes.append(f"{reading.what}没有通读完，照原计划继续：{str(failed)[:120]}")
+        items, taken = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
+        for change in clashes if isinstance(clashes, list) else []:
+            number, key = change["code"].split(".")
+            if _lines(reading.rows(items)).get(int(number), {}).get(key) != change["before"]:
+                continue  # rewritten a moment ago
             trial = with_line(items, change["code"], change["after"])
             if reading.faults(trial) <= reading.faults(items):
                 items = trial

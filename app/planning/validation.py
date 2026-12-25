@@ -606,11 +606,18 @@ def validate_route_batch(
     *,
     ignore_terms: Any = (),
 ) -> None:
+    """Raise when a new route is unusable or too close to another one.
+
+    Only pairs with a new route in them count: two older chapters that were
+    accepted although they look alike are no fault of the next one.
+    """
     validate_route_shape(result, expected_numbers)
     chapters = result["chapters"]
     combined = previous_routes + chapters
+    first_new = len(previous_routes)
     titles = [re.sub(r"\W+", "", str(item.get("title", ""))) for item in combined]
-    if len(titles) != len(set(titles)):
+    new_titles = titles[first_new:]
+    if any(titles.count(title) > 1 for title in new_titles):
         raise ValueError("章节标题重复，说明拆解没有形成独立事件")
     generic_titles = {
         "初次选择",
@@ -624,7 +631,7 @@ def validate_route_batch(
         "核心选择",
         "卷末余波",
     }
-    if any(title in generic_titles for title in titles):
+    if any(title in generic_titles for title in new_titles):
         raise ValueError("章节标题使用了抽象节拍模板，必须改为具体事件或意象")
     title_bigram_documents: Counter[str] = Counter()
     title_stop_chars = set("第章卷上下中的与和及之")
@@ -637,14 +644,14 @@ def validate_route_batch(
     tired_title_bigrams = [
         bigram
         for bigram, count in title_bigram_documents.items()
-        if count >= 5
+        if count >= 5 and any(bigram in title for title in new_titles)
     ]
     if tired_title_bigrams:
         raise ValueError(
             "章节标题重复使用同一核心意象："
             + "、".join(tired_title_bigrams[:6])
         )
-    for right in range(len(titles)):
+    for right in range(first_new, len(titles)):
         for left in range(right):
             if (
                 min(len(titles[left]), len(titles[right])) >= 4
@@ -660,7 +667,7 @@ def validate_route_batch(
         re.sub(r"[\W_]+", "", str(item.get("goal", "")))
         for item in combined
     ]
-    for right in range(len(goals)):
+    for right in range(first_new, len(goals)):
         for left in range(right):
             minimum_length = min(len(goals[left]), len(goals[right]))
             left_terms = _chinese_bigrams(goals[left])
@@ -690,7 +697,7 @@ def validate_route_batch(
             re.sub(r"[\W_]+", "", str(item.get(field, "")))
             for item in combined
         ]
-        for right in range(len(values)):
+        for right in range(first_new, len(values)):
             for left in range(right):
                 minimum_length = min(len(values[left]), len(values[right]))
                 left_terms = _chinese_bigrams(values[left])

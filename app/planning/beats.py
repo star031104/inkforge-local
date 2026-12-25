@@ -29,7 +29,7 @@ from app.planning.incidents import imagine_incidents
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
 from app.planning.read_through import Reading, beat_rows, read_through
-from app.planning.reveals import known_words, leaks, split_answers
+from app.planning.reveals import known_words, leaks, reveal_duty, split_answers
 from app.planning.route_validation import volume_beat
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
@@ -172,6 +172,23 @@ def unused_people(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
     return people[: min(5, math.ceil(len(people) / max(1, total - index)))]
 
 
+def unmet_newcomers(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[str, Any]]:
+    """People only the answers know, in the first volume where they can still be met before their secret is out."""
+    start, _end = _span(volume)
+    seen = " ".join(
+        _chapter_event(item, number)
+        for item in earlier_volumes(project, volume)
+        for number in range(_span(item)[0], _span(item)[1] + 1)
+    )
+    people: dict[str, dict[str, Any]] = {}
+    for answer in project.get("planning", {}).get("master", {}).get("mystery_answers", []):
+        reveal = int(answer.get("reveal_chapter") or 0)
+        for item in answer.get("newcomers", []):
+            if item["name"] not in seen and (not reveal or reveal > start + 1):
+                people.setdefault(item["name"], {**item, "until": reveal})
+    return list(people.values())
+
+
 def _mystery_duties(project: dict[str, Any], start: int, end: int, *, last: bool) -> list[dict[str, str]]:
     """A clue or an answer for every mystery an earlier volume has not already answered."""
     planning = project.get("planning", {})
@@ -223,12 +240,19 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
     add("S", [str(item) for item in volume.get("subplots", [])][:6])
     duties.extend(_mystery_duties(project, start, end, last=index == total - 1))
     add("D", [f"{item['date']}：{item['event'] or '作者写定的日子'}" for item in dates_in_volume(project, volume)])
-    add("P", [f"让{item['name']}（{str(item.get('role', ''))[:40]}）出场，并且真正影响一件事" for item in unused_people(project, volume)])
+    add("P", [
+        *(f"让{item['name']}（{str(item.get('role', ''))[:40]}）出场，并且真正影响一件事" for item in unused_people(project, volume)),
+        *(
+            f"让{item['name']}（{item['identity'] or '书中人物'}）{f'在第 {until} 章之前' if (until := item['until']) else ''}"
+            "以平常身份出场办一件事，看不出和谜团有关" for item in unmet_newcomers(project, volume)
+        ),
+    ])
     if index == total - 1:
         ending = planning.get("master", {}).get("ending_state") or volume.get("ending_state", "")
         finale = volume_finale(project, volume)
         chapters = len(finale.after) + 1 if finale else max(1, ending_chapters(start, end))
-        for number, part in enumerate(ending_parts(ending, chapters), start=1):
+        people = [name for item in project.get("characters", []) if isinstance(item, dict) for name in _names(item)]
+        for number, part in enumerate(ending_parts(ending, chapters, people), start=1):
             when = f"{finale.date}当天的结果" if finale and number == 1 else "高潮之后的后果，单独写一章"
             duties.append({"code": f"E{number}", "kind": "E", "text": f"{when}：{part}", "part": part})
     return duties
@@ -305,7 +329,7 @@ def _step(duty: dict[str, str], last: bool) -> str:
         return f"支线“{name}”往前走一步，走到哪里以本章事件为准"
     if duty["kind"] == "M":
         if duty.get("revealed") and last:
-            return f"揭开谜团“{duty['question']}”" + (f"：{duty['truth']}" if duty.get("truth") else "")
+            return reveal_duty(duty["question"]) + (f"：{duty['truth']}" if duty.get("truth") else "")
         return f"给谜团“{duty['question']}”留一条读者看得见的线索，不揭开"
     return duty["text"]
 

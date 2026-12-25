@@ -259,6 +259,8 @@ def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, exp
                 {"number": number, "date": f"五月初{'一二三四五六七'[number - 1]}", "event": f"使者在第{number}处渡口拒收第{number}份盟书"}
                 for number in range(1, 8)
             ]}, []
+        if "pairs" in (kwargs.get("schema") or {}).get("properties", {}):
+            return {"pairs": []}, []
         if "conflicts" in (kwargs.get("schema") or {}).get("properties", {}):
             readings.append(user)
             return {"conflicts": []}, []
@@ -321,6 +323,8 @@ def test_volume_planning_keeps_batches_that_follow_the_beat_sheet(monkeypatch, w
                 {"number": number, "date": f"五月初{'一二三四五六七'[number - 1]}", "event": f"使者在第{number}处渡口拒收第{number}份盟书"}
                 for number in range(1, 8)
             ]}, []
+        if "pairs" in (kwargs.get("schema") or {}).get("properties", {}):
+            return {"pairs": []}, []
         if "conflicts" in (kwargs.get("schema") or {}).get("properties", {}):
             return {"conflicts": []}, []
         asked.append(user)

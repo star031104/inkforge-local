@@ -132,6 +132,11 @@ def normalize_mystery_answers(value: Any) -> list[dict[str, Any]]:
                 "question": question[:120], "truth": truth[:400],
                 "reveal": str(item.get("reveal", "") or "").strip()[:200],
                 "reveal_chapter": _chapter_number(item.get("reveal_chapter")),
+                # People only the answer names: they have to be met before they are unmasked.
+                "newcomers": [
+                    {"name": str(person["name"]).strip()[:12], "identity": str(person.get("identity", "") or "").strip()[:40]}
+                    for person in item.get("newcomers") or [] if isinstance(person, dict) and str(person.get("name", "")).strip()
+                ][:4],
             })
     return answers[:8]
 

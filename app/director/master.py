@@ -12,6 +12,7 @@ from app.planning.validation import (
 )
 from app.planning.route_validation import _audit_route_checkpoint_prefix
 from app.planning.model import apply_volume_routes, normalize_master_plan, planned_volume_count
+from app.planning.reveals import settle_reveals
 from app.llm.providers import is_local_endpoint
 from app.director.context import DirectorContext
 
@@ -257,6 +258,7 @@ def install(ctx: DirectorContext) -> None:
                 )
                 beats, beat_warnings = await director_volume_beats(project, volume)
                 volume["beats"] = beats
+                settle_reveals(project["planning"].get("master", {}).get("mystery_answers"), beats)
                 project = store.save(project["id"], project, reason=f"director-volume-{index + 1}-beats")
                 volume = project["planning"]["volumes"][index]
                 for warning in beat_warnings:

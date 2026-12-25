@@ -66,7 +66,7 @@ from app.planning.beats import (
     render_beats,
     volume_ledger,
 )
-from app.planning.core_facts import settle_core_facts
+from app.planning.core_facts import settle_bible
 from app.planning.opening import author_anchors, author_block, create_opening_steps
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
@@ -182,7 +182,7 @@ def create_director_planning_service(
             token_ceiling=4600 if local else 8000,
         )
         bible["reader_anchors"] = author_anchors(bible.get("reader_anchors"), project)
-        bible, notes = await settle_core_facts(project, bible, structured_completion)
+        bible, notes = await settle_bible(project, bible, structured_completion)
         return bible, warnings + notes
 
 

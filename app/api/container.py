@@ -77,6 +77,7 @@ async def structured_completion(
     token_ceiling: int | None = None,
     workload: str = "planning",
     schema: dict[str, Any] | None = None,
+    think: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """Compatibility facade while workflows migrate into dedicated services."""
     return await run_structured_completion(
@@ -90,6 +91,7 @@ async def structured_completion(
         workload=workload,
         error_detail=planning_exception_detail,
         schema=schema,
+        think=think,
     )
 
 

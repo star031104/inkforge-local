@@ -67,6 +67,20 @@ def schedule_text(answers: Any, start: int, end: int, total: int) -> str:
     return "\n".join(lines) or "没有单独列出的谜团。"
 
 
+def reveal_duty(question: str) -> str:
+    """How a beat says that its chapter answers a mystery."""
+    return f"揭开谜团“{question}”"
+
+
+def settle_reveals(answers: Any, beats: list[dict[str, Any]]) -> None:
+    """Give each answer the chapter whose beat reveals it: writer, critics and later volumes go by that number."""
+    for answer in answers if isinstance(answers, list) else []:
+        duty = reveal_duty(str(answer.get("question", "")))
+        told = [int(item["number"]) for item in beats if any(str(text).startswith(duty) for text in item.get("duties", []))]
+        if told:
+            answer["reveal_chapter"] = max(told)
+
+
 def known_words(project: dict[str, Any]) -> set[str]:
     """Everything the author already said, plus names: repeating it gives nothing away."""
     text = " ".join(str(project.get(key, "") or "") for key in ("production_spec", "premise"))

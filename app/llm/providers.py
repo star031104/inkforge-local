@@ -122,6 +122,8 @@ class PayloadOptions:
     json_schema_name: str = "inkforge_output"
     logit_bias: dict[str, float] | None = None
     cache_prompt: bool | None = None
+    # Reason before the JSON answer, where the provider has a switch for it.
+    think: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -468,13 +470,18 @@ def build_chat_payload(
     if caps.repeat_penalty:
         payload["repeat_penalty"] = float(settings.get("repeat_penalty", 1.08))
 
-    thinking = False if json_mode else bool(settings.get("enable_thinking", False))
+    thinking = bool(settings.get("enable_thinking", False))
+    if json_mode:
+        thinking = bool(options and options.think and caps.thinking_object)
     if caps.chat_template_kwargs:
         payload["chat_template_kwargs"] = {"enable_thinking": thinking}
     if caps.reasoning_budget and not thinking:
         payload["reasoning_budget"] = 0
     if caps.thinking_object:
         payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
+        if thinking:
+            # DeepSeek takes no smaller top_p while it reasons.
+            payload["top_p"] = max(0.95, payload["top_p"])
 
     if stream and wants_stream_usage(settings, caps):
         payload["stream_options"] = {"include_usage": True}

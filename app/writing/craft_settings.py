@@ -26,6 +26,8 @@ Keys (settings):
     plan_facts              bool  – compare each chapter plan with what already happened and correct
                                     lines that contradict it (default True)
     critic_second_look      bool  – a second reading of serious findings before they count (default True)
+    think_checks            bool  – let DeepSeek and GLM reason before they answer a check that
+                                    compares many lines; prose is never affected (default True)
     literary_review         bool  – director adds a non-blocking literary note per chapter (default True)
     story_upkeep            bool  – at the end of an arc, write its digest and settle old threads (default True)
     scene_writing           bool  – director writes planned scenes one by one (default False)
@@ -59,6 +61,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "plan_review": True,
     "plan_facts": True,
     "critic_second_look": True,
+    "think_checks": True,
     "literary_review": True,
     "story_upkeep": True,
     "scene_writing": False,

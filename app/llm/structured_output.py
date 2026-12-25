@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -25,6 +26,11 @@ __all__ = [
     "require_schema",
     "structured_completion",
 ]
+
+# Reasoning counts as output: this much on top of the answer, or none at all.
+THINKING_TOKENS = 20000
+MIN_THINKING_TOKENS = 4000
+THINKING_SECONDS = 600
 
 
 def _escape_control_chars_in_json_strings(text: str) -> str:
@@ -101,6 +107,14 @@ def parse_json_response(raw: str) -> dict[str, Any]:
     return parsed
 
 
+def _thinking_room(settings: dict[str, Any], messages: list[dict[str, str]], answer_tokens: int) -> int:
+    """Tokens to reason with before the answer; 0 without a switch for it or without the space."""
+    if settings.get("think_checks", True) is False or not resolve_capabilities(settings).thinking_object:
+        return 0
+    room = fit_output_tokens(settings, messages, answer_tokens + THINKING_TOKENS) - answer_tokens
+    return room if room >= MIN_THINKING_TOKENS else 0
+
+
 async def structured_completion(
     settings: dict[str, Any],
     messages: list[dict[str, str]],
@@ -113,12 +127,15 @@ async def structured_completion(
     workload: str = "planning",
     error_detail: Callable[[Exception], str] = str,
     schema: dict[str, Any] | None = None,
+    think: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """Generate validated JSON and retry once for malformed or rejected output.
 
     ``schema`` enables constrained decoding when the endpoint supports it
     (llama.cpp ``json_schema`` / vLLM ``response_format``); other endpoints
-    keep ``json_object`` plus the bounded repair below.
+    keep ``json_object`` plus the bounded repair below.  ``think`` lets the
+    model reason first where the provider has a switch for it: for checks that
+    compare many lines, not for prose or plain extraction.
     """
     routed = settings_for_workload(settings, workload)
     routed["_workload"] = workload
@@ -142,6 +159,10 @@ async def structured_completion(
         max_tokens = adapted
     requested_tokens = max_tokens
     max_tokens = fit_output_tokens(routed, messages, max_tokens)
+    room = _thinking_room(routed, messages, max_tokens) if think else 0
+    if room:
+        options = replace(options or PayloadOptions(), think=True)
+        timeout_seconds = max(timeout_seconds, THINKING_SECONDS)
     schema_state = {"options": options}
 
     async def ask(call_messages: list[dict[str, str]], **kwargs: Any) -> str:
@@ -152,12 +173,13 @@ async def structured_completion(
             )
         except httpx.HTTPStatusError as exc:
             # Some servers advertise constrained decoding but reject a given
-            # schema (older llama.cpp grammar converter, vLLM backends).  Drop
-            # the schema once and fall back to plain json_object mode.
+            # schema (older llama.cpp grammar converter, vLLM backends), or
+            # JSON output while reasoning.  Fall back to plain json_object mode.
             if schema_state["options"] is None or exc.response is None or exc.response.status_code != 400:
                 raise
+            refused = "先思考再输出 JSON" if schema_state["options"].think else "JSON Schema 约束"
             schema_state["options"] = None
-            warnings.append("模型服务拒绝了 JSON Schema 约束（400），已改用普通 JSON 模式")
+            warnings.append(f"模型服务拒绝了 {refused}（400），已改用普通 JSON 模式")
             return await chat_once(
                 routed, call_messages, json_mode=True, timeout_seconds=timeout_seconds,
                 options=None, **kwargs,
@@ -166,7 +188,7 @@ async def structured_completion(
     if max_tokens < requested_tokens:
         warnings.append(f"保留全部输入，按剩余上下文将本批输出预算调整为 {max_tokens} tokens")
     try:
-        raw = await ask(messages, temperature=temperature, max_tokens=max_tokens)
+        raw = await ask(messages, temperature=temperature, max_tokens=max_tokens + room)
         result = parse_json_response(raw)
         if validate:
             validate(result)
@@ -191,11 +213,15 @@ async def structured_completion(
             ),
         })
         truncated = isinstance(first_error, ModelOutputTruncatedError)
+        if truncated and room:
+            # It reasoned up to the limit; the answer itself was never too long.
+            room, truncated = 0, False
+            schema_state["options"] = options and replace(options, think=False)
         # A truncated answer needs real headroom, not +256 tokens: double the
         # allowance (bounded by the caller's ceiling and the context window).
         grown = max_tokens * 2 if truncated else max_tokens + 256
         ceiling = token_ceiling or (max_tokens * 2 if truncated else 8192)
-        retry_tokens = fit_output_tokens(routed, retry_messages, min(ceiling, grown))
+        retry_tokens = fit_output_tokens(routed, retry_messages, min(ceiling, grown) + room)
         raw = await ask(
             retry_messages,
             temperature=max(0.48, temperature) if quality_failure else min(0.15, temperature),

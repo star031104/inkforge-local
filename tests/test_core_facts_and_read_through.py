@@ -5,7 +5,17 @@ import asyncio
 from copy import deepcopy
 
 from app.planning.conflicts import accepted_conflicts
-from app.planning.core_facts import bible_rows, rewrite_bible, settle_core_facts, usable_core_facts
+from app.planning.answers import settle_answers, titles, unnamed_people
+from app.planning.core_facts import (
+    bible_rows,
+    direction_lines,
+    rewrite_bible,
+    settle_bible,
+    settle_core_facts,
+    usable_core_facts,
+    with_wanted,
+    wanted_lines,
+)
 from app.planning.model import normalize_master_plan
 from app.planning.opening import author_block
 from app.planning.read_through import (
@@ -71,13 +81,85 @@ def test_a_fact_needs_a_quote_and_what_only_the_answers_say_is_secret():
     assert normalize_core_facts([{"line": " 甲 ", "wrong": None}, {"line": ""}, "坏的"]) == [{"line": "甲", "wrong": "", "secret": False}]
 
 
+def _checked(options: dict, result: dict) -> tuple[dict, list]:
+    """What the app's own completion does with a reply: the caller's check comes first."""
+    if options.get("validate"):
+        options["validate"](result)
+    return result, []
+
+
+def test_the_authors_own_comparisons_are_always_on_the_list():
+    lines = [(clause, word) for _sentence, clause, word in direction_lines(AUTHOR)]
+    assert lines == [("真正的大潮要早一个多时辰到", "早"), ("一个结是一条人命", "一条")]
+    project = _project()
+    project["planning"]["fixed_dates"] = [{"date": "五月初三", "event": "开头"}, {"date": "八月十八", "event": "大潮"}]
+    wanted = wanted_lines(project, "他晚了二十分钟才报。" + AUTHOR)
+    assert [row[1] for row in wanted] == ["真正的大潮要早一个多时辰到", "晚了二十分钟才报", "一个结是一条人命"] or wanted[0][2] == "早"
+    # A list without the tide gets the author's sentence, and what decides the last day comes first.
+    facts = with_wanted(project, [dict(KNOTS), {**TIDE, "line": "真正的大潮比官历晚一个多时辰到"}], wanted)
+    assert facts[0]["line"] == "官历写着八月十八未时三刻大潮，真正的大潮要早一个多时辰到" and facts[0]["secret"] is False
+    assert with_wanted(project, [dict(KNOTS), dict(TIDE)], wanted[:1])[0] == TIDE
+    asked = []
+
+    async def model(_settings, messages, **options):
+        asked.append(messages[1]["content"])
+        return _checked(options, {"facts": [{"line": "崔守拙看见了推人的人", "wrong": "没看见", "quote": "崔守拙看见了是谁把宋九推下望潮台"}]})
+
+    bible, notes = asyncio.run(settle_core_facts(project, _bible(), model))
+    assert "【必须写进来的句子】\n- 官历写着八月十八未时三刻大潮" in asked[0] and notes == []
+    assert len(bible["core_facts"]) == 3 and "早一个多时辰" in bible["core_facts"][0]["line"], "the refused list still counts"
+
+
+def test_an_answer_names_people_and_not_an_office_that_is_somebody():
+    project = _project(characters=[
+        {"id": "a", "name": "宋九", "aliases": ["孟川"], "role": "潮房书手", "description": ""},
+        {"id": "b", "name": "钟四娘", "role": "宇字塘段长，管六十二户", "description": "宇字塘段长，二十九岁"},
+        {"id": "c", "name": "豆子", "role": "十一岁，夜里挂灯", "description": ""},
+        {"id": "d", "name": "老赵", "role": "盐户，话少", "description": ""}, {"id": "e", "name": "老钱", "role": "盐户", "description": ""},
+        {"id": "f", "name": "老孙", "role": "过塘盐户，独居", "description": ""},
+    ])
+    assert titles(project) == {"潮房书手": ["宋九", "孟川"], "宇字塘段长": ["钟四娘"], "过塘盐户": ["老孙"]}
+    assert unnamed_people(project, "推他的是宇字塘段长。宇字塘段长钟四娘不在场") == ["“宇字塘段长”就是钟四娘"]
+    accused = {**ANSWER, "truth": "宇字塘段长与闸官约宋九上望潮台，怕他查缺页，把他推下去"}
+    settled = {"number": 1, "people": [{"name": "冯七", "identity": "宇字塘的闸官", "why": "怕缺页的事露出来"}],
+               "problem": "宇字塘段长就是钟四娘，她是主角的同伴", "truth": "闸官冯七约宋九上望潮台，怕他查缺页，把他推下去", "reveal": "崔守拙说出来"}
+    replies = [{"answers": [{**settled, "truth": accused["truth"]}]}, {"answers": []}, {"answers": [settled]}]
+    asked = []
+
+    async def model(_settings, messages, **options):
+        asked.append((messages[1]["content"], options["think"]))
+        for reply in replies:
+            try:
+                return _checked(options, reply)
+            except ValueError as exc:
+                asked.append((str(exc), True))
+        raise ValueError("没有可用的回答")
+
+    bible, notes = asyncio.run(settle_answers(project, _bible(mystery_answers=[accused]), model))
+    answer = bible["mystery_answers"][0]
+    assert answer["truth"] == settled["truth"] and answer["reveal_chapter"] == 21 and "谜底“是谁推宋九下望潮台”改过" in notes[0]
+    assert answer["newcomers"] == [{"name": "冯七", "identity": "宇字塘的闸官"}]
+    assert "第 1 条写的“宇字塘段长”就是钟四娘" in asked[0][0] and "【人物表】\n- 宋九／孟川：潮房书手" in asked[0][0]
+    assert "真是这个人做的就写名字" in asked[1][0] and "没有给出结论" in asked[2][0]
+    replies.pop()
+    same, notes = asyncio.run(settle_answers(project, _bible(mystery_answers=[accused]), model))
+    assert same["mystery_answers"] == [accused] and "谜底没有逐条核对" in notes[0]
+
+
 def test_the_bible_is_read_against_the_author_sentence_by_sentence():
     asked = []
 
     async def model(_settings, messages, **options):
         asked.append(messages[1]["content"])
+        if "answers" in options["schema"]["properties"]:
+            return _checked(options, {"answers": [{"number": 1, "people": [], "truth": ANSWER["truth"], "reveal": ""}]})
         if "facts" in options["schema"]["properties"]:
-            return {"facts": [{"line": TIDE["line"], "wrong": TIDE["wrong"], "quote": "真正的大潮要早一个多时辰到", "secret": False}]}, []
+            return _checked(options, {"facts": [
+                {"line": TIDE["line"], "wrong": TIDE["wrong"], "quote": "真正的大潮要早一个多时辰到", "secret": False},
+                {"line": "一个结是一条人命", "wrong": "一个结是一户人家", "quote": "一个结是一条人命", "secret": False},
+            ]})
+        if "【全书规划】" in asked[-1] and "[central_conflict.1] 大潮会比官历早到" in asked[-1]:
+            return {"conflicts": []}, []
         return {"conflicts": [
             {"code": "central_conflict.1", "quote": "大潮会比官历晚到", "fact": "真正的大潮要早一个多时辰到", "rewrite": "大潮会比官历早到一个多时辰"},
             {"code": "ending_state.1", "quote": "变成了撤离名单", "fact": "一个结是一条人命", "rewrite": "一百一十八个死者的名字刻上了塘碑，盐户都走了"},
@@ -85,21 +167,23 @@ def test_the_bible_is_read_against_the_author_sentence_by_sentence():
             {"code": "answer1.truth", "quote": "书吏冯七推宋九下台", "fact": "正文里没有的一句依据", "rewrite": "韩敬斋推宋九下台"},
         ]}, []
 
-    bible, notes = asyncio.run(settle_core_facts(_project(), _bible(), model))
-    assert [item["line"] for item in bible["core_facts"]] == [TIDE["line"]]
+    bible, notes = asyncio.run(settle_bible(_project(), _bible(), model))
+    assert [item["line"] for item in bible["core_facts"]] == [TIDE["line"], "一个结是一条人命"]
     assert bible["central_conflict"] == "大潮会比官历早到一个多时辰。官府只认官历！"
     assert bible["ending_state"] == "一百一十八个死者的名字刻上了塘碑，盐户都走了。塘保住了一半。"
     assert bible["subplots"] == ["钟四娘的绳结", "豆子点灯"] and bible["mystery_answers"][0]["truth"] == ANSWER["truth"]
-    assert "有 2 句和作者原文相反" in notes[0]
-    assert "【不能写反的底】" in asked[1] and "[ending_state.2] 塘保住了一半。" in asked[1]
+    assert "有 2 句和作者原文或谜底相反" in notes[0] and len(asked) == 4
+    assert "【不能写反的底】" in asked[2] and "[ending_state.2] 塘保住了一半。" in asked[2]
+    assert "【已经定下的谜底】\n- 是谁推宋九下望潮台书吏冯七推宋九下台" in asked[2] and "[answer1.truth]" not in asked[2]
     volume = {"title": "上卷", "synopsis": "他量水。", "goal": "量水", "chapter_count": 6}
     assert normalize_master_plan({**bible, "volumes": [volume]}, 6)["master"]["core_facts"][0]["line"] == TIDE["line"]
 
     async def broken(*_args, **_options):
         raise ValueError("没有回答")
 
-    same, notes = asyncio.run(settle_core_facts(_project(), _bible(), broken))
-    assert same == _bible() and len(notes) == 2
+    same, notes = asyncio.run(settle_bible(_project(), _bible(), broken))
+    assert {**same, "core_facts": []} == {**_bible(), "core_facts": []} and len(notes) == 3
+    assert "早一个多时辰" in same["core_facts"][0]["line"], "the author's own sentences need no model"
     changed = rewrite_bible(_bible(), [{"code": "answer1.truth", "after": "冯七推的"}, {"code": "subplots.1", "after": "绳结是死者"}])
     assert changed["mystery_answers"][0]["truth"] == "冯七推的" and changed["subplots"][0] == "绳结是死者"
     assert ("answer1.truth", "谜底", ANSWER["truth"]) in bible_rows(_bible())
@@ -170,7 +254,9 @@ def test_a_reading_changes_only_proven_lines_that_do_no_harm():
     ]
     asked = []
 
-    async def model(_settings, messages, **_options):
+    async def model(_settings, messages, **options):
+        if "pairs" in options["schema"]["properties"]:
+            return _checked(options, {"pairs": [{"number": number, "both": "无", "same": False} for number in range(1, 13)]})
         asked.append(messages[1]["content"])
         if len(asked) > 1:
             return {"conflicts": []}, []
@@ -212,9 +298,12 @@ def test_written_and_locked_chapters_are_read_but_not_rewritten():
     project = _project(chapters=chapters)
     volume = project["planning"]["volumes"][0]
     volume["chapters"] = deepcopy(routes)
-    asked = []
+    asked, pairs = [], []
 
-    async def model(_settings, messages, **_options):
+    async def model(_settings, messages, **options):
+        if "pairs" in options["schema"]["properties"]:
+            pairs.append(messages[1]["content"])
+            return {"pairs": []}, []
         asked.append(messages[1]["content"])
         return {"conflicts": [{
             "code": "5.goal", "quote": "宋九做第5件事", "fact": "宋九做第4件事", "rewrite": "宋九带豆子去看宇字塘",

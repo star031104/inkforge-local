@@ -41,7 +41,7 @@ from app.planning.beats import (
     reserved_notes,
     volume_ledger,
 )
-from app.planning.core_facts import settle_core_facts
+from app.planning.core_facts import settle_bible
 from app.planning.opening import author_block
 from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
@@ -445,7 +445,7 @@ def build_planning_handlers(
                 minimum_chars=minimum_outline,
             )
             core["full_outline"] = outline_text
-            core, core_notes = await settle_core_facts(
+            core, core_notes = await settle_bible(
                 project, core, partial(structured_completion, workload="planning")
             )
             core_warnings = [*core_warnings, *outline_warnings, *core_notes]
