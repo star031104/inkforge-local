@@ -7,8 +7,9 @@ from typing import Any
 from app.writing.requests import ChapterActionRequest
 from app.core.clock import utc_now
 from app.writing.prose import _prose_looks_truncated, _trim_incomplete_prose_tail
-from app.review.editorial_workflow import enqueue_repair, lock_chapter
+from app.review.editorial_workflow import enqueue_repair, lock_chapter, stable_hash
 from app.story.memory_extraction import local_memory_result
+from app.story.memory_integrity import get_memory_commit, mark_memory_commit
 from app.review.manuscript_quality import manuscript_health_report
 from app.llm.errors import planning_exception_detail
 from app.llm.telemetry import usage_scope
@@ -50,13 +51,22 @@ def _near_miss(audit: dict, threshold: int) -> bool:
     return not has_high and int(audit.get("score", 0) or 0) >= threshold - 10
 
 
-def _needs_provisional_memory(chapter: dict) -> bool:
-    """An adopted chapter that failed review and was never remembered."""
-    return (
-        str(chapter.get("authority_state", "")) == "reviewed"
-        and str(chapter.get("memory_status", "")) in {"quarantined", "provisional_pending"}
-        and len(str(chapter.get("content", "")).strip()) >= 100
-    )
+def _missing_memory(chapter: dict) -> str:
+    """``"provisional"``, ``"accepted"`` or ``""``: written text no memory covers."""
+    content = str(chapter.get("content", "")).strip()
+    state, status = str(chapter.get("authority_state", "")), str(chapter.get("memory_status", ""))
+    if len(content) < 100 or chapter.get("memory_stale"):
+        return ""
+    if state == "reviewed" and status in {"quarantined", "provisional_pending"}:
+        return "provisional"
+    if (
+        state == "locked"
+        and status in {"settlement_pending", "state_degraded"}
+        and not chapter.get("settlement")
+        and chapter.get("locked_content_hash") == stable_hash(content)
+    ):
+        return "accepted"  # approved, but its extraction was interrupted
+    return ""
 
 
 def install(ctx: DirectorContext) -> None:
@@ -101,45 +111,87 @@ def install(ctx: DirectorContext) -> None:
             _director_event(task, f"《{title}》整卷回顾未完成（不影响继续写作）：{str(exc)[:200]}", "warning")
         return project
 
-    async def _settle_provisional(
+    async def _settle_written(
         task: dict[str, Any], project: dict[str, Any], index: int, audit: dict[str, Any],
-        *, settle_ledger: bool = True,
+        *, provisional: bool = True, settle_ledger: bool = True,
     ) -> list[str]:
-        """Remember an adopted chapter that did not pass; never stops the run.
+        """Remember a chapter whose text is already in the book; never stops the run.
 
-        Same evidence-checked extraction as an accepted chapter.  The settlement
-        is marked provisional so an approved revision replaces it.
+        Same evidence-checked extraction as a freshly accepted chapter.  With
+        ``provisional`` the settlement is marked, so an approved revision
+        replaces it.
         """
         chapter = project["chapters"][index]
         draft = str(chapter.get("content", ""))
+        unsettled = "quarantined" if provisional else str(chapter.get("memory_status", ""))
+
+        def failed(reason: str) -> list[str]:
+            chapter["memory_status"] = unsettled
+            detail = f"第 {index + 1} 章记忆没有写入：{reason}"
+            _director_event(task, detail, "warning")
+            return [detail]
+
         boundary = int(project.get("memory", {}).get("stale_from_chapter", 0) or 0)
         if boundary and boundary != index + 1:
             # Settling out of order is refused; do not pay for the extraction.
-            chapter["memory_status"] = "quarantined"
-            detail = f"第 {index + 1} 章暂定记忆没有写入：请先从第 {boundary} 章起重新结算记忆"
-            _director_event(task, detail, "warning")
-            return [detail]
-        chapter["memory_status"] = "provisional_pending"
+            return failed(f"请先从第 {boundary} 章起重新结算记忆")
+        if provisional:
+            chapter["memory_status"] = "provisional_pending"
         try:
             memory = await _director_chapter_memory(project, chapter, draft)
             _apply_director_memory(project, chapter, memory)
             await _director_repair_memory(task, project, chapter)
-            chapter["settlement"]["provisional"] = True
             if settle_ledger:
                 _director_settle_hooks(task, project, chapter, index, draft, audit)
+            warnings = [str(item) for item in memory.get("warnings", [])]
+            if not provisional:
+                commit_id = str(chapter.get("memory_commit_id", ""))
+                if get_memory_commit(project, commit_id):
+                    mark_memory_commit(project, chapter, commit_id, "committed", warnings=warnings)
+                chapter["memory_status"] = "committed"
+                return warnings
         except TaskStoppedError:
             raise
         except Exception as exc:  # noqa: BLE001 - writing goes on, the next run retries
-            chapter["memory_status"] = "quarantined"
-            detail = f"第 {index + 1} 章暂定记忆没有写入：{planning_exception_detail(exc)}"
-            _director_event(task, detail, "warning")
-            return [detail]
+            return failed(planning_exception_detail(exc))
+        chapter["settlement"]["provisional"] = True
         chapter["memory_status"] = "provisional"
-        return ["本章未过审，内容以暂定记忆保存，精修通过后会重新提取", *memory.get("warnings", [])]
+        return ["本章未过审，内容以暂定记忆保存，精修通过后会重新提取", *warnings]
+
+    async def _fill_memory_gaps(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+        """Settle written chapters the memory missed, before writing after them."""
+        count = len(project.get("chapters", []))
+        for index in range(count):
+            chapter = project["chapters"][index]
+            kind = _missing_memory(chapter)
+            if not kind:
+                continue
+            with usage_scope(task["project_id"], chapter.get("id", "")):
+                _save_director_task(task, f"第 {index + 1} 章已在书稿中但缺少记忆，正在补写")
+                is_latest = not any(
+                    str(item.get("content", "")).strip() for item in project["chapters"][index + 1:]
+                )
+                warnings = await _settle_written(
+                    task, project, index, {}, provisional=kind == "provisional",
+                    # Accepted chapters met the hook ledger when they were accepted;
+                    # an older chapter must not open hooks later ones already passed.
+                    settle_ledger=kind == "provisional" and is_latest,
+                )
+                chapter.setdefault("execution", {})["warnings"] = warnings
+                project = store.save(
+                    project["id"], project, reason=f"director-chapter-{index + 1}-memory-filled"
+                )
+                checkpoint = task.get("chapter_draft_checkpoint") or {}
+                if checkpoint.get("chapter_id") == chapter.get("id"):
+                    task.pop("chapter_draft_checkpoint", None)
+                    task.pop("prose_stream_checkpoint", None)
+                    task["completed_chapters"] = index + 1
+                _save_director_task(task, f"第 {index + 1} 章记忆补写结束")
+        return project
 
     async def _run_chapters_phase(task: dict[str, Any], config: dict[str, Any]) -> None:
         """Per chapter: plan → draft → audit/revise → lock → memory settlement."""
-        project = store.get(task["project_id"])
+        project = await _fill_memory_gaps(task, store.get(task["project_id"]))
         chapters = project.get("chapters", [])
         for index in range(int(task.get("chapter_index", 0)), len(chapters)):
             chapter = project["chapters"][index]
@@ -147,27 +199,6 @@ def install(ctx: DirectorContext) -> None:
                 task["current_chapter"] = index + 1
                 task = _save_director_task(task, f"第 {index + 1}/{len(chapters)} 章：正在细化《{chapter.get('title', '')}》")
                 if chapter.get("content", "").strip():
-                    if _needs_provisional_memory(chapter):
-                        # Interrupted before settlement, or written by a version
-                        # that kept unapproved chapters out of the memory.
-                        task = _save_director_task(
-                            task, f"第 {index + 1} 章未过审但已在书稿中，正在补写暂定记忆"
-                        )
-                        later_written = any(
-                            str(item.get("content", "")).strip() for item in chapters[index + 1:]
-                        )
-                        memory_warnings = await _settle_provisional(
-                            task, project, index, {}, settle_ledger=not later_written
-                        )
-                        chapter["execution"]["warnings"] = memory_warnings
-                        project = store.save(
-                            project["id"], project,
-                            reason=f"director-chapter-{index + 1}-provisional-memory",
-                        )
-                        chapter = project["chapters"][index]
-                        task["completed_chapters"] = index + 1
-                        task.pop("chapter_draft_checkpoint", None)
-                        task.pop("prose_stream_checkpoint", None)
                     if chapter.get("execution", {}).get("status") == "memory_pending":
                         draft = str(chapter["content"])
                         task = _save_director_task(
@@ -589,7 +620,7 @@ def install(ctx: DirectorContext) -> None:
                     task = _save_director_task(
                         task, f"第 {index + 1} 章未过审，正文已保留，正在写入暂定记忆", "warning"
                     )
-                    memory_warnings = await _settle_provisional(task, project, index, audit)
+                    memory_warnings = await _settle_written(task, project, index, audit)
                     for issue in _audit_issues(audit):
                         enqueue_repair(project, chapter, issue, source="director")
                 if isinstance(memory, dict) and memory.get("fallback"):

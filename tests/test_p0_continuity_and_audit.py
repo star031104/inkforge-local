@@ -16,11 +16,13 @@ from app.review.editorial_policy import (
     audit_failure_reasons,
     locate_excerpts,
 )
+from app.review.editorial_workflow import lock_chapter
 from app.review.local_quality import local_quality_check
 from app.review.memory_settlement import _apply_director_memory
 from app.storage.project_store import ProjectStore
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_closing_state, previous_ending_text
 from app.story.evidence import penalty_total, stable_audit_result
+from app.story.memory_integrity import begin_memory_commit
 from app.story.temporal_context import chapter_context
 from app.writing.context_builder import build_prompt
 from app.writing.requests import ChapterActionRequest
@@ -103,8 +105,10 @@ def book(monkeypatch, tmp_path):
 
 
 def _run(store, project, **config) -> dict:
+    written = [bool(c["content"]) for c in store.get(project["id"])["chapters"]]
     task = store.create_director_task(project["id"], {
-        "phase": "chapters", "status": "queued", "task_type": "writing",
+        # The write-planned route starts at the first unwritten chapter.
+        "phase": "chapters", "chapter_index": written.index(False) if False in written else len(written), "status": "queued", "task_type": "writing",
         "config": {
             "quality_threshold": 78, "max_revision_attempts": 0, "target_words": 900,
             "continue_on_quality_debt": True, **config,
@@ -154,6 +158,23 @@ def test_memory_failure_never_stops_writing_and_is_retried(book, monkeypatch):
     assert saved["chapters"][1]["memory_status"] == "provisional"
     assert saved["chapters"][1]["execution"]["status"] == "quality_debt"
     assert [c["content"] for c in saved["chapters"]] == before
+
+
+def test_interrupted_memory_of_accepted_chapters_is_filled_before_writing_on(book):
+    store, project, _replanned, seen = book
+    saved = store.get(project["id"])
+    chapter = saved["chapters"][0]
+    chapter["content"] = _prose(1)
+    lock_chapter(chapter, actor="editor")
+    commit, _ = begin_memory_commit(saved, chapter)
+    commit["status"] = chapter["memory_status"] = "state_degraded"
+    store.save(project["id"], saved, reason="accepted")
+    _run(store, project)
+    saved = store.get(project["id"])
+    assert saved["chapters"][0]["memory_status"] == "committed"
+    assert "provisional" not in saved["chapters"][0]["settlement"]
+    assert saved["memory"]["commits"][0]["status"] == "committed"
+    assert "第1张潮汐表" in seen[2]
 
 
 def test_approved_revision_replaces_provisional_memory_without_staling_later_chapters(book):
