@@ -36,7 +36,7 @@ NEW = {
 BARE = {"conflicts": [], "own": [], "newcomers": []}
 
 
-def _agree(*answers, project=PROJECT, again=BARE, signs=()):
+def _agree(*answers, project=PROJECT, again=BARE, signs=(), **bible):
     """``answers`` are the tries of the first reading, ``again`` is what the second one brings."""
     asked: list[str] = []
 
@@ -53,7 +53,7 @@ def _agree(*answers, project=PROJECT, again=BARE, signs=()):
                     raise
         raise AssertionError
 
-    return *asyncio.run(settle_card_answers(project, {"mystery_answers": ANSWERS, "signs": list(signs)}, completion)), asked
+    return *asyncio.run(settle_card_answers(project, {"mystery_answers": ANSWERS, "signs": list(signs), **bible}, completion)), asked
 
 
 def test_the_cards_follow_the_answers():
@@ -95,6 +95,28 @@ def test_what_it_has_left_on_him_is_a_habit_others_see():
     assert changed["characters"][1]["mannerisms"] == habit, "one habit, whatever the second reading adds"
     assert "mannerisms" not in changed["characters"][0] and f"韩敬斋平日里看得见的样子：{habit}" in notes[0]
     assert "【和谜底一起想好的细节】" not in _agree(BARE)[2][0]
+
+
+def test_who_did_it_carries_his_reasons_and_hears_nothing_new_about_his_own_deed():
+    """He tore the pages out, and his card had him find one day that pages are missing; why he did it stood nowhere."""
+    cast = [CAST[0], {**CAST[1], "learns_later": ["潮簿缺了三页：查旧簿发现", "裴让之来收旧潮簿：衙里人说"]}, CAST[2]]
+    tore = {"name": "韩敬斋", "number": 1, "knows": "那三页潮簿是他撕下来收着的"}
+    why = "停了修塘的银子，八段塘都要垮；他先求过上官缓报，没有人应"
+    mended = {"code": "2.description.2", "quote": "那年的潮簿缺页在他手中", "fact": "周怀安三年前撕下潮簿三页", "rewrite": "那年的潮簿归他管"}
+    first = {"conflicts": [mended], "newcomers": [NEW], "own": [tore], "already": ["[2.later.1]", "1.later.1", "9.later.1"]}
+    changed, notes, asked = _agree(
+        first, project={**PROJECT, "characters": cast},
+        again={**BARE, "own": [{**tore, "knows": "他三年前亲手撕了宋九写的三页纸，藏在家里"}]}, past="定波四年八月十七，宇字塘决口。", reasons=[f"韩敬斋：{why}"],
+    )
+    assert "【书开始以前的事】\n定波四年八月十七，宇字塘决口。" in asked[0] and f"- 做这件事的人的缘故：韩敬斋：{why}" in asked[0]
+    assert "[2.later.1] 韩敬斋 后来才知道：潮簿缺了三页：查旧簿发现" in asked[0] and "2.later.2" not in asked[1], "one line is left to him"
+    assert "1.later" not in asked[0]
+    lead, judge, _envoy, _culprit = changed["characters"]
+    assert judge["learns_later"] == ["裴让之来收旧潮簿：衙里人说"] and "韩敬斋早就知道，不用后来再听说：潮簿缺了三页" in "".join(notes)
+    assert judge["secrets"] == "他的缘故：停了修塘的银子，八段塘都要垮，他先求过上官缓报，没有人应；签字改过死亡人数；那三页潮簿是他撕下来收着的", (
+        "why he did it comes first, and the second reading does not have him confess again"
+    )
+    assert lead == CAST[0], "the lead has everything still to find out"
 
 
 def test_a_card_holds_on_the_first_morning():

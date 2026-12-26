@@ -542,6 +542,26 @@ def test_a_culprit_has_an_end_and_an_answer_the_chapter_that_fits_it():
     assert sum("冯七为自己做过的事受到追究" in part for part in parts) == 1
 
 
+def test_what_the_lead_keeps_to_himself_is_not_told_in_the_first_half():
+    """Whether he will ever say it is what the reader waits for; told in chapter nine of thirty, nothing is left to wait for."""
+    project = _project(characters=[{"name": "孟川", "aliases": ["宋九"], "role": "主角"}, *CAST[1:]], narrative={"target_chapters": 30})
+    asked = []
+
+    def told(question: str, chapter: int) -> str:
+        async def model(_settings, messages, **options):
+            if "people" in options["schema"]["properties"]:
+                return _checked(options, _sides())
+            asked.append(messages[1]["content"])
+            raise RuntimeError("524")
+        answer = {"question": question, "truth": "他在大潮以前把老梁的事说给钟四娘听", "reveal": "他自己开口", "reveal_chapter": chapter}
+        asyncio.run(settle_answers(project, _bible(mystery_answers=[answer]), model))
+        return asked[-1]
+
+    early = "- 第 1 条问的是主角自己肯不肯的事，初定在第 9 章，全书 30 章，太早"
+    assert early in told("宋九会说出老梁的事吗？", 9)
+    assert "太早" not in told("宋九会说出老梁的事吗？", 25) and "太早" not in told("缺的三页写着什么？", 9) and "太早" not in told("韩敬斋会认账吗？", 9)
+
+
 def test_an_answer_stays_near_the_chapter_the_bible_keeps_for_it():
     duties = [{"code": "M1", "kind": "M", "text": "", "question": "死了多少人", "truth": "一百一十八人", "revealed": "yes", "chapter": "29"}]
     beats = [_beat(number, f"第{number}件事", f"8月{number - 19}日") for number in range(20, 31)]

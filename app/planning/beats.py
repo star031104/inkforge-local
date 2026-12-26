@@ -36,7 +36,7 @@ from app.planning.milestones import GOAL_DUTY, unplaced_goals
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
 from app.planning.read_through import Reading, dated_before, read_through
-from app.planning.reveals import known_words, leaks, reveal_duty, split_answers
+from app.planning.reveals import known_words, leaks, reasons_in, reveal_duty, split_answers
 from app.planning.route_validation import volume_beat
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
@@ -243,12 +243,13 @@ def _mystery_duties(project: dict[str, Any], start: int, end: int, *, last: bool
     for number, item in enumerate([*due, *kept][:6], start=1):
         revealed = item in due
         truth = f"真相：{item['truth']}" if item["truth"] else ""
+        why = "；".join(reasons_in(item["truth"], planning.get("master", {}).get("reasons"))) if revealed else ""
         where = f"（约第 {item['reveal_chapter']} 章）" if item["reveal_chapter"] else ""
         rows.append({
             "code": f"M{number}", "kind": "M", "question": item["question"], "truth": item["truth"],
             "revealed": "yes" if revealed else "", "chapter": str(item["reveal_chapter"] or ""),
             "text": f"谜团“{item['question']}”：" + (
-                f"本卷揭开{where}。{truth}" if revealed
+                f"本卷揭开{where}。{truth}{why and f'他自己的道理也要让人听见——{why}'}" if revealed
                 else f"本卷只留一条具体线索，不揭开。{truth and f'（只给你看的{truth}）'}"
             ),
         })
@@ -698,6 +699,11 @@ def chapter_beat_text(project: dict[str, Any], volume: dict[str, Any], number: i
                 f"第{item['reveal_chapter']}章" if item.get("reveal_chapter") else "", item.get("reveal", "")
             ) if part) + "）"
             for item in answers
+        ]
+        reasons = project.get("planning", {}).get("master", {}).get("reasons")
+        lines += [
+            f"- 做这件事的人自己的缘故（揭开以前也照它写他的举动，只是不说破）：{line}"
+            for line in reasons_in("".join(item["truth"] for item in answers), reasons)
         ]
     return "\n".join(lines)
 

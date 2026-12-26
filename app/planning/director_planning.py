@@ -278,12 +278,12 @@ def create_director_planning_service(
         mandate = mandates.get(index + 1, {})
         total = int(specs[-1]["chapter_end"])
         answers = bible.get("mystery_answers")
-        story = {key: value for key, value in bible.items() if key not in {"mystery_answers", "core_facts", "project_text", "signs"}}
+        story = {key: value for key, value in bible.items() if key not in {"mystery_answers", "core_facts", "project_text", "past", "signs", "reasons"}}
         context = f"""{told_author(project, bible, production_spec, 6000, 1800)}
     【全书故事圣经】
     {json.dumps(story, ensure_ascii=False)}
     【谜团在哪一章揭开】
-    {schedule_text(answers, spec["chapter_start"], spec["chapter_end"], total)}
+    {schedule_text(answers, spec["chapter_start"], spec["chapter_end"], total, bible.get("reasons"))}
     【已有故事主脊】
     {bounded_excerpt(project.get('outline', ''), 2600)}
     【全书固定分卷范围】
@@ -425,7 +425,7 @@ def create_director_planning_service(
     【精简故事圣经】
     {json.dumps(bible_core, ensure_ascii=False)}
     【谜团在哪一章揭开】
-    {schedule_text(bible.get("mystery_answers"), spec["chapter_start"], spec["chapter_end"], total)}
+    {schedule_text(bible.get("mystery_answers"), spec["chapter_start"], spec["chapter_end"], total, bible.get("reasons"))}
     【本次固定范围】
     {json.dumps(spec, ensure_ascii=False)}
     【本次必须扩写的契约】
@@ -547,7 +547,7 @@ def create_director_planning_service(
     【前面各卷已经发生（只能承接后果，不得再写一遍）】
     {earlier or '这是第一卷，前面没有内容。'}
     【谜团在哪一章揭开】
-    {schedule_text(bible.get("mystery_answers"), specs[index]["chapter_start"], specs[index]["chapter_end"], total)}
+    {schedule_text(bible.get("mystery_answers"), specs[index]["chapter_start"], specs[index]["chapter_end"], total, bible.get("reasons"))}
     【本卷范围与契约{'（最后一卷，全部支线都要收）' if index == len(contracts) - 1 else ''}】
     {json.dumps(specs[index], ensure_ascii=False)}
     {json.dumps(_compact_volume_contracts([contracts[index]], 0)[0], ensure_ascii=False)}{volume_days(contracts[index])}

@@ -8,8 +8,10 @@ how and in which chapter it comes out.  The program knows which office belongs
 to whom and refuses an answer that names only the office, and it refuses one
 that makes a culprit of somebody the author clears.  One deed has one doer:
 where the pages are torn out by 陆五 in one answer and by 韩敬斋 in the next, the
-judge is asked once more.  A culprit the ending says nothing about gets a
-sentence in it, or nobody ever hears of him again.
+judge is asked once more.  Why he did it stays with the answer, or the man
+who had tried everything else first is left with 怕旧事翻出来.  A culprit the
+ending says nothing about gets a sentence in it, or nobody ever hears of him
+again.
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_ANSWERS_PROMPT
 from app.planning.schedule import chapter_days, climax_chapter
 from app.planning.sides import cast_lines, cleared_lines, cleared_people, names_of
+from app.story.core_facts import CHOICE
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -34,7 +37,7 @@ _NO_TITLE = re.compile(r"[岁年\d]|人物|主角|角色")
 _CHINESE = re.compile(r"[\u4e00-\u9fff]+")
 TITLE_LENGTH = (3, 12)
 TRUTH_LENGTH = (12, 160)
-FATE_LENGTH = (6, 60)
+FATE_LENGTH, WHY_LENGTH = (6, 60), (8, 160)
 # 另外半块在谁手里，就是谁约他上的台: how the author lets a reader tell who it was.
 _TELLTALE = re.compile(r"[^，,。；;！？\n]{2,20}在谁(?:的?手[里上]|身上|那里|家里?)[，,]?(?:那?就是|便是)谁[^，,。；;！？\n]{2,24}")
 TRIES = 2
@@ -191,6 +194,16 @@ def fates_of(people: Any, truth: str, aliases: dict[str, list[str]]) -> list[tup
     return rows
 
 
+def reasons_of(people: Any, truth: str, aliases: dict[str, list[str]]) -> dict[str, str]:
+    """``{name on the card: why he did it}`` for everybody who does harm in this answer."""
+    rows: dict[str, str] = {}
+    for name, item in _guilty(people, truth):
+        why = str(item.get("why", "") or "").strip().rstrip("。；")
+        if WHY_LENGTH[0] <= len(why) <= WHY_LENGTH[1]:
+            rows[next((card for card, names in aliases.items() if name in names), name)] = why
+    return rows
+
+
 def _accused(row: dict[str, Any], cleared: dict[str, dict[str, str]], aliases: dict[str, list[str]]) -> list[str]:
     """People the author clears whom this answer makes guilty, or names without saying what they did."""
     truth = str(row.get("truth", "") or "")
@@ -253,6 +266,14 @@ def _doubts(project: dict[str, Any], answers: list[dict[str, Any]], cleared: dic
                 f"这一条里害人、灭证、瞒人的事不是{name}做的，换成另一个人；只有受害、作证的地方才写{name}"
                 if name in cleared else
                 f"- 第 {number} 条写的“{title}”是{name}的职务：真是这个人做的就写名字，不是就换成另一个人"
+            )
+    total, lead = _chapters(project), next(iter(names_by_card(project).values()), [])
+    for number, item in enumerate(answers, start=1):
+        chapter, asked = int(item.get("reveal_chapter") or 0), str(item["question"])
+        if 0 < chapter * 2 < total and CHOICE.search(asked) and any(name in asked for name in lead):
+            lines.append(
+                f"- 第 {number} 条问的是主角自己肯不肯的事，初定在第 {chapter} 章，全书 {total} 章，太早：前半本就说完，"
+                "后面没有东西可等。放到后半，离他最后那个决定不远的地方"
             )
     for sign in telltales(project.get("production_spec", "") or project.get("premise", "")):
         lines.append(f"- 作者给了认人的记号：“{sign}”。哪一条谜底写这样东西丢了、被别人捡走、转到了别人手里，就改成到揭开时还在他手里")
@@ -342,7 +363,9 @@ async def settle_answers(
     judged = by_number(result)
     settled = []
     fates: list[tuple[list[str], str]] = []
+    reasons: dict[str, str] = {}
     aliases = names_by_card(project)
+    lead = next(iter(aliases), "")
     for number, item in enumerate(answers, start=1):
         row = judged[number]
         truth = str(row["truth"]).strip()
@@ -353,13 +376,19 @@ async def settle_answers(
             "newcomers": _newcomers(project, row.get("people"), truth), "fates": [text for _names, text in ends if text],
         })
         fates += ends
+        for name, why in reasons_of(row.get("people"), truth, aliases).items():
+            if name != lead:
+                # Two answers about one man each say why; the fuller sentence stays.
+                reasons[name] = max(reasons.get(name, ""), why, key=len)
         problem = str(row.get("problem", "") or "").strip().rstrip("。")
         if truth != str(item["truth"]).strip() and problem:
             notes.append(f"谜底“{item['question']}”改过：{problem[:80]}。现在是：{truth[:100]}")
     ending = str(bible.get("ending_state", "") or "")
-    # The signs were thought out for the first answers; another culprit has others.
-    same = all(new["truth"] == str(old["truth"]).strip() for new, old in zip(settled, answers))
+    # The past and its signs were thought out around whoever did it; for another culprit there are others.
+    known = {name for names in affair.get("doers") or [] for name in names}
+    another = [names[0] for names, _text in fates if names[0] != lead and not known.intersection(names)]
     return {
         **bible, "mystery_answers": settled, "ending_state": with_fates(ending, fates) if ending else ending,
-        **({} if same or "signs" not in bible else {"signs": []}),
+        "reasons": [f"{name}：{why}" for name, why in reasons.items()],
+        **({key: type(bible[key])() for key in ("past", "signs") if another and key in bible}),
     }, notes

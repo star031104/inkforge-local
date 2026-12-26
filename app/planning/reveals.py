@@ -53,10 +53,20 @@ def split_answers(
     return due, kept, told
 
 
-def schedule_text(answers: Any, start: int, end: int, total: int) -> str:
-    """Which mysteries this volume answers and which it may only hint at."""
+def reasons_in(text: Any, reasons: Any) -> list[str]:
+    """``韩敬斋：为的是修塘的银子……`` for everybody the text names, out of the reasons that stand in the bible."""
+    rows = [str(line).strip() for line in reasons if str(line or "").strip()] if isinstance(reasons, list) else []
+    return [line for line in rows if line.split("：")[0] in str(text or "")]
+
+
+def schedule_text(answers: Any, start: int, end: int, total: int, reasons: Any = None) -> str:
+    """Which mysteries this volume answers and which it may only hint at; with an answer goes why it was done."""
     due, kept, told = split_answers(answers, start, end, total)
     lines = [f"- 本卷揭开（约第 {item['reveal_chapter']} 章）：{item['question']}答案：{item['truth']}" for item in due]
+    lines += [
+        f"- 做这件事的人的缘故（揭开时让读者听见他自己的道理，不写成单为害人）：{line}"
+        for line in reasons_in("".join(item["truth"] for item in due), reasons)
+    ]
     lines += [
         f"- 本卷不得揭开，只能留线索（第 {item['reveal_chapter']} 章才揭开）：{item['question']}"
         f"（答案只给你看，不得写进任何字段：{item['truth']}）"

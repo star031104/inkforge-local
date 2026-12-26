@@ -60,6 +60,9 @@ def ensure_planning_defaults(value: Any) -> dict[str, Any]:
     master["mystery_answers"] = normalize_mystery_answers(master.get("mystery_answers"))
     master["reader_anchors"] = normalize_reader_anchors(master.get("reader_anchors"))
     master["core_facts"] = normalize_core_facts(master.get("core_facts"))
+    # 韩敬斋：为的是修塘的银子……: why whoever stands behind an answer did it; planners read it, the writer never does.
+    if "reasons" in master:
+        master["reasons"] = _strings(master["reasons"])
     planning["fixed_dates"] = normalize_fixed_dates(planning.get("fixed_dates"))
     if not isinstance(planning.get("volumes"), list):
         planning["volumes"] = []

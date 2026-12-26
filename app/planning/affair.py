@@ -50,7 +50,7 @@ def _lines(value: Any, most: int, size: int) -> list[str]:
 
 
 async def design_affair(project: dict[str, Any], completion: Completion) -> tuple[dict[str, Any], list[str]]:
-    """``(affair, notes)``: ``past``, ``answers``, ``signs``, ``choice``, ``fates`` and whom the author clears; ``{}`` when there is none.
+    """``(affair, notes)``: ``past``, ``answers``, ``signs``, ``choice``, ``fates``, ``doers`` and whom the author clears; ``{}`` when there is none.
 
     Never stops the run: without it the bible finds its own answers, as before.
     """
@@ -95,9 +95,12 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
     rows = by_number(result)
     # Two answers about one man each say what becomes of him; the fuller sentence stays.
     ends: dict[str, str] = {}
+    doers: list[list[str]] = []
     for row in rows.values():
         for names, text in fates_of(row.get("people"), str(row.get("truth", "") or ""), names_by_card(project)):
             ends[names[0]] = max(ends.get(names[0], ""), text, key=len)
+            if names not in doers:
+                doers.append(names)
     affair = {
         "past": str(result["past"]).strip(),
         "answers": [
@@ -107,7 +110,7 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
             for number, item in enumerate(asked, start=1)
         ],
         "signs": _lines(result.get("signs"), 8, 80), "choice": str(result.get("choice", "") or "").strip()[:160], "cleared": cleared,
-        "fates": [text for text in ends.values() if text],
+        "fates": [text for text in ends.values() if text], "doers": doers,
     }
     dropped = _lines(result.get("dropped"), 2, 80)
     return affair, [
@@ -136,7 +139,7 @@ def affair_text(affair: dict[str, Any] | None) -> str:
 
 
 def with_affair(bible: dict[str, Any], affair: dict[str, Any] | None) -> dict[str, Any]:
-    """The bible with the answers and signs that were thought out; from its own it keeps the chapter, and a question of its own."""
+    """The bible with the past, the answers and the signs that were thought out; of its own it keeps the chapter, and a question more."""
     given = [item for item in bible.get("mystery_answers") or [] if isinstance(item, dict) and item.get("question")]
     if not affair or not affair.get("answers"):
         return bible
@@ -148,4 +151,7 @@ def with_affair(bible: dict[str, Any], affair: dict[str, Any] | None) -> dict[st
         answers.append({
             **item, "reveal": str(own.get("reveal", "") or "").strip() or item["reveal"], "reveal_chapter": own.get("reveal_chapter", 0),
         })
-    return {**bible, "mystery_answers": [*answers, *given][:max(MOST_ANSWERS, len(answers))], "signs": affair.get("signs") or []}
+    return {
+        **bible, "mystery_answers": [*answers, *given][:max(MOST_ANSWERS, len(answers))],
+        "past": affair.get("past", ""), "signs": affair.get("signs") or [],
+    }

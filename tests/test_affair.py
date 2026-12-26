@@ -5,6 +5,7 @@ import asyncio
 
 from app.planning.affair import affair_text, design_affair, with_affair
 from app.planning.answers import settle_answers, two_doers
+from app.planning.reveals import schedule_text
 
 SPEC = (
     "宋九是在望潮台上被人推下来的。钟四娘三年前被逼着按了手印，认下是盐户偷工。那一年的潮簿缺了三页。"
@@ -103,6 +104,30 @@ def test_the_judge_reads_the_answers_beside_the_past_they_come_from():
     assert len(asked) == 1 and f"【先单独想好的旧事，各条谜底都从它来】\n{PAST}" in asked[0]
     assert settled["mystery_answers"][0]["newcomers"] == [{"name": "冯七", "identity": "宇字塘闸官"}]
     assert settled["ending_state"] == "大潮早到。冯七在塘上认下开闸的事。" and settled["signs"] == DESIGNED["signs"]
+
+
+def test_why_he_did_it_stays_with_the_answers_as_long_as_it_is_the_same_man():
+    """The judge mended two answers about something else, and the man who had tried everything first lost his reasons."""
+    affair, _notes = asyncio.run(design_affair(PROJECT, _model(DESIGNED, [], [])))
+    assert affair["doers"] == [["冯七"]]
+    why = "他一家七口都靠这份差事；先去求过塘务衙门改历，没有人听，那天不照历开闸就是抗命"
+    first, second = DESIGNED["answers"]
+
+    def settle(verdict: dict) -> dict:
+        async def judge(_settings, _messages, *, validate, **_options):
+            validate(verdict)
+            return verdict, []
+        return asyncio.run(settle_answers(PROJECT, with_affair({"mystery_answers": [], "ending_state": "大潮早到。"}, affair), judge, affair))[0]
+
+    mended = settle({"answers": [first, {**second, "truth": "冯七撕了三页潮簿，上面只有守台人记下的真潮时", "people": [{**GUILTY, "why": f"{why}。"}]}]})
+    assert mended["signs"] == DESIGNED["signs"] and mended["past"] == PAST, "another wording, the same man"
+    assert mended["reasons"] == [f"冯七：{why}"], "the fuller one of two"
+    other = {**GUILTY, "name": "钱有德", "identity": "赌坊东家"}
+    changed = settle({"answers": [{**first, "people": [other], "truth": "钱有德约宋九上望潮台，把他推了下去，怕赌账露底"}, second]})
+    assert changed["signs"] == [] and changed["past"] == "", "thought out around another man"
+    text = schedule_text(mended["mystery_answers"], 16, 30, 30, mended["reasons"])
+    assert f"揭开时让读者听见他自己的道理，不写成单为害人）：冯七：{why}" in text
+    assert "缘故" not in schedule_text(mended["mystery_answers"], 1, 15, 30, mended["reasons"]), "an early volume is not told why"
 
 
 HAN = {"name": "韩敬斋", "identity": "塘务通判", "harm": True, "why": "停了修塘的银子，八段塘都要垮", "fate": "韩敬斋摘了官帽，自己走进大牢"}

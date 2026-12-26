@@ -115,6 +115,7 @@ def normalize_master_plan(raw: dict[str, Any], target_chapters: int) -> dict[str
     master["mystery_answers"] = normalize_mystery_answers(raw.get("mystery_answers"))
     master["reader_anchors"] = normalize_reader_anchors(raw.get("reader_anchors"))
     master["core_facts"] = normalize_core_facts(raw.get("core_facts"))
+    master["reasons"] = _strings(raw.get("reasons"), 8)
     return {"version": 1, "master": master, "volumes": volumes}
 
 

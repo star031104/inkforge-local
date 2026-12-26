@@ -155,10 +155,12 @@ async def agree_volumes(
     if not total:
         return volumes, ["分卷规划没有连起来核对：不知道每一卷有几章"] if volumes else []
     schedule, people = _schedule(bible.get("mystery_answers"), total, volumes, places), _people(project)
+    reasons = "\n".join(f"- {line}" for line in bible.get("reasons") or [])
     settled = "\n\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
         f"【谜底，和各在第几章揭开】\n{schedule}" if schedule else "",
+        f"【做这些事的人的缘故】\n{reasons}" if reasons else "",
         f"【人物卡】\n{people}" if people else "",
     ) if part)
     changed: list[dict[str, str]] = []

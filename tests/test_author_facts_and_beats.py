@@ -312,7 +312,10 @@ def test_only_the_planner_sees_the_truth_and_the_chapter_sees_its_neighbours():
     text = render_beats(volume, 6)
     assert EVENTS[1] in text and EVENTS[0] in text and "必须写到：廖三来讨债" in text and "本章不得写到" in text
     planner = chapter_beat_text(project, volume, 6)
-    assert "监工推的" in planner and "现场：塘上正在下雨" in planner
+    assert "监工推的" in planner and "现场：塘上正在下雨" in planner and "自己的缘故" not in planner
+    project["planning"]["master"]["reasons"] = ["监工：怕停工，工钱都压在他手里", "没有写进谜底的人：不提"]
+    whole = chapter_beat_text(project, volume, 6)
+    assert "只是不说破）：监工：怕停工，工钱都压在他手里" in whole and "没有写进谜底的人" not in whole, "why he did it steers what he does from the start"
     # The chapter planner sees everything the volume keeps for later, not only the next chapter.
     assert "提前发现" in planner and EVENTS[2] in planner and EVENTS[9] in planner and EVENTS[0] not in planner
     assert volume_beat(volume, 99) == {} and render_beats({"beats": []}, 6) == ""
