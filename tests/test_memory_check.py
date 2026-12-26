@@ -95,37 +95,73 @@ def test_wrong_lines_are_corrected_or_taken_out_only_for_a_sentence_of_the_chapt
     assert calls[0]["messages"][1]["content"] == "SHARED" and calls[0]["think"]
 
 
-def test_what_an_absent_person_is_said_to_have_done_is_pointed_out():
+def test_whoever_the_chapter_does_not_name_is_looked_for_first():
     result, calls = run({"wrong": [], "missing": []})
-    assert "崔守拙（正文没有写到这个名字，先看清说话做事的是谁）·现状：劝孟川别替人答" in calls[0]["text"]
-    # 裴大人 is 裴让之: nothing to point out.
-    assert "裴让之（正文" not in calls[0]["text"]
+    assert "崔守拙（正文没有写到这个名字）·现状：劝孟川别替人答" in calls[0]["text"]
+    assert "正文没有写到这些人的名字：崔守拙。" in calls[0]["text"]
+    # Without an answer nothing is taken from him.
     assert result["character_updates"][0]["state"] == "劝孟川别替人答" and check_summary(result) == ""
+    # 裴大人 is 裴让之: with nobody unnamed the question is not asked.
+    named = extraction()
+    named["character_updates"][0]["name"] = "裴让之"
+    assert "先认人" not in run({"wrong": [], "missing": []}, named)[1][0]["text"]
 
 
-def test_a_person_without_any_line_left_leaves_no_trace():
+@pytest.mark.parametrize("called", ["", "老周"])
+def test_what_was_booked_under_somebody_who_is_not_there_goes(called):
+    before = extraction()
+    before["timeline"][0]["participants"].append("崔守拙")
+    before["relationship_updates"] = [{"left": "孟川", "right": "崔守拙", "state": "受他提点", "evidence": "就别替人答"}]
+    before["matters"] = [{"id": "", "who": "崔守拙", "what": "明日点记铜漏", "evidence": "就别替人答"}]
+    before["minor_people"] = [{"name": "老周", "did": "把四册抱回架上", "evidence": "老周把阶上四册码齐"}]
+
     def answer(result):
         quote = "老周在帘子后头说，“答不上来，就别替人答。”"
-        return {"wrong": [{"n": place, "why": "是老周", "quote": quote, "now": ""}
-                          for place, line in enumerate(ledger_lines(result), start=1) if line.label.startswith("崔守拙")], "missing": []}
+        return {
+            "who": [{"name": "崔守拙", "called": called, "quote": quote if called else ""}],
+            "wrong": [{"n": number_of(result, "劝孟川别替人答"), "why": "是老周", "quote": quote, "now": "老周劝孟川别替人答"}], "missing": [],
+        }
 
+    result, _ = run(answer, before)
+    assert result["character_updates"] == [] == result["relationship_updates"] == result["matters"]
+    assert result["timeline"][0]["participants"] == ["孟川", "裴让之"] and len(result["minor_people"]) == 1
+    assert check_summary(result) == "删去 3 条"
     book = project()
-    result, _ = run(answer)
     _apply_director_memory(book, book["chapters"][0], result)
     keeper = next(item for item in book["characters"] if item["name"] == "崔守拙")
     assert not keeper.get("state") and not keeper.get("location") and not keeper.get("knowledge_ledger")
-    assert len(book["chapters"][0]["settlement"]["memory_check"]["dropped"]) == 3
+
+
+def test_somebody_the_chapter_calls_by_another_word_keeps_what_is_his():
+    found = {"name": "崔守拙", "called": "帘子后头", "quote": "老周在帘子后头说"}
+    result, _ = run({"who": [found], "wrong": [], "missing": []})
+    assert result["character_updates"][0]["state"] == "劝孟川别替人答" and check_summary(result) == ""
+
+
+def test_a_thing_nobody_holds_any_more_has_no_holder():
+    def answer(result):
+        quote = "老周把阶上四册码齐，抱回架上"
+        return {"wrong": [
+            {"n": number_of(result, "在谁手里"), "why": "已归架", "quote": quote, "now": "已归架，不在人手里"},
+            {"n": number_of(result, "放在哪"), "why": "已归架", "quote": quote, "now": "东西·六年旧簿·放在哪：潮房架上"},
+        ], "missing": []}
+
+    result, _ = run(answer)
+    assert result["item_updates"][0]["holder"] == "" and result["item_updates"][0]["place"] == "潮房架上"
 
 
 def test_something_nobody_wrote_down_is_added_as_a_fact():
     missing = [
-        {"text": "老周说定波年间的旧簿架上还有四册", "tags": ["老周", ""], "visibility": "objective", "quote": "箱里一册，架上四册"},
+        {"text": "老周说箱里一册、架上四册", "tags": ["老周", ""], "visibility": "objective", "quote": "箱里一册，架上四册"},
+        # No such sentence; and one put together from two places.
         {"text": "裴让之是来毁簿的", "tags": [], "visibility": "private", "quote": "他要把簿子都烧掉"},
     ]
     result, _ = run({"wrong": [], "missing": missing})
     added = result["facts"][-1]
     assert added["text"].startswith("老周说") and added["tags"] == ["老周"] and added["evidence"] == "箱里一册，架上四册"
     assert len(result["facts"]) == 3 and check_summary(result) == "补记 1 条"
+    joined = {"text": "裴让之带走六年那册时老周正在帘子后头劝人", "tags": ["裴让之", "老周"], "visibility": "objective", "quote": "孟川把六年那册递过去，箱盖合上了"}
+    assert check_summary(run({"wrong": [], "missing": [joined]})[0]) == ""
 
 
 @pytest.mark.parametrize("answer", [ValueError("模型返回的 JSON 未闭合"), {"wrong": [{"n": 99, "why": "", "quote": "箱盖合上了", "now": "x"}]}])

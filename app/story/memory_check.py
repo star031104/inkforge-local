@@ -8,21 +8,24 @@ off, and the next chapter was written around an empty shelf.
 
 One more call reads every line next to the chapter and names the wrong ones.
 A line is changed only for a sentence of the chapter that shows it, so a
-checker that misreads leaves the ledgers as they are.  When the call fails or
-there is no time for it, the extraction stands as it was.
+checker that misreads leaves the ledgers as they are.  Whoever the chapter
+does not name is looked for first: when nobody in it is meant, everything
+booked under the name belongs to somebody else and goes.  When the call fails
+or there is no time for it, the extraction stands as it was.
 """
 from __future__ import annotations
 
 import asyncio
 import re
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from app.llm.errors import recoverable_model_error
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
-from app.story.cast import named_in
+from app.story.cast import cast_names, named_in
 from app.story.evidence import verify_quote
 from app.story.memory_extraction import MEMORY_STAGE_SYSTEM_PROMPT, StructuredCompletion, memory_deadline
 
@@ -33,12 +36,20 @@ MAX_MISSING = 2
 # A correction says the same thing rightly; it is no place for a longer one.
 MAX_GROWTH = 2
 SHORT = 80
+# An added fact says what its one sentence says.  Put together from two places it is easily wrong.
+FROM_QUOTE = 0.3
+# Longer than this is not a name but an account of where the thing lies.
+LONGEST_NAME = 12
 THINK_TOKENS = 12000
 # Reasoning over a whole chapter does not fit into less.
 MIN_SECONDS = 60.0
 
+_WORDS = re.compile(r"\W+")
+_NOBODY = re.compile("没有人|无人|没人|不在")
+
 _TEXT = {"type": "string"}
 MEMORY_CHECK_SCHEMA = object_schema({
+    "who": {"type": "array", "items": object_schema({"name": _TEXT, "called": _TEXT, "quote": _TEXT})},
     "wrong": {
         "type": "array", "maxItems": MAX_WRONG,
         "items": object_schema({"n": {"type": "integer"}, "why": _TEXT, "quote": _TEXT, "now": _TEXT}),
@@ -50,21 +61,26 @@ MEMORY_CHECK_SCHEMA = object_schema({
             "visibility": {"type": "string", "enum": ["objective", "private", "rumor"]}, "quote": _TEXT,
         }),
     },
-})
+}, ["wrong", "missing"])
 
 MEMORY_CHECK_TASK = """【当前阶段：核对已经记下的内容】
 下面带编号的，是刚才从这一章“本章正文”里记下来的内容。它们会一直留到全书写完，后面每一章都照着写，所以记错一条比漏一条更糟。
 逐条回到“本章正文”去对，把记错的挑出来：
-1. 记错了人：甲说的话、做的事、得知的消息记到了乙头上；本章没有露面的人却被记上一笔，这时他名下的每一条都要挑出来。
+1. 记错了人：甲说的话、做的事、得知的消息记到了乙头上。
 2. 记错了东西：一部分记成全部，归还的记成拿走，拿走的记成还在；在谁手里、放在哪里、一共几件，和正文章末的情形不一样。
 3. 记错了数目、日子、第几夜、时辰、先后、左右。
 4. 把打算、猜测、问话、谎话记成已经发生的事，把没有做成的记成做成了。
 5. 两条记录互相打架：回到正文看哪一条对，错的那条算记错。
 下面这些不算记错：只是说法不同；写得不全；正文没有提到、但和正文也不冲突的旧情况。“审校确认本章写错的地方”已经给出正确说法的，以正确说法为准。
-每挑出一条写四样：n 是编号；why 说明错在哪，不超过 40 字；quote 是最能说明它记错的一句正文，逐字照抄 8 到 60 字；now 是照正文改好的这一条，只写冒号后面的内容，只改错的地方，长短和原来差不多；这一条整个不成立、没有可以改成的说法，now 就留空，它会被删掉。
-missing 是上面一条也没有记、以后写反了就会穿帮的事，最多 {missing} 条：东西换了人或换了地方、说定的日子和数目、谁是什么身份、谁答应了谁什么。没有就返回空数组，不要拿场面、心情和猜测来凑数。
+每挑出一条写四样：n 是编号；why 说明错在哪，不超过 40 字；quote 是最能说明它记错的一句正文，逐字照抄 8 到 60 字；now 是照正文改好的这一条，只写冒号后面的内容，只改错的地方，长短和原来差不多；这一条整个不成立、没有可以改成的说法，now 就留空，它会被删掉。“在谁手里”只写人名，章末没有人拿着，now 也留空。
+missing 是上面一条也没有记、以后写反了就会穿帮的事，最多 {missing} 条：东西换了人或换了地方、说定的日子和数目、谁对谁说了什么来历或谎话、谁答应了谁什么。每条只写 quote 那一句里明明白白写着的一件事，不把别处的事连进来。没有就返回空数组，不要拿场面、心情和猜测来凑数。
 只返回严格 JSON：
 {{"wrong":[{{"n":1,"why":"错在哪","quote":"正文连续原句","now":"改好的内容，或者留空"}}],"missing":[{{"text":"一件事，不超过45字","tags":["人物或地点"],"visibility":"objective/private/rumor","quote":"正文连续原句"}}]}}"""
+
+WHO_TASK = """【先认人】正文没有写到这些人的名字：{names}。刚才却在他们名下记了内容。先逐个回到正文看清楚，写进 who：
+called 是正文对这个人的叫法（“我”、一声亲属的称呼、一个外号、“那个老人”），quote 是写着这个叫法的一句正文，逐字照抄。
+这一章里其实没有这个人，说话做事的是别人，called 和 quote 就都留空：他名下的记录会整个删掉，不必再逐条挑出来。
+返回的 JSON 里多一项："who":[{{"name":"上面的名字","called":"正文的叫法，或者留空","quote":"正文连续原句，或者留空"}}]"""
 
 
 @dataclass(frozen=True)
@@ -94,6 +110,8 @@ _ENTRIES: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
     ("minor_people", "配角·{name}", (("did", "·本章做了"), ("who", "·是谁"), ("look", "·长相"))),
 )
 _PERSON = (("state", "现状"), ("location", "在哪"), ("items", "身上的东西"), ("goal", "目标"), ("appearance_state", "外观"))
+# Where a person can be the one an entry is about.
+_OWNERS = (("character_updates", ("name",)), ("relationship_updates", ("left", "right")), ("injury_updates", ("character",)), ("matters", ("who",)))
 
 
 def _entries(box: Any, key: str) -> list[dict[str, Any]]:
@@ -123,7 +141,7 @@ def ledger_lines(result: dict[str, Any], unnamed: set[str] = frozenset()) -> lis
         add("章末", settlement, "closing_state")
     for entry in _entries(result, "character_updates"):
         name = str(entry.get("name", "") or "")
-        name += "（正文没有写到这个名字，先看清说话做事的是谁）" if name in unnamed else ""
+        name += "（正文没有写到这个名字）" if name in unnamed else ""
         for key, word in _PERSON:
             if key in entry:
                 add(f"{name}·{word}", entry, key, entry)
@@ -153,7 +171,37 @@ def _quoted(content: str, value: Any) -> str:
     return str(found.get("quote", "")) if found.get("verified") else ""
 
 
-def _added_facts(result: dict[str, Any], answer: dict[str, Any], content: str) -> list[str]:
+def _says(quote: str, text: str, names: Iterable[str]) -> bool:
+    """Whether ``quote`` alone carries ``text``; who is meant may stand elsewhere."""
+    for name in sorted(names, key=len, reverse=True):
+        text = text.replace(name, "")
+    words, quote = _WORDS.sub("", text), _WORDS.sub("", quote)
+    pairs = {words[place:place + 2] for place in range(len(words) - 1)}
+    return sum(pair in quote for pair in pairs) >= FROM_QUOTE * len(pairs)
+
+
+def _absent(answer: dict[str, Any], unnamed: set[str], others: set[str]) -> set[str]:
+    """Of the people the chapter does not name, those the second reading did not find in it under another name."""
+    looked_for = {str(item.get("name", "") or "").strip(): str(item.get("called", "") or "").strip() for item in _entries(answer, "who")}
+    return {name for name, called in looked_for.items() if name in unnamed and (not called or called in others)}
+
+
+def _forget(result: dict[str, Any], absent: set[str]) -> list[str]:
+    """Take out what was booked under people who are not in the chapter."""
+    gone = []
+    for part, fields in _OWNERS:
+        entries = _entries(result, part)
+        kept = [item for item in entries if not absent & {str(item.get(field, "") or "").strip() for field in fields}]
+        if len(kept) < len(entries):
+            gone += [f"{'和'.join(str(item.get(field, '')) for field in fields)}：正文里没有这个人" for item in entries if item not in kept]
+            result[part] = kept
+    for event in _entries(result, "timeline"):
+        if isinstance(event.get("participants"), list):
+            event["participants"] = [name for name in event["participants"] if name not in absent]
+    return gone
+
+
+def _added_facts(result: dict[str, Any], answer: dict[str, Any], content: str, names: set[str]) -> list[str]:
     facts = result.get("facts")
     if not isinstance(facts, list):
         return []
@@ -161,20 +209,33 @@ def _added_facts(result: dict[str, Any], answer: dict[str, Any], content: str) -
     added = []
     for item in _entries(answer, "missing")[:MAX_MISSING]:
         text, quote = str(item.get("text", "") or "").strip()[:SHORT], _quoted(content, item.get("quote"))
-        if len(text) < MIN_QUOTE or text in known or not quote:
+        tags = [str(tag).strip() for tag in item.get("tags") or [] if str(tag or "").strip()] if isinstance(item.get("tags"), list) else []
+        if len(text) < MIN_QUOTE or text in known or not quote or not _says(quote, text, {*names, *tags}):
             continue
-        tags = item.get("tags") if isinstance(item.get("tags"), list) else []
         facts.append({
-            "text": text, "tags": [str(tag).strip() for tag in tags if str(tag or "").strip()][:6], "importance": 4,
+            "text": text, "tags": tags[:6], "importance": 4,
             "confidence": "confirmed", "visibility": str(item.get("visibility") or "private"), "evidence": quote,
         })
         added.append(text)
     return added
 
 
-def apply_check(result: dict[str, Any], lines: list[Line], answer: dict[str, Any], content: str) -> dict[str, list[str]]:
+def _corrected(line: Line, now: Any) -> str:
+    """The new text of a line, without the label in front of it; empty for a thing nobody holds any more."""
+    text = " ".join(str(now or "").split())
+    for label in (line.label, line.label.rpartition("·")[2]):
+        text = text.removeprefix(f"{label}：")
+    return "" if line.key == "holder" and (len(text) > LONGEST_NAME or _NOBODY.search(text)) else text
+
+
+def apply_check(
+    result: dict[str, Any], lines: list[Line], answer: dict[str, Any], content: str,
+    *, unnamed: set[str] = frozenset(), names: set[str] = frozenset(),
+) -> dict[str, list[str]]:
     """Correct ``result`` in place; the lines it changed, took out and added."""
     fixed, dropped = [], []
+    names = {*names, *(str(item.get("name", "") or "") for item in _entries(result, "minor_people"))} - {""}
+    absent = _absent(answer, unnamed, names - unnamed)
     emptied: list[Line] = []
     seen: set[int] = set()
     for item in _entries(answer, "wrong")[:MAX_WRONG]:
@@ -184,8 +245,11 @@ def apply_check(result: dict[str, Any], lines: list[Line], answer: dict[str, Any
             continue
         seen.add(number)
         line = lines[number - 1]
-        now = " ".join(str(item.get("now", "") or "").split())
-        if now == line.text or len(now) > max(SHORT, MAX_GROWTH * len(line.text)):
+        now = _corrected(line, item.get("now"))
+        if (
+            now == line.text or len(now) > max(SHORT, MAX_GROWTH * len(line.text))
+            or any(line.label.startswith(name) for name in absent)
+        ):
             continue
         if now:
             line.box[line.key] = now
@@ -204,7 +268,8 @@ def apply_check(result: dict[str, Any], lines: list[Line], answer: dict[str, Any
     for box in {id(line.box): line.box for line in emptied if isinstance(line.box, list)}.values():
         gone = {line.key for line in emptied if line.box is box}
         box[:] = [value for place, value in enumerate(box) if place not in gone]
-    return {"fixed": fixed, "dropped": dropped, "added": _added_facts(result, answer, content)}
+    dropped += _forget(result, absent) if absent else []
+    return {"fixed": fixed, "dropped": dropped, "added": _added_facts(result, answer, content, names)}
 
 
 def _validate(answer: dict[str, Any]) -> None:
@@ -227,15 +292,18 @@ async def check_memory(
     ``shared_context`` is the message every stage began with, so that an
     endpoint reads the chapter from its cache.
     """
-    lines = ledger_lines(result, {
+    unnamed = {
         str(item.get("name", "")) for item in project.get("characters", []) or []
         if isinstance(item, dict) and not named_in(item, content)
-    })
+    }
+    lines = ledger_lines(result, unnamed)
     deadline = memory_deadline() if deadline is None else deadline
     left = None if deadline is None else deadline - time.monotonic()
     if not lines or (left is not None and left < MIN_SECONDS):
         return result
     written = "\n".join(f"{number}. {line.label}：{line.text}" for number, line in enumerate(lines, start=1))
+    booked = [name for item in _entries(result, "character_updates") if (name := str(item.get("name", "") or "")) in unnamed]
+    task = "\n".join([MEMORY_CHECK_TASK.format(missing=MAX_MISSING), *([WHO_TASK.format(names="、".join(booked))] if booked else [])])
     try:
         answer, _ = await asyncio.wait_for(
             completion(
@@ -243,7 +311,7 @@ async def check_memory(
                 [
                     {"role": "system", "content": MEMORY_STAGE_SYSTEM_PROMPT},
                     {"role": "user", "content": shared_context},
-                    {"role": "user", "content": f"{MEMORY_CHECK_TASK.format(missing=MAX_MISSING)}\n【已经记下的内容】\n{written}"},
+                    {"role": "user", "content": f"{task}\n【已经记下的内容】\n{written}"},
                 ],
                 temperature=0.1,
                 max_tokens=1600,
@@ -261,7 +329,7 @@ async def check_memory(
         if not recoverable_model_error(exc):
             raise
         return result
-    result["memory_check"] = apply_check(result, lines, answer, content)
+    result["memory_check"] = apply_check(result, lines, answer, content, unnamed=unnamed, names=cast_names(project))
     return result
 
 
