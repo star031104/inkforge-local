@@ -37,6 +37,8 @@ Keys (settings):
     story_upkeep            bool  – at the end of an arc, write its digest and settle old threads (default True)
     scene_writing           str   – "auto" (cloud endpoints), "always" or "off": the director writes the
                                     planned scenes one by one, each after the text of the ones before it
+    near_text               bool  – planner and writer read the last two chapters word for word, when the
+                                    context budget has 40000 tokens or more (default True)
     small_issues            bool  – keep leftover findings per arc and warn about recurring ones (default True)
     craft_study             bool  – use the switched-on technique cards from 拆书 (default True)
     audit_votes             int   – 1, or 3 readings of each first draft with a vote (default 1)
@@ -73,6 +75,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "literary_review": True,
     "story_upkeep": True,
     "scene_writing": "auto",
+    "near_text": True,
     "small_issues": True,
     "craft_study": True,
     "audit_votes": 1,

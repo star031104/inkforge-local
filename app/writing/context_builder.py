@@ -30,6 +30,7 @@ from app.story.calendar import countdown_lines
 from app.story.history import render_story_date
 from app.story.matters import render_reckoning
 from app.story.minor_people import render_minor_people
+from app.story.near_text import NEAR_TITLE, near_chapters, render_near
 from app.story.knowledge import render_knowledge_context
 from app.story.lore import activate_lore
 from app.review.manuscript_quality import prompt_repetition_guard
@@ -56,7 +57,7 @@ from app.writing.skills import (
 from app.writing.workspace import preference_context, scene_context
 from app.writing.worn_words import worn_words_note
 from app.story.epistemics import CLAIMS_LABEL, _active_character_names, claims_of, pick_ledger, render_epistemic_context
-from app.writing.prompts import PROMPT_CONTEXT_SCHEMA_VERSION, PROSE_PROMPT_VERSION, SYSTEM_PROMPT
+from app.writing.prompts import NEAR_TEXT_RULE, PROMPT_CONTEXT_SCHEMA_VERSION, PROSE_PROMPT_VERSION, SYSTEM_PROMPT
 
 
 @dataclass
@@ -811,11 +812,19 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
     repetition_guard = _repetition_guard(
         project, current_index, stage or active_character_names
     )
-    recent_summaries = "\n".join(
-        f"- {chapter.get('title', '章节')}：{chapter.get('summary', '').strip()}"
-        for chapter in chapters[max(0, current_index - 5) : current_index]
-        if chapter.get("summary", "").strip()
+    # A chapter to be written goes on from the pages of the last ones; a passage to be mended has its own around it.
+    near = (
+        render_near(project, current_index)
+        if craft_setting(project, "near_text") and (mode in {"continue", "instruction"} or request.get("_full_chapter_rewrite", False))
+        else ""
     )
+    word_for_word = near_chapters(project, current_index) if near else []
+    summaries = {
+        index + 1: f"- {chapters[index].get('title', '章节')}：{chapters[index].get('summary', '').strip()}"
+        for index in range(max(0, current_index - 5), min(current_index, len(chapters)))
+        if chapters[index].get("summary", "").strip()
+    }
+    recent_summaries = "\n".join(text for number, text in summaries.items() if number not in word_for_word)
     earlier_story = _earlier_story(project, current_index)
     memories = retrieve_memories(
         project,
@@ -825,9 +834,10 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         indexed_hits=request.get("_indexed_memory_hits", []),
         # A small local context may cut the recap, so there a summary may come back.
         shown="\n".join([
-            recent_summaries, thread_agenda, knowledge_context, epistemic_context,
+            *summaries.values(), thread_agenda, knowledge_context, epistemic_context,
             "" if is_local_endpoint(settings) else earlier_story,
         ]),
+        pages=near,
     )
     continuity_notes = _open_continuity_notes(project)
     target_words = int(request.get("target_words") or settings.get("target_words", 1200))
@@ -1009,6 +1019,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             required=bool(thread_agenda),
         ),
         PromptSection("最近章节摘要", recent_summaries, 90, keep_tail=True, min_chars=500),
+        PromptSection(NEAR_TITLE, near and f"{NEAR_TEXT_RULE}\n\n{near}", 91, keep_tail=True, min_chars=1500),
         PromptSection(
             "样本文风约束",
             render_style_context(style_payload, query, recent_text),

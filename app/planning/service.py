@@ -41,6 +41,7 @@ from app.story.lead_names import lead_of
 from app.story.matters import render_reckoning, unsaid
 from app.story.minor_people import render_roster
 from app.story.names_apart import render_later_people
+from app.story.near_text import NEAR_TITLE, near_chapters, render_near
 from app.story.retrieval import render_memories, retrieve_memories
 from app.story.story_digest import render_story_digest
 from app.story.thread_ledger import open_threads
@@ -192,13 +193,18 @@ def build_planning_handlers(
         earlier = project.get("chapters", [])[: max(0, index - 4)]
         previous = project.get("chapters", [])[len(earlier) : index]
         recap = render_story_digest({**project, "chapters": earlier}, 1500 if local else 4000)
-        recent = "\n".join(f"- {item.get('title', '')}：{item.get('summary', '')}" for item in previous)
+        near = render_near(project, index) if craft_setting(project, "near_text", body.config) else ""
+        open_pages = near_chapters(project, index) if near else []
+        summaries = {
+            number: f"- {item.get('title', '')}：{item.get('summary', '')}" for number, item in enumerate(previous, len(earlier) + 1)
+        }
+        recent = "\n".join(text for number, text in summaries.items() if number not in open_pages)
         epistemic = bounded_excerpt(render_epistemic_context(project, index, scene_text), 7000)
         limit = int(project.get("settings", {}).get("memory_items", 12))
         memories = retrieve_memories(
             project, scene_text, index, limit,
             indexed_hits=_indexed_retrieval_hits(project, scene_text, index, limit),
-            shown="\n".join([recap, recent, epistemic]),
+            shown="\n".join([recap, *summaries.values(), epistemic]), pages=near,
         )
         thread_agenda = render_thread_agenda(
             select_thread_agenda(project, scene_text, index, limit=8), planning=True
@@ -244,7 +250,7 @@ def build_planning_handlers(
     【更早的章节（已经发生，不要重演，也不要写得和它相反）】
     {recap or '没有。'}
     【最近章节】
-    {recent}
+    {recent}{f"{chr(10)}    【{NEAR_TITLE}】{chr(10)}    演过的场面、用过的办法不再来一遍；各人这时候的心情、彼此的态度、没说完的话，从这里接着安排。{chr(10)}{chr(10)}{near}" if near else ''}
     【{PREVIOUS_ENDING_TITLE}】
     {previous_ending_text(project, index) or '（本章之前没有正文）'}
     【近章推进方式】

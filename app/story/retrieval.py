@@ -169,12 +169,12 @@ def _indexed(project: dict[str, Any], rows: list[dict[str, Any]], number: int) -
         )
 
 
-def _once(candidates: Iterable[_Candidate], shown: str) -> list[_Candidate]:
-    """Every memory once, without those the prompt shows in another section."""
-    prompt, seen, kept = _plain(shown), set(), []
+def _once(candidates: Iterable[_Candidate], shown: str, pages: str = "") -> list[_Candidate]:
+    """Every memory once, without those the prompt shows in another section, and no page of the ``pages`` it holds."""
+    prompt, open_pages, seen, kept = _plain(shown), _plain(pages), set(), []
     for item in candidates:
         key, core = (item.hit.kind, item.hit.source_id), _plain(item.core)[:SHOWN_CHARS]
-        if not core or (item.hit.source_id and key in seen) or (prompt and item.hit.kind != "passage" and core in prompt):
+        if not core or (item.hit.source_id and key in seen) or core in (open_pages if item.hit.kind == "passage" else prompt):
             continue
         seen.add(key)
         kept.append(item)
@@ -248,11 +248,13 @@ def retrieve_memories(
     limit: int = 12,
     indexed_hits: list[dict[str, Any]] | None = None,
     shown: str = "",
+    pages: str = "",
 ) -> list[MemoryHit]:
     """The memories closest to ``query``, a few of every kind.
 
     ``shown`` is the text of the prompt's other sections: a fact or summary
-    that stands there already does not use up a place here.
+    that stands there already does not use up a place here.  ``pages`` are
+    the chapters it holds word for word.
     """
     memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
     number = current_chapter_index + 1
@@ -260,7 +262,7 @@ def retrieve_memories(
     candidates = _once([
         *_chapters(project, current_chapter_index), *_facts(memory, number), *_threads(project, memory, current_chapter_index),
         *_events(memory), *_relations(memory), *_indexed(project, indexed_hits or [], number),
-    ], shown)
+    ], shown, pages)
     worth = _weigh(candidates, query)
     chosen = _choose([item for item in candidates if item.always or item.words & worth.keys()], limit)
     for item in chosen:
