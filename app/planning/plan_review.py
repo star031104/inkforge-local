@@ -6,20 +6,32 @@ chapters, hold more than the chapter can carry, or leave the character nothing
 to decide.  The model is asked again only when a check fires, and it may change
 only the staging: the route stays the author's.  Whether the plan contradicts
 what already happened is checked separately, in ``plan_facts``.
+
+Asked for the whole staging again and without a moment to think, the model gave
+back the very plan it had been shown, nine times out of ten, and the chapter
+was written with every gap it had.  Now it thinks first and hands in the lines
+that change.  Some of what the checks miss is in the plan in other words, and
+no count of common characters can see that: whoever reads it quotes the words,
+and a quote that really stands in a scene settles the matter.
 """
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.llm.structured_output import PLAN
+from app.planning.conflicts import bare_line
 from app.planning.model import find_planning_for_chapter
 from app.planning.price import price_findings
 from app.planning.reader_tasks import unplaced
 from app.planning.route_validation import volume_beat
-from app.planning.scenes import MAX_SCENES, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
+from app.planning.scenes import MAIN, MAX_SCENES, PASSING, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
 from app.planning.validation import _chinese_bigrams
+from app.story.cast import named_in, names_of
 from app.story.chapter_moves import MOVE_KINDS, about_records, move_kind, overused_means, plan_means
+from app.story.evidence import verify_quote
 from app.story.memory import lexical_similarity
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -30,28 +42,48 @@ SAME_AS_EARLIER = 0.55
 # Two scenes that are to tell the reader the same thing share at least so many pairs of characters; others share nine at most.
 SAME_TOLD = 10
 LOOKBACK = 6
-STAGING_FIELDS = ("scenes", "key_choice", "opening_beat", "emotional_turn", "thread_actions", "may_defer")
+# What an answer may rewrite: the lines of a scene, all but its day, and the three that speak of the whole chapter.
+SCENE_LINES = (
+    ("place", "地点"), ("want", "想要"), ("obstacle", "受阻"), ("choice", "选择"), ("outcome", "结果"),
+    ("starts", "谁先动手"), ("cost", "代价"), ("size", "轻重"), ("tells", "让读者弄明白"),
+)
+CHAPTER_LINES = (("opening_beat", "开场"), ("key_choice", "关键选择"), ("emotional_turn", "态度变化"))
+SIZES = (MAIN, "普通", PASSING)
+EMPTY, NOTHING = "（空）", ("无", "没有", "（空）", "空")
+LONGEST_LINE, FEWEST_CHARS = 160, 2
+# Words quoted from the plan have to stand there; what a scene told its reader before stays when it is to tell one thing more.
+THERE, FEWEST_QUOTED = 0.9, 6
+KEEPS_LESSON = 0.6
+UNTOLD, TWICE, WORN = "读者不明白", "讲了两遍", "手段重复"
 
-_TEXT = {"type": "string"}
+_TEXT, _NUMBER = {"type": "string"}, {"type": "integer"}
 REVIEW_SCHEMA = object_schema(
     {
-        "scenes": {"type": "array", "items": SCENE_SCHEMA, "maxItems": MAX_SCENES},
-        "key_choice": _TEXT, "opening_beat": _TEXT, "emotional_turn": _TEXT, "means_kind": _TEXT,
+        "answers": {"type": "array", "items": object_schema({"problem": _NUMBER, "there": _TEXT})},
+        "changes": {"type": "array", "items": object_schema({"problem": _NUMBER, "code": _TEXT, "rewrite": _TEXT}, ["code", "rewrite"])},
+        "drop": {"type": "array", "items": _NUMBER},
         "thread_actions": {"type": "array", "items": _TEXT},
         "may_defer": {"type": "array", "items": _TEXT},
+        "means_kind": _TEXT,
+        "scenes": {"type": "array", "items": SCENE_SCHEMA, "maxItems": MAX_SCENES},
     },
-    ["scenes", "key_choice"],
+    ["changes"],
 )
 
-REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计划还没有动笔，检查出了几处问题。只调整场景安排来解决它们。
+REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计划还没有动笔，检查出了几处问题，每一处前面有编号。一处一处想清楚怎么解决，只改非改不可的那几行，别的一个字也不动，不要把整份计划抄回来。
 目标、阻力、转折、章末结果和各项禁令已经定稿，不能改，也不能用新的安排绕开。
-每场戏写清：什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么；starts 写这一场谁先动手；cost 写他为这个结果付出了什么、被谁拿住了什么，没有就空着；size 写“重头戏”“普通”或“过场”，重头戏一章只有一场；tells 写这一场让读者弄明白什么，没有就空着。这几样原来写了的不能丢，场次合并了就跟着挪过去。when 照原来的计划写，不改日子。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
+
+说“没有哪一场让读者弄明白”的，先看计划里是不是已经换一种说法写明白了：
+- 已经写明白的，把写明白它的那半句从场次的某一行里逐字抄进 answers 的 there，这一处就不用改。
+- 只沾到一点边，少了是谁、多少、结果怎么样的，不算写明白。挑最合适的一场，改它的 tells：原来写了的留着，把这一件接在后面，数目、日子和谁在场照抄。那一场里没有地方说的，把 choice 或者 outcome 也改半句，让他的一个念头、一句话或一个动作把它带出来。
+说同一件事讲了两遍的，只在最要紧的一场里讲全，那一场不动；另一场的 tells 去掉这件事，换成他当场的一个动作，让读者自己接上，没有别的要讲就写“无”。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
-要求让读者弄明白某件事时，挑最合适的一场写进它的 tells，数目、日子和谁在场照抄。
-同一件事两场都要讲给读者时，只在最要紧的一场里讲全，那一场的 tells 照抄；另一场的 tells 去掉这件事，换成他当场的一个动作，让读者自己接上。
-装不下的内容放进 may_defer，不要硬塞。只使用计划里已经出现的人物、地点和物品。每个字段不超过60字。
-means_kind 写调整后本章主要靠什么推进，从这些里选一个：""" + "、".join(MOVE_KINDS) + """。
-只输出 JSON：{"scenes":[{"when":"","place":"","want":"","obstacle":"","choice":"","outcome":"","starts":"","cost":"","size":"","tells":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
+场次太多的，把能并的并进别的场：要紧的内容写进留下来的那一场，并掉的场次编号写进 drop，实在装不下的写进 may_defer。伏笔太多的，在 thread_actions 里照抄留下的两条。
+改过的每一场仍然要有人想要一样东西、有人挡着、有人选择、有新的结果；相邻两场的选择和结果不能一样；关键选择要让人物放弃或承担一样具体的东西。starts 写这一场谁先动手，写名字；cost 写他为这个结果付出了什么、被谁拿住了什么；size 写“重头戏”“普通”或“过场”，重头戏一章只有一场。每一场的日子不改。
+只使用计划里已经出现的人物、地点和物品。每一行不超过60字，tells 可以到90字。
+means_kind 只在要求换手段时写，从这些里选一个：""" + "、".join(MOVE_KINDS) + """。
+scenes 只在计划里一场戏也没有的时候写：两场以上，每场写清什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么。别的时候留空。
+只输出 JSON：{"answers":[{"problem":1,"there":"计划里写明白它的原话"}],"changes":[{"problem":2,"code":"3.tells","rewrite":"这一行改好以后的全文"}],"drop":[],"thread_actions":[],"may_defer":[],"means_kind":"","scenes":[]}"""
 
 
 def _earlier_texts(project: dict[str, Any], index: int) -> list[tuple[int, str]]:
@@ -99,8 +131,8 @@ def review_plan(
     """Findings as ``{"kind", "message"}``; an empty list means go ahead."""
     findings: list[dict[str, str]] = []
 
-    def add(kind: str, message: str) -> None:
-        findings.append({"kind": kind, "message": message})
+    def add(kind: str, message: str, **about: str) -> None:
+        findings.append({"kind": kind, "message": message, **about})
 
     scenes = normalize_scenes(plan.get("scenes"))
     capacity = scene_capacity(target_words)
@@ -125,9 +157,9 @@ def review_plan(
     if repeated:
         add("重复前文", f"目标和转折与第 {'、'.join(map(str, repeated))} 章很接近，本章必须写出不同的过程和新的结果")
     if twice := _told_twice(scenes):
-        add("讲了两遍", twice)
+        add(TWICE, twice)
     for text in unplaced(project, index, plan) if scenes else []:
-        add("读者不明白", f"没有哪一场让读者弄明白这件事：{text}")
+        add(UNTOLD, f"没有哪一场让读者弄明白这件事：{text}", task=text)
     for kind, message in price_findings(project, plan, scenes):
         add(kind, message)
     drifted = _drifts_to_paper(project, index, scenes)
@@ -135,8 +167,92 @@ def review_plan(
         add("偏离安排", drifted)
     staged = " ".join(scene["choice"] for scene in scenes) or " ".join(plan.get("scene_beats") or [])
     for name in sorted(plan_means(plan, staged) & set(overused_means(project, index))):
-        add("手段重复", f"最近几章多次靠“{name}”推进，本章的关键场景换一种手段")
+        add(WORN, f"最近几章多次靠“{name}”推进，本章的关键场景换一种手段")
     return findings
+
+
+def _shown(plan: dict[str, Any], scenes: list[dict[str, str]]) -> str:
+    """The staging line by line, each under the code an answer names it by."""
+    lines = []
+    for number, scene in enumerate(scenes, start=1):
+        lines.append(f"第{number}场（{scene['when'] or '时候没有写'}）")
+        lines += [f"[{number}.{key}] {label}：{scene[key] or EMPTY}" for key, label in SCENE_LINES]
+    lines += [f"[{key}] {label}：{str(plan.get(key, '') or '').strip() or EMPTY}" for key, label in CHAPTER_LINES]
+    lines += [f"处理的伏笔：{item}" for item in plan.get("thread_actions") or []]
+    lines += [f"可以留到后面：{item}" for item in plan.get("may_defer") or []]
+    return "\n".join(lines if scenes else ["（一场戏也没有写）", *lines])
+
+
+def _people(project: dict[str, Any], text: str) -> set[str]:
+    return {names_of(person)[0] for person in project.get("characters", []) or [] if names_of(person) and named_in(person, text)}
+
+
+def _covered(scenes: list[dict[str, str]], findings: list[dict[str, str]], answers: Any) -> dict[str, str]:
+    """``{what the reader has to understand: the words of the plan that say it}``, for quotes that really stand in a scene."""
+    staged, found = "\n".join(map(scene_beat, scenes)), {}
+    for item in answers if isinstance(answers, list) else []:
+        number = item.get("problem") if isinstance(item, dict) else None
+        task = findings[number - 1].get("task") if isinstance(number, int) and 1 <= number <= len(findings) else None
+        quote = verify_quote(staged, str(item.get("there", "") or "").strip(), THERE) if task else {"verified": False}
+        if quote["verified"] and len(quote["quote"]) >= FEWEST_QUOTED:
+            found[task] = quote["quote"]
+    return found
+
+
+def _edits(
+    project: dict[str, Any], plan: dict[str, Any], scenes: list[dict[str, str]], findings: list[dict[str, str]], changes: Any
+) -> list[dict[str, str]]:
+    """The usable rewrites, as ``{"code", "label", "before", "after"}``; nobody new comes in with one."""
+    lines = {
+        **{f"{number}.{key}": (f"第{number}场{label}", scene[key]) for number, scene in enumerate(scenes, start=1) for key, label in SCENE_LINES},
+        **{key: (label, str(plan.get(key, "") or "").strip()) for key, label in CHAPTER_LINES},
+    }
+    said = "\n".join([_fixed(plan), _shown(plan, scenes), *(item["message"] for item in findings)])
+    here, taken = _people(project, said), []
+    for item in changes if isinstance(changes, list) else []:
+        code = str(item.get("code", "") or "").strip().strip("[]") if isinstance(item, dict) else ""
+        if code not in lines or any(code == other["code"] for other in taken):
+            continue
+        (label, before), key, number = lines[code], code.rpartition(".")[2], item.get("problem")
+        text = bare_line(item.get("rewrite"), lines[code][0].partition("场")[2] or label)
+        if text in NOTHING:
+            text = ""
+        kind = findings[number - 1]["kind"] if isinstance(number, int) and 1 <= number <= len(findings) else ""
+        if key == "tells" and before and kind != TWICE and (words := _chinese_bigrams(before)):
+            if len(words & _chinese_bigrams(text)) < KEEPS_LESSON * len(words):
+                text = f"{before.rstrip('。；')}；{text}" if text else before
+        if text == before or len(text) > LONGEST_LINE or _people(project, text) - here:
+            continue
+        if not text and key not in {"cost", "tells"} or text and len(text) < FEWEST_CHARS or key == "size" and text not in SIZES:
+            continue
+        taken.append({"code": code, "label": label, "before": before, "after": text})
+    return taken
+
+
+def _restaged(
+    plan: dict[str, Any], scenes: list[dict[str, str]], edits: list[dict[str, str]], drop: set[int]
+) -> dict[str, Any]:
+    """The plan with these lines rewritten and these scenes gone."""
+    better, staged = {**plan}, deepcopy(scenes)
+    for edit in edits:
+        number, _dot, key = edit["code"].rpartition(".")
+        if number:
+            staged[int(number) - 1][key] = edit["after"]
+        else:
+            better[key] = edit["after"]
+    staged = [scene for number, scene in enumerate(staged, start=1) if number not in drop]
+    return {**better, "scenes": staged, "scene_beats": list(map(scene_beat, staged))} if staged else better
+
+
+def _fixed(plan: dict[str, Any]) -> str:
+    return "\n".join(
+        f"{label}：{plan.get(key)}"
+        for key, label in (
+            ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末结果"),
+            ("must_keep", "必须保持"), ("must_avoid", "不能发生"),
+        )
+        if plan.get(key)
+    )
 
 
 async def improve_plan(
@@ -148,56 +264,62 @@ async def improve_plan(
 ) -> dict[str, Any]:
     """Return the plan, restaged once when that leaves fewer findings.
 
-    ``plan["review"]`` records what was found.  Remaining findings are advice
-    and never stop the chapter.
+    ``plan["review"]`` records what was found, ``plan["told_by"]`` which words
+    of the plan already say what a check could not find in it.  Remaining
+    findings are advice and never stop the chapter.
     """
     findings = review_plan(project, index, plan, target_words)
     if not findings:
         return {**plan, "review": {"revised": False, "findings": []}}
-    fixed = "\n".join(
-        f"{label}：{plan.get(key)}"
-        for key, label in (
-            ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末结果"),
-            ("must_keep", "必须保持"), ("must_avoid", "不能发生"),
-        )
-        if plan.get(key)
-    )
-    staging = {key: plan.get(key) for key in STAGING_FIELDS if plan.get(key)}
+    scenes = normalize_scenes(plan.get("scenes"))
     user = (
-        f"【已定稿，不能改】\n{fixed}\n\n【当前场景安排】\n{staging}\n\n"
+        f"【已定稿，不能改】\n{_fixed(plan)}\n\n【当前场景安排】\n{_shown(plan, scenes)}\n\n"
         f"【篇幅】约 {target_words} 字，最多 {scene_capacity(target_words)} 场\n\n【要解决的问题】\n"
-        + "\n".join(f"- {item['kind']}：{item['message']}" for item in findings)
+        + "\n".join(f"{number}. {item['kind']}：{item['message']}" for number, item in enumerate(findings, start=1))
     )
     try:
         result, _warnings = await completion(
             project.get("settings", {}),
             [{"role": "system", "content": REVIEW_SYSTEM}, {"role": "user", "content": user}],
-            temperature=0.4,
+            temperature=0.3,
             max_tokens=2400,
-            timeout_seconds=150,
+            timeout_seconds=240,
             workload="planning",
             schema=REVIEW_SCHEMA,
+            think=PLAN,
         )
     except Exception as exc:  # noqa: BLE001 - the original plan is still usable
         return {**plan, "review": {"revised": False, "findings": findings, "error": str(exc)[:160]}}
-    candidate = {**plan}
-    scenes = normalize_scenes(result.get("scenes"))
-    if len(scenes) >= 2:
-        candidate["scenes"] = scenes
-        candidate["scene_beats"] = [scene_beat(item) for item in scenes]
-    for key in ("key_choice", "opening_beat", "emotional_turn"):
-        if str(result.get(key, "") or "").strip():
-            candidate[key] = str(result[key]).strip()[:200]
-    if move_kind(result.get("means_kind")):
-        candidate["means_kind"] = move_kind(result["means_kind"])
-    known = plan.get("thread_actions") or []
-    if isinstance(result.get("thread_actions"), list):
+    base, kinds = {**plan}, {item["kind"] for item in findings}
+    if not scenes and len(first := normalize_scenes(result.get("scenes"))) >= 2:
+        scenes, base["scenes"], base["scene_beats"] = first, first, list(map(scene_beat, first))
+    if told := _covered(scenes, findings, result.get("answers")):
+        base["told_by"] = told
+    if len(known := plan.get("thread_actions") or []) > MAX_THREAD_ACTIONS:
         # It may drop thread work, not invent new work.
-        kept = [item for item in known if item in result["thread_actions"]]
-        candidate["thread_actions"] = kept or known[:MAX_THREAD_ACTIONS]
-    if isinstance(result.get("may_defer"), list):
-        candidate["may_defer"] = [str(item).strip()[:120] for item in result["may_defer"] if str(item).strip()][:3]
-    remaining = review_plan(project, index, candidate, target_words)
-    if len(remaining) < len(findings):
-        return {**candidate, "review": {"revised": True, "findings": remaining, "resolved": len(findings) - len(remaining)}}
-    return {**plan, "review": {"revised": False, "findings": findings}}
+        named = result.get("thread_actions") if isinstance(result.get("thread_actions"), list) else []
+        base["thread_actions"] = ([item for item in known if item in named] or known)[:MAX_THREAD_ACTIONS]
+    if WORN in kinds and move_kind(result.get("means_kind")):
+        base["means_kind"] = move_kind(result["means_kind"])
+    later = [str(item).strip()[:120] for item in result.get("may_defer") or [] if str(item).strip()] if isinstance(result.get("may_defer"), list) else []
+    base["may_defer"] = list(dict.fromkeys([*(plan.get("may_defer") or []), *later]))[:4]
+
+    def left(candidate: dict[str, Any]) -> list[dict[str, str]]:
+        return review_plan(project, index, candidate, target_words)
+
+    edits = _edits(project, plan, scenes, findings, result.get("changes"))
+    drop = {number for number in result.get("drop") or [] if isinstance(number, int)} if isinstance(result.get("drop"), list) else set()
+    drop = drop if len(scenes) - len(drop & set(range(1, len(scenes) + 1))) >= 2 else set()
+    best, remaining, kept = base, left(base), []
+    whole = _restaged(base, scenes, edits, drop)
+    if len(found := left(whole)) < len(remaining):
+        best, remaining, kept = whole, found, edits
+    else:  # one of them brought a new fault: the others may still help
+        for edit in edits:
+            candidate = _restaged(base, scenes, [*kept, edit], set())
+            if len(found := left(candidate)) < len(remaining):
+                best, remaining, kept = candidate, found, [*kept, edit]
+    if len(remaining) >= len(findings):
+        return {**plan, "review": {"revised": False, "findings": findings}}
+    changed = any(best.get(key) != plan.get(key) for key in ("scenes", "thread_actions", "means_kind", *(key for key, _label in CHAPTER_LINES)))
+    return {**best, "review": {"revised": changed, "findings": remaining, "resolved": len(findings) - len(remaining), "edits": kept}}

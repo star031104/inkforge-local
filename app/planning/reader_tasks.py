@@ -66,6 +66,8 @@ class ReaderTask:
     text: str
     told: Callable[[str], bool]
     near: Callable[[str], float]
+    # The plan says it in other words: its scene is shown both.
+    reworded: bool = False
 
 
 def _longest_first(project: dict[str, Any]) -> list[str]:
@@ -131,6 +133,18 @@ def _chore(line: str, what: str, asked: str) -> ReaderTask:
         return len(words & _chinese_bigrams(text)) / max(1, len(words))
 
     return ReaderTask(line, lambda text: near(text) >= TOLD and bool(_BETWEEN.search(text) or "已经过了" in asked), near)
+
+
+def _reworded(task: ReaderTask, quote: str, names: list[str]) -> ReaderTask:
+    """A task the plan covers in words of its own: it belongs to the scene that has them, and is told once the page does."""
+    words = _pairs(quote, names)
+
+    def share(text: str) -> float:
+        return len(words & _pairs(text, names)) / max(1, len(words))
+
+    return ReaderTask(
+        task.text, lambda text: task.told(text) or share(text) >= TOLD, lambda beat: max(task.near(beat), share(beat)), reworded=True,
+    )
 
 
 def _names_day(text: Any, day: Any) -> bool:
@@ -265,7 +279,8 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
                 lambda text, words=words: any(word in text for word in words),
             ))
             break
-    return tasks
+    quotes = plan.get("told_by") if isinstance(plan.get("told_by"), dict) else {}
+    return [_reworded(task, quotes[task.text], longest_first) if quotes.get(task.text) else task for task in tasks]
 
 
 def _scene_of(task: ReaderTask, scenes: list[dict[str, str]]) -> int:
@@ -332,7 +347,7 @@ def reader_note(
     own = scenes[number - 1].get("tells", "")
     lesson = _learned(own, _longest_first(project))
     here = [own] if lesson and not lesson.told(written) else []
-    here += [task.text for task, scene in zip(left, placed, strict=True) if scene == number and task.near(own) < SPOKEN_OF]
+    here += [task.text for task, scene in zip(left, placed, strict=True) if scene == number and (task.reworded or task.near(own) < SPOKEN_OF)]
     missed = [task.text for task, scene in zip(left, placed, strict=True) if scene < number]
     if here:
         lines.append(f"这一场还要让读者弄明白：{'；'.join(here)}。")

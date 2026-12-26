@@ -51,17 +51,81 @@ def test_a_plan_that_leaves_it_out_is_asked_again():
     assert len(findings) == 2 and findings[0].endswith(CRIME)
     asked = []
 
-    async def completion(_settings, messages, **_options):
-        asked.append(messages[-1]["content"])
-        scenes = [dict(scene) for scene in SCENES]
-        scenes[0]["tells"], scenes[2]["tells"] = "私自推算潮时要杖八十，是重罪", "四十贯赌债六月三十到期"
-        return {"scenes": scenes, "key_choice": plan["key_choice"]}, []
+    async def completion(_settings, messages, **options):
+        asked.append((messages[-1]["content"], options["think"]))
+        return {"changes": [
+            {"problem": 2, "code": "1.tells", "rewrite": "私自推算潮时要杖八十，是重罪"},
+            {"problem": 3, "code": "[3.tells]", "rewrite": "让读者弄明白：四十贯赌债六月三十到期"},
+        ]}, []
 
     better = asyncio.run(improve_plan(project, 3, plan, 1500, completion))
-    assert better["review"]["revised"] and unplaced(project, 3, better) == [] and DEBT in asked[0]
+    assert better["review"]["revised"] and unplaced(project, 3, better) == [] and better["review"]["resolved"] == 2
+    [(shown, think)] = asked
+    assert f"3. 读者不明白：没有哪一场让读者弄明白这件事：{DEBT}" in shown and "[3.tells] 让读者弄明白：（空）" in shown and think
     assert "让读者弄明白：四十贯赌债六月三十到期" in better["scene_beats"][2]
     # A plan without scenes is written in one go, with the whole contract before it.
     assert not [item for item in review_plan(project, 3, {**plan, "scenes": []}, 1500) if item["kind"] == "读者不明白"]
+
+
+def _improved(plan: dict, answer: dict, lesson: str = f"{CRIME}；{DEBT}。", words: int = 2000) -> dict:
+    async def completion(_settings, _messages, **_options):
+        return answer, []
+
+    project, _chapter_ = _chapter(lesson)
+    return asyncio.run(improve_plan(project, 3, plan, words, completion))
+
+
+def test_what_the_plan_says_in_other_words_needs_no_change():
+    """The plan said who had been told nothing in words of its own; three scenes in a row were then asked to tell it."""
+    scenes = [dict(scene) for scene in SCENES]
+    scenes[2] |= {"tells": "廖三要的那笔钱月底非还不可", "outcome": "廖三数给他听，连本带利四十贯，拖过月底就拿手抵"}
+    plan, words = _plan(scenes=scenes, key_choice="认下日子，搭上自己"), "连本带利四十贯，拖过月底就拿手抵"
+    lesson = "孟川背着旧日欠下的赌账，限期只剩几十天"
+    project, chapter = _chapter(lesson, scenes)
+    assert unplaced(project, 3, plan) == [lesson]
+    settled = _improved(plan, {"answers": [{"problem": 1, "there": words}], "changes": []}, lesson)
+    assert settled["told_by"] == {lesson: words} and settled["scenes"] == scenes
+    assert settled["review"] == {"revised": False, "findings": [], "resolved": 1, "edits": []}
+    assert unplaced(project, 3, settled) == [] and "told_by" not in plan_itself(settled)
+    # It belongs to that scene, which is shown it whole; once the page has the words nobody asks again.
+    chapter["plan"] = settled
+    first, last = (reader_note(project, 3, chapter, scenes, number) for number in (1, 3))
+    assert lesson not in first and lesson in last
+    assert reader_note(project, 3, chapter, scenes, 3, "廖三伸出四根指头：连本带利，拖过月底，就拿手来抵。那笔钱非还不可。") == ""
+    # Words that stand in no scene settle nothing.
+    assert "told_by" not in _improved(plan, {"answers": [{"problem": 1, "there": "他欠着廖三一笔还不清的赌账"}], "changes": []}, lesson)
+
+
+def test_a_line_that_is_to_tell_one_thing_more_keeps_what_it_told():
+    plan = _plan(scenes=_with(1, CRIME), key_choice="认下日子，搭上自己")
+    better = _improved(plan, {"changes": [{"problem": 1, "code": "1.tells", "rewrite": DEBT}]})
+    assert better["scenes"][0]["tells"] == f"{CRIME}；{DEBT}" and better["review"]["findings"] == []
+    # Nobody new comes in, a scene keeps its day, and what is no line of the staging is not touched.
+    for change in (
+        {"code": "3.tells", "rewrite": f"钟四娘告诉他，{DEBT}"}, {"code": "3.when", "rewrite": f"六月三十，{DEBT}"},
+        {"code": "goal", "rewrite": DEBT}, {"code": "9.tells", "rewrite": DEBT}, {"code": "3.choice", "rewrite": ""}, "坏",
+    ):
+        same = _improved(plan, {"changes": [change]})
+        assert same["scenes"] == plan["scenes"] and same["review"]["revised"] is False and len(same["review"]["findings"]) == 1
+
+
+def test_one_change_that_spoils_something_does_not_take_the_others_with_it():
+    plan = _plan(scenes=_with(1, CRIME), key_choice="认下日子，搭上自己")
+    better = _improved(plan, {"changes": [
+        {"problem": 1, "code": "key_choice", "rewrite": "认下日子"}, {"problem": 1, "code": "3.outcome", "rewrite": "量到了时刻"},
+        {"problem": 1, "code": "3.tells", "rewrite": DEBT},
+    ]})
+    assert [edit["code"] for edit in better["review"]["edits"]] == ["3.tells"] and better["scenes"][2]["outcome"] == "廖三走了"
+
+
+def test_the_scene_that_tells_it_again_lets_go_and_one_too_many_is_dropped():
+    past = "六年前他晚报了二十分钟，同事没能从堤上撤下来，这件事他没有跟任何人说过"
+    scenes = [dict(scene, tells=past if number != 1 else "") for number, scene in enumerate(SCENES)]
+    better = _improved(_plan(scenes=scenes, key_choice="认下日子"), {"changes": [{"problem": 1, "code": "3.tells", "rewrite": "无"}]}, past)
+    assert [scene["tells"] for scene in better["scenes"]] == [past, "", ""] and better["review"]["findings"] == []
+    crowded = _plan(scenes=[*SCENES, dict(SCENES[1], outcome="他一个人回去")], key_choice="认下日子")
+    fewer = _improved(crowded, {"changes": [], "drop": [4], "may_defer": ["老吴的疑心"]}, "", 1800)
+    assert fewer["scenes"] == normalize_scenes(SCENES) and len(fewer["scene_beats"]) == 3 and fewer["may_defer"] == ["老吴的疑心"]
 
 
 def test_the_same_past_is_told_whole_in_one_scene_only():

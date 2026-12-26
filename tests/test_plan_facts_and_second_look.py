@@ -408,6 +408,13 @@ def test_an_excuse_is_judged_by_somebody_who_did_not_make_it():
     assert "[I2]" not in prompt and "撤回的理由：" not in asked[0][1], "only what was withdrawn, and only the third reader sees why"
 
 
+def test_what_everybody_knows_has_to_be_done_needs_no_rule():
+    """“里头蜡烛没点”, and the lamp shone all the same: withdrawn twice, since no rule of the book says a lamp has to be lit."""
+    _outcome, [(_first, second_look_prompt), (_second, appeal_prompt)] = _appeal([])
+    assert "“规矩里没有写要这样做”“也许后来才做”" in second_look_prompt and "没有生火却端出热饭" in second_look_prompt
+    assert "照常理人人都知道少了这一步事情就不成" in appeal_prompt
+
+
 @pytest.mark.parametrize("answer", [[{"id": "I1", "verdict": "reject", "check": "正文写了两把"}], [], ValueError("模型输出不是 JSON")])
 def test_a_withdrawal_stands_unless_somebody_says_otherwise(answer):
     outcome, _asked = _appeal(answer)

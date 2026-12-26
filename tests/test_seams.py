@@ -194,3 +194,15 @@ def test_what_a_body_cannot_do_is_read_for_as_well():
     """“他右手指头就去摸那两根断指”: they are on that very hand, and five readers passed over it."""
     _result, _warnings, _seams, pages = _read(CLOUD, DRAFT)
     assert pages and all("一只手去按它自己" in asked and "照字面做不出来的动作" in asked for asked in pages)
+
+
+def test_the_sky_and_the_way_things_lie_are_read_for_as_well():
+    """The sun went down over a sea that lies to the east, and it took fifteen minutes from the afternoon to dusk."""
+    _result, _warnings, _seams, pages = _read(CLOUD, DRAFT)
+    assert pages and all("早晨的日头在东，傍晚在西" in asked and "天色却过了大半天" in asked for asked in pages)
+
+
+def test_the_plan_says_what_he_is_really_after():
+    """He asked for the errand to the very tower he had been pushed from, and no reader was told why."""
+    assert "为的是哪一件放不下的事" in CHAPTER_PLAN_PROMPT and "want 里写明图什么" in CHAPTER_PLAN_PROMPT
+    assert "这个缘故读者还不知道的，在那一场的 tells 里写明" in CHAPTER_PLAN_PROMPT and "想起什么、忍住了什么" in CHAPTER_PLAN_PROMPT

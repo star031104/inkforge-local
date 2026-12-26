@@ -114,6 +114,7 @@ def test_a_route_changes_only_where_the_written_text_no_longer_lets_it_stand():
         "为顺口整行重写": {"code": "2.goal", "quote": "到宇字塘头", "fact": FACT, "rewrite": "宋九押掉工钱以后，拿着借条上的号上塘打听，想弄清楚是谁先欠下的账。"},
         "正文还没写到就删掉": {"code": "3.turning_point", "quote": "，没有拦他", "fact": FACT, "rewrite": turn.replace("，没有拦他", "")},
         "只说了改哪一行": {"code": "3.goal", "quote": "", "fact": FACT, "rewrite": "宋九拿着借条上的号上塘。"},
+        "原来的字一个没错，只在前头添一趟差事": {"code": "2.goal", "quote": "宋九到宇字塘头", "fact": FACT, "rewrite": f"宋九先找赵五赎回借条，再{goal.removeprefix('宋九')}"},
     }
     for why, change in kept.items():
         updated, report = _replan([change])

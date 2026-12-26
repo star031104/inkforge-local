@@ -130,7 +130,8 @@ def test_plan_is_restaged_once_without_touching_the_route():
 
     async def completion(_settings, messages, **_kwargs):
         calls.append(messages)
-        return {"goal": "改掉目标", "scenes": SCENES, "key_choice": "用前程换证人", "thread_actions": ["新伏笔"]}, []
+        changes = [{"code": "goal", "rewrite": "改掉目标"}, {"code": "key_choice", "rewrite": "用前程换证人"}]
+        return {"scenes": SCENES, "changes": changes, "thread_actions": ["新伏笔"]}, []
 
     improved = asyncio.run(improve_plan(project, 0, plan, 1200, completion))
     assert len(calls) == 1 and improved["review"]["revised"] is True

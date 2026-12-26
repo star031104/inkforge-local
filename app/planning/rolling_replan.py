@@ -26,6 +26,7 @@ chapters (default 3, as in novel-studio's sealed 3-chapter window):
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
 from typing import Any
@@ -49,19 +50,19 @@ REPLAN_SYSTEM = """你是长篇小说的分卷编辑。正文已经写到某一�
 你只做一件事：把写出来的正文和这几章的路线对一遍，找出照不下去的那几处，只改那几处。
 
 只有这几种要改：
-1. 路线要用的东西已经不在那里，要找的人走了、伤了、闹翻了。以“东西现在在哪”为准：不在手里的先安排去拿，拿不到就换别的办法。
+1. 路线要用的东西已经毁了、没了、落到拿不回来的人手里，要找的人走了、伤了、闹翻了：换成别的办法。东西只是放在别处、先去取一趟就有的，不用改，排那一章的时候会安排。
 2. 路线安排的交接、发现、揭穿、约定，正文里已经办完、说破、看见过了。写成承接它的下一步，不再安排一次。
-3. 路线里的数目、日子、说法和正文写出来的不一样，照正文改。后面某一章要还清、凑齐、核完的数目，照现在的进度到不了的，写明中间从哪里来、每次得多少。
-4. 正文里说定了一件事，到期的日子就在这几章里，路线却一个字也没有交代。在最合适的那一句后面添半句，写明办了没有。
+3. 路线里的数目、日子、说法和正文写出来的不一样，照正文改。后面某一章要还清、凑齐、核完的数目，照现在的进度到不了的，改成到得了的。
 
 下面这些一律不改：
 - 只是和“节拍”、卷契约的说法不同；节拍写得更早，路线是照着它改细了的。
 - 只是没有提起上一章，或者你觉得可以写得更顺、更满。
+- 正文里说定的一件事快到期了，路线没有提：排那一章的时候会交代，不替它写下办成了没有。原来的字一个都没有错、只想在前后添一句的，都不用改。
 - 路线里的东西，正文里还没有写到。没有写到不等于没有，多半是中间那几章要做出来的，后面还要用。
 
 每改一处写四样：
 - code：方括号里的编号，照抄；
-- quote：路线里照不下去的那几个字，逐字照抄，不要抄整行；添半句的，抄它前面紧挨着的那几个字；
+- quote：路线里照不下去的那几个字，逐字照抄，不要抄整行；
 - fact：正文那边让它照不下去的原话，从“实际已经发生”“已经发生过的具体事情”“东西现在在哪”里逐字照抄 8 到 60 字；找不出这样一句，就是不用改；
 - rewrite：这一行改好以后的全文。quote 以外的字原样留着；只删不补不算改，原来那件事办不成了，写明现在改成怎么办。
 不能换掉节拍里的日期和事件，不能挪到别的章，不能提前完成卷目标，也不能添出卷契约以外的大事。章末写最后看得见的一件事：谁做了什么、说了什么、什么来了；不写它意味着什么，不盘点手里还剩什么、还差多少。
@@ -72,6 +73,7 @@ REPLAN_SYSTEM = """你是长篇小说的分卷编辑。正文已经写到某一�
 KEEPS_ROUTE = 0.8
 # A line that only got shorter by so much, with fewer new words than this, lost something nobody put anything in place of.
 CUT, NEW_WORDS = 6, 4
+_WORDS = re.compile(r"\w")
 SHOWN_FACT = 60
 
 
@@ -183,17 +185,29 @@ def _beats_brief(project: dict[str, Any], volume: dict[str, Any] | None, numbers
     return "\n".join(lines)
 
 
+def _only_adds(before: str, after: str) -> bool:
+    """Whether every word of the old line still stands, in order: then none of them was wrong.
+
+    He is to deliver a copy; a model that took it for another paper, locked
+    away in the chapter before, sent him for the key first.  An order still
+    open was entered as carried out.  What falls due is laid before the
+    planner of its own chapter anyway.
+    """
+    left = iter(_WORDS.findall(after))
+    return all(sign in left for sign in _WORDS.findall(before))
+
+
 def proven_changes(
     result: Any, rows: list[tuple[str, str, str]], written: str, names: Iterable[str] = ()
 ) -> list[dict[str, str]]:
-    """The proposed changes a sentence of the written part calls for: it speaks of what they are about, and nothing is only struck out."""
+    """The proposed changes a sentence of the written part calls for: it speaks of what they are about, and nothing is only struck out or put in."""
     known = set().union(*(_chinese_bigrams(name) for name in names))
     taken = []
     for item in accepted_conflicts(result, rows, written, keep=KEEPS_ROUTE):
         before, after = _chinese_bigrams(item["before"]), _chinese_bigrams(item["after"])
         only_cut = len(after - before) < NEW_WORDS and len(item["after"]) + CUT <= len(item["before"])
         about = (_chinese_bigrams(item["quote"]) | (after - before)) - known
-        if not only_cut and _chinese_bigrams(item["fact"]) & about:
+        if not only_cut and not _only_adds(item["before"], item["after"]) and _chinese_bigrams(item["fact"]) & about:
             taken.append(item)
     return taken
 
