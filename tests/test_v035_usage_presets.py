@@ -164,6 +164,17 @@ def test_project_usage_aggregates_by_chapter_and_workload(tmp_path, monkeypatch)
     assert model_telemetry.project_usage("missing")["totals"]["calls"] == 0
 
 
+def test_the_chapter_recorded_later_comes_first_when_the_clock_stands_still(tmp_path, monkeypatch):
+    monkeypatch.setattr(model_telemetry, "_path", None)
+    model_telemetry.configure(tmp_path / "calls.db")
+    for chapter in ("z", "a", "m"):
+        with model_telemetry.usage_scope("proj", chapter):
+            call = model_telemetry.Call(LOCAL, [])
+            call.data["created_at"] = "2026-12-26T02:00:00+00:00"
+            call.finish()
+    assert [item["chapter_id"] for item in model_telemetry.project_usage("proj")["recent_chapters"]] == ["m", "a", "z"]
+
+
 def test_scope_binding_and_reset():
     assert model_telemetry.current_scope() == ("", "")
     with model_telemetry.usage_scope("p", "c"):

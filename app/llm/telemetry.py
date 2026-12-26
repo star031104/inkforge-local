@@ -385,7 +385,7 @@ def project_usage(
             rows = [
                 dict(row)
                 for row in db.execute(
-                    "SELECT * FROM usage_rollup WHERE project_id = ?", (str(project_id),)
+                    "SELECT * FROM usage_rollup WHERE project_id = ? ORDER BY rowid", (str(project_id),)
                 ).fetchall()
             ]
     except sqlite3.Error:
@@ -400,9 +400,10 @@ def project_usage(
         if row["chapter_id"]:
             _add(chapters.setdefault(row["chapter_id"], _empty_bucket()), row)
             chapter_workloads.setdefault(row["chapter_id"], {})[row["workload"]] = row["calls"]
+    # Two calls can end within one tick of the clock: the chapter recorded later comes first then.
     chapter_list = [
         {"chapter_id": cid, **_finalize(bucket), "workloads": chapter_workloads.get(cid, {})}
-        for cid, bucket in chapters.items()
+        for cid, bucket in reversed(chapters.items())
     ]
     chapter_list.sort(key=lambda item: item["last_at"], reverse=True)
     limit = max(1, min(int(last_chapters or 10), 200))
