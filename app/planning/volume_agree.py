@@ -10,6 +10,7 @@ a line is changed only when both sides of the contradiction can be quoted.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -20,6 +21,7 @@ from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
 from app.planning.reveals import reveal_chapter
 from app.planning.schedule import span_days
+from app.story.calendar import find_dates, parse_story_dates
 from app.story.cast import names_of
 from app.story.evidence import verify_quote
 
@@ -35,6 +37,8 @@ PERSON = {"state": "开书时", "knowledge": "知道", "hard_limits": "不会做
 PERSON_CHARS, PEOPLE_CHARS = 110, 4000
 # Volumes read in one call; more of them would no longer be read line by line.
 AT_ONCE, ROUNDS = 4, 2
+# 已在第24章被扣问: the list of answers counts in chapters, the story does not.
+_CHAPTER = re.compile(r"[在到于]?第\s*[\d零一二三四五六七八九十百]+\s*章(?:里|中|以?前|以?后|时|才|便|就)?")
 
 
 def volume_rows(volumes: list[dict[str, Any]], first: int = 1) -> list[tuple[str, str, str]]:
@@ -57,6 +61,8 @@ def _rewritten(volumes: list[dict[str, Any]], changes: list[dict[str, str]]) -> 
     for change in changes:
         number, key, place = change["code"].split(".")
         volume, at, after = fixed[int(number) - 1], int(place) - 1, change["after"]
+        if not _CHAPTER.search(change["before"]):
+            after = _CHAPTER.sub("", after)
         if key in LISTS:
             volume[key] = [after if index == at else item for index, item in enumerate(volume[key])]
             continue
@@ -65,6 +71,24 @@ def _rewritten(volumes: list[dict[str, Any]], changes: list[dict[str, str]]) -> 
         pieces[at] = after if after[-1:] in "。！？；" else after + (end if end in "。！？；" else "")
         volume[key] = "".join(pieces)
     return fixed
+
+
+def _by_day(volume: dict[str, Any]) -> dict[str, Any]:
+    """The turning points in the order of their days; one without a day stays behind the one it follows.
+
+    What the reading had moved from 八月十七 to 七月下旬 still stood behind
+    八月十五, and the beats are laid out along this list.
+    """
+    points, begins = volume.get("turning_points"), next(iter(parse_story_dates(volume.get("time_span"))), None)
+    if not isinstance(points, list):
+        return volume
+    day, placed = (0, 0), []
+    for place, text in enumerate(points):
+        date, start, _end = next(iter(find_dates(str(text))), (None, 0, 0))
+        if date and start <= 2 and date.month and not (begins and date.year and begins.year and date.year != begins.year):
+            day = (date.month + (12 if begins and begins.month and date.month < begins.month else 0), date.day or 15)
+        placed.append((day, place))
+    return {**volume, "turning_points": [points[place] for _day, place in sorted(placed)]}
 
 
 def spans(volumes: list[dict[str, Any]]) -> list[tuple[int, int]]:
@@ -153,4 +177,4 @@ async def agree_volumes(
         notes.insert(0, f"分卷规划有 {len(changed)} 处漏了底或自相矛盾，已改正：" + "；".join(
             f"{item['label']}“{item['before'][:36]}”改成“{item['after'][:36]}”" for item in changed[:4]
         ))
-    return volumes, notes
+    return [_by_day(volume) for volume in volumes], notes

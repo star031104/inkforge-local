@@ -19,10 +19,12 @@ from app.story.day_count import read_number
 _N = r"[\d零〇一二两三四五六七八九十百千万]+"
 _COIN = r"银元|大洋|贯|两|吊|文|元|块"
 _MONEY = re.compile(rf"(?P<count>{_N})(?P<half>半)?(?P<coin>{_COIN})(?P<rest>半)?")
-# 一贯合一千文, 一两银子换两贯: how one coin goes into another.
-_CHANGE = re.compile(rf"一(?P<big>{_COIN})(?:银子|银|钱)?[：，]?(?:折合|合|折|兑|换|算|值|抵|当|是|等于)?(?P<count>{_N})(?P<small>{_COIN})")
-_PAY = re.compile(r"做工|工钱|工价|一个工|[短长帮小零]工|月钱|月薪|月俸|月例|工资|薪水|薪俸")
+# 一贯合一千文, 一两银子换两贯: how one coin goes into another; 一贯二百文 is one sum.
+_CHANGE = re.compile(rf"一(?P<big>{_COIN})(?:银子|银|钱)?(?:[：，]|折合|合|折|兑|换|算|值|抵|当|是|等于)+(?P<count>{_N})(?P<small>{_COIN})")
+_PAY = re.compile(r"做工|工钱|工价|工食|[一每]个?工|[日短长帮小零雇]工|月钱|月薪|月俸|月例|工资|薪水|薪俸")
 _BY_MONTH = re.compile(r"[一每]个?月|月[钱薪俸例]|工资")
+_BY_DAY = re.compile(r"[一每][日天]|日工|[一每]个?工")
+_SPENT = re.compile(r"花|用|吃|开销")
 _OWED = re.compile(r"欠|债|赎|罚|赔|凑|还清|到期")
 _CLAUSE = re.compile(r"[^，。；！？：\n]+")
 # Nobody needs to be told that a few days' wages pay for a coat.
@@ -64,14 +66,35 @@ def _worth(table: str) -> dict[str, Fraction]:
     return worth
 
 
+def _paid(clause: str, worth: dict[str, Fraction]) -> tuple[Fraction, str] | None:
+    """What 月俸一贯二百文 comes to in the smallest coin, and the coin it begins with."""
+    total, coin, end = Fraction(0), "", 0
+    for match in _MONEY.finditer(clause):
+        if coin and match.start() != end:
+            break
+        count = _count(match["count"]) + (Fraction(1, 2) if match["half"] or match["rest"] else 0)
+        total, coin, end = total + count * worth.get(match["coin"], Fraction(1)), coin or match["coin"], match.end()
+    return (total, coin) if total else None
+
+
 def _wage(table: str, worth: dict[str, Fraction]) -> tuple[Fraction, str, str] | None:
-    """The best paid day's work the table knows: ``(how much, of which coin, the row)``."""
+    """The best paid day's work the table knows: ``(how much, of which coin, the words)``.
+
+    钱与工钱：一贯合一千文，民夫日工八十文，普通人家一月用两贯 is one row with
+    three sums in it, and only one of them is a wage.
+    """
     paid = []
     for row in table.split("；"):
-        first = next(_money(row), None) if _PAY.search(row) else None
-        if first:
-            count, coin, _said = first
-            paid.append((count * worth.get(coin, Fraction(1)) / (30 if _BY_MONTH.search(row) else 1), coin, row.strip(" 。")))
+        title, colon, body = row.strip(" 。").partition("：")
+        for clause in re.split(r"[，、]", body if colon else title):
+            own = _PAY.search(clause)
+            if _CHANGE.search(clause) or not own and (not colon or not _PAY.search(title) or _SPENT.search(clause)):
+                continue
+            if not (sum_paid := _paid(clause, worth)):
+                continue
+            count, coin = sum_paid
+            by_month = _BY_MONTH.search(clause) or not _BY_DAY.search(f"{title}{clause}") and _BY_MONTH.search(title)
+            paid.append((count / (30 if by_month else 1), coin, clause if own else f"{title}：{clause}"))
     return max(paid, default=None)
 
 
@@ -97,7 +120,8 @@ def work_sums(project: dict[str, Any], table: str) -> list[str]:
             due = next((day for day, event in fixed[1:] if said in event or re.search(r"债|账|欠", event)), "")
             left = days_between(fixed[0][0], due) if due else None
             lines[said] = f"{said}：照“{row}”算，要做 {days} 天工" + (
-                f"；从{fixed[0][0]}到{due}只有 {left} 天，光靠工钱凑不齐，钱从哪里来、拿什么换的要写明白"
+                f"；从{fixed[0][0]}到{due}只有 {left} 天，光靠工钱凑不齐：钱从哪里来、拿什么换的要写明白，"
+                "对方为什么肯认也要说得通；没有这样的来路，就写成到期没有还清，那天他当场拿什么顶、失去什么、还欠多少"
                 if left and 0 < left < days else ""
             )
     return list(lines.values())[:MOST_SUMS]

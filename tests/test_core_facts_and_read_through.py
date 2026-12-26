@@ -459,7 +459,7 @@ def test_no_correction_takes_away_what_a_chapter_is_there_for():
 
 
 def test_a_culprit_has_an_end_and_an_answer_the_chapter_that_fits_it():
-    project = _project(characters=CAST, narrative={"target_chapters": 30})
+    project = _project(characters=CAST, narrative={"target_chapters": 30}, production_spec=f"{AUTHOR}夹层里有半块牌。另外半块在谁手里，就是谁约他上的台。")
     project["planning"]["fixed_dates"] = [{"date": "八月十八", "event": "大潮"}]
     ending = "八月十八大潮早到，盐户都撤了。宋九戴枷上路。"
     row = {
@@ -480,6 +480,8 @@ def test_a_culprit_has_an_end_and_an_answer_the_chapter_that_fits_it():
 
     bible = settled()
     assert bible["mystery_answers"][0]["reveal_chapter"] == 28 and "初定在第 21 章揭开" in asked[1]
+    # 牌遗落台上被守台人捡到: by the author's own sentence the old man would have asked him up there.
+    assert "作者给了认人的记号：“另外半块在谁手里，就是谁约他上的台”" in asked[1]
     assert "全书 30 章，八月十八（大潮）大约在第 27 章" in asked[1] and f"结局：{ending}" in asked[1]
     assert bible["ending_state"] == "八月十八大潮早到，盐户都撤了。冯七被收进府牢，推人和扣银两件事并案。宋九戴枷上路。"
     assert settled(chapter=31)["mystery_answers"][0]["reveal_chapter"] == 21, "a chapter the book does not have"

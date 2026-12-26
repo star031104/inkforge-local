@@ -88,6 +88,9 @@ def test_a_man_in_another_mans_life_has_nothing_from_hearsay():
 
     known = "在潮位站干了十四年；六年前晚报二十分钟，老梁没撤下来；右手两指断了，躺在一间堆满簿子的屋里"
     assert settle(right)["knowledge"] == known and refused == []
+    # Refused for the words 推算潮时, his own trade went to what he is to learn: 翻旧潮簿时想起水文站十四年本事.
+    trade = [*lived, {"fact": "自己懂潮位观测和推算潮时", "how": "经历"}, {"fact": "右手两指被人踩断了，不能握笔", "how": "眼前"}]
+    assert settle(trade)["knowledge"].endswith("自己懂潮位观测和推算潮时；右手两指断了，不能握笔") and refused == [], "broken he sees, by whom he does not"
     settled = settle(wrong, right)
     assert settled["knowledge"] == known and settled["secrets"] == "他是水文站观测员，六年前晚报二十分钟。"
     assert (settled["first_goal"], settled["state"], settled["goal"]) == (now["goal"], now["state"], card["goal"])

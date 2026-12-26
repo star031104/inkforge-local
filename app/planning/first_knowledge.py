@@ -45,6 +45,10 @@ LIVED, HEARD, DAILY, HERE = "经历", "听说", "天天看见", "眼前"
 _NOT_SEEN = re.compile(
     r"[\d一二三四五六七八九十]月|[\d一二三四五六七八九十百千]+(?:贯|文|元|两银)|到期|欠|债|罪|[只不]许|不准|规矩|身份|差事|成了|成为|变成"
 )
+# 自己懂潮位观测 is what he brought with him, whatever words of the place stand in it.
+_ABLE = re.compile(r"^(?:自己|他|她|我)?(?:还|也|只)?(?:懂|会|能|擅长|熟悉|干过|做过|学过|[记知]得?道?怎么)")
+# 两指被人踩断: he sees that they are broken, not who did it or how.
+_BY_WHOM = re.compile(r"被人?(?:踩|打|砸|压|砍|弄)(断|伤|坏|碎|折|肿)了?")
 _SENTENCES = re.compile(r"[^。；！？\n]+[。；！？\n]*")
 _FOUND_OUT = re.compile(r"换了个?人|换成|顶替|冒[名充]|穿越|真[正实]的?身份|来历|另一个人|不是(?:原来|从前|本人|他本人|真)")
 # A line of what he learns later that shares this much with a question answers it already.
@@ -129,7 +133,7 @@ class _Arrival:
         found = []
         for fact, how in knows:
             words = _chinese_bigrams(fact)
-            borrowed = bool(self._own) and len(words & self._others) > len(words & self._own)
+            borrowed = bool(self._own) and len(words & self._others) > len(words & self._own) and not _ABLE.search(fact)
             if self.former in fact or how in {HEARD, DAILY} or (how == HERE and _NOT_SEEN.search(fact)) or (how != HERE and borrowed):
                 found.append(fact)
         return found
@@ -207,7 +211,9 @@ async def settle_first_knowledge(
             later = [f"{fact}：先要听人说起或亲眼看见" for fact in unknown] + later
             known = [row for row in known if row[0] not in unknown]
         if arrived:
+            known = [(_BY_WHOM.sub(r"\1了", fact), how) for fact, how in known]
             goal, state, _wrong = arrival.first(_given(result, arrival.name))
+            state = _BY_WHOM.sub(r"\1了", state)
             card = {**card, "first_goal": goal, "state": state or card.get("state", ""), "secrets": arrival.own_secrets(card.get("secrets"))}
         public, hidden = person_lines(facts, person_for(facts, str(card.get("name", ""))))
         if not arrived and not any(arrival.finds_out(line) for line in public + hidden):

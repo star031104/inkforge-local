@@ -32,6 +32,8 @@ _CHINESE = re.compile(r"[\u4e00-\u9fff]+")
 TITLE_LENGTH = (3, 12)
 TRUTH_LENGTH = (12, 160)
 FATE_LENGTH = (6, 60)
+# 另外半块在谁手里，就是谁约他上的台: how the author lets a reader tell who it was.
+_TELLTALE = re.compile(r"[^，,。；;！？\n]{2,20}在谁(?:的?手[里上]|身上|那里|家里?)[，,]?(?:那?就是|便是)谁[^，,。；;！？\n]{2,24}")
 # Chapters a book keeps for what its climax costs.
 AFTERMATH = 0.1
 TRIES = 2
@@ -203,6 +205,8 @@ def _doubts(project: dict[str, Any], answers: list[dict[str, Any]], cleared: dic
                 if name in cleared else
                 f"- 第 {number} 条写的“{title}”是{name}的职务：真是这个人做的就写名字，不是就换成另一个人"
             )
+    for sign in dict.fromkeys(_TELLTALE.findall(str(project.get("production_spec", "") or project.get("premise", "")))):
+        lines.append(f"- 作者给了认人的记号：“{sign}”。哪一条谜底写这样东西丢了、被别人捡走、转到了别人手里，就改成到揭开时还在他手里")
     return lines
 
 
@@ -253,7 +257,7 @@ async def settle_answers(
         f"【作者写明清白的人】\n{cleared_lines(cleared)}" if cleared else "",
         f"【全书的长短和结局】\n{frame}" if frame else "",
         f"【初步写好的谜底】\n{listed}",
-        "【程序对照人物表找到的】\n" + "\n".join(doubts) if doubts else "",
+        "【程序对照原文和人物表找到的】\n" + "\n".join(doubts) if doubts else "",
     ) if part)
     for attempt in range(1, TRIES + 1):
         try:

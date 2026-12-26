@@ -160,6 +160,26 @@ def test_volumes_are_read_together_before_the_first_beat():
     assert VOLUMES[0]["character_arcs"][0].endswith("在韩敬斋手里。"), "the plan handed in is not touched"
 
 
+def test_what_the_reading_moves_to_another_day_stands_among_that_day():
+    """崔守拙开口 went from 八月十七夜 to 七月下旬 and stood behind 八月十五; the list of answers left 第24章 in the story."""
+    volume = {
+        "title": "午时大潮", "chapter_count": 30, "time_span": "定波七年七月初一至定波七年八月二十",
+        "turning_points": ["七月初，裴让之出示抄件。", "孟川当场交出实测。", "八月十五，廖三上门。", "八月十七夜，崔守拙交出半块牌。", "八月十八，大潮早到。"],
+    }
+    moved = {
+        "code": "1.turning_points.4", "quote": "八月十七夜，崔守拙交出半块牌", "fact": "第 17 章才揭开：另外半块潮牌在谁手里？",
+        "rewrite": "七月下旬，崔守拙交出半块牌，周怀安已在第17章被扣问。",
+    }
+
+    async def completion(_settings, _messages, **_options):
+        return {"conflicts": [moved]}, []
+
+    [fixed], _notes = asyncio.run(agree_volumes(PROJECT, {"mystery_answers": ANSWERS}, [volume], completion))
+    assert fixed["turning_points"] == [
+        "七月初，裴让之出示抄件。", "孟川当场交出实测。", "七月下旬，崔守拙交出半块牌，周怀安已被扣问。", "八月十五，廖三上门。", "八月十八，大潮早到。",
+    ]
+
+
 def test_a_long_book_is_read_a_few_volumes_at_a_time():
     asked: list[str] = []
     many = [{"chapter_start": 10 * n + 1, "chapter_end": 10 * n + 10, "goal": f"第{n + 1}件事做成。"} for n in range(6)]

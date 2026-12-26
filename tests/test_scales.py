@@ -207,14 +207,17 @@ def test_a_debt_is_set_beside_what_a_days_work_brings():
     fixed = {"volumes": [], "fixed_dates": [{"date": "定波七年五月初三", "event": "故事开始"}, *FIXED["fixed_dates"]]}
     entry, _notes, _asked = _settle(_project(planning=fixed), table)
     project = {**_project(planning=fixed), "world_entries": [entry]}
-    line = "四十贯：照“短工做工一天：八十文”算，要做 500 天工；从定波七年五月初三到六月三十只有 57 天，光靠工钱凑不齐，钱从哪里来、拿什么换的要写明白"
-    assert work_sums(project, entry["content"]) == [line] and line in author_block(project, SPEC)
+    line = "四十贯：照“短工做工一天：八十文”算，要做 500 天工；从定波七年五月初三到六月三十只有 57 天，光靠工钱凑不齐"
+    [told] = work_sums(project, entry["content"])
+    assert told.startswith(line) and "到期没有还清" in told and told in author_block(project, SPEC)
     assert "天工" not in render_lore(project, "线香", 0, 2000), "only whoever plans has to find the money"
 
 
 @pytest.mark.parametrize(("table", "spec", "said"), [
     ("短工一天：六十文；一贯：一千文；一两银子：两贯", "他欠了钱庄三百两银子。", "要做 10000 天工"),
     ("店员月薪：四千五百元", "父亲留下三十万元的债。", "要做 2000 天工"),
+    ("钱与工钱：一贯合一千文，民夫日工八十文，普通人家一月用两贯", "他欠赌坊四十贯。", "照“民夫日工八十文”算，要做 500 天工"),
+    ("一贯：一千文；书手月俸：一贯二百文；普通人家一月用：两贯", "他欠赌坊四十贯。", "要做 1000 天工"),
     ("短工一天：八十文；一贯：一千文", "他欠店家一百文。", ""),
     ("短工一天：八十文", "他欠赌坊四十贯。", ""),
     ("一炷香：两刻", "他欠赌坊四十贯。", ""),
