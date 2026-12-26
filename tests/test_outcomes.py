@@ -29,7 +29,7 @@ SHEET = [
     _beat(14, "七月廿四", "裴让之约宋九后天对旧簿"),
     _beat(15, "七月廿六", "宋九把私记交给裴让之，等他回话"),
 ]
-STOPPED = {"code": "10.event", "quote": "让六十二户停工避小潮", "outcome": ""}
+STOPPED = {"code": "10.event", "quote": "让六十二户停工避小潮", "awaits": "那天的小潮到底来没来？", "outcome": ""}
 
 
 def _rows(sheet=None):
@@ -42,11 +42,23 @@ def _asked(*waits: dict) -> list[str]:
 
 def test_what_was_done_on_his_word_and_never_heard_of_again_is_asked():
     question, = untold({"waits": [STOPPED]}, _rows())
-    assert question["code"] == "10.event" and question["key"] == "untold 10" and question["ask"].startswith("“让六十二户停工避小潮”，后来怎样了")
+    assert question["code"] == "10.event" and question["key"] == "untold 10"
+    assert question["ask"] == "“让六十二户停工避小潮”，后来怎样了？那天的小潮到底来没来？"
+    plain, = untold({"waits": [{**STOPPED, "awaits": ""}]}, _rows())
+    assert plain["ask"].startswith("“让六十二户停工避小潮”，后来怎样了？说的那件事来没来")
     assert _asked({**STOPPED, "outcome": "小潮午后漫过了闸口"}) == ["10.event"], "words that stand nowhere"
     assert _asked({**STOPPED, "quote": "六十二户停工避小潮，钟四娘宁白停半日，当场照做", "outcome": "钟四娘宁白停半日，当场照做"}) == ["10.event"], (
         "that she did it is not what came of it"
     )
+
+
+def test_that_she_did_as_she_was_told_is_no_outcome():
+    """The third time he quoted the first half of the line, and the second half, 当场照做, for what came of it."""
+    for agreed in ("当场照做", "钟四娘宁白停半日，当场照做。", "当场照做，"):
+        assert _asked({**STOPPED, "outcome": agreed}) == ["10.event"], agreed
+    sheet = [*SHEET[:2], {**SHEET[2], "event": "廖三点头应下，六十二户的盐担一担没丢"}, *SHEET[3:]]
+    for text, asked in (("廖三点头应下", ["10.event"]), ("六十二户的盐担一担没丢", [])):
+        assert [item["code"] for item in untold({"waits": [{**STOPPED, "outcome": text}]}, _rows(sheet))] == asked, text
 
 
 def test_what_the_volume_tells_the_end_of_is_left_alone():
@@ -107,4 +119,5 @@ def test_a_list_nobody_answers_is_put_again():
 
 def test_the_listener_lists_before_he_asks():
     text = prompts.DIRECTOR_CHAPTER_QUESTIONS_PROMPT
-    assert text.index("先写 waits") < text.index("再写 questions") and text.rstrip().endswith('"why":""}]}') and '{"waits":[' in text
+    assert text.index("先写 waits") < text.index("再写 questions") and text.rstrip().endswith('"why":""}]}')
+    assert text.index("- awaits：") < text.index("- outcome：") and '{"waits":[{"code":"","quote":"","awaits":"","outcome":""}]' in text
