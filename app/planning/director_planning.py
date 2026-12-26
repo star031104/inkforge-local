@@ -76,6 +76,7 @@ from app.planning.endings import LAST_CHAPTER, check_last_chapter, ending_wish, 
 from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.first_volume import owed_notes, owed_text
 from app.planning.opening import author_anchors, author_block, create_opening_steps
+from app.planning.own_questions import others
 from app.planning.plan_questions import question_plan
 from app.planning.planned_days import day_doubts
 from app.planning.read_through import read_routes
@@ -978,7 +979,7 @@ def create_director_planning_service(
                     )
                 validate_director_route_language(project, candidate, volume)
                 if final and last_volume and has_beat:
-                    check_last_chapter(candidate, names_of(lead_of(project)))
+                    check_last_chapter(candidate, names_of(lead_of(project)), str(beat.get("event", "")), others(project))
                 if varied and has_beat and not attempt and ends_on_words(candidate):
                     raise ValueError("前两章都收在一句话上，这一章又收在一句话上：只改 ending_hook，换成主角做的一件事或者眼前一样东西的变化")
                 if not chapter_seed:

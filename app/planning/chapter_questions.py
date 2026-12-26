@@ -52,7 +52,7 @@ QUESTIONS, ROUNDS = 8, 2
 # What could not be written in is asked for again, in the end without the listener.
 UNANSWERED = 6
 # Questions of the program on top of his.
-MORE = 5 + FORETOLD
+MORE = 6 + FORETOLD
 # How much of a question and its answer goes on to whoever cuts the lines back.
 ASKED, ANSWERED = 80, 100
 _QUESTION, _ANSWER = QUESTIONS_SCHEMA["properties"]["questions"]["items"], ANSWERS_SCHEMA["properties"]["answers"]["items"]

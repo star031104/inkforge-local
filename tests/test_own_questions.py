@@ -7,7 +7,20 @@ import re
 from app.planning.beats import sheet_reading, volume_duties
 from app.planning.chapter_questions import question_chapters
 from app.planning.doubts import beat_rows
-from app.planning.own_questions import awaited, came, exposed, foretold, left_out, own_questions, remnant, taken_for
+from app.planning.own_questions import (
+    acts,
+    aftermath,
+    awaited,
+    came,
+    exposed,
+    foretold,
+    left_out,
+    others,
+    own_deed,
+    own_questions,
+    remnant,
+    taken_for,
+)
 from app.planning.read_through import Reading
 from app.planning.schedule import Finale
 from app.storage.schema.project import ensure_project_defaults
@@ -77,6 +90,29 @@ def test_the_program_asks_what_came_of_the_last_fixed_day_and_where_the_lead_is(
     assert awaited(SHEET[:1], FINALE) is None and left_out(SHEET[:3], 10, ["宋九"]) is None and left_out(SHEET, 10, []) is None
 
 
+SURETY = (
+    "解差从班房提出宋九，押到潮房门口；廖三把未清三十六贯挂账，找书手作保，不垫钱，抄完带回再抵，债不转钟四娘。"
+    "押过望潮台脚，宋九披枷用左手扶正白灯，数到第四十一级，拿定到配所照旧记潮。崔守拙照旧守灯；祭典已撤，潮退白灯还亮"
+)
+
+
+def test_what_somebody_does_himself_ends_where_the_text_turns_to_another():
+    place, deed = own_deed(SURETY, ["孟川", "宋九"], ["廖三", "崔守拙"])
+    assert SURETY[place:].startswith(deed) and deed == "宋九披枷用左手扶正白灯，数到第四十一级，拿定到配所照旧记潮"
+    assert own_deed(SURETY, ["宋九"])[1].endswith("潮退白灯还亮"), "nobody to turn to"
+    assert own_deed("差役押宋九过台脚，他扶正白灯。豆子挂灯", ["宋九"], ["豆子"]) == (9, "他扶正白灯")
+    assert own_deed("廖三来了，他找书手作保", ["宋九"]) == own_deed("", ["宋九"]) == (-1, "")
+    assert acts("宋九扶正白灯", ["宋九"]) and not acts("书手认出宋九的笔迹", ["宋九"])
+
+
+def test_the_last_chapter_does_not_begin_with_everybody_elses_business():
+    asked = left_out([_beat(10, "八月廿一", SURETY)], 10, ["孟川", "宋九"], ["廖三", "崔守拙"])
+    assert asked["code"] == asked["within"] == "10.event" and "一上来讲的却是“解差从班房提出宋九" in asked["ask"]
+    assert "宋九自己做的事（“宋九披枷用左手扶正白灯" in asked["ask"] and "崔守拙" not in asked["ask"]
+    turned = "差役催他赶路，宋九披枷用左手扶正白灯，拿定到配所照旧记潮。廖三把欠账挂起，崔守拙照旧守灯"
+    assert left_out([_beat(10, "八月廿一", turned)], 10, ["宋九"], ["廖三", "崔守拙"]) is None
+
+
 WHO = {
     "code": "M1", "kind": "M", "revealed": "yes", "question": "是谁把宋九推下望潮台？",
     "truth": "韩敬斋用另半块潮牌约宋九上台，趁崔守拙背过身推下。",
@@ -92,6 +128,24 @@ def test_whoever_has_been_named_is_somewhere_until_he_comes_back():
     assert exposed([named, *SHEET[1:]], [WHO], ["崔守拙", "韩敬斋"]) is None, "nobody meets him again"
     for other in ({"revealed": ""}, {"kind": "T"}, {"question": "另外半块潮牌在谁手里？"}, {"question": "裴让之替谁做事？"}, {"question": "决口死了多少人？"}):
         assert exposed(judged, [{**WHO, **other}], ["韩敬斋"]) is None
+
+
+def test_a_book_does_not_close_without_a_word_about_whoever_did_it():
+    people, reasons = ["崔守拙", "韩敬斋"], ["崔守拙：怕丢了差事。", "韩敬斋：报实了会停修塘银子，塘不修下次死更多，他签字压数。"]
+    sheet = [_beat(7, "八月十六", "崔守拙说出是韩敬斋推的"), _beat(8, "八月十九", "韩敬斋低头认数，交印待勘"), _beat(9, "八月二十", "宋九受杖"), SHEET[3]]
+    asked = aftermath(sheet, [WHO], people, reasons, 10)
+    assert asked["code"] == "8.event" and "within" not in asked, "the answer belongs into a later chapter"
+    assert asked["ask"].startswith("第8章以后再没有写到韩敬斋") and "“报实了会停修塘银子，塘不修下次死更多，他签字压数。”" in asked["ask"]
+    assert "怕的那件事" not in aftermath(sheet, [WHO], people, [], 10)["ask"], "nobody has said why he did it"
+    there = [*sheet[:3], _beat(10, "八月廿一", "宋九披枷过台脚，韩敬斋站在塘上看水")]
+    assert aftermath(there, [WHO], people, reasons, 10) is None
+    assert aftermath(sheet, [{**WHO, "question": "决口死了多少人？"}], people, reasons, 10) is None and aftermath(sheet, [], people, reasons, 10) is None
+    assert aftermath(sheet[2:], [WHO], people, reasons, 10) is None, "he is in another volume"
+
+
+def test_everybody_but_the_lead():
+    cast = [{"name": "孟川", "aliases": ["宋九"], "importance": "main"}, {"name": "韩敬斋"}, {"name": "廖三", "aliases": ["三"]}, "junk"]
+    assert others({"characters": cast}) == ["韩敬斋", "廖三"]
 
 
 SMALL = [
@@ -235,6 +289,8 @@ def test_the_questions_name_no_book():
     texts = "".join(
         text for question in (
             awaited([_beat(8, "", "甲")], Finale("", "", 8, ())), left_out([_beat(10, "", "乙")], 10, ["丙"]),
+            left_out([_beat(10, "", "乙" * 50 + "，丙笑")], 10, ["丙"]),
+            aftermath([_beat(7, "", "戊己")], [{**WHO, "question": "是谁？", "truth": "戊己"}], ["戊己"], ["戊己：怕"], 10),
             exposed([_beat(7, "", "丁", covers=["M1"]), _beat(9, "", "戊己")], [{**WHO, "question": "是谁？", "truth": "戊己"}], ["戊己"]),
             *foretold([_beat(5, "", "庚劝辛躲"), _beat(6, "", "壬")]), remnant([_beat(5, "", "只认出残字"), _beat(6, "", "念残文")], [], []),
             remnant([_beat(6, "", "念残文")], ["只认出残字"], []),

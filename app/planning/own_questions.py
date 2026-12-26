@@ -54,6 +54,17 @@ _REMNANT = re.compile(r"残(?:页|迹|文|字|卷|片|稿|信|图|本|册|简|�
 _READ_OFF = re.compile(r"名字|姓名|名单|[十百千][一二三四五六七八九十百]*(?:人|个|户|名|结)")
 _SENTENCE = re.compile(r"[^，；;。！？\n]+")
 QUOTE, TORN, FORETOLD = 40, 110, 2
+# So many characters of other people's business may stand in front of what the lead does in the last chapter.
+BEHIND = 40
+
+
+def others(project: dict[str, Any]) -> list[str]:
+    """The names of everybody who has a card, except for the lead's."""
+    lead = names_of(lead_of(project))
+    return [
+        name for person in project.get("characters", []) or [] if isinstance(person, dict)
+        for name in names_of(person) if len(name) > 1 and name not in lead
+    ]
 
 
 def _row(items: list[dict[str, Any]], number: int) -> dict[str, Any]:
@@ -101,22 +112,74 @@ def exposed(items: list[dict[str, Any]], duties: list[dict[str, str]], people: l
     return None
 
 
+def aftermath(
+    items: list[dict[str, Any]], duties: list[dict[str, str]], people: list[str], reasons: list[str], last: int
+) -> Question | None:
+    """What becomes of the culprit, and of what he was afraid of, when the book goes on without him."""
+    for duty in reversed(duties):
+        if duty.get("kind") != "M" or not _WHO_DID.search(duty.get("question", "")):
+            continue
+        name = min((name for name in people if name in duty.get("truth", "")), key=duty["truth"].index, default="")
+        seen = max((int(item["number"]) for item in items if name in f"{item.get('scene', '')}{item.get('event', '')}"), default=0) if name else 0
+        row = _row(items, seen)
+        if not row or seen >= last:
+            return None
+        reason = next((line.partition("：")[2].strip() for line in reasons if line.startswith(name)), "")
+        return _about(
+            row, "aftermath",
+            f"第{seen}章以后再没有写到{name}。做的事说破了，{name}最后怎么样了？"
+            + (f"{name}这样做自有{name}的道理（“{reason[:TORN]}”）：{name}怕的那件事，到书的结尾来了没有，谁看见了？" if reason else ""),
+            f"读者恨过{name}，也听过{name}的道理，合上书以前要看见一个下落。写进后面剩下的一章里，半句就够：在场的人看得见的一个样子，听得见的一句话；"
+            "不另开一场戏，不替谁判对错", here=False,
+        )
+    return None
+
+
+def own_deed(text: Any, names: list[str], people: list[str] | None = None) -> tuple[int, str]:
+    """``(where it begins, what he does)`` for the first thing somebody of these names does himself; ``(-1, "")`` for none.
+
+    宋九扶正白灯 is his own, and so is 差役押宋九过台脚，他扶正白灯.  It goes on
+    until the text turns to somebody else.
+    """
+    whole, start, end, before = str(text or ""), -1, 0, ""
+    for match in _CLAUSE.finditer(whole):
+        clause = match[0].strip()
+        his = clause.startswith(tuple(names)) or clause[:1] in ("他", "她") and any(name in before for name in names)
+        if start < 0 and his:
+            start = match.start()
+        elif start >= 0 and not his and clause.startswith(tuple(people or [])):
+            break
+        end, before = match.end(), clause
+    return (start, whole[start:end].strip()) if start >= 0 else (-1, "")
+
+
 def acts(text: Any, names: list[str]) -> bool:
-    """Whether somebody of these names does something himself: 宋九扶正白灯, or 差役押宋九过台脚，他扶正白灯."""
-    clauses = [clause.strip() for clause in _CLAUSE.findall(str(text or ""))]
-    return any(
-        clause.startswith(tuple(names)) or clause[:1] in ("他", "她") and any(name in before for name in names)
-        for before, clause in zip(["", *clauses], clauses)
-    )
+    """Whether somebody of these names does something himself."""
+    return own_deed(text, names)[0] >= 0
 
 
-def left_out(items: list[dict[str, Any]], last: int, names: list[str]) -> Question | None:
-    """Where the lead is when the book closes, unless the last chapter has him do something."""
+def left_out(items: list[dict[str, Any]], last: int, names: list[str], people: list[str] | None = None) -> Question | None:
+    """Where the lead is when the book closes: he has nothing to do in its last chapter, or comes in behind everybody else.
+
+    The first thing in a line is what its chapter is laid out around.  The last
+    one of a book began with who stands surety for the lead's debt, and the
+    route took its aim, its obstacle and its turn from there.
+    """
     row = _row(items, last)
-    if not row or not names or acts(row["event"], names):
+    if not row or not names:
+        return None
+    place, deed = own_deed(row["event"], names, people)
+    if 0 <= place <= BEHIND:
         return None
     # The sheet calls him by one of his names, and the question should as well.
     name = max(names, key=lambda item: sum(item in str(other.get("event", "")) for other in items))
+    if deed:
+        return _about(
+            row, "left_out",
+            f"全书停在这一章，“事件”一上来讲的却是“{str(row['event']).strip()[:BEHIND]}……”，{name}自己做的事（“{deed[:TORN // 2]}”）排在后头。合上书，读者记住的应该是哪一件？",
+            f"最后一章写{name}：把{name}自己做的那件事放到最前面，写出谁拦着、为什么还是要做、旁人看见了什么。别人的去处、没有还清的钱，"
+            "各压成半句跟在后面，怎么算、怎么折、谁作保，都不用写；同一章另外几行跟着改短",
+        )
     return _about(
         row, "left_out",
         f"全书停在这一章，可是“事件”里没有{name}自己做的事。合上书以前，读者最后看见{name}在哪里、手里在做什么、自己拿定了什么主意？",
@@ -230,12 +293,8 @@ def own_questions(
     project: dict[str, Any], duties: list[dict[str, str]], finale: Finale | None, last: int
 ) -> Callable[[list[dict[str, Any]]], list[Question]]:
     """What the program asks of this volume; ``last`` is the last chapter of the book, 0 while volumes follow."""
-    lead = names_of(lead_of(project))
-    people = [
-        name for person in project.get("characters", []) or [] if isinstance(person, dict)
-        for name in names_of(person) if len(name) > 1 and name not in lead
-    ]
-
+    lead, people = names_of(lead_of(project)), others(project)
+    reasons = [str(line) for line in project.get("planning", {}).get("master", {}).get("reasons") or []]
     fixed = project.get("planning", {}).get("fixed_dates") or [{}]
     day = str(finale.date if finale else fixed[-1].get("date", "") or "").split("年")[-1]
     volumes = [item for item in project.get("planning", {}).get("volumes") or [] if isinstance(item, dict)]
@@ -251,7 +310,8 @@ def own_questions(
     def asks(items: list[dict[str, Any]]) -> list[Question]:
         found = [
             taken_for(items, crossing(project)),
-            awaited(items, finale) if finale else None, exposed(items, duties, people), left_out(items, last, lead) if last else None,
+            awaited(items, finale) if finale else None, exposed(items, duties, people),
+            left_out(items, last, lead, people) if last else None, aftermath(items, duties, people, reasons, last) if last else None,
             *foretold(items, day), remnant(items, *around(items)) if items else None,
         ]
         return [question for question in found if question]

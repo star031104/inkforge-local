@@ -8,7 +8,14 @@ import pytest
 from app.planning.carried import STILL_OWED, carry_over, lost_clauses
 from app.planning.conflicts import SENTENCE, accepted_conflicts
 from app.planning.doubts import beat_rows, program_doubts, route_rows
+from app.planning.prompts import (
+    CHAPTER_PLAN_PROMPT,
+    DIRECTOR_CHAPTER_ROUTE_PROMPT,
+    DIRECTOR_READ_THROUGH_PROMPT,
+    DIRECTOR_TRACE_PROMPT,
+)
 from app.planning.read_through import Reading, read_routes, read_through
+from app.planning.rolling_replan import REPLAN_SYSTEM
 from app.planning.traces import _check, one_name, rename
 from app.planning.validation import character_name_bigrams
 from app.story.deadlines import unanswered
@@ -209,6 +216,14 @@ def test_a_break_that_is_seen_has_to_be_mended():
     with pytest.raises(ValueError, match="traces 是空的"):
         _check({"traces": [], "conflicts": []})
     _check({"traces": [{**seen, "broken": "无。"}], "conflicts": []})
+
+
+def test_what_is_hidden_is_not_taken_out_in_front_of_whom_it_is_hidden_from():
+    """The officer who has the other half of the token walked in, and then the lead took his half out of the lining."""
+    for rules in (CHAPTER_PLAN_PROMPT, DIRECTOR_CHAPTER_ROUTE_PROMPT, DIRECTOR_READ_THROUGH_PROMPT, DIRECTOR_TRACE_PROMPT, REPLAN_SYSTEM):
+        [said] = [line for line in rules.split("。") if "藏着瞒人的" in line]
+        assert "要瞒的那个人" in said or "那个人在不在场" in said
+    assert "当着要瞒的人拿出来的，只换先后" in DIRECTOR_TRACE_PROMPT
 
 
 def test_a_sentence_put_into_the_beat_reaches_the_route():

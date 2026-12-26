@@ -33,6 +33,15 @@ def test_the_turn_of_the_last_chapter_is_his_own():
         check_last_chapter({"turning_point": "书手摸到欠据背面的押记，改口说只保账不垫钱，不替宋九垫。"}, ["孟川", "宋九"])
 
 
+def test_it_turns_on_what_the_last_chapter_gives_him_to_do():
+    event = "廖三把欠账挂起，找书手作保。押过望潮台脚，宋九披枷用左手扶正白灯，数到第四十一级，拿定到配所照旧记潮。崔守拙照旧守灯"
+    check_last_chapter({"turning_point": "差役催他走，宋九抬起左手扶正那盏白灯，拿定到配所照旧记潮。"}, ["孟川", "宋九"], event, ["廖三", "崔守拙"])
+    with pytest.raises(ValueError, match="没有落在主角最后做的事上：节拍里他做的是“宋九披枷用左手扶正白灯，数到第四十一级，拿定到配所照旧记潮”"):
+        check_last_chapter({"turning_point": "宋九看见纸角“公凑”二字，松口应下核账改到配所。"}, ["孟川", "宋九"], event, ["廖三", "崔守拙"])
+    for short in ("", "崔守拙照旧守灯", "宋九走了"):
+        check_last_chapter({"turning_point": "宋九看见纸角“公凑”二字，松口应下核账。"}, ["孟川", "宋九"], short, ["崔守拙"])
+
+
 SHEET = [
     {"number": 1, "date": "定波七年八月十八", "event": "潮头午时初刻到，祭台冲走，宋九当众认私潮。", "turns": [], "duties": []},
     {"number": 2, "date": "定波七年八月十九", "event": "钟四娘在旧闸口点名，韩敬斋低头认数。", "turns": [], "duties": []},
