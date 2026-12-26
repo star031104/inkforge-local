@@ -82,6 +82,26 @@ def quote_style(text: Any) -> str:
     return "" if not curved and not square else "「" if square > curved else "“"
 
 
+# 她回头喊：都别站着: somebody speaks here, whatever marks are missing.
+_SPEAKS = re.compile(r"(?:说|喊|问|道|答|叫|骂|应|回头|开口|低声|插嘴)[^。！？：“「\n]{0,8}[：:](?=[\u4e00-\u9fff])|[！？]")
+BARE_SPEECHES = 3
+BARE_SPEECH_NOTE = (
+    "注意：上一稿里人物说的话都没有加引号，读者分不出哪句是说出口的、哪句是叙述。这一稿照样写这一场，"
+    "每个人说出口的话都放进引号里，用和前文一样的引号，换人说话就另起一段。"
+)
+
+
+def bare_speech(text: Any) -> int:
+    """Paragraphs in which somebody speaks, in a page without a single speech mark; 0 when they are few enough to be the narrator's.
+
+    A scene came back with 陈老六！应一声！ standing in it like a sentence of the book.
+    """
+    if quote_style(text):
+        return 0
+    spoken = sum(bool(_SPEAKS.search(line)) for line in str(text or "").split("\n"))
+    return spoken if spoken >= BARE_SPEECHES else 0
+
+
 def same_quotes(text: str, style: str = "") -> str:
     """``text`` with its speech in one kind of marks: ``style``, or the one most of it stands in.
 

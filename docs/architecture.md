@@ -361,3 +361,4 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 182. 一卷的目标只把没有人管的那几句派下去（`app/planning/milestones.py::unplaced_goals`），派到高潮以后的也点名挪回去：以前整段目标交给最后一章，那一章就成了清单。
 183. 通读改一章时，这一章欠着的任务丢了一个分句也不行（`beat_review.py::_robbed`）：“把余债的账页撕了”只是结局里的几个字，却是一个人的全部下场。
 184. 一条谜底说破了，读者就知道另一条问的是谁，两条一起揭开（`app/planning/answers.py::told_by_another`）：作者写明“东西在谁手里，就是谁约的人”时，两条隔着十几章，中间的人物只能装作不知道。
+185. 一场戏里人物都在说话、却一个引号也没有（`app/writing/prose.py::bare_speech`），这一场重写一次：试写时四章里出过一场，审校照样给了 92 分。

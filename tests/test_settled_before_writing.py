@@ -17,6 +17,7 @@ from app.story.echoes import PLAYED_TWICE, echo_note, echoes_of, played_twice
 from app.story.evidence import bind_evidence
 from app.story.fact_slips import check_fact_slips, slip_lines
 from app.story.recalls import days_untold, recall_sentences, render_recalls
+from app.writing.prose import bare_speech
 from tests.test_plan_facts_and_second_look import _audit, _found, _plan, _project
 from tests.test_round3_runtime_director import _install_fakes, _start, _three_chapter_project, store  # noqa: F401
 
@@ -184,7 +185,8 @@ def test_the_same_talk_a_page_later_is_found_and_mended_there():
     assert mended[0]["ids"][0] == "P13-S1", "the editor is sent to the later place"
 
 
-def test_a_scene_that_plays_the_last_one_again_is_written_anew(monkeypatch, store):  # noqa: F811
+def _three_chapters(monkeypatch, store, page) -> tuple[dict, list[str], list[str]]:
+    """``(task, prompts, texts)`` of three chapters of two scenes each; ``page(prompt)`` writes a scene."""
     project = _three_chapter_project(store)
     project["genre"] = "都市悬疑"
     project["settings"].update(rolling_replan=False, dialogue_rehearsal="off", lookback_tools="off", scene_writing="always")
@@ -204,21 +206,44 @@ def test_a_scene_that_plays_the_last_one_again_is_written_anew(monkeypatch, stor
 
     async def stream(_settings, messages, *_args, **kwargs):
         prompts.append("\n".join(item["content"] for item in messages))
-        second = "现在只写第 2/2 场" in prompts[-1]
-        again = "又演了一遍" in prompts[-1]
-        yield ELSEWHERE if again else f"{ELSEWHERE}\n{TALK}" if second else f"{TALK}{FILLER}"
+        yield page(prompts[-1])
         kwargs["outcome"].observe({"choices": [{"finish_reason": "stop"}]})
 
     monkeypatch.setattr(container, "chapter_plan", plan)
     monkeypatch.setattr(director_runtime, "chat_stream", stream)
     task_id = _start(store, project)
     asyncio.run(container._run_auto_director(task_id))
-
     task = store.get_director_task(task_id)
     assert task["status"] == "completed", task.get("message")
+    return task, prompts, [chapter["content"] for chapter in store.get(project["id"])["chapters"]]
+
+
+def test_a_scene_that_plays_the_last_one_again_is_written_anew(monkeypatch, store):  # noqa: F811
+    def page(prompt: str) -> str:
+        second = "现在只写第 2/2 场" in prompt
+        return ELSEWHERE if "又演了一遍" in prompt else f"{ELSEWHERE}\n{TALK}" if second else f"{TALK}{FILLER}"
+
+    task, prompts, texts = _three_chapters(monkeypatch, store, page)
     assert sum("又演了一遍" in prompt for prompt in prompts) == 3, "once in every chapter"
-    assert all(chapter["content"].count("你敢照实抄？") == 1 for chapter in store.get(project["id"])["chapters"])
+    assert all(text.count("你敢照实抄？") == 1 for text in texts)
     assert any("又说了一遍，已重写这一场" in item["message"] for item in task["events"])
+
+
+BARE = (
+    "宋九赶到塘脚时，坡已经塌下半人高。\n老六！应一声！\n泥里那只手动了一下。\n钟四娘抹了把脸，回头喊：都别站着，从两边扒！\n"
+    "她看见宋九，脸沉下来：潮房的人，跑这来做什么？\n宋九没有退，把袖子卷起来，蹲到坡的另一边，左手插进泥里往外扒。\n再扒一阵，人就出来了。\n"
+)
+SAID = BARE.replace("老六！应一声！", "“老六！应一声！”").replace("都别站着，从两边扒！", "“都别站着，从两边扒！”").replace("潮房的人，跑这来做什么？", "“潮房的人，跑这来做什么？”")
+
+
+def test_a_scene_whose_people_speak_without_marks_is_written_anew(monkeypatch, store):  # noqa: F811
+    assert bare_speech(BARE) == 3 and bare_speech(SAID) == 0 == bare_speech(ELSEWHERE) == bare_speech("好大的水！\n" + FILLER)
+    task, prompts, texts = _three_chapters(monkeypatch, store, lambda prompt: (
+        f"{TALK}{FILLER}" if "现在只写第 2/2 场" in prompt else SAID if "都没有加引号" in prompt else BARE
+    ))
+    assert sum("都没有加引号" in prompt for prompt in prompts) == 3
+    assert all("“老六！应一声！”" in text for text in texts)
+    assert any("人物说的话没有加引号，已重写这一场" in item["message"] for item in task["events"])
 
 
 def test_a_sentence_that_stands_there_twice_has_two_places():

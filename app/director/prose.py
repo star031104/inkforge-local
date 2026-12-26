@@ -10,6 +10,7 @@ import functools
 import json
 import math
 import re
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
@@ -24,6 +25,7 @@ from app.story.calendar import proper_days
 from app.story.cast import names_of
 from app.story.debate import render_debate_for_prompt
 from app.writing.prose import (
+    BARE_SPEECH_NOTE,
     _clean_repair_continuation,
     _dedupe_adjacent_sentence_blocks,
     _dedupe_exact_paragraphs,
@@ -40,6 +42,7 @@ from app.writing.prose import (
     _strip_nonfinal_scene_violations,
     _strip_unsupported_recollections,
     _trim_incomplete_prose_tail,
+    bare_speech,
     quote_style,
     same_quotes,
     without_seam,
@@ -102,6 +105,10 @@ def already_told(written: str) -> str:
         f"上文已经说过不止一遍、读者都记得的：{'、'.join(f'“{run[:24]}”' for run in runs)}。"
         "这一场不再报一遍，也不让谁在心里再过一遍；用得上，就直接拿它去做事。"
     ) if runs else ""
+
+
+def _said_again(written: str, scene: str) -> int:
+    return len(echoes_of(written, scene))
 
 
 def scene_instruction(
@@ -705,20 +712,27 @@ def install(ctx: DirectorContext) -> None:
             # The scenes after this one go on with the name they find here.
             return _as_before(task, project, index, text, written)
 
+        async def better_of(number: int, text: str, faults: Callable[[str], int], note: str, what: str) -> str:
+            """One more try at a scene; of the two the one with fewer ``faults`` stays."""
+            try:
+                other = await write(number, note)
+            except Exception as exc:  # noqa: BLE001 - the scene is there already
+                _record_task_event(task, f"第 {number} 场重写没有完成：{planning_exception_detail(exc)}", "warning")
+                other = text
+            better = faults(other) < faults(text)
+            _record_task_event(
+                task, f"第 {number} 场{what}，已重写这一场" + ("" if better else "，没有写好，留用原稿"), "info" if better else "warning",
+            )
+            return other if better else text
+
         for number in range(1, len(scenes) + 1):
             text = await write(number)
             if len(echoes := echoes_of(written, text)) >= TWICE:
-                try:
-                    other = await write(number, echo_note(echoes))
-                except Exception as exc:  # noqa: BLE001 - the scene is there already
-                    _record_task_event(task, f"第 {number} 场重写没有完成：{planning_exception_detail(exc)}", "warning")
-                    other = text
-                better = len(echoes_of(written, other)) < len(echoes)
-                text = other if better else text
-                _record_task_event(
-                    task, f"第 {number} 场把前面说过的 {len(echoes)} 句话又说了一遍，已重写这一场"
-                    + ("" if better else "，没有写好，留用原稿"), "info" if better else "warning",
+                text = await better_of(
+                    number, text, functools.partial(_said_again, written), echo_note(echoes), f"把前面说过的 {len(echoes)} 句话又说了一遍",
                 )
+            if bare_speech(text):
+                text = await better_of(number, text, bare_speech, BARE_SPEECH_NOTE, "人物说的话没有加引号")
             written = f"{written}\n\n{text}".strip()
         return _dedupe_exact_paragraphs(written)
 
