@@ -168,9 +168,13 @@ def exact_day(text: Any, day: int) -> str:
 _FIRST_TEN = re.compile(r"(?<=月)初(?=十[一二三四五六七八九](?:[日以，。、；：（）\s]|[子丑寅卯辰巳午未申酉戌亥][时初正]|$))")
 
 
+# 八月18 in a story that counts its months in characters.
+_FIGURE_DAY = re.compile(r"(?<=[正冬腊一二三四五六七八九十]月)([1-9]|[12]\d|30)(?=[日号以，。、；：（）\s]|[子丑寅卯辰巳午未申酉戌亥][时初正]|$)")
+
+
 def proper_days(text: str) -> str:
-    """五月初十二 as everybody writes it: 五月十二."""
-    return _FIRST_TEN.sub("", text)
+    """五月初十二 and 五月12 as everybody writes it: 五月十二."""
+    return _FIGURE_DAY.sub(lambda match: _DAY_WORDS[int(match.group()) - 1], _FIRST_TEN.sub("", text))
 
 
 def later_day(text: Any, days: int) -> str:

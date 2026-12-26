@@ -51,10 +51,10 @@ from app.planning.reveals import (
     with_reveals,
 )
 from app.planning.route_validation import volume_beat
-from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
+from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, one_day_each, plan_finale
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
 from app.planning.written import standing, volume_text, written_events
-from app.story.calendar import StoryDate, gap_days, parse_story_dates
+from app.story.calendar import StoryDate, gap_days, parse_story_dates, proper_days
 from app.story.chapter_moves import move_kind
 from app.story.core_facts import CHOICE, authors_words, both_claimed
 from app.story.memory import lexical_similarity, terms
@@ -342,6 +342,7 @@ def normalize_beats(raw: Any, numbers: list[int], codes: set[str]) -> list[dict[
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
+        item = {key: proper_days(value) if isinstance(value, str) else value for key, value in item.items()}
         match = re.search(r"\d+", str(item.get("number", "")))
         number = int(match.group()) if match else 0
         if number not in numbers or number in rows:
@@ -526,6 +527,7 @@ async def plan_volume_beats(
     chapters = list(range(start, end + 1))
     groups = [chapters[offset: offset + size] for offset in range(0, len(chapters), size)]
     finale = volume_finale(project, volume)
+    volume["turning_points"] = one_day_each(volume.get("turning_points") or [])
     if final:
         settle_ending(project, volume, finale.after[0] if finale else end)
     duties = volume_duties(project, volume)
@@ -595,13 +597,17 @@ async def plan_volume_beats(
         if (numbers := [item["number"] for item in done if duty["code"] in item["covers"]])
     }
     sheet = with_reveals(project, placed)
+
+    def complaints(rows: list[dict[str, Any]]) -> list[str]:
+        return review_beats(
+            rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
+            people=others, scenes=scenes, finale=finale,
+        )
+
     done, notes = await read_through(sheet, done, Reading(
         what=f"第 {index + 1} 卷的节拍表",
         rows=lambda rows: beat_rows(rows, {item["code"]: item.get("short") or item["text"] for item in duties if item["kind"] in "TEGW"}),
-        faults=lambda rows: len(review_beats(
-            rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
-            people=others, scenes=scenes, finale=finale,
-        )) + owed_cut(rows, laid, duties, peak),
+        faults=lambda rows: len(complaints(rows)) + owed_cut(rows, laid, duties, peak), complaints=complaints,
         before="\n".join(part for part in (
             told_before(project, volume, 6000), standing(project, end + 1, volume_text(volume)),
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),

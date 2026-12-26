@@ -18,6 +18,7 @@ from app.planning.retelling import retold
 from app.story.calendar import (
     days_between, days_outside, exact_day, find_dates, gap_days, later_day, leading_date, parse_story_dates, runs_backwards,
 )
+from app.story.day_count import read_number
 
 MIN_CHAPTERS = 6
 # Chapters a last volume keeps for what the climax costs.
@@ -37,6 +38,13 @@ _SENTENCE = re.compile(r"[^。！？\n]+[。！？]?")
 _CLAUSE = re.compile(r"[^；;。！？\n]+[；;。！？]?")
 _PART = re.compile(r"[^，、；;。！？\n]+")
 _SUMMARY = re.compile(r"(?:不可逆的?)?代价(?:是|有)?[：:，]")
+
+# Another day inside one turning point.
+_CLAUSE_END = re.compile(r"[，；;。]")
+NEXT = {word: 1 for word in ("次日", "翌日", "第二天", "第二日", "隔天", "隔日", "转天")}
+_LATER = re.compile(rf"(?:到了?|又?过了?)?(?:(?P<word>{'|'.join(NEXT)})|(?P<days>[一二两三四五六七八九十]{{1,2}})[天日](?:以后|之后|后))[，,]?")
+# Shorter than this it is no turn of its own.
+WHOLE_TURN = 10
 
 Beat = dict[str, Any]
 Duty = dict[str, str]
@@ -242,26 +250,76 @@ def finale_problems(beats: list[Beat], finale: Finale) -> list[str]:
     return problems
 
 
+def _next_day(text: str) -> tuple[str, str]:
+    """``(what the first day has, what a later day in the same text has)``; ``("", "")`` when it tells one day only."""
+    day = leading_date(text)
+    for match in _CLAUSE_END.finditer(text) if day else ():
+        head, rest = text[:match.start()], text[match.end():]
+        after = _LATER.match(rest)
+        if after:
+            other = later_day(day, NEXT.get(after["word"] or "", 0) or read_number(after["days"] or ""))
+            rest = f"{other}，{rest[after.end():].lstrip('，')}"
+        else:
+            other = leading_date(rest) if match.group() in "；;。" else ""
+            other = other if days_outside(other, day) else ""
+        if other and min(len(head), len(rest)) >= WHOLE_TURN:
+            return f"{head}。", rest
+    return "", ""
+
+
+def one_day_each(points: Iterable[Any]) -> list[str]:
+    """The turning points with one day in each: 八月十八，祭典撤下；次日她当众点名 is two of them.
+
+    A chapter carries a whole turning point, and no chapter before it may tell
+    any of it.  So the one that ran over the day of the climax into the next
+    morning was given to the morning, and the climax itself was made to leave
+    out what the lead did.
+    """
+    parts: list[str] = []
+    for point in points:
+        text = str(point).strip()
+        while text:
+            first, rest = _next_day(text)
+            parts.append(first or text)
+            text = rest
+    return parts
+
+
+def _whole_days(duties: list[Duty]) -> list[str]:
+    """The days the author has fixed: what a turning point says of one of them belongs into its chapter and no other."""
+    days = [leading_date(duty["text"]) for duty in duties if duty["kind"] == "D"]
+    return [day for day in days if day and parse_story_dates(day)[0].exact]
+
+
+def _of_that_day(duty: Duty, days: list[str]) -> bool:
+    return duty["kind"] == "D" or duty["kind"] == "T" and any(days_outside(leading_date(duty["text"]), day) == 0 for day in days)
+
+
+def fixed_day_of(duty: Duty, duties: list[Duty]) -> str:
+    """The author's day a duty belongs to, a turning point as well as the day itself; ``""`` when its chapter may choose."""
+    return leading_date(duty["text"]) if _of_that_day(duty, _whole_days(duties)) else ""
+
+
 def misdated(beats: list[Beat], duties: list[Duty]) -> list[tuple[Beat, Duty, int]]:
     """``(beat, duty, days off)`` for duties that name a day their chapter does not fall on."""
-    found = []
+    found, days = [], _whole_days(duties)
     for item in beats:
         for duty in duties:
             if duty["code"] not in item["covers"] or duty["kind"] not in {"T", "D"} or not (own := leading_date(duty["text"])):
                 continue
             missed = days_outside(item["date"], own)
-            if missed and (duty["kind"] == "D" or abs(missed) > TURN_SLACK):
+            if missed and (abs(missed) > TURN_SLACK or _of_that_day(duty, days)):
                 found.append((item, duty, missed))
     return found
 
 
 def date_problems(beats: list[Beat], duties: list[Duty]) -> list[str]:
-    problems = []
+    problems, days = [], _whole_days(duties)
     for item, duty, _missed in misdated(beats, duties):
         own = leading_date(duty["text"])
         problems.append(
             f"第 {item['number']} 章的日期是{item['date']}，它落实的 {duty['code']} 写明是“{own}”："
-            + ("这件事只能排在那一天的章" if duty["kind"] == "D" else "把这一章的日期改到那时候，或者把它换到日期合适的章")
+            + ("这件事只能排在那一天的章" if _of_that_day(duty, days) else "把这一章的日期改到那时候，或者把它换到日期合适的章")
         )
     vague = [
         str(item["number"]) for item in beats
@@ -297,7 +355,8 @@ def _take_day(beats: list[Beat], position: int, before: str, options: Iterable[s
 def settle_dates(beats: list[Beat], duties: list[Duty], before: str = "") -> None:
     """Repair what the model left wrong: duties on other days, months without a day."""
     for item, duty, _missed in misdated(beats, duties):
-        if duty["kind"] == "D":
+        if fixed_day_of(duty, duties):
+            # Placed anew on its own day, with whatever the model has left out.
             item["covers"].remove(duty["code"])
             continue
         period = leading_date(duty["text"])

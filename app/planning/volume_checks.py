@@ -103,16 +103,21 @@ def undated_notes(points: Iterable[Any], time_span: Any) -> list[str]:
     ] if bare else []
 
 
+def answer_told(text: Any, answer: dict[str, Any], names: set[str]) -> float:
+    """How much of an answer, and of the way it comes out, a line tells: a share of its words, names aside."""
+    words = _chinese_bigrams(f"{answer['truth']}。{answer.get('reveal', '')}") - names
+    return len(words & _chinese_bigrams(str(text))) / len(words) if words else 1.0
+
+
 def unanswered_notes(points: Iterable[Any], due: Iterable[dict[str, Any]], names: set[str], day_of: Callable[[int], str]) -> list[str]:
     """Answers that come out in this volume and that no turning point brings.
 
     Two of five mysteries were due in the second volume, none of its turning
     points said a word about them, and the beats made up how they came out.
     """
-    lines, told = [], [_chinese_bigrams(str(point)) for point in points]
+    lines, points = [], list(points)
     for item in due:
-        words = _chinese_bigrams(f"{item['truth']}。{item.get('reveal', '')}") - names
-        if not words or any(len(words & text) >= ANSWER_TOLD * len(words) for text in told):
+        if any(answer_told(point, item, names) >= ANSWER_TOLD for point in points):
             continue
         day = day_of(item["reveal_chapter"])
         lines.append(

@@ -21,7 +21,7 @@ from app.llm.errors import planning_exception_detail
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
-from app.planning.beat_review import owed_route_cut
+from app.planning.beat_review import CUT, by_words_only, owed_route_cut
 from app.planning.carried import ROUTE_TOLD, carry_over
 from app.planning.causes import find_loose_ends
 from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts
@@ -55,6 +55,9 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 ROUNDS = 2
 OLDER_LENGTH = 80
 MAX_PEOPLE, LIMIT_LENGTH = 14, 110
+# So many readers in a row have to want the same line changed before a check that only counts shared words gives way.
+INSISTED = 3
+OBJECTION = 160
 READ_SCHEMA = object_schema({
     "checked": {"type": "array", "items": object_schema(
         {"number": {"type": "integer"}, "real": {"type": "boolean"}, "why": {"type": "string"}}, ["number", "real"],
@@ -80,8 +83,12 @@ class Reading:
     aims: str = ""
     # The answers still to come, each with the chapter that brings it.
     secrets: tuple[dict[str, Any], ...] = ()
+    # What the program has to say against a plan, in words; without it a refusal cannot say what was wrong.
+    complaints: Callable[[list[dict[str, Any]]], list[str]] | None = None
     # Filled while reading: the other name of a minor person, and the one that stays.
     renamed: dict[str, str] = field(default_factory=dict)
+    # Filled while reading: how often one check has refused to have one line changed.
+    refused: dict[tuple[str, str], int] = field(default_factory=dict)
 
 
 def with_line(items: list[dict[str, Any]], code: str, text: str) -> list[dict[str, Any]]:
@@ -222,12 +229,32 @@ def _tell_apart(
     return items, taken, refused
 
 
+def _objection(items: list[dict[str, Any]], trial: list[dict[str, Any]], reading: Reading, code: str) -> str:
+    """Why a rewrite may not stand, in words its reader can act on; ``""`` when it may.
+
+    The climax had lost what the lead did.  Four readers put it back seven
+    times, and seven times they were told that something was missing, when all
+    the program had against it were the words it shared with a later chapter.
+    """
+    worse = reading.faults(trial) - reading.faults(items)
+    if worse <= 0:
+        return ""
+    known = set(reading.complaints(items)) if reading.complaints else set()
+    new = [text for text in reading.complaints(trial) if text not in known] if reading.complaints else []
+    if worse >= CUT or not new:
+        return "丢了这一章必须写到的事"
+    reading.refused[(code, new[0])] = reading.refused.get((code, new[0]), 0) + 1
+    if all(by_words_only(text) for text in new) and reading.refused[(code, new[0])] >= INSISTED:
+        return ""
+    return f"照它改了，{new[0][:OBJECTION]}"
+
+
 def _correct(
     items: list[dict[str, Any]], reading: Reading, clashes: list[dict[str, str]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
     """``(items, taken, open)``: ``open`` are the clashes that still want an answer.
 
-    Either the rewrite cost the chapter what it is there for, or the line was rewritten a moment ago.
+    Either the program has something against the rewrite, or the line was rewritten a moment ago.
     """
     taken: list[dict[str, str]] = []
     left: list[str] = []
@@ -240,10 +267,10 @@ def _correct(
             )
             continue
         trial = with_line(items, change["code"], change["after"])
-        if reading.faults(trial) > reading.faults(items):
+        if objection := _objection(items, trial, reading, change["code"]):
             left.append(
-                f"[{change['code']}] 和“{change['fact'][:60]}”打架，上一次改成“{change['after'][:60]}”，"
-                "丢了这一章必须写到的事，没有采用。留着那件事，只改打架的地方，再改一次"
+                f"[{change['code']}] 和“{change['fact'][:60]}”打架，上一次改成“{change['after'][:120]}”，没有采用：{objection}。"
+                "这一章必须写到的事留着，只改打架的地方，再改一次"
             )
             continue
         items = trial
@@ -351,6 +378,8 @@ async def read_through(
         changes += taken
         if not taken and not again and not left:
             break
+    if left:
+        notes.append(f"{reading.what}还有 {len(left)} 处读出来了、没有改成：" + "；".join(text[:110] for text in left[:3]))
     if changes:
         notes.insert(0, f"通读{reading.what}，改正 {len(changes)} 处前后打架或重复：" + "；".join(
             f"{item['label']}“{item['before'][:36]}”改成“{item['after'][:36]}”" for item in changes[:4]

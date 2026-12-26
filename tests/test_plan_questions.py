@@ -179,8 +179,9 @@ def test_a_plan_from_before_is_heard_once_before_its_first_chapter_is_laid_out(m
         heard.append("questions")
         return bible, [{**volumes[0], "goal": "量满十五天，把误差收到一刻。"}, volumes[1]], ["听众追问“为什么”，写进大纲 1 处：……"]
 
-    async def agree(_project, _bible, volumes):
+    async def agree(_project, _bible, volumes, fresh):
         heard.append("volumes")
+        assert list(fresh) == ["量满十五天，把误差收到一刻。"], "the reading is told which lines have just been settled"
         return volumes, []
 
     async def table(_project):

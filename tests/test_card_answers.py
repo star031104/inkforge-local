@@ -322,7 +322,7 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
         director_master_contract=step("contract", lambda project, *_args: {"title": "、".join(item["name"] for item in project["characters"])}),
         director_master_volume_core=step("core", lambda *_args: {"goal": "量满十五天", "synopsis": "漏了底"}),
         director_master_volume_details=step("details", lambda *_args: {}),
-        director_agree_volumes=step("volumes", lambda _project, _bible, volumes: [{**volume, "synopsis": "没有漏底"} for volume in volumes]),
+        director_agree_volumes=step("volumes", lambda _project, _bible, volumes, _fresh: [{**volume, "synopsis": "没有漏底"} for volume in volumes]),
         _save_director_task=lambda task, *_args: task, _director_event=lambda *_args: None, _director_full_outline=lambda volumes: volumes[0]["synopsis"],
         register=lambda *functions: found.update({function.__name__: function for function in functions}),
         **dict.fromkeys(("director_plan_chapter_route", "director_read_routes", "director_volume_beats", "_record_planning_debt")),

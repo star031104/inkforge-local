@@ -28,11 +28,15 @@ def exact_days(text: str) -> list[tuple[StoryDate, str]]:
     return [(date, text[first:last]) for date, first, last in find_dates(text) if date.exact]
 
 
-def _words(text: str) -> set[str]:
-    """The pairs of characters of a sentence without those of its dates."""
+def undated(text: str) -> str:
+    """A sentence without its dates."""
     for _date, first, last in reversed(find_dates(text)):
         text = f"{text[:first]}，{text[last:]}"
-    return _chinese_bigrams(text)
+    return text
+
+
+def _words(text: str) -> set[str]:
+    return _chinese_bigrams(undated(text))
 
 
 def _told(spine: Any) -> list[tuple[str, str]]:
@@ -51,11 +55,16 @@ def _same_event(sentence: str, words: set[str]) -> float:
     return share if share >= SAME else 0.0
 
 
-def planned_day(text: str, spine: Any) -> str:
-    """八月十二: the day the spine gives what ``text`` tells; ``""`` when it does not tell it."""
+def planned_event(text: str, spine: Any) -> tuple[str, str]:
+    """``(八月十二, the sentence of the spine that tells what text tells)``; ``("", "")`` when it does not tell it."""
     words = _words(text)
-    day, share = max(((day, _same_event(sentence, words)) for day, sentence in _told(spine)), key=lambda item: item[1], default=("", 0.0))
-    return day if share else ""
+    share, day, sentence = max(((_same_event(sentence, words), day, sentence) for day, sentence in _told(spine)), key=lambda item: item[0], default=(0.0, "", ""))
+    return (day, sentence) if share else ("", "")
+
+
+def planned_day(text: str, spine: Any) -> str:
+    """The day the spine gives what ``text`` tells."""
+    return planned_event(text, spine)[0]
 
 
 def day_doubts(rows: Iterable[tuple[str, str]], spine: Any) -> list[str]:

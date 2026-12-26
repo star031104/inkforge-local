@@ -16,6 +16,7 @@ from app.planning.model import apply_volume_routes, normalize_master_plan, plann
 from app.planning.opening import with_opening_day
 from app.planning.reveals import settle_reveals
 from app.planning.scales import with_nights
+from app.planning.volume_agree import new_lines
 from app.llm.providers import is_local_endpoint
 from app.director.context import DirectorContext
 from app.story.scales import scales_entry
@@ -224,11 +225,12 @@ def install(ctx: DirectorContext) -> None:
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """``(bible, volumes)`` with a listener's questions answered in their lines, then read for what clashes or tells too much."""
         _save_director_task(task, "全书规划 3/3：请一位没听过的人把大纲从头听一遍，看他会追问什么")
+        told = volumes
         bible, volumes, notes = await director_question_plan(project, bible, volumes)
         for note in notes:
             _director_event(task, note, "success" if "写进大纲" in note else "warning")
         _save_director_task(task, "全书规划 3/3：正在把各卷连起来通读，找漏底和自相矛盾的地方")
-        volumes, notes = await director_agree_volumes(project, bible, volumes)
+        volumes, notes = await director_agree_volumes(project, bible, volumes, new_lines(told, volumes))
         for note in notes:
             _director_event(task, note, "success" if "已改正" in note else "warning")
         task["plan_heard"] = True

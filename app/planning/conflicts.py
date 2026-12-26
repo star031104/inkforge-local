@@ -14,6 +14,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.planning.validation import _chinese_bigrams
+from app.story.calendar import proper_days
 from app.story.clock import clock_shifts, loses_shift
 from app.story.evidence import verify_quote
 
@@ -48,7 +49,7 @@ def bare_line(text: Any, label: str = "") -> str:
             line = line[len(label) + 1:]
     if noted := _NOTE.search(label):  # the date the line was shown with
         line = re.sub(rf"^[（(]?{re.escape(noted[1])}[）)：:]+\s*", "", line)
-    return line.strip()
+    return proper_days(line.strip())
 
 
 def _line_with(quote: str, code: str, by_code: dict[str, tuple[str, str]]) -> str:

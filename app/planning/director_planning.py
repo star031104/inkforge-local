@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -158,9 +159,9 @@ def create_director_planning_service(
         return await settle_card_answers(project, bible, structured_completion)
 
     async def director_agree_volumes(
-        project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]]
+        project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]], fresh: Iterable[str] = ()
     ) -> tuple[list[dict[str, Any]], list[str]]:
-        return await agree_volumes(project, bible, volumes, structured_completion)
+        return await agree_volumes(project, bible, volumes, structured_completion, fresh)
 
     async def director_question_plan(
         project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]]

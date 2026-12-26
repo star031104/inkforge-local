@@ -22,6 +22,7 @@ from app.planning.schedule import (
     date_problems,
     ending_chapters,
     finale_problems,
+    fixed_day_of,
     make_room,
     settle_dates,
     take_fixed_day,
@@ -43,12 +44,15 @@ OWED_KEPT = 0.75
 CUT = 100
 # A clause of what a chapter owes was told when so much of it stood there, and is gone when so little does.
 CLAUSE_TOLD, CLAUSE_GONE, MIN_CLAUSE = 0.6, 0.3, 5
+# So much of a turning point stands in the chapter that carries it, names aside; on the day of the climax, so much of each clause.
+TURN_TOLD, TURN_CLAUSE = 0.3, 4
 _CLAUSE = re.compile(r"[^，、。；：！？\n]+")
 # 只说到这里便住口，没有说出是谁, in the chapter that is there to say it.
 _WITHHELD = re.compile(
     r"(?:没有?|未|不肯|不敢|不愿|拒绝)(?:当场|当众|再)?(?:说出|说破|说明|点明|点名|讲明|指明|道出|透露|认下|指认)|只说到|话到嘴边|欲言又止|住口|闭口"
 )
 _SAID = re.compile(r"说出|说破|说明|点明|点名|讲明|指明|道出|承认|认下|指认|供出|揭开|对上|坐实|念出")
+_SHARED_WORDS = re.compile(r"关键转折提前写掉了|写的是同一件事|是同一场戏|重复了前面各卷")
 # Chapters an answer may move away from the one the bible keeps for it.
 REVEAL_SLACK = 3
 # What a chapter shows the reader.
@@ -203,6 +207,34 @@ def _hollow_duties(
     return problems
 
 
+def _untold_turns(
+    beats: list[dict[str, Any]], duties: list[dict[str, str]], names: set[str], finale: Finale | None = None
+) -> list[str]:
+    """Turning points a chapter has taken on without telling them, and what the climax leaves out of its own.
+
+    The day of the flood was planned as the flood and the people running from
+    it.  That the lead had gone to the prefect hours before, sure or not, stood
+    in the turning point and in no chapter.
+    """
+    problems = []
+    for duty in duties:
+        item = next((item for item in beats if duty["kind"] == "T" and duty["code"] in item["covers"]), None)
+        if item is None:
+            continue
+        told = _chinese_bigrams("。".join(str(item.get(key, "")) for key in _SEEN))
+        height = finale is not None and item["number"] == finale.climax
+        gone = [
+            part for part in (_CLAUSE.findall(duty["text"]) if height else [duty["text"]])
+            if len(words := _chinese_bigrams(part) - names) >= TURN_CLAUSE and len(words & told) < TURN_TOLD * len(words)
+        ]
+        if gone:
+            problems.append(
+                f"第 {item['number']} 章的 covers 写了 {duty['code']}，event 里却没有写到“{'，'.join(gone).rstrip('。')[:90]}”："
+                + ("高潮这一天谁做了这件事、当场变了什么，要写进 event" if height else "照它写，或者把它换到写到了的那一章")
+            )
+    return problems
+
+
 def staged(beat: dict[str, Any]) -> str:
     """What stands on stage in a planned chapter."""
     return f"{beat.get('scene', '')}。{beat.get('event', '')}"
@@ -301,7 +333,8 @@ def review_beats(
     problems += _staging_problems(beats) + _losing_streaks(beats)
     problems += _early_answers(beats, duties, known or set(), list(people)) + _moved_reveals(beats, duties)
     problems += _withheld_answers(beats, duties)
-    problems += _hollow_duties(beats, duties, set(names), finale) + thin_work(beats, duties) + early_money(beats, duties)
+    problems += _hollow_duties(beats, duties, set(names), finale) + _untold_turns(beats, duties, set(names), finale)
+    problems += thin_work(beats, duties) + early_money(beats, duties)
     problems += stalemates(beats, people) + split_events(beats, duties, set(names))
     problems += clock_problems(item["event"] for item in beats)
     start, end = span
@@ -317,6 +350,11 @@ def review_beats(
     if unexplained:
         problems.append(f"第 {'、'.join(unexplained)} 章没有写 reader_learns，读者会不清楚主角是谁、为什么着急")
     return problems
+
+
+def by_words_only(problem: str) -> bool:
+    """Whether a problem rests on nothing but words two lines share: whoever reads the lines knows better."""
+    return bool(_SHARED_WORDS.search(problem))
 
 
 def badness(problems: list[str]) -> tuple[int, int]:
@@ -467,8 +505,8 @@ def complete_beats(
         elif duty["kind"] == "E":
             wanted = closing[endings.index(duty)]
             target = next((item for item in beats if item["number"] == wanted), beats[-1])
-        elif duty["kind"] == "D":
-            target = take_fixed_day(beats, duty["text"].split("：")[0], before) or beats[-1]
+        elif duty["kind"] == "D" or fixed_day_of(duty, duties):
+            target = take_fixed_day(beats, fixed_day_of(duty, duties) or duty["text"].split("：")[0], before) or beats[-1]
         else:
             wanted = start + round((order + 1) * (last_turn - start) / max(1, len(turns) if duty["kind"] == "T" else same + 1))
             if duty.get("revealed") and start <= int(duty.get("chapter") or 0) <= end:
