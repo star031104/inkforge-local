@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.story.lead_names import identity_fact
 from app.story.memory import lexical_similarity, relevance, terms
 
 ALWAYS = 2
@@ -29,8 +30,11 @@ def _master(project: dict[str, Any]) -> dict[str, Any]:
 
 
 def core_facts(project: dict[str, Any]) -> list[dict[str, Any]]:
+    """The facts of the book's list, and second among them who knows whom when the lead goes on with another's life."""
     rows = _master(project).get("core_facts", [])
-    return [item for item in rows if isinstance(item, dict) and item.get("line")] if isinstance(rows, list) else []
+    facts = [item for item in rows if isinstance(item, dict) and item.get("line")] if isinstance(rows, list) else []
+    acquaintances = identity_fact(project) if facts else None
+    return [*facts[:1], acquaintances, *facts[1:]] if acquaintances else facts
 
 
 def fact_line(item: dict[str, Any]) -> str:
@@ -95,8 +99,9 @@ def render_core_facts(project: dict[str, Any], number: int = 0) -> str:
 def chapter_core_facts(project: dict[str, Any], text: str, number: int, limit: int = PER_CHAPTER) -> list[str]:
     """What the writer of chapter ``number`` must not turn around: the first ones, then those it touches."""
     known = [item for item in core_facts(project) if not is_hidden(project, item, number)]
+    extra = 1 if identity_fact(project) in known else 0
     near = sorted(
-        ((score, item) for item in known[ALWAYS:] if (score := relevance(text, str(item["line"]))) > 0),
+        ((score, item) for item in known[ALWAYS + extra:] if (score := relevance(text, str(item["line"]))) > 0),
         key=lambda row: row[0], reverse=True,
     )
-    return [fact_line(item) for item in [*known[:ALWAYS], *(item for _score, item in near)][:limit]]
+    return [fact_line(item) for item in [*known[:ALWAYS + extra], *(item for _score, item in near)][:limit + extra]]

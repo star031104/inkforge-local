@@ -6,6 +6,7 @@ import re
 from difflib import SequenceMatcher
 from typing import Any, Iterable
 
+from app.planning.carried import STILL_OWED
 from app.planning.genre_profiles import is_period_setting
 from app.planning.narrative_policy import profile as narrative_profile
 from app.storage.schema.planning import normalize_route
@@ -675,68 +676,90 @@ def validate_author_limits(
     _validate_director_stage_boundary(project, volume_number, " ".join(str(route.get(field, "")) for field in fields))
 
 
+def _checked_route(
+    project: dict[str, Any],
+    volume: dict[str, Any],
+    route: dict[str, Any],
+    index: int,
+    before: list[dict[str, Any]],
+    names: Iterable[str],
+) -> tuple[dict[str, Any] | None, str]:
+    """``(normalized route, what is wrong with it)`` next to the routes before it; ``None`` for a broken one.
+
+    The line the program adds to ``must_keep`` for what the beat still asks is
+    not one of the three facts a model may list, so it is left out here.
+    """
+    start, end = int(volume["chapter_start"]), int(volume["chapter_end"])
+    count, number, volume_number = end - start + 1, start + index, int(volume.get("number", 0) or 0)
+    normalized: dict[str, Any] | None = None
+    try:
+        plain = dict(route)
+        if isinstance(route.get("must_keep"), list):
+            plain["must_keep"] = [item for item in route["must_keep"] if not str(item).startswith(STILL_OWED)]
+        normalized = validate_director_route_structure({"route": plain}, number)
+        validate_author_limits(project, volume, normalized, names)
+        validate_route_batch(
+            {"chapters": [normalized]},
+            [number],
+            before,
+            guarded_outcomes(volume, number, names),
+            ignore_terms=names,
+        )
+        seed = _director_chapter_seed(project, volume_number, number)
+        if not seed:
+            if narrative_profile(project) == "legacy":
+                validate_director_route_role(normalized, index, count)
+            validate_director_penultimate_bridge(normalized, volume, index, count)
+        validate_director_route_language(project, normalized, volume)
+        if not seed:
+            validate_director_assigned_turn(normalized, _director_assigned_turn(volume, index, count), names)
+            validate_director_future_turns(
+                normalized,
+                [
+                    (start + later, turn)
+                    for later in range(index + 1, count)
+                    if (turn := _director_assigned_turn(volume, later, count))
+                ],
+                names,
+                own_beat_text(volume, number),
+            )
+            validate_director_volume_domain(project, volume_number, normalized)
+    except Exception as exc:  # noqa: BLE001 - every validator reports by raising
+        return normalized, _validation_error_detail(exc)
+    return normalized, ""
+
+
 def _audit_route_checkpoint_prefix(
     project: dict[str, Any],
     volume: dict[str, Any],
     routes: list[dict[str, Any]],
 ) -> tuple[int, str]:
-    start, end = int(volume["chapter_start"]), int(volume["chapter_end"])
-    count = end - start + 1
+    """How many routes from the first on are sound, and what stopped the count."""
     accepted: list[dict[str, Any]] = []
     earlier_routes = _director_routes_before_volume(project, volume)
     names = character_name_bigrams(project)
     for index, route in enumerate(routes):
-        number = start + index
-        normalized: dict[str, Any] | None = None
-        try:
-            normalized = validate_director_route_structure(
-                {"route": dict(route)}, number
-            )
-            validate_author_limits(project, volume, normalized, names)
-            validate_route_batch(
-                {"chapters": [normalized]},
-                [number],
-                earlier_routes + accepted,
-                guarded_outcomes(volume, number, names),
-                ignore_terms=names,
-            )
-            seed = _director_chapter_seed(
-                project,
-                int(volume.get("number", 0) or 0),
-                number,
-            )
-            if not seed:
-                if narrative_profile(project) == "legacy":
-                    validate_director_route_role(normalized, index, count)
-                validate_director_penultimate_bridge(
-                    normalized, volume, index, count
-                )
-            validate_director_route_language(project, normalized, volume)
-            if not seed:
-                validate_director_assigned_turn(
-                    normalized,
-                    _director_assigned_turn(volume, index, count),
-                    names,
-                )
-                validate_director_future_turns(
-                    normalized,
-                    [
-                        (start + later, turn)
-                        for later in range(index + 1, count)
-                        if (turn := _director_assigned_turn(volume, later, count))
-                    ],
-                    names,
-                    own_beat_text(volume, number),
-                )
-                validate_director_volume_domain(
-                    project,
-                    int(volume.get("number", 0) or 0),
-                    normalized,
-                )
-            accepted.append(normalized)
-        except Exception as exc:
-            issue = _validation_error_detail(exc)
-            if normalized is None or not route.get("quality_warnings") or breaks_author_limit(issue):
-                return index, issue
-            accepted.append(normalized)  # kept on purpose after its repair rounds
+        normalized, issue = _checked_route(project, volume, route, index, earlier_routes + accepted, names)
+        if issue and (normalized is None or not route.get("quality_warnings") or breaks_author_limit(issue)):
+            return index, issue
+        accepted.append(normalized)  # one with quality_warnings was kept on purpose after its repair rounds
     return len(routes), ""
+
+
+def route_issues(
+    project: dict[str, Any], volume: dict[str, Any], routes: list[dict[str, Any]]
+) -> list[str]:
+    """What is wrong with each route on its own, ``""`` for a sound one.
+
+    Every route is read next to the ones before it as they stand, so one that
+    was kept with a fault, or edited since, does not hide what comes after it.
+    """
+    earlier_routes = _director_routes_before_volume(project, volume)
+    names = character_name_bigrams(project)
+    before: list[dict[str, Any]] = []
+    issues = []
+    for index, route in enumerate(routes):
+        normalized, issue = _checked_route(project, volume, route, index, earlier_routes + before, names)
+        issues.append(issue)
+        before.append(normalized or route)
+    return issues

@@ -12,8 +12,9 @@ chapters (default 3, as in novel-studio's sealed 3-chapter window):
   ``author_fingerprint`` written by the planning editor, ``locked``,
   ``author_locked``) or chapters that already have prose are skipped;
 * the chapter's execution plan is kept and marked ``plan_stale``;
-* the adjusted volume routes must pass the same deterministic route
-  validator as before — if the change makes validation worse it is reverted;
+* the adjusted volume routes go through the same deterministic validator as
+  before, one change at a time: a change that brings a new fault into any
+  route is dropped, the others stay;
 * every change is returned as a field-level diff for the task event log.
 """
 from __future__ import annotations
@@ -25,7 +26,7 @@ from typing import Any
 
 from app.llm.json_schemas import REPLAN_SCHEMA
 from app.llm.structured_output import PLAN
-from app.planning.route_validation import _audit_route_checkpoint_prefix, volume_beat
+from app.planning.route_validation import breaks_author_limit, route_issues, volume_beat
 from app.story.authority_text import render_events
 from app.story.calendar import countdown_lines
 from app.story.chapter_moves import render_recent_moves
@@ -237,49 +238,41 @@ async def rolling_replan(
             })
     if not proposals:
         return project, report
-    updated, applied = apply_replan_changes(project, proposals, index)
-    if volume is not None and applied:
-        new_volume = _volume_for(updated, updated["chapters"][targets[0]])
-        old_routes = list(volume.get("chapters", []))
-        positions = {
-            str(route.get("id", "")): position for position, route in enumerate(old_routes) if route.get("id")
-        }
-        try:
-            before_valid, _ = _audit_route_checkpoint_prefix(project, volume, old_routes)
-        except Exception:  # noqa: BLE001 - an unvalidatable volume accepts no changes
-            before_valid = -1
-        validated = []
-        for change in applied:
-            route_id = str(chapters[change["chapter"] - 1].get("route_id", ""))
-            position = positions.get(route_id)
-            if position is None or before_valid < 0 or position >= before_valid:
-                # An earlier route in this volume is already invalid, so the
-                # prefix validator would never reach this one: do not accept an
-                # unvalidated change.
-                report["warnings"].append(
-                    f"第{change['chapter']}章路线前已有未通过校验的路线，无法校验本次调整，已保留原路线"
-                )
-                continue
-            validated.append(change)
-        if len(validated) != len(applied):
-            if not validated:
-                return project, report
-            updated, applied = apply_replan_changes(project, validated, index)
-            new_volume = _volume_for(updated, updated["chapters"][targets[0]])
-        try:
-            after_valid, issue = _audit_route_checkpoint_prefix(
-                updated, new_volume, new_volume.get("chapters", []) if new_volume else []
-            )
-        except Exception as exc:  # noqa: BLE001 - validator failure means keep originals
-            after_valid, issue = -1, str(exc)
-        if after_valid < before_valid:
+    updated, applied = project, []
+    faults = _route_faults(project, volume)
+    for proposal in proposals:
+        tried, taken = apply_replan_changes(updated, [proposal], index)
+        if not taken:
+            continue
+        tried_faults = _route_faults(tried, _volume_for(tried, chapters[targets[0]]))
+        if fault := _new_fault(faults, tried_faults):
             report["reverted"] = True
-            report["warnings"].append(f"滚动重规划未通过路线校验，已恢复原路线：{issue}")
-            return project, report
+            report["warnings"].append(f"第{proposal['chapter']}章的路线调整没有通过校验，已保留原路线：{fault}")
+            continue
+        updated, faults = tried, tried_faults
+        applied += taken
     report["changes"] = applied
-    if not applied:
-        return project, report
     return updated, report
+
+
+def _route_faults(project: dict[str, Any], volume: dict[str, Any] | None) -> list[str] | None:
+    """What is wrong with each route of the volume, ``None`` for a volume that cannot be checked."""
+    if volume is None:
+        return []
+    try:
+        return route_issues(project, volume, volume.get("chapters", []))
+    except Exception:  # noqa: BLE001 - such a volume accepts no changes
+        return None
+
+
+def _new_fault(before: list[str] | None, after: list[str] | None) -> str:
+    """The first fault a change brings into the volume; one that was there before does not count."""
+    if before is None or after is None:
+        return "这一卷的路线无法校验"
+    return next((
+        issue for old, issue in zip(before, after)
+        if issue and (not old or (breaks_author_limit(issue) and not breaks_author_limit(old)))
+    ), "")
 
 
 def apply_replan_changes(

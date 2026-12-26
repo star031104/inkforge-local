@@ -463,7 +463,7 @@ def build_planning_handlers(
                     "historical_nodes",
                 )
             }
-            grounds = render_core_facts({"planning": {"master": core}})
+            grounds = render_core_facts({**project, "planning": {"master": core}})
             volume_context = f"""【作品】
     书名：{project.get('title', '')}
     题材：{project.get('genre', '')}

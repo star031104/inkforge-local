@@ -1,0 +1,286 @@
+"""The routes ahead follow the book, the lead keeps his name, and what is told of the past is read against the past."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+import app.director.service as director_runtime
+from app.api import container
+from app.planning.carried import STILL_OWED
+from app.planning.plan_facts import check_plan_facts, plan_facts_events
+from app.planning.rolling_replan import rolling_replan
+from app.planning.route_validation import _audit_route_checkpoint_prefix, route_issues
+from app.review.focused_critics import changed_callbacks
+from app.storage.schema.project import ensure_project_defaults
+from app.story.core_facts import chapter_core_facts, core_facts, render_core_facts
+from app.story.lead_names import former_name, identity_fact, keep_name, narrated_name, naming_line, other_names
+from app.story.recalls import past_days, render_recalls
+from app.writing.context_builder import build_prompt
+from tests.test_round3_runtime_director import BODY, _install_fakes, _start, _three_chapter_project, store  # noqa: F401
+
+ROUTES = (
+    ("第十九份回执", "宋九用左手抄完第十九份回执，把潮簿缺页的事压在心里，向赵五要到了旧册的借条。",
+     "赵五卡着借条不给，宋九只能拿自己的工钱去押。", "赵五收了工钱，却把借条写成了他欠下的账。", "借条背面露出半个朱印。"),
+    ("塘上的绳结", "宋九到宇字塘头找钟四娘，用两担盐的水位换来她肯让他看绳结。",
+     "盐户围着他骂官府的人，钟四娘只给他一炷香。", "钟四娘解下腰间的麻绳，一个结一个结数给他听。", "绳子最末一个结是新打的。"),
+    ("望潮台的夜", "宋九夜里登上望潮台，和豆子轮流量水，记下头一组连续的刻度。",
+     "崔守拙守着台门不放人，豆子在暗处看不清台阶。", "崔守拙把灯从台口移开，没有拦他。", "第三刻的水位比昨夜高出一指。"),
+    ("巡使的名册", "裴让之把宋九叫进巡使院，叫他当面写出潮房这个月的出入。",
+     "宋九右手写不了字，左手的字迹和旧册对不上。", "裴让之收走那页字，留下他的腰牌。", "腰牌背后刻着一个他不认得的号。"),
+)
+
+
+def _planned() -> dict:
+    """Four sound routes, each with the line the program adds for what its beat still asks."""
+    routes = [
+        {"id": f"r{number}", "number": number, "title": title, "goal": goal, "conflict": conflict, "turning_point": turn,
+         "ending_hook": hook, "must_avoid": ["不写大潮当天"],
+         "must_keep": ["宋九只能用左手写字", "廖三六月三十来收账", "豆子夜里看不见", f"{STILL_OWED}宋九把工钱的去处告诉豆子"]}
+        for number, (title, goal, conflict, turn, hook) in enumerate(ROUTES, 1)
+    ]
+    people = ("宋九", "钟四娘", "崔守拙", "赵五", "裴让之", "豆子", "廖三")
+    return ensure_project_defaults({
+        "id": "p", "title": "潮信", "genre": "历史架空小说",
+        "settings": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash"},
+        "characters": [{"id": name, "name": name, "role": "人物"} for name in people],
+        "chapters": [
+            {"id": f"c{route['number']}", "title": route["title"], "route": dict(route), "route_id": route["id"], "volume_id": "v1",
+             "content": "已经写好的正文。" if route["number"] == 1 else ""}
+            for route in routes
+        ],
+        "planning": {"volumes": [{
+            "id": "v1", "number": 1, "title": "上", "chapter_start": 1, "chapter_end": 4, "goal": "宋九查清缺页", "conflict": "没有人肯说",
+            "beats": [
+                {"number": number, "date": f"定波七年五月初{day}", "event": ROUTES[number - 1][1], "turns": [], "duties": []}
+                for number, day in enumerate("二三四五", 1)
+            ],
+            "chapters": routes,
+        }]},
+    })
+
+
+# -- the routes ahead --------------------------------------------------------
+
+def test_the_programs_own_line_does_not_make_a_route_unsound():
+    project = _planned()
+    volume = project["planning"]["volumes"][0]
+    assert len(volume["chapters"][0]["must_keep"]) == 4
+    assert route_issues(project, volume, volume["chapters"]) == [""] * 4
+    assert _audit_route_checkpoint_prefix(project, volume, volume["chapters"]) == (4, ""), "a resumed run keeps the volume"
+    crowded = [{**volume["chapters"][0], "must_keep": ["一件事", "二件事", "三件事", "四件事"]}, *volume["chapters"][1:]]
+    issues = route_issues(project, volume, crowded)
+    assert issues[0] and issues[1:] == [""] * 3, "a fault in one route does not hide the others"
+
+
+def test_every_proposal_stands_or_falls_alone():
+    async def completion(_settings, _messages, **_options):
+        return {"adjustments": [
+            {"number": 2, "changes": {"conflict": "盐户听说他押了工钱，围着他要一起算账，钟四娘只给他一炷香。"}, "reason": "工钱已经押出去了"},
+            {"number": 3, "changes": {"goal": ROUTES[1][1], "turning_point": ROUTES[1][3], "conflict": ROUTES[1][2]}, "reason": "错"},
+            {"number": 4, "changes": {"ending_hook": "腰牌背后刻着借条上的那个号。"}, "reason": "接上借条"},
+        ]}, []
+
+    updated, report = asyncio.run(rolling_replan(_planned(), 0, {}, completion, window=3))
+    assert [item["chapter"] for item in report["changes"]] == [2, 4]
+    assert updated["chapters"][1]["route"]["conflict"].startswith("盐户听说")
+    assert updated["chapters"][2]["route"]["goal"] == ROUTES[2][1]
+    assert updated["planning"]["volumes"][0]["chapters"][3]["ending_hook"] == "腰牌背后刻着借条上的那个号。"
+    assert len(report["warnings"]) == 1 and report["warnings"][0].startswith("第3章的路线调整没有通过校验，已保留原路线：")
+
+
+# -- a planned visit ---------------------------------------------------------
+
+VISIT = {
+    "goal": "宋九当众逼赵五认下手印", "conflict": "廖三带人堵门，当众念出数目",
+    "scenes": [
+        {"when": "清晨", "place": "潮房门口", "want": "宋九想交差", "obstacle": "廖三当众念四十贯", "choice": "宋九不躲", "outcome": "廖三答应当众对手印"},
+        {"when": "午后", "place": "潮房门口", "want": "宋九想留底", "obstacle": "廖三只说字据在手", "choice": "宋九应下期限", "outcome": "廖三收好借据离开"},
+    ],
+}
+
+
+def _check(fact: str, rewrite: str) -> dict:
+    project = _planned()
+    project["chapters"][0]["memory"] = {"facts": [fact]}
+    project["story_facts"] = []
+
+    async def completion(_settings, messages, **_options):
+        assert fact in messages[1]["content"]
+        return {"conflicts": [
+            {"code": code, "quote": quote, "fact": fact, "rewrite": rewrite.format(text)}
+            for code, quote, text in (
+                ("conflict", "廖三带人堵门，当众念出数目", "自己把数目念给众人听"),
+                ("scene1.obstacle", "廖三当众念四十贯", "被围观的人起哄"),
+                ("scene1.outcome", "廖三答应当众对手印", "把手印当众对过"),
+                ("scene2.want", "宋九想留底", "想把抄件留在手里"),
+            )
+        ]}, []
+
+    return asyncio.run(check_plan_facts(project, 1, VISIT, completion))
+
+
+@pytest.fixture()
+def settled(monkeypatch):
+    """The facts of the chapter as the check shows them."""
+    from app.planning import plan_facts
+
+    facts = {"text": ""}
+    monkeypatch.setattr(plan_facts, "render_settled", lambda *_a, **_k: facts["text"])
+    return facts
+
+
+@pytest.mark.parametrize(("fact", "rewrite", "stays"), [
+    ("廖三说六月三十来收四十贯，字据在他手里", "宋九{}", True),       # his habit is no reason to stay away
+    ("廖三昨夜被巡使押进牢里，还没有放出来", "宋九{}", False),       # this is one
+    ("拿着四十贯字据来要账的是赵五", "赵五{}", False),               # somebody else in his place
+])
+def test_a_planned_visit_is_struck_only_with_a_reason(settled, fact, rewrite, stays):
+    settled["text"] = fact
+    plan = _check(fact, rewrite)
+    assert ("廖三" in plan["conflict"]) is stays and ("廖三" in plan["scenes"][0]["outcome"]) is stays
+    assert plan["review"]["facts_needed"] == (["廖三"] if stays else [])
+    told = " ".join(message for message, _level in plan_facts_events(plan["review"], 2))
+    assert ("让廖三从这一章里消失" in told) is stays
+    # A line without him is corrected either way.
+    assert plan["scenes"][1]["want"].endswith("想把抄件留在手里")
+
+
+# -- what the draft says of earlier days ----------------------------------------
+
+RECALLS = (
+    "R1 [P2-S1] 原来那天翻他桌屉的就是赵五。\n  第3章原文：“孙贵蹲在他案前，桌屉拉出半截。”\n  第1章原文：“赵五把回执推过来。”\n"
+    "R2 [P4-S2] 他想起崔守拙说过的话。\n  第2章原文：“崔守拙说，初十以后别来。”\n"
+    "R3 [P5-S1] 前几天的风也这样大。\n  第1章讲过：起风"
+)
+
+
+def test_a_callback_that_names_the_wrong_person_is_a_finding():
+    answer = {"recall_status": [
+        {"id": "r1", "draft_says": "赵五翻的桌屉", "source_says": "孙贵蹲在案前，桌屉拉出半截", "status": "different"},
+        {"id": "R2", "draft_says": "崔守拙说过话", "source_says": "崔守拙说初十以后别来", "status": "same"},
+        {"id": "R3", "draft_says": "风大", "source_says": "没有写风", "status": "different"},
+        {"id": "R9", "draft_says": "编出来的", "source_says": "没有这一条", "status": "different"},
+        "乱写的一行",
+    ]}
+    found = changed_callbacks(answer, {"recalls": RECALLS})
+    assert len(found) == 1, "R3 has no passage of prose it could contradict and R9 was never asked"
+    assert found[0]["evidence_ids"] == ["P2-S1"] and found[0]["checker"] == "facts" and found[0]["severity"] == "medium"
+    assert "赵五翻的桌屉" in found[0]["message"] and found[0]["authority_evidence"].startswith("第3章原文")
+    assert changed_callbacks({}, {"recalls": RECALLS}) == [] == changed_callbacks(answer, {})
+
+
+def test_a_day_the_book_has_told_of_counts_as_a_callback():
+    project = _planned()
+    for chapter, date in zip(project["chapters"], ("定波七年五月初二", "定波七年五月初六", "", "")):
+        chapter["story_date"] = date
+    project["chapters"][0]["content"] = "五月初二，赵五把第十九份回执推过来，叫宋九天黑以前抄完。"
+    assert past_days(project, 1) == {"五月初二"}
+    notes = render_recalls(project, 1, "宋九坐下磨墨。\n\n五月初二赵五推来的那份回执还压在砚台底下。\n\n他抬头看了看天。")
+    assert notes.startswith("R1 [") and "第1章原文" in notes and "五月初二赵五推来" in notes
+
+
+# -- a lead with two names --------------------------------------------------------
+
+def _two_names(**extra) -> dict:
+    return ensure_project_defaults({
+        "id": "p", "title": "潮信", "premise": "水文观测员孟川醒来时成了潮房书手宋九，原来的宋九是被人推下望潮台的。",
+        "settings": {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash"},
+        "characters": [
+            {"id": "a", "name": "孟川", "aliases": ["宋九", "潮房书手"], "role": "主角", "importance": "main"},
+            {"id": "b", "name": "钟四娘", "aliases": ["四娘"], "role": "段长"},
+        ],
+        "chapters": [
+            {"id": "c1", "title": "一", "content": "孟川把笔放下。孟川没有动。孟川看着赵五。“宋九，还不抄？”"},
+            {"id": "c2", "title": "二", "content": ""},
+        ],
+        "planning": {"master": {"core_facts": [
+            {"line": "大潮会早来一个时辰", "wrong": "官历是准的", "secret": False}, {"line": "宇字塘是人掘开的", "wrong": "潮水冲开的", "secret": False},
+        ]}},
+        **extra,
+    })
+
+
+def test_whoever_knew_the_former_man_knows_the_lead():
+    project = _two_names()
+    assert other_names(project) == ["宋九"] and former_name(project) == "宋九"
+    facts = core_facts(project)
+    assert [item["line"][:4] for item in facts] == ["大潮会早", identity_fact(project)["line"][:4], "宇字塘是"]
+    assert "以前就认得宋九的人见了他都认得" in render_core_facts(project, 1)
+    assert any("以前就认得宋九的人" in line for line in chapter_core_facts(project, "他在案前抄历。", 2))
+    # An alias somebody took for himself, or a lead with one name, has no acquaintances to inherit.
+    alias = _two_names(premise="孟川化名宋九进了潮房。")
+    assert other_names(alias) == ["宋九"] and former_name(alias) == "" and identity_fact(alias) is None
+    single = _two_names(characters=[{"id": "a", "name": "宋九", "role": "主角"}])
+    assert identity_fact(single) is None and len(core_facts(single)) == 2
+
+
+def test_the_narration_keeps_the_name_it_began_with():
+    project = _two_names()
+    assert narrated_name(project, 1) == "孟川" and "一直用“孟川”" in naming_line(project, 1)
+    draft = "宋九推门进去。宋九的右手还肿着。“宋九，过来。”赵五说。原来的宋九是被推下来的。他叫宋九，册上也写着宋九。宋九没有应声。"
+    text, other, places = keep_name(project, 1, draft)
+    assert (other, places) == ("宋九", 3)
+    assert text == (
+        "孟川推门进去。孟川的右手还肿着。“宋九，过来。”赵五说。原来的宋九是被推下来的。他叫宋九，册上也写着宋九。孟川没有应声。"
+    )
+    assert keep_name(project, 1, text) == (text, "", 0)
+    # The book goes on as it was told so far, whatever stands on the card.
+    project["chapters"][0]["content"] = "宋九把笔放下。宋九没有动。宋九看着赵五。"
+    assert narrated_name(project, 1) == "宋九" and keep_name(project, 1, draft) == (draft, "", 0)
+
+
+def test_the_author_and_the_point_of_view_come_first():
+    project = _two_names(narrative={"pov": "first"})
+    assert naming_line(project, 1) == "" and keep_name(project, 1, "宋九来了。宋九坐下。宋九走了。")[1] == ""
+    project = _two_names(premise="孟川醒来时成了书手宋九。叙述里一律叫他宋九。")
+    assert naming_line(project, 1) == ""
+    project = _two_names()
+    project["chapters"][1]["plan"] = {"pov_character": "钟四娘"}
+    assert naming_line(project, 1) == "", "to her he is 宋九"
+
+
+def test_the_writer_is_told_the_name():
+    project = _two_names()
+    built = build_prompt(project, {"mode": "draft", "chapter_id": project["chapters"][1]["id"]})
+    assert "叙述里怎么叫主角：一直用“孟川”" in built.messages[-1]["content"]
+
+
+def test_every_scene_goes_on_with_his_name(monkeypatch, store):  # noqa: F811
+    project = _three_chapter_project(store)
+    project["genre"] = "都市悬疑"
+    project["settings"].update(rolling_replan=False, dialogue_rehearsal="off", lookback_tools="off", scene_writing="always")
+    project["premise"] = "许澄醒来时成了档案员周砚，原来的周砚已经死了。"
+    project["characters"] = [{"id": "a", "name": "许澄", "aliases": ["周砚"], "role": "主角", "importance": "main"}]
+    project = store.save(project["id"], project, reason="settings")
+    prompts: list[str] = []
+
+    async def structured(_settings, _messages, **_kwargs):
+        return {"rewrites": []}, []
+
+    _install_fakes(monkeypatch, lambda: "", structured)
+
+    async def plan(_body):
+        return {"goal": "拿到底册", "ending_hook": "证人留下", "scenes": [
+            {"when": "清早", "place": "档案室", "want": "拿到底册", "obstacle": "柜子锁着", "choice": "撬锁", "outcome": "锁断了"},
+            {"when": "午后", "place": "码头", "want": "找到证人", "obstacle": "船要开了", "choice": "跳上船", "outcome": "证人留下"},
+        ]}
+
+    async def stream(_settings, messages, *_args, **kwargs):
+        prompts.append("\n".join(item["content"] for item in messages))
+        # The first scene is told of him by his own name, all the others by the other one.
+        yield BODY if len(prompts) == 1 else BODY.replace("许澄", "周砚") + "\n\n“周砚，你来了。”"
+        kwargs["outcome"].observe({"choices": [{"finish_reason": "stop"}]})
+
+    monkeypatch.setattr(container, "chapter_plan", plan)
+    monkeypatch.setattr(director_runtime, "chat_stream", stream)
+    task_id = _start(store, project)
+    asyncio.run(container._run_auto_director(task_id))
+
+    task = store.get_director_task(task_id)
+    assert task["status"] == "completed", task.get("message")
+    assert all("一直用“许澄”" in prompt for prompt in prompts)
+    for chapter in store.get(project["id"])["chapters"]:
+        assert "周砚" not in chapter["content"].replace("“周砚，你来了。”", "") and "许澄核对纸纹" in chapter["content"]
+        assert "“周砚，你来了。”" in chapter["content"]
+    assert any("叙述里把主角改叫成了“周砚”，已照前面各章改回 35 处" in item["message"] for item in task["events"])

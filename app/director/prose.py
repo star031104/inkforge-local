@@ -40,6 +40,7 @@ from app.writing.prose import (
 )
 from app.story.history import render_story_date
 from app.story.retrieval import render_memories, retrieve_memories
+from app.story.lead_names import keep_name
 from app.story.names_apart import keep_apart
 from app.story.told_often import told_often
 from app.writing.context_builder import build_prompt
@@ -237,7 +238,7 @@ def install(ctx: DirectorContext) -> None:
         planned_scenes = _planned_scenes(chapter)
         if mode != "rewrite" and len(planned_scenes) >= 2 and _by_scene(project, config):
             return await _write_scene_by_scene(
-                project, chapter, planned_scenes, target_chars, receive,
+                task, project, chapter, planned_scenes, target_chars, receive,
                 instruction=instruction, rehearsal=rehearsal, lookback=lookback, experience_lines=experience_lines,
             )
 
@@ -638,8 +639,15 @@ def install(ctx: DirectorContext) -> None:
             raise ValueError("模型返回的正文不足 100 字")
         return text
 
+    def _with_his_name(task: dict[str, Any], project: dict[str, Any], index: int, text: str) -> str:
+        """The page with the lead called as in the chapters before it."""
+        text, other, places = keep_name(project, index, text)
+        if places:
+            _record_task_event(task, f"叙述里把主角改叫成了“{other}”，已照前面各章改回 {places} 处", "info")
+        return text
+
     async def _write_scene_by_scene(
-        project: dict[str, Any], chapter: dict[str, Any], scenes: list[dict[str, str]],
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], scenes: list[dict[str, str]],
         target_chars: int, receive: Any, *,
         instruction: str, rehearsal: str, lookback: str, experience_lines: list[str],
     ) -> str:
@@ -649,7 +657,7 @@ def install(ctx: DirectorContext) -> None:
         really written instead of from the plan's version of it.
         """
         share = max(320, math.ceil(target_chars / len(scenes)))
-        written = ""
+        written, index = "", _chapter_number(project, chapter) - 1
         for number, scene in enumerate(scenes, start=1):
             working = deepcopy(project)
             current = next(item for item in working["chapters"] if item.get("id") == chapter.get("id"))
@@ -672,6 +680,8 @@ def install(ctx: DirectorContext) -> None:
             text = _clean_repair_continuation(written, text).strip() if written else text.strip()
             if _prose_char_count(text) < 80:
                 raise ValueError(f"第 {number} 场正文不足 80 字")
+            # The scenes after this one go on with the name they find here.
+            text = _with_his_name(task, project, index, text)
             written = f"{written}\n\n{text}".strip()
         return _dedupe_exact_paragraphs(written)
 
@@ -773,7 +783,9 @@ def install(ctx: DirectorContext) -> None:
             task, project, chapter, mode=mode, instruction=instruction,
             selection=selection, rehearsal=rehearsal, lookback=lookback,
         )
-        text, renamed = keep_apart(project, _chapter_number(project, chapter) - 1, proper_days(text))
+        index = _chapter_number(project, chapter) - 1
+        text = _with_his_name(task, project, index, text)
+        text, renamed = keep_apart(project, index, proper_days(text))
         for old, new, like in renamed:
             _record_task_event(task, f"正文里新出现的“{old}”和“{like}”名字太像，容易看成一个人，已改叫“{new}”", "info")
         try:

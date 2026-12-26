@@ -215,7 +215,7 @@ def test_author_edited_routes_are_not_replanned(tmp_path):
 def test_replan_keeps_plan_and_marks_it_stale(tmp_path, monkeypatch):
     project = replan_project(tmp_path)
     project["chapters"][1]["plan"] = {"goal": "作者写的执行计划"}
-    monkeypatch.setattr(replan_module, "_audit_route_checkpoint_prefix", lambda *_a: (5, ""))
+    monkeypatch.setattr(replan_module, "route_issues", lambda *_a: [""] * 5)
 
     async def completion(settings, messages, **kwargs):
         return {"adjustments": [{"number": 2, "changes": {"goal": "追查残页"}}]}, []
@@ -227,13 +227,37 @@ def test_replan_keeps_plan_and_marks_it_stale(tmp_path, monkeypatch):
     assert chapter["plan_stale"]["fields"] == ["goal"]
 
 
-def test_replan_change_behind_invalid_prefix_is_not_accepted(tmp_path, monkeypatch):
+def test_replan_goes_on_behind_a_route_that_was_already_at_fault(tmp_path, monkeypatch):
     project = replan_project(tmp_path)
-    # Route 1 (index 0) is already invalid: the prefix validator stops there.
-    monkeypatch.setattr(replan_module, "_audit_route_checkpoint_prefix", lambda *_a: (0, "第1章无效"))
+    faults = {"原目标4": "", "提前完成卷目标": "第4章越界"}
+
+    def issues(_project, _volume, routes):
+        return ["第1章早就有问题", *(faults.get(route["goal"], "") for route in routes[1:])]
+
+    monkeypatch.setattr(replan_module, "route_issues", issues)
 
     async def completion(settings, messages, **kwargs):
-        return {"adjustments": [{"number": 2, "changes": {"goal": "提前完成卷目标"}}]}, []
+        return {"adjustments": [
+            {"number": 2, "changes": {"goal": "追查残页"}}, {"number": 4, "changes": {"goal": "提前完成卷目标"}},
+        ]}, []
+
+    updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
+    assert [item["chapter"] for item in report["changes"]] == [2]
+    assert updated["chapters"][1]["route"]["goal"] == "追查残页"
+    assert updated["chapters"][3]["route"]["goal"] == "原目标4"
+    assert any("第4章的路线调整没有通过校验" in item and "越界" in item for item in report["warnings"])
+
+
+def test_a_volume_that_cannot_be_checked_accepts_no_replan(tmp_path, monkeypatch):
+    project = replan_project(tmp_path)
+
+    def broken(*_args):
+        raise KeyError("chapter_start")
+
+    monkeypatch.setattr(replan_module, "route_issues", broken)
+
+    async def completion(settings, messages, **kwargs):
+        return {"adjustments": [{"number": 2, "changes": {"goal": "追查残页"}}]}, []
 
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     assert updated is project and not report["changes"]

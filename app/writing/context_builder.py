@@ -11,6 +11,7 @@ from typing import Any
 
 from app.story.canon import render_canon_context
 from app.story.cast import names_of, on_stage
+from app.story.lead_names import naming_line
 from app.story.chapter_contract import contract_threads, render_contract
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
@@ -863,6 +864,8 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
     if request.get("scene_id"):
         task += "\n" + scene_context(current, str(request["scene_id"]),
                                       request.get("selection", "") if mode in {"rewrite", "expand"} else None)
+    if naming := naming_line(project, current_index, current_content):
+        task += f"\n{naming}"
     if instruction:
         task += f"\n作者本次要求：{instruction}"
     if selection:

@@ -446,7 +446,7 @@ def replan_project(tmp_path) -> dict:
 def test_rolling_replan_adjusts_unlocked_routes_and_records_diff(tmp_path, monkeypatch):
     project = replan_project(tmp_path)
     assert replan_targets(project, 0, 3) == [1, 3]
-    monkeypatch.setattr(replan_module, "_audit_route_checkpoint_prefix", lambda *_a: (5, ""))
+    monkeypatch.setattr(replan_module, "route_issues", lambda *_a: [""] * 5)
 
     async def completion(settings, messages, **kwargs):
         return {"adjustments": [
@@ -464,8 +464,8 @@ def test_rolling_replan_adjusts_unlocked_routes_and_records_diff(tmp_path, monke
 
 def test_rolling_replan_reverts_when_validation_gets_worse(tmp_path, monkeypatch):
     project = replan_project(tmp_path)
-    results = iter([(5, ""), (1, "第2章越界")])
-    monkeypatch.setattr(replan_module, "_audit_route_checkpoint_prefix", lambda *_a: next(results))
+    results = iter([[""] * 5, ["", "第2章越界", "", "", ""]])
+    monkeypatch.setattr(replan_module, "route_issues", lambda *_a: next(results))
 
     async def completion(settings, messages, **kwargs):
         return {"adjustments": [{"number": 2, "changes": {"goal": "提前完成卷目标"}}]}, []

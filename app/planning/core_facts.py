@@ -290,7 +290,7 @@ async def agree_with_author(
     project: dict[str, Any], bible: dict[str, Any], completion: Completion
 ) -> tuple[dict[str, Any], list[str]]:
     """``(bible, notes)`` with the lines rewritten that clash with the author, the answers or the core facts."""
-    facts = render_core_facts({"planning": {"master": bible}})
+    facts = render_core_facts({**project, "planning": {"master": bible}})
     settled = "\n".join(part for part in (
         _author(project),
         f"【不能写反的底】\n{facts}" if facts else "",

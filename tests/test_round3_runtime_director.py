@@ -158,7 +158,7 @@ def test_rolling_replan_conflict_replays_only_untouched_fields(monkeypatch, stor
         antislop_enabled=False, hook_ledger=True,
     )
     project = store.save(project["id"], project, reason="settings")
-    monkeypatch.setattr(replan_module, "_audit_route_checkpoint_prefix", lambda *_a: (3, ""))
+    monkeypatch.setattr(replan_module, "route_issues", lambda *_a: [""] * 3)
     replans = {"count": 0}
 
     def draft():

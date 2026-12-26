@@ -9,6 +9,7 @@ sides; a line is changed only when both quotes really exist.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
@@ -20,6 +21,7 @@ from app.planning.opening import author_block
 from app.planning.plan_review import scene_beat
 from app.planning.rolling_replan import route_is_locked
 from app.story.authority_text import render_settled
+from app.story.cast import named_in
 from app.story.day_count import correct_day_counts
 from app.story.fact_slips import slip_lines
 from app.story.matters import chapter_day
@@ -38,6 +40,13 @@ LIST_FIELDS = (
 SCENE_FIELDS = (
     ("when", "时候"), ("place", "地点"), ("want", "想要"), ("obstacle", "受阻"), ("choice", "选择"), ("outcome", "结果"),
 )
+# So many corrected lines without a person who stood in them take him out of the chapter.
+TAKEN_OUT = 3
+# What keeps somebody from coming at all; "随后离开" ends every visit and is none of it.
+_KEPT_AWAY = re.compile(
+    r"死|身亡|丧命|断气|咽气|下葬|出殡|昏迷|失踪|逃走|逃离|被抓|被捕|押[进在走到送往回]|关[进在]|下狱|收监|入狱|锁在"
+    r"|出城|离城|出海|回乡|动身|启程|上路|调走|搬走|搬离|人不在|不在(?:家|城|场|此地|本地)|(?:还没|没有|尚未|未)回来?|才回"
+)
 # These come from the chapter route, which the author may have locked.
 ROUTE_FIELDS = ("goal", "conflict", "turning_point", "ending_hook", "must_keep", "must_avoid")
 
@@ -49,9 +58,10 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事。
 5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上；两章之间已经到期的事，计划当作还没有到期，或者没有交代那天的结果；新定的期限落在后面两章之间没人写的日子。本章日期以程序给的为准，不要改早也不要改晚。
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
-不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到）；事实里没有提到的事；写法可以更好。拿不准就不报。
+不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；事实里没有提到的事；写法可以更好。拿不准就不报。
 改写要求：
 - 只改冲突的部分，保留这一行原来要达到的目的和长短；目的已经达成过时，改成承接已有结果的下一步。
+- 改过的那一场仍然要有人挡着、有人选择、有新的结果，不能变成把前一场再说一遍。
 - 东西在别处时，写出怎样拿到它；拿不到就改用此人现在手里的东西。
 - 同一处冲突出现在好几行时，每一行各报一条，改法保持一致。
 - 只使用输入里已有的人物、地点和物件。
@@ -117,6 +127,30 @@ def _route_field(code: str) -> str:
     )
 
 
+def _without_cause(project: dict[str, Any], conflicts: list[dict[str, str]]) -> dict[str, list[dict[str, str]]]:
+    """``{person: corrections}`` that take somebody out of the chapter although nothing says he cannot come.
+
+    A creditor who "comes on the day he names" was struck from the scene he
+    was planned to stand in, line by line, and what stayed of the chapter told
+    its first scene twice.  Somebody else put in his place, because the quoted
+    fact names that one, is a correction like any other.
+    """
+    cast = [person for person in project.get("characters", []) or [] if isinstance(person, dict)]
+
+    def replaced(item: dict[str, str]) -> bool:
+        return any(
+            named_in(other, item["fact"]) and named_in(other, item["after"]) and not named_in(other, item["before"]) for other in cast
+        )
+
+    taken: dict[str, list[dict[str, str]]] = {}
+    for person in cast:
+        lines = [item for item in conflicts if named_in(person, item["before"])]
+        gone = [item for item in lines if not named_in(person, item["after"]) and not replaced(item)]
+        if len(gone) >= TAKEN_OUT and not any(named_in(person, item["fact"]) and _KEPT_AWAY.search(item["fact"]) for item in gone):
+            taken[str(person.get("name", ""))] = lines
+    return taken
+
+
 async def check_plan_facts(
     project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion, later: list[str] | None = None
 ) -> dict[str, Any]:
@@ -154,6 +188,8 @@ async def check_plan_facts(
     except Exception as exc:  # noqa: BLE001 - an unchecked plan is still usable
         return {**plan, "review": {**review, "facts": counted, "facts_error": str(exc)[:160]}}
     conflicts = accepted_conflicts(result, rows, settled)
+    needed = _without_cause(project, conflicts)
+    conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
     locked = bool(conflicts) and route_is_locked(project, project["chapters"][index])
     fixed = deepcopy(plan)
     applied, kept = list(counted), []
@@ -165,7 +201,7 @@ async def check_plan_facts(
         applied.append(item)
     if applied and fixed.get("scenes"):
         fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
-    return {**fixed, "review": {**review, "facts": applied, "facts_locked": kept}}
+    return {**fixed, "review": {**review, "facts": applied, "facts_locked": kept, "facts_needed": sorted(needed)}}
 
 
 def route_changes(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -191,6 +227,10 @@ def plan_facts_events(review: dict[str, Any], number: int) -> list[tuple[str, st
     if locked:
         events.append((
             f"第 {number} 章写前核对：你锁定的路线有 {len(locked)} 处和前文对不上，没有改动，请留意（{shown(locked)}）", "warning"
+        ))
+    if review.get("facts_needed"):
+        events.append((
+            f"第 {number} 章写前核对：有几处改法会让{'、'.join(review['facts_needed'])}从这一章里消失，前文没有写他来不了，已保留原计划", "info"
         ))
     if review.get("facts_error"):
         events.append((f"第 {number} 章写前核对没有完成，按原计划写：{review['facts_error']}", "warning"))
