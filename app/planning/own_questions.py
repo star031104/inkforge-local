@@ -13,6 +13,13 @@ talks sixty-two families into leaving their work for a small tide.  A listener
 who makes a list of what has no end yet missed it in one hearing of three, and
 in another he asked for the rubbing they gave the lead afterwards.  Whether
 the tide came is not left to him.
+
+The fifth looks back.  On the stubs of three missing pages the lead makes out
+the first characters of a few lines, and the plan says that the count of the
+dead is incomplete; seven chapters later, in the next volume, he reads
+thirty-one names off that page, and the whole old case rests on them.  Both
+lines are sound by themselves.  Asked to list where the things came from that
+turn a scene, a listener left this one out in three hearings of three.
 """
 from __future__ import annotations
 
@@ -35,7 +42,13 @@ _WHO_DID = re.compile(r"(?<![在替给向跟和同为对帮])(?:谁|什么人|�
 _WARNED = re.compile(r"(?:劝|说服|说动)[^。；]{0,16}?(?<![没不])[避躲]")
 # It came or stayed away, early or late.  当场照做, 事后交水痕, 宁白停半日 and 后来 say nothing of the kind.
 _CAME = re.compile(r"(?<![后原从本以将])来|(?<![收拿得等])到|[早晚迟]了|比[^，。；]*[早晚]|准[了时]|漫|淹|塌|响|落空|果然|(?<![宁愿可肯])白[忙停等]")
-QUOTE, FORETOLD = 40, 2
+# A paper that has lost a part, and the words for how much of it could be read.
+_REMNANT = re.compile(r"残(?:页|迹|文|字|卷|片|稿|信|图|本|册|简|章|篇|墨)|半(?:张|封|卷|幅)|断简")
+_MADE_OUT = re.compile(r"认出|认得出|辨出|辨得出|看得出|看得清|读出|只剩|只有|不全")
+# 三十一个名字, 三十一人: what he reads off it is counted or named.
+_READ_OFF = re.compile(r"名字|姓名|名单|[十百千][一二三四五六七八九十百]*(?:人|个|户|名|结)")
+_SENTENCE = re.compile(r"[^，；;。！？\n]+")
+QUOTE, TORN, FORETOLD = 40, 60, 2
 
 
 def _row(items: list[dict[str, Any]], number: int) -> dict[str, Any]:
@@ -83,10 +96,19 @@ def exposed(items: list[dict[str, Any]], duties: list[dict[str, str]], people: l
     return None
 
 
+def acts(text: Any, names: list[str]) -> bool:
+    """Whether somebody of these names does something himself: 宋九扶正白灯, or 差役押宋九过台脚，他扶正白灯."""
+    clauses = [clause.strip() for clause in _CLAUSE.findall(str(text or ""))]
+    return any(
+        clause.startswith(tuple(names)) or clause[:1] in ("他", "她") and any(name in before for name in names)
+        for before, clause in zip(["", *clauses], clauses)
+    )
+
+
 def left_out(items: list[dict[str, Any]], last: int, names: list[str]) -> Question | None:
     """Where the lead is when the book closes, unless the last chapter has him do something."""
     row = _row(items, last)
-    if not row or not names or any(clause.strip().startswith(tuple(names)) for clause in _CLAUSE.findall(str(row["event"]))):
+    if not row or not names or acts(row["event"], names):
         return None
     # The sheet calls him by one of his names, and the question should as well.
     name = max(names, key=lambda item: sum(item in str(other.get("event", "")) for other in items))
@@ -114,6 +136,43 @@ def foretold(items: list[dict[str, Any]], day: str = "") -> list[Question]:
                 "写进到了那一天的那一章；后面的章已经写到的，settled 照抄那半句", here=False,
             ) | {"since": str(item["number"])})
     return found[:FORETOLD]
+
+
+def _torn(text: Any, *patterns: re.Pattern[str]) -> str:
+    """A text from the clause on that speaks of a remnant and of whatever else is asked for; ``""`` when there is none."""
+    whole = str(text or "")
+    start = next((clause.start() for clause in _SENTENCE.finditer(whole) if all(pattern.search(clause[0]) for pattern in patterns)), None)
+    return "" if start is None else whole[start:start + TORN].strip().rstrip("，；。")
+
+
+def remnant(items: list[dict[str, Any]], before: list[str], after: list[str]) -> Question | None:
+    """What exactly could be read of a torn paper on which something great depends afterwards.
+
+    Asked in the chapter that makes it out when anything later leans on it.
+    When a volume ``before`` made it out, it is asked in the first chapter that
+    reads names or a number off it, or else in the first that uses it.
+    """
+    rows = [item for item in items if _REMNANT.search(str(item.get("event", "") or ""))]
+    for index, item in enumerate(rows):
+        if not (found := _torn(item["event"], _REMNANT, _MADE_OUT)):
+            continue
+        later = next((clause for text in [*(row["event"] for row in rows[index + 1:]), *after] if (clause := _torn(text, _REMNANT))), "")
+        return _about(
+            item, "remnant",
+            f"“{found}”：当场认出来的，到底是哪几个字、几行、几个名字、什么数目？剩下的只有这一点，凭什么断定它是什么？"
+            f"后面要靠它办成大事（“{later}”），到时候拿得出来的，只能是这一章认出来的这些，够不够用？",
+            "读者记得它残成什么样，后面忽然念得出整份，就不信了。剩下来的是哪一块、为什么正好剩下、上面认得出什么，写进这一章的“事件”，半句就够",
+        ) if later else None
+    earlier = next((clause for text in reversed(before) if (clause := _torn(text, _REMNANT, _MADE_OUT))), "")
+    if not rows or not earlier:
+        return None
+    row = next((item for item in rows if _READ_OFF.search(_torn(item["event"], _REMNANT))), rows[0])
+    return _about(
+        row, "remnant",
+        f"“{_torn(row['event'], _REMNANT)}”：这样东西得来的时候写的是“{earlier}”。这一章用上的名字、数目、字句，那时候认出来了没有？没有，就是谁在什么时候、怎么补上的？",
+        "读者记得它得来的时候残成什么样。补得出来路的，在用上它的这一行添半句；补不出来，就只让他用那时认出来的那些，后面靠着它的行也跟着改；"
+        "那时已经写明认出来了的，settled 照抄那半句", here=False,
+    )
 
 
 def came(question: Question, said: str, edits: list[dict[str, str]], rows: list[Row]) -> bool:
@@ -149,11 +208,20 @@ def own_questions(
 
     fixed = project.get("planning", {}).get("fixed_dates") or [{}]
     day = str(finale.date if finale else fixed[-1].get("date", "") or "").split("年")[-1]
+    volumes = [item for item in project.get("planning", {}).get("volumes") or [] if isinstance(item, dict)]
+
+    def around(items: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+        """The events of the volumes before these chapters, and the turns of those behind them."""
+        first, end = int(items[0]["number"]), int(items[-1]["number"])
+        before = [
+            str(row.get("event", "") or "") for volume in volumes for row in volume.get("beats") or [] if int(row.get("number", 0) or 0) < first
+        ]
+        return before, [str(turn) for volume in volumes if int(volume.get("chapter_start", 0) or 0) > end for turn in volume.get("turning_points") or []]
 
     def asks(items: list[dict[str, Any]]) -> list[Question]:
         found = [
             awaited(items, finale) if finale else None, exposed(items, duties, people), left_out(items, last, lead) if last else None,
-            *foretold(items, day),
+            *foretold(items, day), remnant(items, *around(items)) if items else None,
         ]
         return [question for question in found if question]
 

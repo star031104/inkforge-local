@@ -77,6 +77,8 @@ LATER_LIMIT = 30
 RESERVED_WORDS, RESERVED_SHARE = 5, 0.3
 MAX_RESERVED = 3
 WRITTEN_LENGTH = 260
+# How much of a planned chapter an earlier volume is told by, at least; as much as ``WRITTEN_LENGTH`` where there is room.
+PLANNED_LENGTH = 90
 
 BEATS_SCHEMA = object_schema({
     "beats": {"type": "array", "items": object_schema(
@@ -147,9 +149,12 @@ def volume_ledger(
         )
         if last and chapters and volume.get("chapter_start"):
             start, end = _span(volume)
+            # 只认出收尸点数页残迹 stood in front of the ninetieth character, 收尸数目不全 behind it.
+            room = (limit - sum(map(len, lines))) // (end - start + 1) - 8
+            planned = min(WRITTEN_LENGTH, max(PLANNED_LENGTH, room))
             lines.extend(
                 f"  第{number}章：{event}" for number in range(start, end + 1)
-                if (event := told[number][:WRITTEN_LENGTH] if number in told else _chapter_event(volume, number)[:90])
+                if (event := told[number][:WRITTEN_LENGTH] if number in told else _chapter_event(volume, number)[:planned])
             )
     text = "\n".join(lines)
     return text if len(text) <= limit else bounded_excerpt(text, limit)
@@ -158,8 +163,8 @@ def volume_ledger(
 def told_before(project: dict[str, Any], volume: dict[str, Any], limit: int = 3200) -> str:
     """``volume_ledger`` of the volumes ahead of this one, by their text where it exists."""
     written = written_events(project, _span(volume)[0])
-    roomy = written and not is_local_endpoint(project.get("settings", {}))
-    return volume_ledger(earlier_volumes(project, volume), limit * 2 if roomy else limit, written=written)
+    small = is_local_endpoint(project.get("settings", {}))
+    return volume_ledger(earlier_volumes(project, volume), limit if small else limit * 2, written=written)
 
 
 def numbered_volumes(expanded: list[dict[str, Any]], contracts: list[dict[str, Any]]) -> list[dict[str, Any]]:

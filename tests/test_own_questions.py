@@ -7,7 +7,7 @@ import re
 from app.planning.beats import sheet_reading, volume_duties
 from app.planning.chapter_questions import question_chapters
 from app.planning.doubts import beat_rows
-from app.planning.own_questions import awaited, came, exposed, foretold, left_out, own_questions
+from app.planning.own_questions import awaited, came, exposed, foretold, left_out, own_questions, remnant
 from app.planning.read_through import Reading
 from app.planning.schedule import Finale
 from app.storage.schema.project import ensure_project_defaults
@@ -72,6 +72,8 @@ def test_the_program_asks_what_came_of_the_last_fixed_day_and_where_the_lead_is(
     assert asked["code"] == "10.event" and "没有宋九自己做的事" in asked["ask"] and "孟川" not in asked["ask"], "the name the sheet uses"
     there = [*SHEET[:3], _beat(10, "八月廿一", "差役押宋九出城，宋九在台阶下替豆子点亮白灯，崔守拙照旧敲鼓")]
     assert left_out(there, 10, ["孟川", "宋九"]) is None
+    led = [_beat(10, "八月廿一", "廖三把欠账挂起；差役押宋九过望潮台脚，他披枷用左手扶正白灯，仰头数到第四十一级")]
+    assert left_out(led, 10, ["孟川", "宋九"]) is None and left_out([_beat(10, "八月廿一", "廖三来了，他找书手作保")], 10, ["宋九"])
     assert awaited(SHEET[:1], FINALE) is None and left_out(SHEET[:3], 10, ["宋九"]) is None and left_out(SHEET, 10, []) is None
 
 
@@ -125,6 +127,37 @@ def test_the_question_is_put_until_the_chapter_tells_what_came():
     assert "没有一句写到那件事来没来" in asked[3] and "“事件”里却找不到" not in asked[3]
 
 
+STUBS = _beat(12, "七月二十", "宋九对着纸茬上‘十七’‘涨’几个残字，只认出收尸点数页残迹，数目不全，当场写出残文")
+NAMES = _beat(19, "八月初四", "宋九绕进废闸；钟四娘听他逐字念残页前半，三十一个名字，一个结一个结对上")
+
+
+def test_a_torn_paper_yields_later_what_could_be_read_of_it():
+    """Asked where things come from, a listener left this one out in three hearings of three."""
+    other = _beat(13, "七月廿三", "崔守拙按住鼓槌不让他碰")
+    turn = "八月初五，宋九把收尸页残迹摆到钟四娘面前，对出实死一百一十八人"
+    question = remnant([STUBS, other], [], ["八月初二，塘脚塌了", turn])
+    assert question["code"] == question["within"] == "12.event"
+    assert question["ask"].startswith("“只认出收尸点数页残迹，数目不全，当场写出残文”：当场认出来的，到底是哪几个字")
+    assert "（“宋九把收尸页残迹摆到钟四娘面前，对出实死一百一十八人”）" in question["ask"]
+    assert "钟四娘听他逐字念残页前半" in remnant([STUBS, NAMES], [], [])["ask"], "a later chapter of the same volume"
+    assert remnant([STUBS, other], [], ["八月初二，塘脚塌了"]) is None, "nothing leans on it"
+    copied = _beat(17, "七月廿九", "裴让之把留底的残文抄件摊开，准宋九另抄一份")
+    assert remnant([copied, other], [STUBS["event"]], [])["code"] == "17.event"
+    used = remnant([copied, NAMES, {**NAMES, "number": 20}], ["书手夺笔", STUBS["event"]], [])
+    assert used["code"] == "19.event" and "within" not in used
+    assert used["ask"].startswith("“钟四娘听他逐字念残页前半，三十一个名字，一个结一个结对上”：这样东西得来的时候写的是“只认出收尸点数页残迹，数目不全")
+    assert remnant([other], [STUBS["event"]], [turn]) is remnant([NAMES], ["书手夺笔"], []) is remnant([], [], []) is None
+
+
+def test_the_volumes_around_are_looked_at():
+    project = _project()
+    first, second = project["planning"]["volumes"]
+    first["beats"], second["turning_points"] = [{**STUBS, "number": 4}], ["八月初五，宋九摆出收尸页残迹"]
+    asks = own_questions(project, [], None, 0)
+    assert [item["code"] for item in asks([{**STUBS, "number": 4}, _beat(5, "七月廿三", "崔守拙按住鼓槌")])] == ["4.event"]
+    assert [item["code"] for item in asks([_beat(7, "八月初二", "塘脚塌了"), {**NAMES, "number": 8}])] == ["8.event"]
+
+
 def test_only_the_last_volume_is_asked_about_them():
     project = _project()
     first, second = project["planning"]["volumes"]
@@ -173,7 +206,8 @@ def test_the_questions_name_no_book():
         text for question in (
             awaited([_beat(8, "", "甲")], Finale("", "", 8, ())), left_out([_beat(10, "", "乙")], 10, ["丙"]),
             exposed([_beat(7, "", "丁", covers=["M1"]), _beat(9, "", "戊己")], [{**WHO, "question": "是谁？", "truth": "戊己"}], ["戊己"]),
-            *foretold([_beat(5, "", "庚劝辛躲"), _beat(6, "", "壬")]),
+            *foretold([_beat(5, "", "庚劝辛躲"), _beat(6, "", "壬")]), remnant([_beat(5, "", "只认出残字"), _beat(6, "", "念残文")], [], []),
+            remnant([_beat(6, "", "念残文")], ["只认出残字"], []),
         ) for text in question.values()
     )
     assert not re.search("潮|塘|鼓|知府|书手|账|调查|证据|证物", texts)

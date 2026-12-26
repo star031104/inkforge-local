@@ -132,6 +132,17 @@ def test_older_volumes_are_told_in_a_few_words():
     assert len(line) < OLDER_LENGTH + 10 and "第3章：原计划第3章" in asked[0] and routes == volumes[2]["chapters"] and beats == []
 
 
+def test_a_planned_chapter_is_told_to_its_end_where_there_is_room():
+    """只认出收尸点数页残迹 stood in front of the ninetieth character, 收尸数目不全 behind it."""
+    event = "宋九对着纸茬上的几个残字" + "，一行一行往下认" * 12 + "，只认出收尸点数页残迹；收尸数目不全。"
+    for settings, whole in ((CLOUD, True), (LOCAL, False)):
+        project = _project(written=0, settings=settings)
+        first, second = project["planning"]["volumes"]
+        first["chapters"], first["beats"][1]["event"] = [], event
+        told = told_before(project, second, 3200 if whole else 300)
+        assert ("收尸数目不全" in told) is whole and event[:80] in told
+
+
 def test_a_small_context_gets_a_short_version():
     long, short = (standing(_project(settings=settings), 5) for settings in (CLOUD, LOCAL))
     assert len(short) <= len(long) and "宋九" in short

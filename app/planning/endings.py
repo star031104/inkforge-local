@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.planning.own_questions import acts
+
 LAST_CHAPTER = (
     "这是全书最后一章：写出结局和人物付出的代价，不再开新的悬念。goal、conflict、turning_point、ending_hook 都写主角自己：他最后在哪里，"
     "谁不让他从容，他亲手做了什么，自己拿定了什么主意；别人的去处各带一句，写进 must_keep，不当这一章的主要事件"
@@ -21,7 +23,6 @@ QUIET = (
     "或者他没有说出口的主意上；地方和人也换一换。"
 )
 _SPOKEN = re.compile(r"[“「『][^”」』]{2,}[”」』][^“「『，。；]{0,6}$|[：:][^：:。；]{2,}$|[？?][”」』]?$")
-_CLAUSE = re.compile(r"[^，、；;。：:！？\n]+")
 
 
 def ends_on_words(route: dict[str, Any]) -> bool:
@@ -38,7 +39,7 @@ def ending_wish(routes: list[dict[str, Any]]) -> str:
 def check_last_chapter(route: dict[str, Any], names: list[str]) -> None:
     """Raises when the turn of the last chapter is not the lead's own doing."""
     turn = str(route.get("turning_point", "") or "")
-    if names and not any(clause.strip().startswith(tuple(names)) for clause in _CLAUSE.findall(turn)):
+    if names and not acts(turn, names):
         raise ValueError(
             f"全书最后一章的转折写的是别人（{turn[:40]}），不是主角：goal、conflict、turning_point 换成主角自己最后做的那件事和拿定的主意，别人的去处写进 must_keep"
         )
