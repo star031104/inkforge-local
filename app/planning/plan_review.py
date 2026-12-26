@@ -14,15 +14,14 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.planning.model import find_planning_for_chapter
+from app.planning.reader_tasks import unplaced
 from app.planning.route_validation import volume_beat
+from app.planning.scenes import MAX_SCENES, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
 from app.story.chapter_moves import MOVE_KINDS, about_records, move_kind, overused_means, plan_means
 from app.story.memory import lexical_similarity
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
-SCENE_KEYS = ("when", "place", "want", "obstacle", "choice", "outcome")
-MAX_SCENES = 6
-CHARS_PER_SCENE = 450
 MAX_THREAD_ACTIONS = 2
 SAME_OUTCOME = 0.6
 SAME_AS_EARLIER = 0.55
@@ -30,7 +29,6 @@ LOOKBACK = 6
 STAGING_FIELDS = ("scenes", "key_choice", "opening_beat", "emotional_turn", "thread_actions", "may_defer")
 
 _TEXT = {"type": "string"}
-SCENE_SCHEMA = object_schema({key: _TEXT for key in SCENE_KEYS}, ["choice", "outcome"])
 REVIEW_SCHEMA = object_schema(
     {
         "scenes": {"type": "array", "items": SCENE_SCHEMA, "maxItems": MAX_SCENES},
@@ -43,40 +41,12 @@ REVIEW_SCHEMA = object_schema(
 
 REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计划还没有动笔，检查出了几处问题。只调整场景安排来解决它们。
 目标、阻力、转折、章末结果和各项禁令已经定稿，不能改，也不能用新的安排绕开。
-每场戏写清：什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么。when 照原来的计划写，不改日子。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
+每场戏写清：什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么；tells 写这一场让读者弄明白什么，没有就空着，原来写了的不能丢，场次合并了就跟着挪过去。when 照原来的计划写，不改日子。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
+要求让读者弄明白某件事时，挑最合适的一场写进它的 tells，数目、日子和谁在场照抄。
 装不下的内容放进 may_defer，不要硬塞。只使用计划里已经出现的人物、地点和物品。每个字段不超过60字。
 means_kind 写调整后本章主要靠什么推进，从这些里选一个：""" + "、".join(MOVE_KINDS) + """。
-只输出 JSON：{"scenes":[{"when":"","place":"","want":"","obstacle":"","choice":"","outcome":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
-
-
-def normalize_scenes(value: Any) -> list[dict[str, str]]:
-    """Complete scenes only: a scene without a choice or an outcome says nothing."""
-    scenes = []
-    for item in value if isinstance(value, list) else []:
-        if not isinstance(item, dict):
-            continue
-        scene = {key: str(item.get(key, "") or "").strip()[:160] for key in SCENE_KEYS}
-        if scene["choice"] and scene["outcome"]:
-            scenes.append(scene)
-    return scenes[:MAX_SCENES + 2]
-
-
-def scene_beat(scene: dict[str, str]) -> str:
-    parts = [
-        f"想要{scene['want']}" if scene.get("want") else "",
-        f"受阻于{scene['obstacle']}" if scene.get("obstacle") else "",
-        f"选择：{scene.get('choice', '')}",
-        f"结果：{scene.get('outcome', '')}",
-    ]
-    text = "；".join(part for part in parts if part)
-    where = "，".join(part for part in (scene.get("when"), scene.get("place")) if part)
-    return f"{where}——{text}" if where else text
-
-
-def scene_capacity(target_words: int) -> int:
-    """How many scenes fit without turning each into a summary."""
-    return max(2, min(MAX_SCENES, round(target_words / CHARS_PER_SCENE)))
+只输出 JSON：{"scenes":[{"when":"","place":"","want":"","obstacle":"","choice":"","outcome":"","tells":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
 
 
 def _earlier_texts(project: dict[str, Any], index: int) -> list[tuple[int, str]]:
@@ -96,7 +66,7 @@ def _drifts_to_paper(project: dict[str, Any], index: int, scenes: list[dict[str,
     event = str(volume_beat(find_planning_for_chapter(project, index)[0] or {}, index + 1).get("event", "") or "").strip()
     if not event or about_records(event, 1):
         return ""
-    paper = [str(number) for number, scene in enumerate(scenes, start=1) if about_records(" ".join(scene.values()))]
+    paper = [str(number) for number, scene in enumerate(scenes, start=1) if about_records(staged_text(scene))]
     if len(paper) * 2 <= len(scenes):
         return ""
     return (
@@ -136,6 +106,8 @@ def review_plan(
     ]
     if repeated:
         add("重复前文", f"目标和转折与第 {'、'.join(map(str, repeated))} 章很接近，本章必须写出不同的过程和新的结果")
+    for text in unplaced(project, index, plan) if scenes else []:
+        add("读者不明白", f"没有哪一场让读者弄明白这件事：{text}")
     drifted = _drifts_to_paper(project, index, scenes)
     if drifted:
         add("偏离安排", drifted)
@@ -179,7 +151,7 @@ async def improve_plan(
             project.get("settings", {}),
             [{"role": "system", "content": REVIEW_SYSTEM}, {"role": "user", "content": user}],
             temperature=0.4,
-            max_tokens=1300,
+            max_tokens=1800,
             timeout_seconds=150,
             workload="planning",
             schema=REVIEW_SCHEMA,

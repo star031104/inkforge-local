@@ -15,7 +15,8 @@ from typing import Any
 
 from app.core.clock import utc_now
 from app.planning.genre_profiles import is_period_setting
-from app.planning.plan_review import normalize_scenes, scene_beat
+from app.planning.reader_tasks import reader_note, scene_lengths
+from app.planning.scenes import normalize_scenes, scene_beat
 from app.story.authority_text import people_named
 from app.story.calendar import proper_days
 from app.story.cast import names_of
@@ -98,12 +99,15 @@ def already_told(written: str) -> str:
     ) if runs else ""
 
 
-def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: int, written: str = "") -> str:
-    """What to write now, and where to stop."""
+def scene_instruction(
+    instruction: str, scenes: list[dict[str, str]], number: int, written: str = "", reader: str = "",
+) -> str:
+    """What to write now, what to make clear with it, and where to stop."""
     lines = [
         instruction,
-        f"本章分场写作，现在只写第 {number}/{len(scenes)} 场：{scene_beat(scenes[number - 1])}",
+        f"本章分场写作，现在只写第 {number}/{len(scenes)} 场：{scene_beat({**scenes[number - 1], 'tells': ''})}",
         "这一场必须让读者看到人物怎样选择，以及选择带来的结果；不要用概述带过。",
+        reader,
     ]
     if number > 1:
         lines.append(
@@ -660,19 +664,20 @@ def install(ctx: DirectorContext) -> None:
         Every scene sees the prose before it, so a scene starts from what was
         really written instead of from the plan's version of it.
         """
-        share = max(320, math.ceil(target_chars / len(scenes)))
         written, index = "", _chapter_number(project, chapter) - 1
+        lengths = scene_lengths(project, index, chapter, scenes, target_chars)
 
         async def write(number: int, note: str = "") -> str:
             working = deepcopy(project)
             current = next(item for item in working["chapters"] if item.get("id") == chapter.get("id"))
             current["content"] = written
-            told = scene_instruction(instruction, scenes, number, written)
+            reader = reader_note(project, index, chapter, scenes, number, written)
+            told = scene_instruction(instruction, scenes, number, written, reader)
             request = {
                 "project": working, "chapter_id": chapter["id"],
                 "mode": "continue" if written else "instruction",
                 "instruction": f"{told}\n{note}" if note else told,
-                "selection": "", "target_words": share,
+                "selection": "", "target_words": lengths[number - 1],
                 "_rehearsal_material": rehearsal,
                 "_lookback_material": lookback,
                 "_experience_hints": experience_lines,

@@ -274,6 +274,7 @@ def test_waking_up_as_somebody_else_fills_the_first_scene():
     project["planning"]["volumes"] = [{"beats": [], "chapters": [{"number": 1, "goal": "宋九在潮房醒来，用左手记下第一组潮时"}]}]
     note, task = past_note(project, 0), past_task(project, 0, {"pov_character": "宋九"})
     assert note.startswith("他第一次明白自己成了宋九") and "写够一整场" in note and "第一个怕的是什么" in task
+    assert "从什么样的地方来" in note and "从什么样的地方来" in task, "one draft only hinted at it, and the reader could not know"
     assert past_task(project, 0, {"pov_character": "廖三"}) == "" and past_note(project, 1) == ""
     project["planning"]["volumes"][0]["chapters"][0]["goal"] = "宋九来潮房已经三个月，今天换了新上司"
     assert past_note(project, 0) == past_task(project, 0, {}) == "", "it happened before the book begins"

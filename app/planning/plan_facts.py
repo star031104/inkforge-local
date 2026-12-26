@@ -23,7 +23,7 @@ from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
-from app.planning.plan_review import scene_beat
+from app.planning.scenes import scene_beat
 from app.planning.rolling_replan import route_is_locked
 from app.story.authority_text import OWN_SECRETS, render_settled
 from app.story.cast import named_in
@@ -46,6 +46,7 @@ LIST_FIELDS = (
 )
 SCENE_FIELDS = (
     ("when", "时候"), ("place", "地点"), ("want", "想要"), ("obstacle", "受阻"), ("choice", "选择"), ("outcome", "结果"),
+    ("tells", "让读者弄明白"),
 )
 # So many corrected lines without a person who stood in them take him out of the chapter.
 TAKEN_OUT = 3
@@ -74,7 +75,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上；两章之间已经到期的事，计划当作还没有到期，或者没有交代那天的结果；新定的期限落在后面两章之间没人写的日子。本章日期以程序给的为准，不要改早也不要改晚。
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
 7. 两场一样：后一场查到、说破、争定的，前一场的结果里已经有了。把后一场改成承接前一场结果的下一步：人物拿着已经知道的去做一件新的事，碰上新的阻力。这时 code 写后一场的编号，fact 抄前一场的原话。
-不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到，本人把自己一直瞒着的事说出来）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；事实里没有提到的事；写法可以更好。拿不准就不报。
+不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到，本人把自己一直瞒着的事说出来）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；“让读者弄明白”写着的事在场的人还不知道（那是给读者看的，视角人物心里清楚就行）；事实里没有提到的事；写法可以更好。拿不准就不报。
 改写要求：
 - 只改冲突的部分，保留这一行原来要达到的目的和长短；目的已经达成过时，改成承接已有结果的下一步。
 - 改过的那一场仍然要有人挡着、有人选择、有新的结果，不能变成把前一场再说一遍。
@@ -86,7 +87,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 再替写正文的人把数目定下来。先在计划里找出只说有数、没说是多少的地方：抄下、翻到、念出、报出、数出、比对、量得、开价、讲定。写手到了那里只能现编，编出来就和前面打架。照输入里已有的数目把它们推算好，写进 figures，最多 4 个：
 - what 写是什么的数目，带上哪年哪天、谁的、哪里的，不超过30字；value 写定下来的数目，不超过15字，要写得出口（一个时刻、一笔钱、几个人），几份记录各有各的数就分开列；sum 写它从哪个已有的数目推出来，带上那个数目，不超过40字。
 - 设定里说某件事比记载早、晚、多、少的，旧记录和实测的数都要落在那个范围里，年年略有出入。
-- 前文或计划已经写明是多少的，离某天还有几天、两个数差多少这种一算就有的，不列。几条之间也要合得上。没有就返回空数组。
+- 前文或计划已经写明是多少的，离某天还有几天、两个数差多少这种一算就有的，不列。几条之间也要合得上，也要合常理。没有就返回空数组。
 只输出 JSON：{"conflicts":[{"code":"","quote":"","fact":"","rewrite":""}],"figures":[{"what":"","value":"","sum":""}]}"""
 
 

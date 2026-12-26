@@ -171,7 +171,7 @@ def lead_past(project: dict[str, Any]) -> dict[str, Any] | None:
     return {"text": text, "words": words}
 
 
-def _touches(content: str, past: dict[str, Any], names: set[str]) -> bool:
+def touches(content: str, past: dict[str, Any], names: set[str]) -> bool:
     """Whether a chapter comes back to it, by one of its own words or in much the same words."""
     if any(word in content for word in past["words"]):
         return True
@@ -193,7 +193,7 @@ def past_due(project: dict[str, Any], index: int) -> dict[str, Any] | None:
     names = cast_names(project)
     last = max((
         number for number, chapter in enumerate(project.get("chapters", [])[:index], start=1)
-        if _touches(str(chapter.get("content", "") or ""), past, names)
+        if touches(str(chapter.get("content", "") or ""), past, names)
     ), default=0)
     away = index - last if last else 0
     waited = away >= PAST_AFTER if last else index >= PAST_BY
@@ -206,7 +206,10 @@ def _first_shock(project: dict[str, Any]) -> str:
     rows = _planned_rows(project, 1, 1) if name else []
     if not any(_WAKES.search(str(row.get(key, "") or "")) for row in rows for key in ("scene", "event", "goal", "conflict", "turning_point")):
         return ""
-    return f"他第一次明白自己成了{name}：先看见、摸到哪里不对，不肯信，拿手边的东西再核一遍，然后才怕；第一个怕的是什么要写出来"
+    return (
+        f"他第一次明白自己成了{name}：先看见、摸到哪里不对，不肯信，拿手边的东西再核一遍，然后才怕；第一个怕的是什么要写出来；"
+        "他原来是谁、做什么、从什么样的地方来，也要让读者在这一场里看明白，不能只留半句暗示"
+    )
 
 
 def past_note(project: dict[str, Any], index: int) -> str:

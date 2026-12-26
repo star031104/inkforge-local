@@ -49,9 +49,10 @@ from app.planning.core_facts import settle_bible
 from app.planning.danger import danger_task
 from app.planning.opening import author_block
 from app.planning.plan_facts import check_plan_facts
-from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
+from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
 from app.planning.route_validation import volume_beat
+from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.written import standing, volume_text
 from app.planning.genre_profiles import (
     batch_slot_roles,
@@ -318,12 +319,15 @@ def build_planning_handlers(
                 "thread_actions": thread_actions,
                 "exit_state": str(route_value("ending_hook", result.get("exit_state", ""))),
                 "ending_type": str(result.get("ending_type", "")),
+                "danger": danger,
+                "recall": anchor_task(asked),
                 **plan_debate_entry(route, chapter.get("plan"), result),
                 "fallback": False,
                 "warnings": warnings + evaluate_hook_admission(
                     project, index + 1, str(route_value("ending_hook", result.get("ending_hook", "")))
                 )["reasons"],
             }
+            plan["past"] = past_task(project, index, plan)
             if craft_setting(project, "plan_review", body.config):
                 target_words = int(
                     body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200
@@ -348,9 +352,6 @@ def build_planning_handlers(
                 "grounds": chapter_core_facts(project, scene_text + planned, index + 1),
                 "marks": fixed_marks(project, {"plan": plan}),
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
-                "past": past_task(project, index, plan),
-                "danger": danger,
-                "recall": anchor_task(asked),
             }
         except Exception as exc:
             if recoverable_model_error(exc):

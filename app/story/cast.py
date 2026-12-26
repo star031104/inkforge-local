@@ -65,15 +65,16 @@ def named_in(character: dict[str, Any], text: str) -> bool:
 def on_stage(project: dict[str, Any], chapter: dict[str, Any]) -> set[str]:
     """Card names the scenes of this chapter's plan bring in; empty while it has no scenes.
 
-    What the plan forbids, puts off or merely keeps in mind names people as
-    well, and a name there is no reason to hand the writer that person's card.
+    What the plan forbids, puts off, merely keeps in mind or lets the reader
+    understand names people as well, and a name there is no reason to hand the
+    writer that person's card.
     """
     plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
     scenes = [scene for scene in plan.get("scenes") or [] if isinstance(scene, dict)]
     if not scenes:
         return set()
     text = "\n".join(str(value or "") for value in (
-        *(plan.get(key) for key in _STAGE), *(value for scene in scenes for value in scene.values()),
+        *(plan.get(key) for key in _STAGE), *(value for scene in scenes for key, value in scene.items() if key != "tells"),
     ))
     return {names[0] for item in project.get("characters", []) or []
             if (names := names_of(item)) and any(name in text for name in names)}
