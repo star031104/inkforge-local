@@ -98,7 +98,8 @@ def _length(match: re.Match[str]) -> tuple[int, int]:
     else:
         low = high = _COUNT[match["count"]] + (0.5 if match["half"] or match["more"] == "半" else 0)
     if match["many"] or match["more"] in {"多", "有余", "出头", "开外"}:
-        high += 0.75
+        # One and a bit is never just one: a table that made 八刻 of 一个多时辰 put the whole plan right by it.
+        low, high = low + 0.125, high + 0.75
     if match["about"]:
         low -= 0.4
     return int(low * unit), int(high * unit)
@@ -288,6 +289,33 @@ def clock_shifts(text: Any) -> list[ClockShift]:
             frozenset(_near_words(line, start, end) & _near_words(line, first.start(), first.end())),
         ))
     return found
+
+
+# 一个时辰零三刻: what stands behind the full hours.
+_REST = re.compile(r"[零又加]?(?P<rest>[一二两三四五六七])刻")
+
+
+def loses_shift(before: Any, after: Any, shifts: Iterable[ClockShift]) -> bool:
+    """Whether a rewrite puts another distance where the line had the author's own: 早一个多时辰 turned into 早一个时辰.
+
+    What is worked out from his words must never be used to correct them.
+    """
+    old, new = str(before or ""), str(after or "")
+    known = {time.text for time in _exact_times(old)}
+    for shift in shifts:
+        if shift.said not in old or shift.said in new:
+            continue
+        for match in _stated(new):
+            low, high = _length(match)
+            rest = _REST.match(new, match.end()) if match["unit"] == "时辰" else None
+            more = _COUNT[rest["rest"]] * 15 if rest else 0
+            if not shift.low <= low + more <= high + more <= shift.high:
+                return True
+        for time in _exact_times(new):
+            away = (shift.time.start - time.start if shift.early else time.start - shift.time.start) % 1440
+            if time.text not in known and 0 < away < ANOTHER_TURN and not shift.low <= away <= shift.high:
+                return True
+    return False
 
 
 def shifted_notes(text: Any) -> list[str]:

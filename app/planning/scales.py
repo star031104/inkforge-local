@@ -21,7 +21,17 @@ from app.llm.structured_output import PLAN
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_SCALES_PROMPT
 from app.story.clock import ClockShift, clock_shifts
-from app.story.daily import against_author, correct_spans, daily_line, gap_line, hours_on, meet_author, on_the_day, steady_line
+from app.story.daily import (
+    against_author,
+    correct_spans,
+    daily_line,
+    gap_line,
+    hours_on,
+    made_to_grow,
+    meet_author,
+    on_the_day,
+    steady_line,
+)
 from app.story.scales import SOURCE, TITLE, UNKNOWN, scales_entry
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -37,13 +47,15 @@ _MEASURE = re.compile(
 # 每日迟三刻, 一炷香烧完, 一贯合多少文: here a sentence says what something comes to.
 _RATE = re.compile(r"每|逐[日夜]|一[天日夜]|炷|[合折]")
 _SENTENCE = re.compile(r"[^。！？；\n]+")
-# 约三刻, 一到两里: a table that leaves it open settles nothing.  初三到八月十八 is a stretch of time.
+# 约三刻, 一到两里: a table that leaves it open settles nothing.  初三到八月十八 is a stretch of time, and 上下各一刻 are the stairs.
 _OPEN = re.compile(
-    rf"大概|左右|上下|不等|若干|约(?={_NUMBER})|[几数][十百]?[刻里步天日夜文贯]"
+    rf"大概|{_NUMBER}\s*[\u3400-\u9fff]{{1,3}}(?:左右|上下)(?!各|都|来回|一趟|楼|台)|不等|若干|约(?={_NUMBER})|[几数][十百]?[刻里步天日夜文贯]"
     rf"|(?<![初月第\d〇一二两三四五六七八九十百千半]){_NUMBER}(?:到|至|或|～|~|—){_NUMBER}(?!月)"
 )
 # 每日迟三刻 among the fixed measures would leave the counting to every chapter after all.
 _MOVES = re.compile(r"(?:每[天日夜]|逐[日天]|一天天|往后每)[^，。；]{0,6}(?:推|迟|晚|早|提前|[加减增多少差])")
+# 每年都早两刻: here the author himself says that nothing grows.
+_ALWAYS = re.compile(r"(?:每[天日年]|天天|日日|年年|向来|历来|从来|一直|一贯)[^，。；！？\n]{0,8}?(?:[早晚迟]|[相]?差)")
 # An old count of the day; the clock of the book reckons with eight quarters to the 时辰.
 _HUNDRED = re.compile(r"(?:一百|百|100)刻")
 # 官颁潮历写着八月十八大潮未时三刻到: whose hour it is.
@@ -85,6 +97,10 @@ def _daily(result: dict[str, Any], fixed: list[tuple[str, str]], author: str) ->
         told = [_ON_PAPER.sub(whose, line) for line in told]
     lines, changed = meet_author(dict.fromkeys(told), shifts)
     against = against_author(lines, shifts)
+    if not _ALWAYS.search(author):
+        # What contradicts him is refused as it was given, not as it would have grown.
+        grown, more = made_to_grow([line for line in lines if line not in against], shifts, fixed[0][0] if fixed else "")
+        return grown, [*(wrong for _line, wrong in given if wrong), *against.values()], [*changed, *more]
     return [line for line in lines if line not in against], [*(wrong for _line, wrong in given if wrong), *against.values()], changed
 
 
@@ -170,7 +186,7 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
         if gap := _gap(daily, _measures(result, daily, author), fixed, author):
             wrong.append(
                 f"作者写了两套对不上的时刻，表里只有一套：在 daily 里再写一条“数目”，说两套差多少，"
-                f"天天差得一样多的，两天的数写成一样；越差越大的，照这个样子：{gap}"
+                f"头一天只差一点，一天天越差越大，照这个样子：{gap}"
             )
         if daily and shifts and shifts[0].day and not hours_on("；".join(daily), shifts[0].day):
             wrong.append(

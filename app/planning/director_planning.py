@@ -75,13 +75,23 @@ from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.opening import author_anchors, author_block, create_opening_steps
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
-from app.planning.reveals import move_reveals, schedule_text
+from app.planning.reveals import move_reveals, schedule_text, split_answers
 from app.planning.scales import settle_scales
-from app.planning.schedule import chapter_days, consequences, span_days, told_too_early
+from app.planning.schedule import chapter_days, consequences, day_of_chapter, span_days, told_too_early
 from app.planning.sides import names_of
 from app.planning.written import standing, volume_text
+from app.story.scales import SOURCE as SCALES, render_scales
 from app.planning.volume_agree import agree_volumes
-from app.planning.volume_checks import CONTRACT_TEXTS, DETAIL_LISTS, record_notes, revise_step, volume_scope, without_leaks
+from app.planning.volume_checks import (
+    CONTRACT_TEXTS,
+    DETAIL_LISTS,
+    record_notes,
+    revise_step,
+    unanswered_notes,
+    undated_notes,
+    volume_scope,
+    without_leaks,
+)
 from app.planning.prompts import (
     DIRECTOR_CHAPTER_ROUTE_PROMPT,
     DIRECTOR_MASTER_BIBLE_PROMPT,
@@ -162,8 +172,9 @@ def create_director_planning_service(
         ]
         world = [
             {"title": str(item.get("title", ""))[:80], "content": str(item.get("content", ""))[:size]}
-            for item in project.get("world_entries", [])[:people]
+            for item in project.get("world_entries", [])[:people] if item.get("source") != SCALES
         ]
+        scales = render_scales(project, days=True)
         planning = project.get("planning", {})
         dates = "；".join(f"{item['date']}：{item['event']}" for item in planning.get("fixed_dates", []))
         days = chapter_days(planning.get("fixed_dates"), int(narrative.get("target_chapters", 0) or 0))
@@ -194,6 +205,8 @@ def create_director_planning_service(
     {mysteries or '没有单独列出。'}
     【作者定下的日期】
     {dates or '没有单独列出。'}{days}
+    【全书的尺度（钱数、天数、路程、时刻都照它算）】
+    {scales or '没有单独定下，照常理。'}
     【时间线与人物登场硬约束】
     {planning_constraints(project) or '无'}
     【本次补充】
@@ -614,12 +627,24 @@ def create_director_planning_service(
             project, bible.get("mystery_answers"), specs[index], total, numbered_volumes(completed or [], contracts)
         )
 
+        due, _kept, _told = split_answers(
+            bible.get("mystery_answers"), int(specs[index]["chapter_start"]), int(specs[index]["chapter_end"]), total
+        )
+        fixed = project.get("planning", {}).get("fixed_dates")
+
         def detail_texts(details: dict[str, Any]) -> list[Any]:
             return [item for key in DETAIL_LISTS for item in details.get(key, [])]
 
+        def detail_notes(details: dict[str, Any]) -> list[str]:
+            points = details.get("turning_points", [])
+            return [
+                *scope.notes(detail_texts(details)), *record_notes(points, "turning_points "),
+                *undated_notes(points, contracts[index].get("time_span")),
+                *unanswered_notes(points, due, scope.names, lambda chapter: day_of_chapter(fixed, total, chapter)),
+            ]
+
         result, notes = await revise_step(
-            structured_completion, project.get("settings", {}), messages, result, "volume_details",
-            lambda details: scope.notes(detail_texts(details)) + record_notes(details.get("turning_points", []), "turning_points "),
+            structured_completion, project.get("settings", {}), messages, result, "volume_details", detail_notes,
             validate=validate_details_with_stage_boundary, max_tokens=1500, token_ceiling=2200,
         )
         details, given_away = without_leaks(result["volume_details"], scope)

@@ -16,7 +16,7 @@ from typing import Any
 
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.comparisons import SENTENCES
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts, authors_words
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
 from app.planning.reveals import reveal_chapter
@@ -189,7 +189,7 @@ async def agree_volumes(
                 notes.append(f"分卷规划没有连起来核对：{str(exc)[:120]}")
                 break
             found = [
-                item for item in accepted_conflicts(result, rows, f"{settled}\n{listed}")
+                item for item in accepted_conflicts(result, rows, f"{settled}\n{listed}", author=authors_words(project))
                 # A line is no proof against itself.
                 if not verify_quote(item["before"], item["fact"], 0.9)["verified"]
             ]

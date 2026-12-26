@@ -41,6 +41,8 @@ FATE_LENGTH, WHY_LENGTH = (6, 60), (8, 160)
 # 另外半块在谁手里，就是谁约他上的台: how the author lets a reader tell who it was.
 _TELLTALE = re.compile(r"[^，,。；;！？\n]{2,20}在谁(?:的?手[里上]|身上|那里|家里?)[，,]?(?:那?就是|便是)谁[^，,。；;！？\n]{2,24}")
 TRIES = 2
+# With so many mysteries one of them has to be answered while half of the book is still ahead.
+MANY_ANSWERS = 4
 # What one person does once in one affair, as an answer words it.
 _DEEDS = {
     "撕": re.compile(r"撕(?!心|破脸)"), "推人": re.compile(r"推(?:[下落倒]|了下)"), "烧": re.compile(r"烧[掉毁了]"),
@@ -275,9 +277,36 @@ def _doubts(project: dict[str, Any], answers: list[dict[str, Any]], cleared: dic
                 f"- 第 {number} 条问的是主角自己肯不肯的事，初定在第 {chapter} 章，全书 {total} 章，太早：前半本就说完，"
                 "后面没有东西可等。放到后半，离他最后那个决定不远的地方"
             )
+    if late := _nothing_early((int(item.get("reveal_chapter") or 0) for item in answers), total):
+        lines.append(f"- {late}")
     for sign in telltales(project.get("production_spec", "") or project.get("premise", "")):
         lines.append(f"- 作者给了认人的记号：“{sign}”。哪一条谜底写这样东西丢了、被别人捡走、转到了别人手里，就改成到揭开时还在他手里")
     return lines
+
+
+def _nothing_early(chapters: Iterable[int], total: int) -> str:
+    """Every answer kept for the second half: fifteen chapters that only ask and never tell."""
+    named = [chapter for chapter in chapters if chapter]
+    if len(named) < MANY_ANSWERS or not total or any(chapter * 2 <= total for chapter in named):
+        return ""
+    return (
+        f"{len(named)} 条谜团都排在后半本才揭开（第 {'、'.join(str(chapter) for chapter in sorted(named))} 章，全书 {total} 章）："
+        f"前半本一个答案都没有。挑最小的、说破了也不妨碍别条的一条，放到第 {round(total / 3)}-{total // 2} 章之间揭开，说破的同时带出一个更大的疑问；"
+        "问主角自己肯不肯说的那一条不算"
+    )
+
+
+def _still_open(rows: dict[int, dict[str, Any]], answers: list[dict[str, Any]], total: int) -> str:
+    """What the judge has to look at once more; ``""`` when his answers can stand."""
+    parts = []
+    if split := two_doers(rows):
+        parts.append(
+            "\n【上一次的结论里，同一件事写成了两个人做的】\n" + "\n".join(f"- {line}" for line in split)
+            + "\n是同一件事，就定下一个人，每一条里都改成他；真是两件事，就各自写清楚是哪一件。"
+        )
+    if late := _nothing_early((_chapter(rows.get(number, {}), total, item.get("reveal_chapter")) for number, item in enumerate(answers, start=1)), total):
+        parts.append(f"\n【上一次的结论里，揭开的时候排得不匀】\n- {late}")
+    return "".join(parts)
 
 
 def _frame(project: dict[str, Any], bible: dict[str, Any]) -> str:
@@ -348,15 +377,12 @@ async def settle_answers(
                 temperature=0.2, max_tokens=800 + 440 * len(answers), timeout_seconds=240, workload="planning",
                 schema=ANSWERS_SCHEMA, validate=check_answers(project, answers, cleared), think=CHECK,
             )
-            if attempt == TRIES or not (split := two_doers(by_number(result))):
+            if attempt == TRIES or not (still_open := _still_open(by_number(result), answers, _chapters(project))):
                 break
-            context += (
-                "\n【上一次的结论里，同一件事写成了两个人做的】\n" + "\n".join(f"- {line}" for line in split)
-                + "\n是同一件事，就定下一个人，每一条里都改成他；真是两件事，就各自写清楚是哪一件。"
-            )
+            context += still_open
         except Exception as exc:  # noqa: BLE001 - the book can be planned on the first answers
             if result:
-                break  # asked again only because of two doers: what it said first still stands
+                break  # asked again only for these points: what it said first still stands
             if attempt == TRIES:
                 return bible, [*notes, f"谜底没有逐条核对，照原来的继续：{str(exc)[:200]}", *(f"请留意：{line[2:]}" for line in doubts)]
             context += f"\n【上一次的结论没有通过检查】\n{str(exc)[:400]}"

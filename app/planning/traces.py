@@ -92,6 +92,7 @@ def _check(result: dict[str, Any]) -> None:
 
 async def find_breaks(
     settings: dict[str, Any], rows: list[Row], *, settled: str, listed: str, carded: Iterable[str], completion: Completion,
+    author: str = "",
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
     """``(clashes, renamed)`` of one reading that follows one thing at a time.  Raises what the model call raises."""
     result, _warnings = await completion(
@@ -103,5 +104,5 @@ async def find_breaks(
         temperature=0.1, max_tokens=5000, timeout_seconds=240, workload="planning", schema=TRACE_SCHEMA,
         validate=_check, think=CHECK, think_tokens=LONG_READ_TOKENS,
     )
-    clashes = accepted_conflicts(result, rows, f"{settled}\n{listed}", SENTENCE)
+    clashes = accepted_conflicts(result, rows, f"{settled}\n{listed}", SENTENCE, author)
     return clashes, one_name(result.get("same_person"), rows, settled, carded)

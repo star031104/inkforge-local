@@ -70,7 +70,7 @@ def _check(numbers: list[int]) -> Callable[[dict[str, Any]], None]:
 
 async def find_loose_ends(
     settings: dict[str, Any], rows: list[Row], *, settled: str, listed: str, aims: str, people: Iterable[list[str]],
-    completion: Completion,
+    completion: Completion, author: str = "",
 ) -> list[dict[str, str]]:
     """The accepted rewrites that make chapters lead somewhere.  Raises what the model call raises."""
     away = "\n".join(f"- {text}" for text in absences(rows, people))
@@ -86,4 +86,4 @@ async def find_loose_ends(
         temperature=0.1, max_tokens=5000, timeout_seconds=240, workload="planning", schema=CAUSES_SCHEMA,
         validate=_check(sorted(by_chapter(rows))), think=CHECK, think_tokens=LONG_READ_TOKENS,
     )
-    return accepted_conflicts(result, rows, f"{context}\n{listed}", SENTENCE)
+    return accepted_conflicts(result, rows, f"{context}\n{listed}", SENTENCE, author)

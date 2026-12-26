@@ -1,10 +1,12 @@
 """A second look at a volume's contract, synopsis and turning points.
 
-Each step is planned with the whole book in view, which invites three faults
-no format check can see: an answer that belongs to a later volume, an event
-an earlier volume already finished, and turning points that are all records
-being found.  The faulty lines are named and asked for once more; the version
-with fewer of them is kept, and planning never stops here.
+Each step is planned with the whole book in view, which invites faults no
+format check can see: an answer that belongs to a later volume, an event an
+earlier volume already finished, turning points that are all records being
+found, one that does not say on which day it happens, and an answer due in
+this volume that none of them brings.  The faulty lines are named and asked
+for once more; the version with fewer of them is kept, and planning never
+stops here.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from app.planning.retelling import repeat_notes, retold, told_sentences
 from app.planning.reveals import known_words, leak_notes, leaks, split_answers
 from app.planning.validation import _chinese_bigrams, character_name_bigrams
 from app.llm.structured_output import PLAN
+from app.story.calendar import find_dates, parse_story_dates
 from app.story.chapter_moves import about_records
 from app.story.clock import clock_problems
 
@@ -29,6 +32,8 @@ DETAIL_LISTS = ("turning_points", "subplots", "must_keep")
 # A list may lose the line that gives an answer away while this many stay.
 KEEP_AT_LEAST = {"turning_points": 3, "subplots": 1, "must_keep": 2}
 RECORD_SENTENCES = 1
+# A turning point brings an answer when it says this much of it, names aside: 0.16 and more where it did, 0.09 at most where not.
+ANSWER_TOLD = 0.12
 
 
 @dataclass(frozen=True)
@@ -83,6 +88,36 @@ def record_notes(texts: list[Any], what: str) -> list[str]:
     return [
         f"{what}里有 {len(found)} 处靠簿册、记录、抄件成立：{listed}。最多留一处，其余改成人在现场做了收不回来的事，或者当场出了事"
     ]
+
+
+def undated_notes(points: Iterable[Any], time_span: Any) -> list[str]:
+    """Turning points that name no day, in a volume whose days are known: the chapters are laid out along them."""
+    if len([date for date in parse_story_dates(time_span) if date.exact]) < 2:
+        return []
+    bare = [text for point in points if (text := str(point).strip()) and not any(date.month for date, _start, _end in find_dates(text))]
+    listed = "；".join(f"“{text[:40]}”" for text in bare)
+    return [
+        f"turning_points 里有 {len(bare)} 条没有写是哪一天：{listed}。每一条开头写明几月几日，都在{time_span}以内，按先后排"
+    ] if bare else []
+
+
+def unanswered_notes(points: Iterable[Any], due: Iterable[dict[str, Any]], names: set[str], day_of: Callable[[int], str]) -> list[str]:
+    """Answers that come out in this volume and that no turning point brings.
+
+    Two of five mysteries were due in the second volume, none of its turning
+    points said a word about them, and the beats made up how they came out.
+    """
+    lines, told = [], [_chinese_bigrams(str(point)) for point in points]
+    for item in due:
+        words = _chinese_bigrams(f"{item['truth']}。{item.get('reveal', '')}") - names
+        if not words or any(len(words & text) >= ANSWER_TOLD * len(words) for text in told):
+            continue
+        day = day_of(item["reveal_chapter"])
+        lines.append(
+            f"“{item['question']}”本卷要揭开（约第 {item['reveal_chapter']} 章{f'，大约{day}' if day else ''}），turning_points 里没有一条写到："
+            f"补上那天谁当场说出、拿出什么，答案怎么露出来的（{item['truth'][:90]}）。条数不够就换掉最不要紧的一条，两个谜团在同一场里揭开可以写成一条"
+        )
+    return lines
 
 
 async def revise_step(

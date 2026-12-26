@@ -14,6 +14,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.planning.validation import _chinese_bigrams
+from app.story.clock import clock_shifts, loses_shift
 from app.story.evidence import verify_quote
 
 MAX_CONFLICTS = 8
@@ -70,9 +71,20 @@ def _whole_line(text: str, quote: str, rewrite: str) -> str:
     return f"{before}{rewrite.rstrip('。；，')}{quote[-1] if quote[-1] in '。；，' else ''}{after}"
 
 
-def accepted_conflicts(raw: Any, rows: list[tuple[str, str, str]], settled: str, room: int = 0) -> list[dict[str, str]]:
-    """Conflicts whose two quotes exist and whose rewrite is a usable line; ``room`` is what a short line may grow by."""
-    by_code = {code: (label, text) for code, label, text in rows}
+def authors_words(project: dict[str, Any]) -> str:
+    """What the author wrote himself, and nothing that was made out of it."""
+    return str(project.get("production_spec", "") or project.get("premise", "") or "")
+
+
+def accepted_conflicts(
+    raw: Any, rows: list[tuple[str, str, str]], settled: str, room: int = 0, author: str = ""
+) -> list[dict[str, str]]:
+    """Conflicts whose two quotes exist and whose rewrite is a usable line.
+
+    ``room`` is what a short line may grow by.  A rewrite that gives another
+    distance in place of the one the ``author`` names is no correction.
+    """
+    by_code, shifts = {code: (label, text) for code, label, text in rows}, clock_shifts(author)
     accepted: list[dict[str, str]] = []
     for item in raw.get("conflicts", []) if isinstance(raw, dict) and isinstance(raw.get("conflicts"), list) else []:
         if not isinstance(item, dict):
@@ -87,7 +99,7 @@ def accepted_conflicts(raw: Any, rows: list[tuple[str, str, str]], settled: str,
             rewrite = _whole_line(text, verify_quote(text, quote, QUOTE_MATCH)["quote"], rewrite)
         fact = str(item.get("fact", "") or "").strip().lstrip("- ")
         longest = max(60, int(len(text) * 1.8), min(len(text) + room, LONGEST_LINE))
-        if not 4 <= len(rewrite) <= longest or rewrite == text:
+        if not 4 <= len(rewrite) <= longest or rewrite == text or loses_shift(text, rewrite, shifts):
             continue
         found = verify_quote(settled, fact, QUOTE_MATCH)
         if len(fact) < MIN_FACT or not found["verified"]:

@@ -32,6 +32,7 @@ from app.planning.beat_review import (
 from app.planning.incidents import imagine_incidents
 from app.planning.danger import danger_duty, tell_danger
 from app.planning.doubts import beat_rows
+from app.planning.long_work import work_duties, work_step
 from app.planning.milestones import GOAL_DUTY, unplaced_goals
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
@@ -304,13 +305,14 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
         {"code": f"G{number}", "kind": "G", "text": f"{GOAL_DUTY}，写明在哪天、怎么做成：{goal}", "part": goal}
         for number, goal in enumerate(goals, start=1)
     ]
-    return duties
+    author = str(project.get("production_spec", "") or project.get("premise", "") or "")
+    return duties + work_duties(planning.get("volumes") or [volume], index, author)
 
 
 def _numbers(value: Any, known: set[str]) -> list[str]:
     found = []
     for item in value if isinstance(value, list) else []:
-        for code in re.findall(r"[RTSMDPEG]\d{1,2}", str(item).upper()):
+        for code in re.findall(r"[RTSMDPEGW]\d{1,2}", str(item).upper()):
             if code in known and code not in found:
                 found.append(code)
     return found
@@ -368,7 +370,7 @@ def carry_year(beats: list[dict[str, Any]], prefix: str) -> None:
         previous = item["date"]
 
 
-def _step(duty: dict[str, str], last: bool) -> str:
+def _step(duty: dict[str, str], last: bool, first: bool = False) -> str:
     """What one chapter does for a duty that may run through several chapters.
 
     The sheet's planner sees where a subplot ends and why a mystery happened;
@@ -381,13 +383,14 @@ def _step(duty: dict[str, str], last: bool) -> str:
         if duty.get("revealed") and last:
             return reveal_duty(duty["question"]) + (f"：{duty['truth']}" if duty.get("truth") else "")
         return f"给谜团“{duty['question']}”留一条读者看得见的线索，不揭开"
-    return duty["text"]
+    return work_step(duty, first) if duty["kind"] == "W" else duty["text"]
 
 
 def saved_beats(beats: list[dict[str, Any]], duties: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Codes turned back into text, which is what the route step reads."""
     by_code = {item["code"]: item for item in duties}
     last = {code: item["number"] for item in beats for code in item["covers"]}
+    first = {code: item["number"] for item in reversed(beats) for code in item["covers"]}
     rows = []
     for item in beats:
         covered = [by_code[code] for code in item["covers"] if code in by_code]
@@ -396,7 +399,10 @@ def saved_beats(beats: list[dict[str, Any]], duties: list[dict[str, str]]) -> li
             "method": item["method"], "gain": item["gain"] if still_won(item) else "",
             "reader_learns": item["reader_learns"], "climax": item["climax"],
             "turns": [duty["text"] for duty in covered if duty["kind"] == "T"],
-            "duties": [_step(duty, last[duty["code"]] == item["number"]) for duty in covered if duty["kind"] != "T"],
+            "duties": [
+                _step(duty, last[duty["code"]] == item["number"], first[duty["code"]] == item["number"])
+                for duty in covered if duty["kind"] != "T"
+            ],
         })
     return rows
 
@@ -564,7 +570,7 @@ async def plan_volume_beats(
     laid, peak = done, finale.climax if finale else next((item["number"] for item in done if item["climax"]), 0)
     done, notes = await read_through(project, done, Reading(
         what=f"第 {index + 1} 卷的节拍表",
-        rows=lambda rows: beat_rows(rows, {item["code"]: item["text"] for item in duties if item["kind"] in "TEG"}),
+        rows=lambda rows: beat_rows(rows, {item["code"]: item.get("short") or item["text"] for item in duties if item["kind"] in "TEGW"}),
         faults=lambda rows: len(review_beats(
             rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
             people=others, scenes=scenes, finale=finale,

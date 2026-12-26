@@ -253,10 +253,10 @@ def against_author(lines: Iterable[str], shifts: Iterable[ClockShift]) -> dict[s
         ]
         for match, quarters in _distances(text, shift.day) if shift.day else ():
             said = f"daily 里“{match['what']}”{match.groupdict().get('day2') or shift.day}写成{_count(quarters)}刻"
-            if not shift.low - QUARTER <= quarters * QUARTER <= shift.high + QUARTER:
-                wrong[match[0]] = (
-                    f"{said}，作者写的是{shift.said}，"
-                    f"该在{_count(-(-shift.low // QUARTER))}刻到{_count(shift.high // QUARTER)}刻之间"
+            least, most = -(-shift.low // QUARTER), shift.high // QUARTER
+            if not least <= quarters <= most:
+                wrong[match[0]] = f"{said}，作者写的是{shift.said}，该" + (
+                    f"在{_count(least)}刻到{_count(most)}刻之间" if least < most else f"是{_count(least)}刻"
                 )
                 continue
             away = [min(abs(hour - shift.time.start) for hour in turns) // QUARTER for _what, turns in hours if turns]
@@ -265,13 +265,46 @@ def against_author(lines: Iterable[str], shifts: Iterable[ClockShift]) -> dict[s
     return wrong
 
 
+def _growing(what: str, day: str, last_day: str, quarters: int) -> str:
+    """A quarter of the distance on the first day, all of it on the author's.
+
+    Little enough to pass for a slip of whoever measures, and many nights show that it grows.
+    """
+    return f"{what}：{day}是{_count(max(1, round(quarters / 4)))}刻，一天天变到{last_day}的{_count(quarters)}刻"
+
+
+def made_to_grow(lines: Iterable[str], shifts: Iterable[ClockShift], first: str) -> tuple[list[str], list[str]]:
+    """``(lines, what was changed)``: a distance between the author's two tables that was all there on the first day.
+
+    官历比实际晚：天天都是八刻, and whoever lives by the water would have known
+    it for years: nobody would be left to be told, and nothing to be measured
+    for fifteen nights.  The author names the distance for one day only.
+    """
+    shifts, kept, changed = list(shifts), list(lines), []
+    if len(shifts) != 1 or not (last_day := shifts[0].day):
+        return kept, changed  # he says more about it than what it is on one day
+    for place, line in enumerate(kept):
+        match = _AMOUNT.fullmatch(line) or _STEADY.fullmatch(line)
+        if not match or match["unit"] != "刻" or not _AGAINST.search(match["what"]):
+            continue
+        whole, given = read_number(match["value"]), match.groupdict()
+        if given.get("day2") and (days_between(given["day2"], last_day) != 0 or whole * 2 <= read_number(given["value2"])):
+            continue
+        quarters, day = read_number(given["value2"]) if given.get("value2") else whole, given.get("day") or first
+        if quarters < 4 or (days_between(day, last_day) or 0) <= 1:
+            continue
+        kept[place] = _growing(match["what"], day, last_day, quarters)
+        changed.append(
+            f"“{match['what']}”头一天就差{_count(whole)}刻，天天靠它过日子的人早该看出来了：改成从{day}的"
+            f"{_count(max(1, round(quarters / 4)))}刻一天天差到{last_day}的{_count(quarters)}刻"
+        )
+    return kept, changed
+
+
 def gap_line(lines: Iterable[str], shifts: Iterable[ClockShift], first: str, whose: str) -> str:
     """How far the author's two hours lie apart from day to day, when the table has only one of them; ``""`` when nothing is missing.
 
-    With one hour a day every chapter made up what the other table says.  A
-    quarter of the distance on the ``first`` day, all of it on the author's:
-    little enough to pass for a slip of whoever measures, and many nights show
-    that it grows.
+    With one hour a day every chapter made up what the other table says.
     """
     text = "；".join(lines)
     if any(match["unit"] == "刻" and _AGAINST.search(match["what"]) for pattern in (_AMOUNT, _STEADY) for match in pattern.finditer(text)):
@@ -284,10 +317,7 @@ def gap_line(lines: Iterable[str], shifts: Iterable[ClockShift], first: str, who
         day = next((day for day in (real["day"], first) if (days_between(day, shift.day) or 0) > 1), "")
         quarters = min((abs(hour - shift.time.start) for hour in _minutes(real, shift.day)), default=0) // QUARTER
         if day and quarters > 1:
-            return (
-                f"{whose}比实际{'晚' if shift.early else '早'}：{day}是{_count(max(1, round(quarters / 4)))}刻，"
-                f"一天天变到{shift.day}的{_count(quarters)}刻"
-            )
+            return _growing(f"{whose}比实际{'晚' if shift.early else '早'}", day, shift.day, quarters)
     return ""
 
 

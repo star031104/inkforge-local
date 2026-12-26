@@ -19,7 +19,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.planning.answers import settle_answers, unnamed_people
 from app.planning.comparisons import SENTENCES, closing_words, stands_for, wanted_lines
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts, authors_words
 from app.planning.danger import with_danger
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
@@ -237,7 +237,7 @@ async def agree_with_author(
         except Exception as exc:  # noqa: BLE001 - an unchecked bible is still usable
             notes.append(f"全书规划没有和作者原文逐句核对：{str(exc)[:120]}")
             break
-        found = accepted_conflicts(result, rows, settled)
+        found = accepted_conflicts(result, rows, settled, author=authors_words(project))
         if not found:
             break
         bible = rewrite_bible(bible, found, project)

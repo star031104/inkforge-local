@@ -320,7 +320,7 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
     })
     master.install(ctx)
     task = asyncio.run(found["_run_master_phase"]({"project_id": "p"}, {"preferred_volume_count": 1}))
-    assert order == ["affair", "bible", "cards", "table", "contract", "core", "details", "volumes"], "a volume is planned with the measures known"
+    assert order == ["table", "affair", "bible", "cards", "contract", "core", "details", "volumes"], "whoever plans a debt knows what a day's work brings"
     assert saved["project"]["world_entries"][0]["content"] == "短工一天：八十文"
     assert [item["name"] for item in saved["project"]["characters"]] == ["孟川", "韩敬斋", "裴让之", "周怀安"]
     assert saved["project"]["planning"]["volumes"][0]["synopsis"] == saved["project"]["outline"] == "没有漏底"

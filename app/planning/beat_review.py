@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.planning.danger import OPENING_CHAPTERS, tell_danger, untold
+from app.planning.long_work import CHAPTERS as WORK_CHAPTERS, early_money, thin_work
 from app.planning.milestones import GOAL_DUTY, tells_goal
 from app.planning.retelling import retold, same_scene
 from app.planning.reveals import leaks
@@ -258,7 +259,7 @@ def review_beats(
             problems.append(f"“{name}”在第 {'、'.join(used)} 章反复使用，最多保留两次，其余换一种推进")
     problems += _staging_problems(beats) + _losing_streaks(beats)
     problems += _early_answers(beats, duties, known or set()) + _moved_reveals(beats, duties)
-    problems += _hollow_duties(beats, duties, set(names))
+    problems += _hollow_duties(beats, duties, set(names)) + thin_work(beats, duties) + early_money(beats, duties)
     problems += stalemates(beats, people) + split_events(beats, duties, set(names))
     problems += clock_problems(item["event"] for item in beats)
     start, end = span
@@ -288,10 +289,10 @@ def _robbed(now: str, then: str, owed: set[str] | None) -> bool:
 
 
 def owed_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], duties: list[dict[str, str]], peak: int) -> int:
-    """Chapters a correction robbed of what they are there for: the climax, a turn, a goal, an answer, a part of the ending."""
+    """Chapters a correction robbed of what they are there for: the climax, a turn, a goal, long work, an answer, a part of the ending."""
     owed = {
         duty["code"]: _chinese_bigrams(duty["truth"] if duty["kind"] == "M" else duty.get("part") or duty["text"])
-        for duty in duties if duty["kind"] in "TEG" or duty.get("revealed")
+        for duty in duties if duty["kind"] in "TEGW" or duty.get("revealed")
     }
     before = {item["number"]: item["event"] for item in laid}
     return CUT * sum(
@@ -368,6 +369,15 @@ def _give_turn(beats: list[dict[str, Any]], turns: list[dict[str, str]], duty: d
     return target
 
 
+def _show_work(beats: list[dict[str, Any]], code: str, start: int, end: int) -> None:
+    """Chapters for work that takes many days: one early and one late, where the model has given it fewer."""
+    for share in (0.35, 0.7):
+        carrying = [item["number"] for item in beats if code in item["covers"]]
+        free = [item for item in beats if item["number"] not in carrying]
+        if len(carrying) < WORK_CHAPTERS and free:
+            _slot(free, start + round(share * (end - start)))["covers"].append(code)
+
+
 def _ending_places(start: int, end: int, count: int, final: bool, finale: Finale | None) -> list[int]:
     """The chapter of every part of the ending: the day itself first when one is fixed, then one chapter each."""
     if finale:
@@ -397,6 +407,9 @@ def complete_beats(
     turns = [item for item in duties if item["kind"] == "T"]
     last_turn = finale.climax if finale else climax_window(start, end)[1] if final and end - start >= 5 else end
     for duty in duties:
+        if duty["kind"] == "W":
+            _show_work(beats, duty["code"], start, last_turn)
+            continue
         if duty["code"] in placed:
             continue
         order = [item for item in duties if item["kind"] == duty["kind"]].index(duty)

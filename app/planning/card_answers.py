@@ -24,7 +24,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.comparisons import SENTENCES
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts, authors_words
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_CARD_ANSWERS_PROMPT
 from app.planning.validation import _chinese_bigrams
@@ -304,7 +304,7 @@ async def settle_card_answers(
             notes.append(f"人物卡没有和谜底核对，照{'原来的' if turn == 1 else '改过一遍的'}继续：{str(exc)[:120]}")
             break
         changes = [
-            item for item in accepted_conflicts(result, rows, f"{settled}\n{lines}")
+            item for item in accepted_conflicts(result, rows, f"{settled}\n{lines}", author=authors_words(project))
             # A line is no proof against itself.
             if not verify_quote(item["before"], item["fact"], 0.9)["verified"]
         ]

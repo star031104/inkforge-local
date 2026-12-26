@@ -151,6 +151,36 @@ def thinking_room(
     return room if room >= MIN_THINKING_TOKENS else 0
 
 
+def _holds(settings: dict[str, Any], messages: list[dict[str, str]], least: int) -> bool:
+    """Whether the context has room for ``messages`` and ``least`` tokens more."""
+    try:
+        return fit_output_tokens(settings, messages, least) >= least
+    except ContextBudgetError:
+        return False
+
+
+def _asked_again(messages: list[dict[str, str]], error: Exception, answer: dict[str, Any] | None, *, longer: bool) -> list[dict[str, str]]:
+    """The call with what was wrong the first time, and with the first ``answer`` when that is worth mending.
+
+    Told only what was wrong with it, a model starts from nothing: a table
+    that had one vague word in it came back with the tide of the book wrong.
+    """
+    wrong = f"上次输出未通过检查：{error}。"
+    if answer is None:
+        return [*messages, {"role": "user", "content": (
+            f"{wrong}重新从头作答。"
+            + ("必须补足详细程度并消除重复，严格达到长度、卷数和章数要求；" if longer else "适当压缩次要数组，但不能省略必填字段；")
+            + "只输出一个完整闭合的 JSON 对象，不要解释，不要 Markdown。"
+        )}]
+    return [
+        *messages, {"role": "assistant", "content": json.dumps(answer, ensure_ascii=False)},
+        {"role": "user", "content": (
+            f"{wrong}只改这里说到的地方，和它牵连的地方；其余照你上面写的抄下来，一条也不要丢。"
+            "只输出一个完整闭合的 JSON 对象，不要解释，不要 Markdown。"
+        )},
+    ]
+
+
 async def structured_completion(
     settings: dict[str, Any],
     messages: list[dict[str, str]],
@@ -167,6 +197,9 @@ async def structured_completion(
     think_tokens: int = THINKING_TOKENS,
 ) -> tuple[dict[str, Any], list[str]]:
     """Generate validated JSON and retry once for malformed or rejected output.
+
+    A rejected answer goes back with what was wrong with it, so that the retry
+    mends it; one that could not be read is written anew.
 
     ``schema`` enables constrained decoding when the endpoint supports it
     (llama.cpp ``json_schema`` / vLLM ``response_format``); other endpoints
@@ -243,6 +276,7 @@ async def structured_completion(
 
     if max_tokens < requested_tokens:
         warnings.append(f"保留全部输入，按剩余上下文将本批输出预算调整为 {max_tokens} tokens")
+    given: dict[str, Any] | None = None
     try:
         try:
             raw = await first_answer()
@@ -254,7 +288,7 @@ async def structured_completion(
             schema_state["options"] = options and replace(options, think=False)
             warnings.append("思考太久没有写出答案，已改为直接回答")
             raw = await ask(messages, temperature=temperature, max_tokens=max_tokens)
-        result = parse_json_response(raw)
+        given = result = parse_json_response(raw)
         if validate:
             validate(result)
         return result, warnings
@@ -267,16 +301,6 @@ async def structured_completion(
             marker in str(first_error)
             for marker in ("至少需要", "过短", "高度重复", "标题重复", "章数合计")
         )
-        retry_messages = [dict(message) for message in messages]
-        retry_messages.append({
-            "role": "user",
-            "content": (
-                f"上次输出未通过检查：{first_error}。重新从头作答。"
-                + ("必须补足详细程度并消除重复，严格达到长度、卷数和章数要求；" if quality_failure
-                   else "适当压缩次要数组，但不能省略必填字段；")
-                + "只输出一个完整闭合的 JSON 对象，不要解释，不要 Markdown。"
-            ),
-        })
         truncated = isinstance(first_error, ModelOutputTruncatedError)
         if truncated and room:
             # It reasoned up to the limit twice; the answer itself was never too long.
@@ -285,8 +309,12 @@ async def structured_completion(
         # A truncated answer needs real headroom, not +256 tokens: double the
         # allowance (bounded by the caller's ceiling and the context window).
         grown = max_tokens * 2 if truncated else max_tokens + 256
-        ceiling = token_ceiling or (max_tokens * 2 if truncated else 8192)
-        retry_tokens = fit_output_tokens(routed, retry_messages, min(ceiling, grown) + room)
+        wanted = min(token_ceiling or (max_tokens * 2 if truncated else 8192), grown) + room
+        retry_messages = _asked_again(messages, first_error, None if quality_failure else given, longer=quality_failure)
+        if given is not None and not _holds(routed, retry_messages, wanted - room + min(room, MIN_THINKING_TOKENS)):
+            # A small context cannot take the old answer besides the new one.
+            retry_messages = _asked_again(messages, first_error, None, longer=quality_failure)
+        retry_tokens = fit_output_tokens(routed, retry_messages, wanted)
         raw = await ask(
             retry_messages,
             temperature=max(0.48, temperature) if quality_failure else min(0.15, temperature),

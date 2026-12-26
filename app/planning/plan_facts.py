@@ -21,7 +21,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts, authors_words
 from app.planning.opening import author_block
 from app.planning.scenes import scene_beat
 from app.planning.rolling_replan import route_is_locked
@@ -270,7 +270,7 @@ async def check_plan_facts(
         )
     except Exception as exc:  # noqa: BLE001 - an unchecked plan is still usable
         return {**plan, "review": {**review, "facts": counted, "facts_error": str(exc)[:160]}}
-    conflicts = accepted_conflicts(result, rows, settled)
+    conflicts = accepted_conflicts(result, rows, settled, author=authors_words(project))
     taken = {item["code"] for item in conflicts}
     conflicts += [item for item in _repeated_scenes(result, rows) if item["code"] not in taken]
     taken = {item["code"] for item in conflicts}

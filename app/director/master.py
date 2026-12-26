@@ -49,6 +49,10 @@ def install(ctx: DirectorContext) -> None:
         )
         specs = _director_volume_specs(target, requested_volumes)
 
+        # What a day's work brings and how many days there are decides what can happen at all: a bible
+        # written without them paid a debt of eight hundred days' wages out of a job somebody handed over.
+        project = await _director_settle_scales(task, project)
+
         bible = task.get("master_bible")
         if not isinstance(bible, dict):
             affair = task.get("affair")
@@ -81,9 +85,6 @@ def install(ctx: DirectorContext) -> None:
             for note in card_notes:
                 _director_event(task, note, "success" if changed else "warning")
             task = _save_director_task(task)
-
-        # What a day's work brings and how many days there are decides what a volume can achieve.
-        project = await _director_settle_scales(task, project)
 
         contracts = task.get("master_contracts")
         if not isinstance(contracts, list):

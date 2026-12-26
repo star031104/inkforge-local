@@ -24,7 +24,7 @@ from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.beat_review import owed_route_cut
 from app.planning.carried import ROUTE_TOLD, carry_over
 from app.planning.causes import find_loose_ends
-from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts
+from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts, authors_words
 from app.planning.danger import keep_told, let_him_think
 from app.planning.doubts import (
     BEAT_FIELDS,
@@ -148,7 +148,7 @@ async def find_clashes(
         temperature=0.1, max_tokens=3000, timeout_seconds=240, workload="planning", schema=READ_SCHEMA,
         validate=validate, think=CHECK, think_tokens=LONG_READ_TOKENS,
     )
-    return accepted_conflicts(result, rows, f"{settled}\n{listed}", SENTENCE)
+    return accepted_conflicts(result, rows, f"{settled}\n{listed}", SENTENCE, authors_words(project))
 
 
 def _lines(rows: Iterable[Row]) -> dict[int, dict[str, str]]:
@@ -272,10 +272,12 @@ async def _follow(
     people = people_of(project)
     readers = [find_breaks(
         settings, rows, settled=settled, listed=listed, carded=[name for person in people for name in person], completion=completion,
+        author=authors_words(project),
     )]
     if reading.aims:
         readers.append(find_loose_ends(
             settings, rows, settled=settled, listed=listed, aims=reading.aims, people=people, completion=completion,
+            author=authors_words(project),
         ))
     found = await asyncio.gather(*readers, return_exceptions=True)
     notes: list[str] = []

@@ -8,7 +8,7 @@ import pytest
 from app.planning.model import planning_constraints
 from app.planning.hours import hour_note
 from app.planning.opening import author_block
-from app.planning.scales import _said, settle_scales
+from app.planning.scales import _OPEN, _said, settle_scales
 from app.story.authority_text import render_lore
 from app.story.clock import clock_shifts
 from app.story.daily import against_author, daily_line, meet_author, on_the_day
@@ -80,6 +80,15 @@ def test_an_open_figure_is_asked_for_once_more():
     assert "一百零五天" in _settle(_project(), stretch)[0]["content"], "a stretch of days is no open figure, and the program counts it"
 
 
+@pytest.mark.parametrize(("said", "vague"), [
+    ("四十一级，上下各一刻", False), ("上下来回三刻", False), ("左右两边各站十人", False),
+    ("走一刻上下", True), ("三里左右", True), ("约两刻", True), ("半个时辰上下", True),
+])
+def test_up_and_down_the_stairs_is_no_vague_word(said, vague):
+    """A sound table was thrown away for 上下各一刻, and the second one had the tide wrong."""
+    assert bool(_OPEN.search(said)) is vague
+
+
 def test_what_moves_with_the_days_is_counted_by_the_program():
     entry, notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [TIDE, GAP, ROUND]})
     assert "大潮潮头：八月十八在午时初刻，每天往后推三刻，一昼夜两回；官历比实际晚：五月初三是一刻，一天天变到八月十八的十一刻" in entry["content"]
@@ -126,7 +135,7 @@ def test_a_moving_figure_is_held_against_the_author():
     entry, _notes = asyncio.run(settle_scales(_project(planning=FIXED), twice))
     assert "潮每天往后推 天天在变" in refused[0]
     assert "表里只有一套" in refused[1] and "官颁潮历比实际晚：六月三十是三刻，一天天变到八月十八的十一刻" in refused[1]
-    assert "该在八刻到十四刻之间" in refused[2] and "写到几月几日" in refused[3]
+    assert "该在九刻到十四刻之间" in refused[2] and "写到几月几日" in refused[3]
     assert "大潮：每十五天一回，定波七年八月十八是其中一回" in entry["content"], "the author's day is one of its days"
     assert "申时初刻" not in entry["content"] and "大潮潮头：八月十八在午时初刻" in entry["content"], "the hour is worked out from the author's own"
 
@@ -179,12 +188,36 @@ def test_a_step_with_a_half_in_it_keeps_its_row(step):
 
 def test_two_clocks_that_always_lie_the_same_apart_are_reckoned_too():
     steady = {"scales": [*TABLE["scales"], {"what": "官历比实际晚", "is": "一个时辰，即八刻"}], "daily": [{**TIDE, "value": "午时三刻"}]}
-    entry, _notes, asked = _settle(_project(planning=FIXED), steady)
+    always = SPEC.replace("真正的大潮会早来一个多时辰", "真正的大潮向来早来一个时辰")
+    entry, _notes, asked = _settle(_project(production_spec=always, planning=FIXED), steady)
     assert "官历比实际晚：天天都是八刻" in entry["content"] and entry["content"].count("官历比实际晚") == 1 and len(asked) == 1
     assert "大潮潮头：辰时七刻、戌时七刻；官历比实际晚：八刻，官历写的是巳时七刻、亥时七刻" in on_the_day(entry["content"], "八月十四")
     too_little = {**steady, "scales": [*TABLE["scales"], {"what": "实际比官历早", "is": "两刻"}]}
     entry, _notes, _asked = _settle(_project(planning=FIXED), too_little)
     assert "天天都是" not in entry["content"] and "官颁潮历比实际晚：六月三十是" in entry["content"], "the author says more than that"
+
+
+@pytest.mark.parametrize("given", [
+    {"scales": TABLE["scales"], "daily": [TIDE, {**GAP, "value": "11刻", "value2": "11刻"}]},
+    {"scales": TABLE["scales"], "daily": [TIDE, {**GAP, "value": "8刻", "value2": "11刻"}]},
+    {"scales": [*TABLE["scales"], {"what": "官颁潮历比实际晚", "is": "一个时辰零三刻"}], "daily": [TIDE]},
+])
+def test_a_distance_that_was_all_there_on_the_first_day_grows(given):
+    """The table said 十一刻 for every day of the year, and nobody who lived by the water had ever noticed."""
+    start = {"volumes": [], "fixed_dates": [{"date": "定波七年五月初三", "event": "故事开始"}, *FIXED["fixed_dates"]]}
+    entry, notes, asked = _settle(_project(planning=start), given)
+    assert "五月初三是三刻，一天天变到八月十八的十一刻" in entry["content"] and "天天都是" not in entry["content"]
+    assert len(asked) == 1 and any("天天靠它过日子的人早该看出来了" in note for note in notes)
+    always = SPEC.replace("真正的大潮会", "真正的大潮年年都会")
+    entry, _notes, _asked = _settle(_project(production_spec=always, planning=start), given)
+    assert "五月初三是三刻" not in entry["content"], "here the author says himself that it is the same every time"
+
+
+@pytest.mark.parametrize(("quarters", "wrong"), [("8刻", True), ("9刻", False), ("14刻", False), ("15刻", True)])
+def test_an_hour_and_a_bit_is_more_than_an_hour(quarters, wrong):
+    """一个多时辰 stood in the table as 八刻, and then the plan was put right by the table."""
+    line = daily_line({**GAP, "value2": quarters})[0]
+    assert bool(against_author([line], clock_shifts(SPEC))) is wrong
 
 
 @pytest.mark.parametrize("what", ["账面上比实际晚", "写着的比实际晚", "甲比实际晚"])
@@ -267,7 +300,7 @@ def test_a_scene_about_what_moves_with_the_days_is_told_its_hour():
 
 
 def test_two_lines_of_the_table_must_agree_with_each_other():
-    lines = [daily_line(TIDE)[0], daily_line({**GAP, "value2": "8刻"})[0]]
+    lines = [daily_line(TIDE)[0], daily_line({**GAP, "value2": "9刻"})[0]]
     assert "差的是十一刻" in next(iter(against_author(lines, clock_shifts(SPEC)).values()))
     assert against_author([lines[0], daily_line(GAP)[0]], clock_shifts(SPEC)) == {}
 
