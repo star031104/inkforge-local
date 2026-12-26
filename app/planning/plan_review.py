@@ -14,6 +14,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.planning.model import find_planning_for_chapter
+from app.planning.price import price_findings
 from app.planning.reader_tasks import unplaced
 from app.planning.route_validation import volume_beat
 from app.planning.scenes import MAX_SCENES, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
@@ -41,12 +42,12 @@ REVIEW_SCHEMA = object_schema(
 
 REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计划还没有动笔，检查出了几处问题。只调整场景安排来解决它们。
 目标、阻力、转折、章末结果和各项禁令已经定稿，不能改，也不能用新的安排绕开。
-每场戏写清：什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么；tells 写这一场让读者弄明白什么，没有就空着，原来写了的不能丢，场次合并了就跟着挪过去。when 照原来的计划写，不改日子。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
+每场戏写清：什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么；starts 写这一场谁先动手；cost 写他为这个结果付出了什么、被谁拿住了什么，没有就空着；size 写“重头戏”“普通”或“过场”，重头戏一章只有一场；tells 写这一场让读者弄明白什么，没有就空着。这几样原来写了的不能丢，场次合并了就跟着挪过去。when 照原来的计划写，不改日子。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
 要求让读者弄明白某件事时，挑最合适的一场写进它的 tells，数目、日子和谁在场照抄。
 装不下的内容放进 may_defer，不要硬塞。只使用计划里已经出现的人物、地点和物品。每个字段不超过60字。
 means_kind 写调整后本章主要靠什么推进，从这些里选一个：""" + "、".join(MOVE_KINDS) + """。
-只输出 JSON：{"scenes":[{"when":"","place":"","want":"","obstacle":"","choice":"","outcome":"","tells":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
+只输出 JSON：{"scenes":[{"when":"","place":"","want":"","obstacle":"","choice":"","outcome":"","starts":"","cost":"","size":"","tells":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
 
 
 def _earlier_texts(project: dict[str, Any], index: int) -> list[tuple[int, str]]:
@@ -108,6 +109,8 @@ def review_plan(
         add("重复前文", f"目标和转折与第 {'、'.join(map(str, repeated))} 章很接近，本章必须写出不同的过程和新的结果")
     for text in unplaced(project, index, plan) if scenes else []:
         add("读者不明白", f"没有哪一场让读者弄明白这件事：{text}")
+    for kind, message in price_findings(project, plan, scenes):
+        add(kind, message)
     drifted = _drifts_to_paper(project, index, scenes)
     if drifted:
         add("偏离安排", drifted)
@@ -151,7 +154,7 @@ async def improve_plan(
             project.get("settings", {}),
             [{"role": "system", "content": REVIEW_SYSTEM}, {"role": "user", "content": user}],
             temperature=0.4,
-            max_tokens=1800,
+            max_tokens=2400,
             timeout_seconds=150,
             workload="planning",
             schema=REVIEW_SCHEMA,

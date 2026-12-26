@@ -1,0 +1,76 @@
+"""Getting through a scene costs something, somebody sets it going, and one scene is the chapter's own."""
+from __future__ import annotations
+
+import pytest
+
+from app.director.prose import scene_instruction
+from app.planning.plan_review import review_plan
+from app.planning.price import main_scene, render_owed
+from app.planning.reader_tasks import scene_lengths
+from app.planning.scenes import normalize_scenes
+from app.story.cast import on_stage
+
+PEOPLE = [{"name": "孟川", "aliases": ["宋九"]}, {"name": "廖三"}, {"name": "韩敬斋"}]
+
+
+def _scene(outcome: str, **extra) -> dict:
+    return {"when": "近午", "place": "值房", "want": "稳住廖三", "obstacle": "廖三要当众按印", "choice": f"{outcome}以前先开口", "outcome": outcome, **extra}
+
+
+SCENES = [
+    _scene("箭杆慢了半道", starts="小陈", size="过场"),
+    _scene("廖三收下欠条", starts="廖三", size="重头戏", cost="四十贯当着同僚认下，周书办记住了他的左手印"),
+    _scene("名册对过", starts="周有德", size="普通", cost="无"),
+]
+
+
+def _project(*chapters: dict) -> dict:
+    return {"characters": PEOPLE, "planning": {"volumes": []}, "memory": {}, "chapters": [*chapters, {"id": "now", "content": "", "plan": {}}]}
+
+
+def _plan(scenes: list[dict] = SCENES, **extra) -> dict:
+    return {"goal": "认下欠账", "key_choice": "当众按下手印认账", "turning_point": "廖三收下欠条", "scenes": normalize_scenes(scenes), **extra}
+
+
+def _kinds(plan: dict, project: dict | None = None) -> set[str]:
+    return {item["kind"] for item in review_plan(project or _project(), 0, plan, 3000)}
+
+
+def test_a_chapter_that_costs_nothing_and_only_answers_is_staged_again():
+    assert {"太顺", "一直在应付"} <= _kinds(_plan()), "one price among three scenes, and nobody but others moves first"
+    better = [SCENES[0] | {"starts": "宋九", "cost": "换漏的事被老吴听见"}, *SCENES[1:]]
+    assert not {"太顺", "一直在应付"} & _kinds(_plan(better))
+    assert "一直在应付" not in _kinds(_plan(pov_character="廖三")), "through the eyes of another he need not move first"
+    bare = [{key: value for key, value in scene.items() if key not in {"starts", "cost", "size"}} for scene in SCENES]
+    assert not {"太顺", "一直在应付"} & _kinds(_plan(bare)), "a plan without these fields is the author's own"
+
+
+@pytest.mark.parametrize(("sizes", "main"), [
+    (("过场", "重头戏", "普通"), 2), (("普通", "普通", "普通"), 2), (("重头戏", "重头戏", "普通"), 2), (("", "", ""), 0),
+])
+def test_one_scene_is_the_chapters_own(sizes, main):
+    scenes = normalize_scenes([{**scene, "size": size} for scene, size in zip(SCENES, sizes, strict=True)])
+    assert main_scene(scenes, _plan()) == main
+
+
+def test_the_main_scene_gets_the_room_and_a_passage_is_kept_short():
+    plan = _plan()
+    first, main, last = scene_lengths(_project(), 0, {"plan": plan}, plan["scenes"], 3000)
+    assert main > 1500 and first < last < main
+    told = [scene_instruction("照计划写", plan["scenes"], number, "前文。", "", plan) for number in (1, 2, 3)]
+    assert "这一场是过场，写短" in told[0] and "重头戏" not in told[0]
+    assert "挡他的人至少再拦一次" in told[1] and "代价：四十贯当着同僚认下" in told[1]
+    assert "重头戏" not in told[2] and "过场" not in told[2]
+
+
+def test_what_a_chapter_cost_is_laid_before_the_next_ones_when_it_was_written():
+    plan = _plan([*SCENES, _scene("老吴起疑", cost="老吴扣下了他抄坏的那张纸")])
+    text = "他当着同僚认下四十贯，周书办盯着那枚左手印看了半天，记住了。"
+    project = _project({"id": "c1", "content": text, "plan": plan}, *({"id": f"c{n}", "content": "", "plan": {}} for n in (2, 3)))
+    assert render_owed(project, 1) == "- 第1章：四十贯当着同僚认下，周书办记住了他的左手印", "the sheet was never written about"
+    assert render_owed(project, 3) and not render_owed({**project, "chapters": [*project["chapters"], {}]}, 4)
+
+
+def test_a_hold_somebody_far_away_has_on_him_brings_nobody_on_stage():
+    plan = _plan([SCENES[0] | {"cost": "韩敬斋那边记下了他的名字"}, SCENES[1]])
+    assert on_stage(_project(), {"plan": plan}) == {"廖三"}

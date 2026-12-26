@@ -46,7 +46,7 @@ LIST_FIELDS = (
 )
 SCENE_FIELDS = (
     ("when", "时候"), ("place", "地点"), ("want", "想要"), ("obstacle", "受阻"), ("choice", "选择"), ("outcome", "结果"),
-    ("tells", "让读者弄明白"),
+    ("cost", "代价"), ("tells", "让读者弄明白"),
 )
 # So many corrected lines without a person who stood in them take him out of the chapter.
 TAKEN_OUT = 3

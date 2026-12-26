@@ -66,7 +66,8 @@ def on_stage(project: dict[str, Any], chapter: dict[str, Any]) -> set[str]:
     """Card names the scenes of this chapter's plan bring in; empty while it has no scenes.
 
     What the plan forbids, puts off, merely keeps in mind or lets the reader
-    understand names people as well, and a name there is no reason to hand the
+    understand names people as well, and so does what a scene costs (a hold
+    somebody far away now has on him); a name there is no reason to hand the
     writer that person's card.
     """
     plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
@@ -74,7 +75,7 @@ def on_stage(project: dict[str, Any], chapter: dict[str, Any]) -> set[str]:
     if not scenes:
         return set()
     text = "\n".join(str(value or "") for value in (
-        *(plan.get(key) for key in _STAGE), *(value for scene in scenes for key, value in scene.items() if key != "tells"),
+        *(plan.get(key) for key in _STAGE), *(value for scene in scenes for key, value in scene.items() if key not in {"tells", "cost"}),
     ))
     return {names[0] for item in project.get("characters", []) or []
             if (names := names_of(item)) and any(name in text for name in names)}

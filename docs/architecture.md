@@ -312,3 +312,5 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 133. 有人物卡的人第一次上场，计划里多一条“读者要知道”（`app/planning/reader_tasks.py::first_seen`，每章最多三个）：他是谁、和眼前的事有什么关系；主角不认得的，先写样子，名字等有人叫出来再用。卡上写着底细的，只提醒，不写出来。主角顶着别人的身份过日子的书，写作模型每一场都读得到这一条规矩（`app/story/lead_names.py::strangers_line`）。
 134. 每天做一次的事，跟着它多起来的数（几条、几根、几页）要照天数加（`app/story/matters.py::GROWS`）；一句话里说的是每天变多少，不拿它去核对两个时刻差多少（`app/story/clock.py::_RATE`）。
 135. 整章修改时，同一个错出在几处，解释只在头一处说一次；紧挨着的那一句已经改过，就不再逼着改旁边这一句（`app/review/chapter_edits.py`）。
+136. 章节计划的每一场多写三样（`app/planning/scenes.py`、`app/planning/price.py`）：谁先动手、付了什么代价或落下什么把柄、是重头戏还是过场。一半以上的场次写不出代价，或者没有一场是主角先动手的，就让模型重排一次；重头戏约占全章一半篇幅，写手会被告知挡他的人至少再拦一次。前三章里真的写进正文的代价，会列给后面的章，让人来讨、来用。
+137. 读者式文学评审的意见（`app/review/literary_review.py`）仍不决定过不过，但它说的毛病，下一章的计划要避开；它出的主意只作参考。

@@ -5,11 +5,12 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 
-# What happens in a scene, and last what the reader understands after it.
+# What happens in a scene; then who sets it going, what it costs, how much room it gets, and what the reader understands after it.
 STAGED_KEYS = ("when", "place", "want", "obstacle", "choice", "outcome")
-SCENE_KEYS = (*STAGED_KEYS, "tells")
+SCENE_KEYS = (*STAGED_KEYS, "starts", "cost", "size", "tells")
+MAIN, PASSING = "重头戏", "过场"
 MAX_SCENES = 6
-CHARS_PER_SCENE = 450
+CHARS_PER_SCENE = 600
 SCENE_SCHEMA = object_schema({key: {"type": "string"} for key in SCENE_KEYS}, ["choice", "outcome"])
 
 
@@ -31,6 +32,7 @@ def scene_beat(scene: dict[str, str]) -> str:
         f"受阻于{scene['obstacle']}" if scene.get("obstacle") else "",
         f"选择：{scene.get('choice', '')}",
         f"结果：{scene.get('outcome', '')}",
+        f"代价：{scene['cost']}" if scene.get("cost") else "",
         f"让读者弄明白：{scene['tells']}" if scene.get("tells") else "",
     ]
     text = "；".join(part for part in parts if part)

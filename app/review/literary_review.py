@@ -109,6 +109,6 @@ def literary_advice(project: dict[str, Any], index: int) -> str:
         return ""
     return "\n".join(
         f"- {note.get('dimension', '')}：{note.get('problem', '')}；{note.get('next_time', '')}"
-        for note in review.get("notes", [])[:2]
+        for note in review.get("notes", [])[:MAX_NOTES]
         if isinstance(note, dict)
     )

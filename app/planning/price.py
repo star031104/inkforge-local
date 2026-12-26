@@ -1,0 +1,97 @@
+"""What it costs to get through a scene, and who moves first in it.
+
+Fifteen chapters were read by an editor that only asks whether a chapter is
+any good, and it said the same of ten: whoever stood in the way let him pass
+after one question, whoever had grown suspicious did nothing about it, and
+the lead waited to be asked.  The plan was to blame: 廖三 wants a hand-print,
+he gives it, 廖三 leaves.  So a scene of the plan names what was paid for its
+outcome and who set it going, one of them gets half the room, and what is
+owed from earlier chapters is laid before the planner again.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from app.planning.scenes import MAIN, PASSING, staged_text
+from app.planning.validation import _chinese_bigrams
+from app.story.cast import names_of
+from app.story.lead_names import lead_of, told_by_him
+
+# Chapters back whose debts can still be called in, and how many of them are shown.
+OWED_BACK, OWED_LINES = 3, 6
+# This share of a planned price has to stand in the chapter: what was not written is not owed.
+WRITTEN = 0.3
+FEWEST_CHARS = 4
+_NOTHING = re.compile(r"^(?:无|没有|暂无|不必|[—\-/]+$)")
+
+
+def price(scene: dict[str, Any]) -> str:
+    """What the scene costs him; ``""`` for one that says he got away with nothing lost."""
+    text = str(scene.get("cost", "") or "").strip()
+    return "" if len(text) < FEWEST_CHARS or _NOTHING.match(text) else text
+
+
+def main_scene(scenes: list[dict[str, str]], plan: dict[str, Any]) -> int:
+    """The number of the scene that gets most of the room; 0 when the plan says nothing about sizes.
+
+    With two of them, or none, it is the one the chapter's choice and turn belong to.
+    """
+    if not any(scene.get("size") for scene in scenes):
+        return 0
+    marked = [number for number, scene in enumerate(scenes, start=1) if MAIN in scene.get("size", "")]
+    if len(marked) == 1:
+        return marked[0]
+    turn = _chinese_bigrams(f"{plan.get('key_choice', '')} {plan.get('turning_point', '')}")
+    return max(marked or range(1, len(scenes) + 1), key=lambda number: (len(turn & _chinese_bigrams(staged_text(scenes[number - 1]))), number))
+
+
+def price_findings(project: dict[str, Any], plan: dict[str, Any], scenes: list[dict[str, str]]) -> list[tuple[str, str]]:
+    """``(kind, message)`` for a chapter nobody makes difficult, or in which the lead only answers."""
+    if not any(scene.get("cost") or scene.get("starts") for scene in scenes):
+        return []  # a plan from before these fields, or the author's own
+    found = []
+    paid = [scene for scene in scenes if price(scene)]
+    if len(paid) * 2 < len(scenes):
+        found.append(("太顺", (
+            f"{len(scenes)} 场里只有 {len(paid)} 场写得出他付了什么。挑阻力最硬的一两场，让挡他的人多拦一步再让，"
+            "或者干脆没有让；写明换走了什么、落下什么把柄（写进 cost），不动后面各章还要用的东西"
+        )))
+    names = names_of(lead_of(project))
+    if names and told_by_him(project, {"plan": plan}, names) and not any(name in scene.get("starts", "") for name in names for scene in scenes):
+        found.append(("一直在应付", (
+            f"没有一场是{names[0]}先动手的：至少改一场，由他去要、去换、去套话、去拦，哪怕没有成（starts 写他的名字）"
+        )))
+    return found
+
+
+def render_owed(project: dict[str, Any], index: int) -> str:
+    """What the last chapters cost him and really wrote down, for somebody to call in."""
+    lines = []
+    for number in range(max(0, index - OWED_BACK), index):
+        chapter = project["chapters"][number]
+        plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
+        there = _chinese_bigrams(str(chapter.get("content", "") or ""))
+        for scene in plan.get("scenes") or []:
+            text = price(scene) if isinstance(scene, dict) else ""
+            words = _chinese_bigrams(text)
+            if words and len(words & there) >= WRITTEN * len(words):
+                lines.append(f"- 第{number + 1}章：{text}")
+    return "\n".join(lines[-OWED_LINES:])
+
+
+def scene_weight(scene: dict[str, str], number: int, main: int) -> float:
+    """How much room a scene gets next to an ordinary one."""
+    if number == main:
+        return 1.9
+    return 0.6 if PASSING in scene.get("size", "") else 1.0
+
+
+def main_note(scenes: list[dict[str, str]], plan: dict[str, Any], number: int) -> str:
+    """A word to the writer of the chapter's main scene, and of one that is only a passage."""
+    if number == main_scene(scenes, plan):
+        return (
+            "这是本章的重头戏，篇幅最多。挡他的人至少再拦一次，每个来回都要变：换一种拦法、加一个条件、露出一点别的打算，"
+            "同一句话不说第二遍；他拿定主意以前，让读者看见他舍不得的是什么。"
+        )
+    return "这一场是过场，写短：只写清那一件变化，不铺开。" if PASSING in scenes[number - 1].get("size", "") else ""

@@ -18,6 +18,7 @@ from typing import Any
 
 from app.planning.comparisons import closing_words
 from app.planning.danger import danger_passage, greatest_danger, tells
+from app.planning.price import main_scene, scene_weight
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
 from app.story.anchors import lead_past, touches
@@ -33,7 +34,9 @@ TOLD = 0.2
 SPOKEN_OF = 0.3
 FEWEST_PAIRS = 4
 # What a scene has to make clear besides its own business needs lines of its own.
-ROOM_PER_TASK, MOST_ROOM = 0.25, 1.5
+ROOM_PER_TASK, MOST_ROOM = 0.25, 2.2
+# The first scene of somebody who wakes up in the life of another.
+WAKING_ROOM = 1.5
 FEWEST_CHARS = 320
 # The first word about a day has explained it when it names whose day it is and this share of what happens on it.
 EXPLAINED = 0.3
@@ -256,11 +259,14 @@ def _wakes_as_another(index: int, chapter: dict[str, Any]) -> str:
 def scene_lengths(
     project: dict[str, Any], index: int, chapter: dict[str, Any], scenes: list[dict[str, str]], target: int,
 ) -> list[int]:
-    """The chapter's length shared out: a scene that has more to make clear gets more of it."""
+    """The chapter's length shared out: most to its main scene, and more to one that has more to make clear."""
     placed = [_scene_of(task, scenes) for task in reader_tasks(project, index, chapter)]
-    weights = [min(MOST_ROOM, 1 + ROOM_PER_TASK * placed.count(number)) for number in range(1, len(scenes) + 1)]
+    main = main_scene(scenes, chapter["plan"] if isinstance(chapter.get("plan"), dict) else {})
+    weights = [
+        min(MOST_ROOM, scene_weight(scene, number, main) + ROOM_PER_TASK * placed.count(number)) for number, scene in enumerate(scenes, start=1)
+    ]
     if scenes and _wakes_as_another(index, chapter):
-        weights[0] = MOST_ROOM
+        weights[0] = max(weights[0], WAKING_ROOM)
     return [max(FEWEST_CHARS, round(target * weight / sum(weights))) for weight in weights]
 
 

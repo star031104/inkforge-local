@@ -53,6 +53,7 @@ from app.planning.opening import author_block
 from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
+from app.planning.price import render_owed
 from app.planning.reader_tasks import first_seen, first_told
 from app.planning.route_validation import volume_beat
 from app.planning.scenes import normalize_scenes, scene_beat
@@ -235,8 +236,10 @@ def build_planning_handlers(
     {previous_ending_text(project, index) or '（本章之前没有正文）'}
     【近章推进方式】
     {render_recent_moves(project, index) or '（暂无记录）'}
-    【上一章的文学评审（只作参考）】
+    【读者读完上一章的意见（说的毛病本章不要再犯；出的主意只作参考，和路线、事实冲突就不用）】
     {literary_advice(project, index) or '（暂无）'}
+    【前面几章付出的代价、落下的把柄（该有人来讨、来用；已经有了下文的不再提）】
+    {render_owed(project, index) or '（暂无）'}
     【参考写法（只用于安排场面）】
     {(render_structure_hints(project) if craft_setting(project, 'craft_study', body.config) else '') or '（未启用）'}
     【相关记忆】
@@ -264,7 +267,7 @@ def build_planning_handlers(
                     {"role": "user", "content": context},
                 ],
                 temperature=0.25,
-                max_tokens=2200,
+                max_tokens=2800,
                 timeout_seconds=180,
                 validate=require_schema(
                     "goal",
