@@ -7,13 +7,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.story.daily import day_by_day, on_the_day
+from app.story.daily import beside, day_by_day, on_the_day
 from app.story.sums import work_sums
 
 SOURCE = "scales"
 TITLE = "尺度（全书照此换算）"
 # Knowing what the writer reckons with is not the same as having measured it.
-UNKNOWN = "这是写作时换算用的底：人物没有量过、问过的，不能张口就说出来。"
+UNKNOWN = "这是写作时换算用的底：人物没有量过、问过的，不能张口就说出来；做一件活要多久，写的是熟手平常的快慢，带伤、手生、返工的照情形多算。"
 
 
 def scales_entry(project: dict[str, Any]) -> dict[str, Any] | None:
@@ -36,3 +36,8 @@ def render_scales(project: dict[str, Any], *, days: bool = False) -> str:
 def scales_today(project: dict[str, Any], today: str) -> str:
     """What the hours and gaps that move with the days come to on the day of one chapter."""
     return on_the_day(render_scales(project), today)
+
+
+def scales_beside(project: dict[str, Any], today: str) -> str:
+    """The same for the day before and the day after."""
+    return beside(render_scales(project), today)

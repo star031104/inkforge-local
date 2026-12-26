@@ -90,8 +90,8 @@ def _exact_times(text: str) -> list[ClockTime]:
     return list({time.text: time for time, _start, _end in read if time.exact}.values())
 
 
-def _length(match: re.Match[str]) -> tuple[int, int]:
-    """Shortest and longest number of minutes the words can mean."""
+def _length(match: re.Match[str], over: float = 0.75) -> tuple[int, int]:
+    """Shortest and longest number of minutes the words can mean; ``over`` is how far 一个多时辰 goes beyond the one."""
     unit = 120 if match["unit"] == "时辰" else 15
     if match["part"]:
         low, high = {"半": (0.5, 0.5), "大半": (0.55, 0.95), "小半": (0.2, 0.5)}[match["part"]]
@@ -99,7 +99,7 @@ def _length(match: re.Match[str]) -> tuple[int, int]:
         low = high = _COUNT[match["count"]] + (0.5 if match["half"] or match["more"] == "半" else 0)
     if match["many"] or match["more"] in {"多", "有余", "出头", "开外"}:
         # One and a bit is never just one: a table that made 八刻 of 一个多时辰 put the whole plan right by it.
-        low, high = low + 0.125, high + 0.75
+        low, high = low + 0.125, high + over
     if match["about"]:
         low -= 0.4
     return int(low * unit), int(high * unit)
@@ -256,6 +256,9 @@ class ClockShift:
         return {"quote": quote, "said": said, "time": self.time.text, "right": self.span, "distance": distance}
 
 
+# Where the program has to settle on a figure, one and a bit is one and a half at the most: a table took 十五刻
+# for 一个多时辰, nearly two, and the water had come and gone before anybody stood on the dyke.
+A_BIT = 0.5
 # From one day to the next such a time moves by three quarters; a first measurement may be half an 时辰 out.
 NEAR = 60
 ANOTHER_TURN = 480
@@ -285,7 +288,7 @@ def clock_shifts(text: Any) -> list[ClockShift]:
         start, end = next((start, end) for time, start, end in clock_times(line) if time.text == times[0].text)
         days = re.findall(MONTH_DAY, line[:start])
         found.append(ClockShift(
-            times[0], "早" in before or "提前" in before, *_length(first), first[0], days[-1] if days else "",
+            times[0], "早" in before or "提前" in before, *_length(first, A_BIT), first[0], days[-1] if days else "",
             frozenset(_near_words(line, start, end) & _near_words(line, first.start(), first.end())),
         ))
     return found

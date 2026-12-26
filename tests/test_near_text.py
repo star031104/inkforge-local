@@ -5,7 +5,7 @@ import asyncio
 
 from app.planning.service import build_planning_handlers
 from app.review.audit_service import _near_block
-from app.review.focused_critics import BLOCK_LABELS, run_focused_critics
+from app.review.focused_critics import BLOCK_LABELS, NEAR_CHECKER, NOTHING_BEFORE, run_focused_critics
 from app.review.second_look import second_look
 from app.storage.schema.project import default_project
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE
@@ -109,7 +109,7 @@ def test_the_sentences_a_draft_has_from_the_chapter_before():
     project = _book()
     block = _near_block(project, 3, f"新的一天。{SAID[3]}老周出门去了。")
     assert block.startswith("【草稿里和原文一字不差的几处") and "老周没有应声只把门闩轻轻插上" in block.split("\n")[1] and SAID[2] in block
-    assert _near_block(project, 3, "他带上三吊钱出门去了。") == render_near(project, 3) and _near_block(project, 0, "开头。") == ""
+    assert _near_block(project, 3, "他带上三吊钱出门去了。") == render_near(project, 3)
 
 
 READER = "你是记性最好的那种读者"
@@ -148,12 +148,22 @@ def test_a_reader_with_the_last_chapters_in_mind_reads_beside_the_others():
     assert issue["checker"] == "near" and issue["authority_evidence"] == SAID[3]
     assert {"checker": "near", "status": "completed", "issues": 1} in result["checkers"]
     _result, _warnings, asked = _audit({"issues": []}, blocks={**BLOCKS, "near": ""}, budget="merged")
-    assert len(asked) == 1, "the first chapter has nothing before it"
+    assert len(asked) == 1, "a small window has no room for such a reader"
+
+
+def test_the_first_chapter_is_read_for_what_makes_no_sense():
+    unclear = {
+        **AGAIN, "category": "读不通", "message": "读不通：门闩在老周手里，说话的却是伙计", "authority_evidence": "他等了一阵，转身去还那三吊钱。",
+    }
+    assert _near_block(_book(), 0, "开头。") == NOTHING_BEFORE
+    result, _warnings, asked = _audit({"issues": [unclear]}, blocks={**BLOCKS, "near": NOTHING_BEFORE}, budget="merged")
+    [task] = [messages[-1]["content"] for messages in asked if READER in messages[-1]["content"]]
+    assert NOTHING_BEFORE in task and "读不通" in task and [item["message"] for item in result["issues"]] == [unclear["message"]]
 
 
 def test_when_he_fails_the_audit_still_counts():
     result, warnings, _asked = _audit(ValueError("没有写完"), budget="merged")
-    assert result["issues"] == [] and result["verdict"] == "pass" and any("和前两章接不接" in text for text in warnings)
+    assert result["issues"] == [] and result["verdict"] == "pass" and any(NEAR_CHECKER.label in text for text in warnings)
     assert {"checker": "near", "status": "failed"} in result["checkers"]
 
 

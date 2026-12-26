@@ -53,7 +53,7 @@ from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.review.local_quality import local_quality_check
 from app.writing.craft_settings import craft_setting
 from app.review.experience_bank import record_audit_issues
-from app.review.focused_critics import block_cap, choose_budget, run_focused_critics, score_critic_risk
+from app.review.focused_critics import NOTHING_BEFORE, block_cap, choose_budget, run_focused_critics, score_critic_risk
 from app.story.hook_ledger import due_hooks, hook_ending_check, planned_hook, render_hooks_for_audit
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.story.temporal_context import chapter_context
@@ -69,6 +69,8 @@ def _cast_names(project: dict[str, Any]) -> list[str]:
 
 def _near_block(project: dict[str, Any], index: int, draft: str) -> str:
     """The last two chapters for the critic who has them in mind, and where the draft has their very words."""
+    if not index:
+        return NOTHING_BEFORE
     near = render_near(project, index)
     same = copied_from(near, draft)
     hint = f"【草稿里和原文一字不差的几处，逐处看是不是又来一遍；照抄的文书、告示、约定好的话不算】\n{'；'.join(same)}\n\n" if same else ""

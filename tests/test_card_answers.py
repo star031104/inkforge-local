@@ -5,7 +5,7 @@ import asyncio
 from types import SimpleNamespace
 
 from app.director import master
-from app.planning.answers import with_fates
+from app.planning.answers import telltale_things, with_fates
 from app.planning.card_answers import card_rows, settle_card_answers
 from app.planning.volume_agree import agree_volumes, volume_rows
 
@@ -95,6 +95,17 @@ def test_what_it_has_left_on_him_is_a_habit_others_see():
     assert changed["characters"][1]["mannerisms"] == habit, "one habit, whatever the second reading adds"
     assert "mannerisms" not in changed["characters"][0] and f"韩敬斋平日里看得见的样子：{habit}" in notes[0]
     assert "【和谜底一起想好的细节】" not in _agree(BARE)[2][0]
+
+
+def test_his_habit_does_not_show_what_he_is_to_be_known_by():
+    """每过宇字塘便停步，抬手摸一摸腰间那半块牌: whoever holds the other half has done it, and the first chapter showed him with it."""
+    own = {"name": "韩敬斋", "number": 2, "knows": "他用半块潮牌约宋九上过望潮台", "shows": "每过宇字塘便停步，抬手摸一摸腰间那半块牌"}
+    changed, _notes, asked = _agree({**BARE, "newcomers": [NEW], "own": [own]})
+    assert changed["characters"][1]["mannerisms"] == "每过宇字塘便停步"
+    nothing_left, _notes, _asked = _agree({**BARE, "newcomers": [NEW], "own": [{**own, "shows": "夜里总摸出那半块牌来看"}]})
+    assert "mannerisms" not in nothing_left["characters"][1]
+    assert telltale_things(SPEC) == ["半块"] and telltale_things("那把断刀在谁身上，谁就是当晚的人。") == []
+    assert telltale_things("那把断刀在谁身上，就是谁开的门。") == ["断刀"]
 
 
 def test_who_did_it_carries_his_reasons_and_hears_nothing_new_about_his_own_deed():

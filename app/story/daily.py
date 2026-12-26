@@ -35,6 +35,9 @@ _ROUND = re.compile(rf"(?P<what>[^：；。]{{1,30}})：每(?P<step>{_N})天一�
 # Two tables that lie the same distance apart from the first day to the last.
 _STEADY = re.compile(rf"(?P<what>[^：；。]{{1,30}})：天天都是(?P<value>{_N})(?P<unit>刻)")
 _FIGURE = re.compile(rf"^(?P<value>{_N})个?(?P<unit>[^\d，；。]{{1,3}})$")
+# 0.5刻, 半刻: next to nothing on the first day, and the clock of the book has nothing smaller than one.
+_NEXT_TO_NOTHING = re.compile(r"^(?:0?[.．]\d+|零点[一二三四五六七八九]|半)个?")
+_BROKEN = re.compile(r"(?<=\d)[.．]\d+|(?<=.)半(?=.{0,2}$)")
 # 官历比实际晚: whoever knows the real hour knows what the other table says.
 _AGAINST = re.compile(r"(?P<whose>[^比：；。]{1,12})比[^早晚]{1,12}(?P<way>[早晚])$")
 # 官历上的潮时 is the table itself, not what really comes.
@@ -48,8 +51,6 @@ _WHICH_TURN = re.compile(r"第[一二两]次|头一?[次回]")
 _TWO = re.compile(r"^(?P<left>[^比]{1,12})比(?P<right>[^早晚比]{1,12})(?P<way>[早晚])[来到]?$")
 # These characters say nothing about what a line is about.
 _NO_MATTER = frozenset("时刻日天夜早晚的一了到")
-# 一个多时辰: three quarters over the full hour, where the author leaves it open.
-MORE = 45
 # 把误差从四刻缩到七刻 took how far the calendar is out for how badly he measures, and the reading made it grow.
 APART = "上面两套时刻差多少，说的是写着的和真的差多少，不是谁量错了多少。人量得准不准（误差）另外写，越量越小。"
 # 一个时辰，即八刻; 一个时辰零三刻; 半个时辰; 十一刻.
@@ -88,6 +89,11 @@ def _whole(item: dict[str, Any], key: str, unit: str) -> int:
     return read_number(match["value"]) if match else 0
 
 
+def _figure(value: str) -> re.Match[str] | None:
+    """九刻, 9刻, 八刻半 as a whole number with its unit; 0.5刻 is the least there is, one."""
+    return _FIGURE.match(_BROKEN.sub("", _NEXT_TO_NOTHING.sub("一", value)))
+
+
 _ITS_DAY = re.compile(r"^(?:[\u4e00-\u9fff]{2,4}年)?[正一二三四五六七八九十冬腊]{1,2}月[初廿卅]?[一二三四五六七八九十]{1,3}[日号]?(?:那天|当天|当日|的)*")
 
 
@@ -117,7 +123,7 @@ def daily_line(item: dict[str, Any], fixed: Iterable[tuple[str, str]] = ()) -> t
         return f"{what}：{day}在{value}，每天往{way}推{_count(step)}刻" + (f"，一昼夜{_count(often)}回" if 1 < often <= 4 else ""), ""
     if kind != "数目":
         return "", f"daily 里“{what}”的 kind 只能写 时刻、数目、周期"
-    day2, first, last = _field(item, "day2"), _FIGURE.match(_field(item, "value")), _FIGURE.match(_field(item, "value2"))
+    day2, first, last = _field(item, "day2"), _figure(_field(item, "value")), _figure(_field(item, "value2"))
     if not first or not last or first["unit"] != last["unit"] or (days_between(day, day2) or 0) <= 0 or _first(day2) is None:
         return "", f"daily 里“{what}”的 value 和 value2 写成数目加同一个单位，day2 是 day 以后的一天，写到几月几日"
     return (
@@ -146,10 +152,14 @@ def _distances(text: str, day: str) -> Iterator[tuple[re.Match[str], int]]:
             yield match, read_number(match["value"])
 
 
-def _apart(lines: Iterable[str], shift: ClockShift) -> int:
-    """How many quarters lie between the author's two hours: what the table says itself where that can be, or a figure that fits."""
+def _apart(lines: Iterable[str], shift: ClockShift) -> tuple[int, bool]:
+    """How many quarters lie between the author's two hours, and whether the table says so itself.
+
+    What it says is taken where that can be; otherwise it is a figure that fits.
+    """
     said = (quarters for _match, quarters in _distances("；".join(lines), shift.day) if shift.low <= quarters * QUARTER <= shift.high)
-    return next(said, (shift.low + min(MORE, (shift.high - shift.low) // 2)) // QUARTER)
+    given = next(said, 0)
+    return given or -(-(shift.low + shift.high) // (2 * QUARTER)), bool(given)
 
 
 def steady_line(what: str, comes_to: str, shifts: list[ClockShift]) -> str:
@@ -166,14 +176,18 @@ def steady_line(what: str, comes_to: str, shifts: list[ClockShift]) -> str:
     return _paper_first(f"{what}：天天都是{_count(quarters)}刻", shifts) if quarters else ""
 
 
-def _out_by(match: re.Match[str], shift: ClockShift, quarters: int) -> int:
-    """How many minutes a line has to be moved to meet the author's day, the short way round; 0 for one that does."""
+def _out_by(match: re.Match[str], shift: ClockShift, quarters: int, given: bool) -> int:
+    """How many minutes a line has to be moved to meet the author's day, the short way round; 0 for one that does.
+
+    ``given``: the table says itself how far the two lie apart.  Its hour then
+    has to agree with it: that is the sum over a hundred days that goes wrong.
+    """
     hours, own = _minutes(match, shift.day), shift.time.start
     if _WRITTEN.search(match["what"]):
         wanted, near = own, 0
     else:
         wanted, near = own + quarters * QUARTER * (-1 if shift.early else 1), QUARTER
-        if any(shift.low <= (own - hour if shift.early else hour - own) % DAY <= shift.high + QUARTER for hour in hours):
+        if not given and any(shift.low <= (own - hour if shift.early else hour - own) % DAY <= shift.high for hour in hours):
             return 0
     moved = min(((wanted - hour + DAY // 2) % DAY - DAY // 2 for hour in hours), key=abs, default=0)
     return moved if abs(moved) > near else 0
@@ -231,12 +245,12 @@ def meet_author(lines: Iterable[str], shifts: Iterable[ClockShift]) -> tuple[lis
                 kept[place] = _off_the_paper(match, shift)
             changed.append(f"表里只有“{rows[0][1]['what']}”，没有真正来的时刻：换成真的那一个，写着的由两套差多少算出来")
             rows = _rows_about(kept, shift)
-        quarters = _apart(kept, shift)
+        quarters, given = _apart(kept, shift)
         for written in (False, True):
             group = [(place, match) for place, match in rows if bool(_WRITTEN.search(match["what"])) is written]
             if not group:
                 continue
-            if not (moved := _out_by(_leader([match for _place, match in group], shift), shift, quarters)):
+            if not (moved := _out_by(_leader([match for _place, match in group], shift), shift, quarters, given)):
                 continue
             for place, match in group:
                 begins = clock_label((_start(match["value"]) or 0) + moved)
@@ -408,6 +422,19 @@ def _on(text: str, today: str) -> Iterator[tuple[str, str]]:
 def on_the_day(text: str, today: str) -> str:
     """What the moving numbers of the table come to on the day of a chapter."""
     return "；".join(f"{what}：{said}" for what, said in _on(text, today) if said) if _first(today) else ""
+
+
+def beside(text: str, today: str) -> str:
+    """The same for the day before and the day after, when the table has an hour that moves on.
+
+    A page of the calendar shows more than one day, and whoever had only
+    today's figure wrote the fourth and the sixth down with the same hour.
+    """
+    if not _HOUR.search(text) or not _first(today):
+        return ""
+    return "　".join(
+        f"{day}，{said}" for day in (later_day(today, -1), later_day(today, 1)) if day and (said := on_the_day(_ROUND.sub("", text), day))
+    )
 
 
 def day_by_day(text: str) -> str:

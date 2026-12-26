@@ -301,6 +301,16 @@ def telltales(text: Any) -> list[str]:
     return list(dict.fromkeys(_TELLTALE.findall(str(text or ""))))
 
 
+# 另外, 那, 剩下的 only point at the thing.
+_POINTING = re.compile(r"^(?:另外|另|剩下|其余|余下|那|这|此)的?")
+
+
+def telltale_things(text: Any) -> list[str]:
+    """What such a person has in his hands, by its last two characters: 半块 of 另外半块在谁手里."""
+    things = (_POINTING.sub("", sign.partition("在谁")[0])[-2:] for sign in telltales(text))
+    return list(dict.fromkeys(thing for thing in things if len(thing) == 2))
+
+
 def _doubts(project: dict[str, Any], answers: list[dict[str, Any]], cleared: dict[str, dict[str, str]]) -> list[str]:
     """What the program sees in the first answers: whose office stands there, and whether the author clears them."""
     lines = []

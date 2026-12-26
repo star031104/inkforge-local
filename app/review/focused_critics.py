@@ -112,17 +112,24 @@ ALL_CHECKERS: tuple[Checker, ...] = (*CHECKERS, DEBATE_CHECKER)
 # asked on its own, beside the others: ledgers hold what somebody thought worth
 # writing down, the reader remembers the page.
 NEAR_CHECKER = Checker(
-    "near", "和前两章接不接",
-    "下面是读者刚读完的原文，接着就读这一份草稿。你是记性最好的那种读者，只找两类问题，先报要紧的。\n"
+    "near", "接不接得上、读不读得通",
+    "下面是读者刚读完的原文，接着就读这一份草稿。你是记性最好的那种读者，只找三类问题，先报要紧的。\n"
     "一类是接不上：东西在谁手里、放在哪里、坏没坏、有几件；人在哪里、谁在场、谁已经走了；哪只手伤了、好到哪一步；"
     "哪句话是谁说的、哪件事是谁做的；说定的话、约好的日子、欠的数目；谁已经知道、谁还不知道；彼此怎么称呼。"
     "原文写得清清楚楚，草稿写成另一样，中间又没有交代怎么变的，报 medium，authority_evidence 抄原文里的那一句。\n"
     "一类是又来一遍：原文里演过、讲过、算过的事，草稿又从头来一遍（回忆、解释、算账、盘问、劝说），读者没有得到一点新东西，"
     "报 medium，message 以“又来一遍”开头；同一个比喻、同一句话、同一个手势又拿来写同样的意思，报 low。"
     "authority_evidence 抄原文里的那一句，evidence_ids 列出草稿里重复的几句，suggestion 写删成半句，或者换成什么。\n"
-    "只提到一句、接着用它往前走一步，不算又来一遍；一个人的口头禅、手艺上的动作、天天要做的活，不算重复。",
+    "只提到一句、接着用它往前走一步，不算又来一遍；一个人的口头禅、手艺上的动作、天天要做的活，不算重复。\n"
+    "一类是读不通：不看原文，照字面从头往下读，读到这里要停下来倒回去看。只算这几种：照字面的意思和本稿别处相反（受了伤写成没有了，放下了又写还拿着）；"
+    "分不清是谁在说话、说的是谁，或者说话的人把别人管的事、做的事认成自己的；一段工夫里时间走得不一样（只过了一小会儿，日头却走了半天）；"
+    "手里的东西、身上的动作接不上（一只手同时做两件事，交出去的东西又从自己怀里拿出来）；他这么做的理由和他刚想的、刚说的正相反。"
+    "报 medium，message 以“读不通”开头，写明会读成什么、本来想说什么，authority_evidence 抄本稿里和它对不上的那一句。"
+    "含蓄、省略、留白、有意不说破，都不算读不通。",
     ("near",),
 )
+# A book's first chapter has nothing in front of it and is read through all the same.
+NOTHING_BEFORE = "（这是全书第一章，前面没有原文：前两类都不用查，只查读不通的地方。）"
 
 
 def active_checkers(blocks: dict[str, str]) -> tuple[Checker, ...]:

@@ -351,6 +351,50 @@ def test_second_look_is_skipped_or_harmless():
     assert len(outcome["kept"]) == 1 and "复判未完成" in outcome["warnings"][0]
 
 
+def _appeal(answer, base_url: str = "https://api.example.com/v1") -> tuple[dict, list]:
+    """The first finding is withdrawn with an excuse, the second is kept; ``answer`` is what the third reader says to the excuse."""
+    asked = []
+
+    async def completion(settings, messages, **_kwargs):
+        asked.append((settings["_critic_budget"], messages[-1]["content"]))
+        if len(asked) == 1:
+            return {"results": [
+                {"id": "I1", "verdict": "reject", "check": "可以指另一把钥匙"},
+                {"id": "I2", "verdict": "keep", "check": "对不上", "authority": "潮房钥匙一直在宋九手里"},
+            ]}, []
+        if isinstance(answer, Exception):
+            raise answer
+        return {"results": answer}, []
+
+    outcome = asyncio.run(second_look(
+        {"base_url": base_url}, [_issue(1), _issue(2)], BLOCKS, number_draft(DRAFT), draft=DRAFT, system="审校", completion=completion,
+    ))
+    return outcome, asked
+
+
+def test_an_excuse_is_judged_by_somebody_who_did_not_make_it():
+    """Two readers had it that two nights in a row the water may come at the same hour, and a real mistake went into the book."""
+    outcome, asked = _appeal([{"id": "[I1]", "verdict": "keep", "check": "全书只有一把", "authority": "潮房钥匙一直在宋九手里"}])
+    assert [item["issue_id"] for item in outcome["kept"]] == ["I1", "I2"] and outcome["dismissed"] == [] and outcome["calls"] == 2
+    assert outcome["kept"][0]["second_look"] == CONFIRMED and outcome["kept"][0]["second_look_note"] == "全书只有一把"
+    label, prompt = asked[1]
+    assert label == "appeal" and "撤回的理由：可以指另一把钥匙" in prompt and "撤回的复核" in prompt
+    assert "[I2]" not in prompt and "撤回的理由：" not in asked[0][1], "only what was withdrawn, and only the third reader sees why"
+
+
+@pytest.mark.parametrize("answer", [[{"id": "I1", "verdict": "reject", "check": "正文写了两把"}], [], ValueError("模型输出不是 JSON")])
+def test_a_withdrawal_stands_unless_somebody_says_otherwise(answer):
+    outcome, _asked = _appeal(answer)
+    assert [item["issue_id"] for item in outcome["kept"]] == ["I2"]
+    assert outcome["dismissed"][0]["reason"] == "可以指另一把钥匙"
+    assert bool(outcome["warnings"]) is isinstance(answer, Exception)
+
+
+def test_a_local_model_is_asked_only_once():
+    outcome, asked = _appeal([{"id": "I1", "verdict": "keep"}], "http://127.0.0.1:1234/v1")
+    assert len(asked) == 1 and outcome["calls"] == 1 and len(outcome["dismissed"]) == 1
+
+
 def test_audit_counts_only_what_survives_the_second_look():
     _last_runs.clear()
 

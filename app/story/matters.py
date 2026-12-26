@@ -20,7 +20,7 @@ from app.story.calendar import days_between, later_day, parse_story_dates
 from app.story.clock import clock_orders
 from app.story.day_count import day_table, distance_label, read_number
 from app.story.memory import lexical_similarity, relevance
-from app.story.scales import scales_today
+from app.story.scales import scales_beside, scales_today
 from app.story.season import season_line
 from app.story.standing_errors import render_standing_errors
 
@@ -307,9 +307,10 @@ def render_reckoning(project: dict[str, Any], index: int, *texts: str) -> str:
     # 鼓是卯时三刻敲的，历上写卯时 is late, whatever the next sentence calls it.
     orders = clock_orders("\n".join(texts))
     wrong = render_standing_errors(project, index)
-    moving = scales_today(project, today)
+    moving, near = scales_today(project, today), scales_beside(project, today)
     return "\n".join(part for part in (
         f"前面几章里写错、还没有改的地方（不要跟着写，也不能拿来当依据）：\n{wrong}" if wrong else "",
         season_line(project, today), table, f"照尺度表推到今天（程序已经算好，直接用；人物没有量过、问过的，不能张口就说）：{moving}" if moving else "",
+        f"挨着的两天（历书、旧簿上一天一个时刻，写到哪一天用哪一天的，没有两天是一样的）：{near}" if near else "",
         f"正文比较过的时刻：{'；'.join(orders)}" if orders else "", f"没办完的事：\n{matters}" if matters else "",
     ) if part)

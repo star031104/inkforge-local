@@ -11,7 +11,7 @@ from app.planning.opening import author_block
 from app.planning.scales import _OPEN, _said, settle_scales
 from app.story.authority_text import render_lore
 from app.story.clock import clock_shifts
-from app.story.daily import against_author, daily_line, meet_author, on_the_day
+from app.story.daily import against_author, beside, daily_line, meet_author, on_the_day
 from app.story.matters import render_reckoning
 from app.story.scales import SOURCE, render_scales
 from app.story.sums import work_sums
@@ -135,7 +135,7 @@ def test_a_moving_figure_is_held_against_the_author():
     entry, _notes = asyncio.run(settle_scales(_project(planning=FIXED), twice))
     assert "潮每天往后推 天天在变" in refused[0]
     assert "表里只有一套" in refused[1] and "官颁潮历比实际晚：六月三十是三刻，一天天变到八月十八的十一刻" in refused[1]
-    assert "该在九刻到十四刻之间" in refused[2] and "写到几月几日" in refused[3]
+    assert "该在九刻到十二刻之间" in refused[2] and "写到几月几日" in refused[3]
     assert "大潮：每十五天一回，定波七年八月十八是其中一回" in entry["content"], "the author's day is one of its days"
     assert "申时初刻" not in entry["content"] and "大潮潮头：八月十八在午时初刻" in entry["content"], "the hour is worked out from the author's own"
 
@@ -153,12 +153,17 @@ def test_an_hour_begun_in_may_meets_the_authors_day_in_august():
 
 @pytest.mark.parametrize(("row", "begins"), [
     ({"what": "官历涨潮", "day": "五月初三", "value": "辰时六刻"}, "辰时初刻"),  # the table itself meets the hour written in it
-    ({"what": "大潮潮头", "day": "八月十八", "value": "巳时正刻"}, "巳时正刻"),  # early enough as it is
+    ({"what": "大潮潮头", "day": "八月十八", "value": "巳时七刻"}, "巳时七刻"),  # early enough as it is
     ({"what": "渡船开船", "day": "五月初三", "value": "辰时六刻"}, "辰时六刻"),  # not what the author's hour is about
 ])
 def test_only_what_misses_the_authors_day_is_begun_anew(row, begins):
     given, real = (daily_line({"kind": "时刻", "step": "3", "times": "2", **item})[0] for item in (row, TIDE))
     assert meet_author([given, real], clock_shifts(SPEC))[0] == [given.replace(row["value"], begins), real]
+
+
+def test_an_hour_and_a_bit_is_not_nearly_two():
+    early = daily_line({**TIDE, "value": "巳时正刻"})[0]
+    assert meet_author([early], clock_shifts(SPEC))[0] == [early.replace("巳时正刻", "午时初刻")]
 
 
 def test_a_table_with_only_the_official_hour_is_turned_into_the_real_one():
@@ -178,6 +183,37 @@ def test_two_clocks_the_other_way_round_say_the_same():
     assert "官历写的是涨潮时刻丑时三刻、未时三刻，落潮时刻" in on_the_day("；".join(told), "八月十八"), "for each of the two"
     wrong_way = "官历比实际早：五月初三是两刻，一天天变到八月十八的十一刻"
     assert meet_author([wrong_way], clock_shifts(SPEC))[0] == [wrong_way.replace("早", "晚")], "the author says which of them is late"
+
+
+def test_a_page_with_more_than_one_day_on_it_has_more_than_one_hour():
+    """初四写寅时七刻涨，初六也是一样: whoever copied the calendar down knew what it says today, and nothing else."""
+    tide = "涨潮时刻：八月十八在午时初刻，每天往后推三刻，一昼夜两回；官历比实际晚：五月初三是两刻，一天天变到八月十八的十一刻；换班：每七天一回，五月初三是其中一回"
+    before, after = beside(tide, "定波七年八月十八").split("　")
+    assert before.startswith("八月十七，涨潮时刻：") and "巳时五刻" in before and after.startswith("八月十九，涨潮时刻：") and "午时三刻" in after
+    assert "官历写的是" in before and "换班" not in before, "only what has an hour of its own every day"
+    assert beside("水位：五月初三是三尺，一天天变到八月十八的九尺", "五月初六") == "" == beside(tide, "")
+
+
+def test_next_to_nothing_on_the_first_day_is_an_answer():
+    """0.5刻 was sent back, the example beside the refusal was copied, and the water came nearly two hours early instead of one and a bit."""
+    tide = {"kind": "时刻", "what": "平潮", "day": "五月初三", "value": "寅时一刻", "step": "3刻", "times": "2"}
+    answer = {**TABLE, "daily": [{**GAP, "value": "0.5刻", "value2": "9刻"}, tide]}
+
+    async def completion(_settings, _messages, *, validate, **_options):
+        validate(answer)
+        return answer, []
+
+    entry, notes = asyncio.run(settle_scales(_project(planning=FIXED), completion))
+    assert "官历比实际晚：五月初三是一刻，一天天变到八月十八的九刻" in entry["content"]
+    assert "平潮：五月初三在寅时七刻" in entry["content"], "the sum over a hundred days gives way to the figure he was given"
+    assert notes[-1].endswith("平潮：午时两刻、子时两刻；官历比实际晚：九刻，合一个时辰零一刻，官历写的是丑时三刻、未时三刻")
+
+
+@pytest.mark.parametrize(("value", "counts"), [("半刻", "一刻"), ("八刻半", "八刻"), ("8.5刻", "八刻"), ("三个", "三个"), ("十二刻", "十二刻")])
+def test_a_figure_with_a_half_in_it_is_a_whole_number(value, counts):
+    unit = counts[-1]
+    line, wrong = daily_line({**GAP, "value": value, "value2": f"20{unit}"})
+    assert f"五月初三是{counts}，" in line and not wrong
 
 
 @pytest.mark.parametrize("step", ["三刻半", "3.5", "每天三刻", "3"])
@@ -213,7 +249,7 @@ def test_a_distance_that_was_all_there_on_the_first_day_grows(given):
     assert "五月初三是三刻" not in entry["content"], "here the author says himself that it is the same every time"
 
 
-@pytest.mark.parametrize(("quarters", "wrong"), [("8刻", True), ("9刻", False), ("14刻", False), ("15刻", True)])
+@pytest.mark.parametrize(("quarters", "wrong"), [("8刻", True), ("9刻", False), ("12刻", False), ("15刻", True)])
 def test_an_hour_and_a_bit_is_more_than_an_hour(quarters, wrong):
     """一个多时辰 stood in the table as 八刻, and then the plan was put right by the table."""
     line = daily_line({**GAP, "value2": quarters})[0]

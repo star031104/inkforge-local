@@ -23,6 +23,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
+from app.planning.answers import telltale_things
 from app.planning.comparisons import SENTENCES
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
@@ -185,8 +186,19 @@ def _held(topic: str, held: str) -> bool:
     )
 
 
+def _harmless(shows: str, telltale: list[str]) -> str:
+    """A habit without the clause that shows the thing its owner is to be known by.
+
+    每过宇字塘便停步，抬手摸一摸腰间那半块牌, and whoever holds that half has done
+    it, says the author: the reader would have known the man in chapter one.
+    """
+    if not any(thing in shows for thing in telltale):
+        return shows
+    return "".join(part for part in _CLAUSE.findall(shows) if not any(thing in part for thing in telltale)).strip("，；。 ")
+
+
 def _with_own(
-    cards: list[dict[str, Any]], own: Any, lead: str, marked: set[str], said: set[tuple[str, str]]
+    cards: list[dict[str, Any]], own: Any, lead: str, marked: set[str], said: set[tuple[str, str]], telltale: list[str],
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """What everybody but the lead has done, seen or holds himself stands among his secrets, not among what he learns.
 
@@ -200,7 +212,7 @@ def _with_own(
         name, knows, shows = (
             (str(item.get(key, "") or "").strip(" 。；") for key in ("name", "knows", "shows")) if isinstance(item, dict) else ("", "", "")
         )
-        card = next((row for row in fixed if name in names_of(row)), None)
+        card, shows = next((row for row in fixed if name in names_of(row)), None), _harmless(shows, telltale)
         if card is None or card["name"] == lead:
             continue
         if card["name"] not in marked and SHOWS_LENGTH[0] <= len(shows) <= SHOWS_LENGTH[1]:
@@ -269,6 +281,7 @@ async def settle_card_answers(
         f"【书开始以前的事】\n{bible['past']}" if bible.get("past") else "", f"【和谜底一起想好的细节】\n{signs}" if signs else "",
     ) if part)
     lead, count, tries = str(cards[0]["name"]), len(cards), 0
+    telltale = telltale_things(project.get("production_spec", "") or project.get("premise", ""))
     entries = [*cards, *world]
     new: list[dict[str, Any]] = []
     notes: list[str] = []
@@ -311,7 +324,7 @@ async def settle_card_answers(
         ]
         fixed = _with_changes(entries, changes)
         people, known = _without_known(fixed[:count], result.get("already"))
-        told_cards, told = _with_own(people, result.get("own"), lead, marked, said)
+        told_cards, told = _with_own(people, result.get("own"), lead, marked, said, telltale)
         entries = [*told_cards, *fixed[count:]]
         added = _new_cards(result.get("newcomers"), wanted)
         new += added
