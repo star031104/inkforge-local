@@ -22,6 +22,8 @@ from app.story.day_count import han_number, read_number
 QUARTER, DAY = 15, 1440
 # Days between two rows of the table for whoever plans the book, and the most rows it has.
 ROW_DAYS, MOST_ROWS = 10, 14
+# A date further back than this is something that happened long before the book.
+MOST_BEFORE = 200
 _N = r"[\d零〇一二两三四五六七八九十百廿卅]+"
 _HOUR = re.compile(
     rf"(?P<what>[^：；。]{{1,30}})：(?P<day>[^在；。]{{3,20}})在(?P<value>[{_HOURS}][^，；。]{{1,6}})，"
@@ -96,6 +98,19 @@ def _figure(value: str) -> re.Match[str] | None:
     return _FIGURE.match(_BROKEN.sub("", _NEXT_TO_NOTHING.sub("一", value)))
 
 
+def _in_quarters(long: re.Match[str]) -> int:
+    whole, rest = (read_number(long[key]) if long[key] else 0 for key in ("hours", "rest"))
+    return read_number(long["quarters"]) if long["quarters"] else 4 if long["half"] else whole * 8 + (4 if long["more"] else rest)
+
+
+def _as_quarters(value: str) -> int:
+    """一个时辰零三刻, 半个时辰 or 半刻 as a number of quarters; 0 for what is no length of time."""
+    if value.endswith("刻") and _NEXT_TO_NOTHING.match(value):
+        return 1
+    long = _LONG.fullmatch(value)
+    return _in_quarters(long) if long else 0
+
+
 _ITS_DAY = re.compile(r"^(?:[\u4e00-\u9fff]{2,4}年)?[正一二三四五六七八九十冬腊]{1,2}月[初廿卅]?[一二三四五六七八九十]{1,3}[日号]?(?:那天|当天|当日|的)*")
 
 
@@ -125,7 +140,11 @@ def daily_line(item: dict[str, Any], fixed: Iterable[tuple[str, str]] = ()) -> t
         return f"{what}：{day}在{value}，每天往{way}推{_count(step)}刻" + (f"，一昼夜{_count(often)}回" if 1 < often <= 4 else ""), ""
     if kind != "数目":
         return "", f"daily 里“{what}”的 kind 只能写 时刻、数目、周期"
-    day2, first, last = _field(item, "day2"), _figure(_field(item, "value")), _figure(_field(item, "value2"))
+    day2, value, value2 = (_field(item, key) for key in ("day2", "value", "value2"))
+    if _as_quarters(value) and _as_quarters(value2):
+        # 半刻 on the first day and 一时辰三刻 on the last are one kind of number, and 半个时辰 is not one of them.
+        value, value2 = f"{_as_quarters(value)}刻", f"{_as_quarters(value2)}刻"
+    first, last = _figure(value), _figure(value2)
     if not first or not last or first["unit"] != last["unit"] or (days_between(day, day2) or 0) <= 0 or _first(day2) is None:
         return "", f"daily 里“{what}”的 value 和 value2 写成数目加同一个单位，day2 是 day 以后的一天，写到几月几日"
     return (
@@ -173,8 +192,7 @@ def steady_line(what: str, comes_to: str, shifts: list[ClockShift]) -> str:
     two, long = _TWO.match(what), _LONG.search(comes_to)
     if not shifts or not two or not long or not (_WRITTEN.search(two["left"]) or _WRITTEN.search(two["right"])):
         return ""
-    whole, rest = (read_number(long[key]) if long[key] else 0 for key in ("hours", "rest"))
-    quarters = read_number(long["quarters"]) if long["quarters"] else 4 if long["half"] else whole * 8 + (4 if long["more"] else rest)
+    quarters = _in_quarters(long)
     return _paper_first(f"{what}：天天都是{_count(quarters)}刻", shifts) if quarters else ""
 
 
@@ -385,12 +403,19 @@ def hours_on(text: str, today: str) -> list[tuple[str, list[int]]]:
 
 
 def _amounts(text: str, today: str) -> Iterator[tuple[re.Match[str], int]]:
-    """What each number that grows, and each that stays, comes to on one day."""
+    """What each number that grows, and each that stays, comes to on one day.
+
+    Two tables lay apart before the first day named for it as well, a little
+    less each day back: a table that began on 六月三十 left the first fifteen
+    chapters of a book, all about that distance, without it.
+    """
     for match in _AMOUNT.finditer(text):
         gap, whole = days_between(match["day"], today), days_between(match["day"], match["day2"])
-        if gap is not None and whole and gap >= 0:
-            first, last = read_number(match["value"]), read_number(match["value2"])
-            yield match, round(first + (last - first) * min(gap, whole) / whole)
+        if gap is None or not whole or (gap < 0 and not _AGAINST.search(match["what"])):
+            continue
+        first, last = read_number(match["value"]), read_number(match["value2"])
+        amount = round(first + (last - first) * min(gap, whole) / whole)
+        yield match, amount if gap >= 0 else max(1, amount) if last > first else first
     for match in _STEADY.finditer(text):
         yield match, read_number(match["value"])
 
@@ -439,13 +464,17 @@ def beside(text: str, today: str) -> str:
     )
 
 
-def day_by_day(text: str) -> str:
-    """The same numbers every ten days from the first day the table names to the last, for whoever plans the book."""
+def day_by_day(text: str, known: Iterable[str] = ()) -> str:
+    """The same numbers every ten days from the first day the table names to the last, for whoever plans the book.
+
+    Of the ``known`` days of the book an earlier one is taken, when the table begins in the middle of it.
+    """
     named = [match.groupdict() for pattern in (_HOUR, _AMOUNT, _ROUND) for match in pattern.finditer(text)]
     days = [day for item in named for key in ("day", "day2") if (day := item.get(key)) and _first(day)]
     if not days:
         return ""
     first = min(days, key=lambda day: days_between(days[0], day) or 0)
+    first = max((day for day in known if 0 < (days_between(day, first) or 0) <= MOST_BEFORE), key=lambda day: days_between(day, first) or 0, default=first)
     whole = max(days_between(first, day) or 0 for day in days)
     if not whole:
         return ""

@@ -28,6 +28,7 @@ from app.planning.author_facts import (
     merge_author_text,
     normalize_author_facts,
     numbered_units,
+    opening_day,
     person_for,
     person_lines,
     required_people,
@@ -484,6 +485,15 @@ def author_anchors(value: Any, project: dict[str, Any]) -> list[dict[str, Any]]:
 
 def fixed_dates(facts: dict[str, Any]) -> list[dict[str, str]]:
     return [{"date": item["date"], "event": item["event"]} for item in facts.get("dates", [])]
+
+
+def with_opening_day(project: dict[str, Any]) -> dict[str, Any]:
+    """The project with the day its author lets it begin among the days that are fixed; the same object when nothing is missing."""
+    planning = project.get("planning", {})
+    fixed = [item for item in planning.get("fixed_dates") or [] if isinstance(item, dict) and item.get("date")]
+    if not fixed or not (found := opening_day(author_units(project.get("production_spec")), fixed)):
+        return project
+    return {**project, "planning": {**planning, "fixed_dates": [{"date": found["date"], "event": found["event"]}, *fixed]}}
 
 
 def mystery_threads(facts: dict[str, Any], make_id: Callable[[], str]) -> list[dict[str, Any]]:

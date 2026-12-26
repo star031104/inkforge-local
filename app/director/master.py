@@ -13,6 +13,7 @@ from app.planning.validation import (
 )
 from app.planning.route_validation import _audit_route_checkpoint_prefix
 from app.planning.model import apply_volume_routes, normalize_master_plan, planned_volume_count
+from app.planning.opening import with_opening_day
 from app.planning.reveals import settle_reveals
 from app.llm.providers import is_local_endpoint
 from app.director.context import DirectorContext
@@ -221,6 +222,9 @@ def install(ctx: DirectorContext) -> None:
 
     async def _director_settle_scales(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
         """Write down once what the book's measures come to; asked for once per run, and never stops it."""
+        if (named := with_opening_day(project)) is not project:
+            project = store.save(project["id"], named, reason="director-opening-day")
+            _director_event(task, f"作者写明故事从{named['planning']['fixed_dates'][0]['date']}开始，补进定死的日子")
         if scales_entry(project) or task.get("scales_asked"):
             return project
         _save_director_task(task, "正在定全书的尺度：计时、路程、工钱和反复要算的数，以后每一章照它算")

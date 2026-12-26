@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.story.calendar import find_dates
 from app.story.daily import beside, day_by_day, on_the_day
 from app.story.sums import work_sums
 
@@ -22,6 +23,16 @@ def scales_entry(project: dict[str, Any]) -> dict[str, Any] | None:
     ), None)
 
 
+def _known_days(project: dict[str, Any]) -> list[str]:
+    """The days the author has named, and the first one of the plan."""
+    planning = project.get("planning", {})
+    named = [
+        *(item.get("date") for item in planning.get("fixed_dates") or [] if isinstance(item, dict)),
+        *(volume.get("time_span") for volume in (planning.get("volumes") or [])[:1] if isinstance(volume, dict)),
+    ]
+    return [text[start:end] for text in map(str, named) for day, start, end in find_dates(text)[:1] if day.exact]
+
+
 def render_scales(project: dict[str, Any], *, days: bool = False) -> str:
     """The table as it stands in the world book; ``""`` when there is none or the author has switched it off.
 
@@ -29,7 +40,7 @@ def render_scales(project: dict[str, Any], *, days: bool = False) -> str:
     """
     entry = scales_entry(project)
     text = str(entry.get("content", "") or "").strip() if entry and entry.get("enabled", True) is not False else ""
-    counted = "\n".join(part for part in (*work_sums(project, text), day_by_day(text)) if part) if text and days else ""
+    counted = "\n".join(part for part in (*work_sums(project, text), day_by_day(text, _known_days(project))) if part) if text and days else ""
     return f"{text}\n程序照这张表推算好的（直接用，不要另算）：\n{counted}" if counted else text
 
 

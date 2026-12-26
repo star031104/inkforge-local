@@ -22,6 +22,8 @@ MAX_RULES = 14
 MAX_MYSTERIES = 8
 _NEVER_TOLD = re.compile(r"没有?[跟对向和][^，。；]{0,6}[说提讲]|谁[也都]没[告说提讲]|没有?告诉|从[没未]有?[跟对向和]?[^，。；]{0,6}[说提讲]")
 MAX_DATES = 12
+_OPENS = re.compile(r"[^，。；、]{0,4}(?:开始|开篇|开场|起笔)")
+_THE_BOOK = re.compile(r"故事|全书|本书|小说|剧情|正文|开篇|开场|第一章|写到")
 # Share of a model sentence found in the author's text that makes it a restatement.
 REPEATED_SHARE = 0.6
 # What a sentence that mostly repeats the author has to add to be worth keeping.
@@ -263,11 +265,28 @@ def normalize_author_facts(raw: Any, units: list[dict[str, Any]]) -> dict[str, A
         source = "".join(by_id[number]["text"] for number in numbers)
         if date and date.replace(" ", "") in source.replace(" ", ""):
             dates.append({"date": date, "event": _text(item.get("event"), 40), "ids": numbers})
+    if opening := opening_day(units, dates):
+        dates.insert(0, opening)
 
     return {
         "units": units, "people": people, "rules": rules[:MAX_RULES],
         "mysteries": mysteries[:MAX_MYSTERIES], "dates": dates[:MAX_DATES],
     }
+
+
+def opening_day(units: list[dict[str, Any]], dates: list[dict[str, Any]]) -> dict[str, Any]:
+    """故事从五月初三开始 as a date of its own; ``{}`` when it is among them or nowhere.
+
+    One sorting in three left it out as no event at all, and every table that
+    counts the days of the book then began with the second date.  Interest
+    that runs 从三月初五开始 is not the beginning of the book.
+    """
+    named = {(day.month, day.day) for item in dates for day, _start, _end in find_dates(item["date"])}
+    for unit in units:
+        for day, start, end in find_dates(unit["text"]):
+            if day.exact and _OPENS.match(unit["text"][end:]) and _THE_BOOK.search(unit["text"]):
+                return {} if (day.month, day.day) in named else {"date": unit["text"][start:end], "event": "故事开始", "ids": [unit["id"]]}
+    return {}
 
 
 def _untold(people: list[dict[str, Any]], by_id: dict[int, dict[str, Any]], mysteries: list[dict[str, Any]]) -> dict[str, Any]:

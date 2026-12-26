@@ -28,6 +28,7 @@ from app.planning.beats import (
 from app.planning.opening import (
     align_cast,
     author_anchors,
+    with_opening_day,
     author_member,
     create_opening_steps,
     merge_book_rules,
@@ -96,6 +97,22 @@ def test_grouping_comes_from_the_model_but_the_text_from_the_author():
     assert titles["潮历"]["keys"] == ["潮历", "私潮"] and "杖八十" in titles["潮历"]["content"]
     assert "红灯是涨" in titles["世界规则"]["content"], "a rule the model skipped still becomes a setting"
     assert [item["date"] for item in facts["dates"]] == ["八月十八"]
+
+
+def test_the_day_the_story_begins_is_one_of_its_dates():
+    """The sorting left 五月初三 out as no event at all, and the tables of the whole book began with the day a debt was due."""
+    told = "【时间】故事从定波七年五月初三开始，写到八月十八大潮当天和之后几天结束。\n【旧事】定波四年八月十七也出过一次决口。\n欠赌坊的账六月三十到期。"
+    units = author_units(told)
+    due = {"date": "六月三十", "event": "还债", "ids": _ids(units, "六月三十")}
+    assert [item["date"] for item in normalize_author_facts({"dates": [due]}, units)["dates"]] == ["定波七年五月初三", "六月三十"]
+    given = {"date": "五月初三", "event": "醒来", "ids": _ids(units, "五月初三")}
+    assert [item["event"] for item in normalize_author_facts({"dates": [given, due]}, units)["dates"]] == ["醒来", "还债"], "named once"
+    project = {"production_spec": told, "planning": {"fixed_dates": [{"date": "六月三十", "event": "还债"}], "volumes": []}}
+    named = with_opening_day(project)
+    assert named["planning"]["fixed_dates"][0] == {"date": "定波七年五月初三", "event": "故事开始"} and with_opening_day(named) is named
+    assert len(project["planning"]["fixed_dates"]) == 1
+    for other in ("没有写日子。", "欠赌坊的账从三月初五开始算利息。"):
+        assert with_opening_day({**project, "production_spec": other})["planning"] == project["planning"]
 
 
 def test_headings_decide_when_the_model_fails():

@@ -13,7 +13,7 @@ from app.story.authority_text import render_lore
 from app.story.clock import clock_shifts
 from app.story.daily import against_author, beside, daily_line, meet_author, on_the_day
 from app.story.matters import render_reckoning
-from app.story.scales import SOURCE, render_scales
+from app.story.scales import SOURCE, render_scales, scales_today
 from app.story.sums import work_sums
 
 SPEC = "计时靠铜漏和线香。官颁潮历写着八月十八大潮未时三刻到，真正的大潮会早来一个多时辰。宋九欠赌坊四十贯。"
@@ -260,6 +260,28 @@ def test_an_hour_and_a_bit_is_more_than_an_hour(quarters, wrong):
 def test_the_table_is_called_what_the_author_calls_it(what):
     entry, _notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [TIDE, {**GAP, "what": what}]})
     assert "官颁潮历比实际晚：五月初三是一刻" in entry["content"] and "账面" not in entry["content"]
+
+
+def test_the_table_reaches_back_to_the_first_day_of_the_book():
+    """The distance began on 六月三十, and the fifteen chapters before it, all about that distance, had no figure."""
+    line = daily_line({**GAP, "day": "六月三十", "value": "三刻"})[0]
+    entry = {"source": SOURCE, "content": f"{daily_line(TIDE)[0]}；{line}；{daily_line({'kind': '数目', 'what': '存粮', 'day': '六月三十', 'value': '九石', 'day2': '八月十八', 'value2': '一石'})[0]}"}
+    project = _project(world_entries=[entry], planning=FIXED)
+    assert "官历比实际晚：一刻" in scales_today(project, "五月初十") and "存粮" not in scales_today(project, "五月初十"), "how much was there before nobody knows"
+    assert "五月初三　" not in render_scales(project, days=True)
+    for planning in (
+        {"volumes": [{"time_span": "定波七年五月初三至六月三十"}], "fixed_dates": FIXED["fixed_dates"]},
+        {"volumes": [], "fixed_dates": [{"date": "定波四年八月十七", "event": "旧事"}, {"date": "五月初三", "event": "故事开始"}, *FIXED["fixed_dates"]]},
+    ):
+        assert "\n五月初三　" in render_scales({**project, "planning": planning}, days=True), "what happened years ago is no beginning"
+
+
+@pytest.mark.parametrize(("value", "value2", "said"), [
+    ("半刻", "一时辰三刻", "五月初三是一刻，一天天变到八月十八的十一刻"), ("半个时辰", "一个半时辰", "五月初三是四刻，一天天变到八月十八的十二刻"),
+    ("三石", "十一刻", ""),
+])
+def test_an_hour_and_a_quarter_are_one_kind_of_number(value, value2, said):
+    assert daily_line({**GAP, "value": value, "value2": value2})[0].endswith(said)
 
 
 def test_a_table_without_the_hour_says_that_it_is_missing():
