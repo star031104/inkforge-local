@@ -3,7 +3,8 @@
 Re3/DOC showed that generating several candidates and re-ranking them is
 more reliable than serially revising one draft; Finding Flawed Fictions
 showed that every LLM rewrite tends to add plot holes.  For chapters that
-matter most (openings, climaxes, chapters the plan flags as key) the director
+matter most (openings, climaxes, chapters that answer a mystery or close a
+volume, chapters the plan flags as key) the director
 can write 2–3 candidates, filter them with cheap deterministic checks, and
 let the planning model pick a winner in pairwise comparisons on a compact
 rubric.  All candidates stay in the task checkpoint for the author.
@@ -16,6 +17,8 @@ from typing import Any
 
 from app.core.text import relabel_ab
 from app.llm.json_schemas import PAIRWISE_SCHEMA
+from app.planning.reveals import reveal_duty
+from app.planning.route_validation import volume_beat
 from app.writing.antislop import banned_phrases, detect_slop
 from app.writing.craft_settings import craft_setting
 
@@ -32,12 +35,31 @@ JUDGE_SYSTEM = (
 )
 
 
-def is_key_chapter(chapter: dict[str, Any], index: int, total: int) -> bool:
+def _laid_out_as_key(project: dict[str, Any], number: int) -> bool:
+    """Whether the volumes make this chapter the climax, the answer to a mystery or the end of a volume.
+
+    No route says of itself that it is the climax.  The day a whole book had
+    been running towards was drafted once, like any other, while its first and
+    last chapter had two drafts to choose from.
+    """
+    volume = next((
+        item for item in project.get("planning", {}).get("volumes", [])
+        if int(item.get("chapter_start", 0) or 0) <= number <= int(item.get("chapter_end", 0) or 0)
+    ), {})
+    beat, answers = volume_beat(volume, number), reveal_duty("")[:-1]
+    return bool(volume) and (
+        number == int(volume["chapter_end"]) or beat.get("climax") is True
+        or any(str(duty).startswith(answers) for duty in beat.get("duties") or [])
+    )
+
+
+def is_key_chapter(project: dict[str, Any], chapter: dict[str, Any], index: int) -> bool:
+    total = len(project.get("chapters", []))
     route = chapter.get("route", {}) if isinstance(chapter.get("route"), dict) else {}
     plan = chapter.get("plan", {}) if isinstance(chapter.get("plan"), dict) else {}
     if route.get("key_scene") or plan.get("key_scene") or route.get("is_key") or plan.get("is_key"):
         return True
-    if index == 0:
+    if index == 0 or _laid_out_as_key(project, index + 1):
         return True
     text = " ".join(str(route.get(key, "")) + str(plan.get(key, "")) for key in ("stage", "function", "goal", "turning_point", "title"))
     text += str(chapter.get("title", ""))
@@ -52,8 +74,7 @@ def candidate_count_for(
         return 1
     if craft_setting(project, "candidate_scope", config) == "all":
         return count
-    total = len(project.get("chapters", []))
-    return count if is_key_chapter(chapter, index, total) else 1
+    return count if is_key_chapter(project, chapter, index) else 1
 
 
 def deterministic_score(text: str, target_chars: int, project: dict[str, Any]) -> dict[str, Any]:

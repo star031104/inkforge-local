@@ -115,7 +115,7 @@ def critic_risk_signals(
         {"route": chapter.get("route", {}), "plan": chapter.get("plan", {})}, ensure_ascii=False
     )
     return {
-        "key_chapter": is_key_chapter(chapter, index, len(project.get("chapters", []))),
+        "key_chapter": is_key_chapter(project, chapter, index),
         "new_entities": new_named_entities(project, draft, route_text),
         "continuity_mentions": len(tracked),
         "continuity_conflicts": len(continuity_issues),

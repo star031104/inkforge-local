@@ -184,6 +184,21 @@ def test_candidate_count_applies_to_key_chapters_only(tmp_path):
     assert candidate_count_for(project, chapters[2], 2) == 2
 
 
+def test_the_climax_and_the_answers_are_key_although_no_route_says_so(tmp_path):
+    """The day the book had been running towards was drafted once, like any other."""
+    project = project_fixture(tmp_path, 9)
+    project["settings"]["candidate_count"] = 2
+    beats = [{"number": number, "event": "宋九测潮", "duties": [], "climax": False} for number in range(1, 10)]
+    beats[2]["duties"] = ["给谜团“是谁推的？”留一条读者看得见的线索，不揭开"]
+    beats[5]["duties"] = ["揭开谜团“是谁推的？”：韩敬斋约他上台"]
+    beats[6]["climax"] = True
+    project["planning"]["volumes"] = [
+        {"chapter_start": 1, "chapter_end": 4, "beats": beats[:4]}, {"chapter_start": 5, "chapter_end": 9, "beats": beats[4:]},
+    ]
+    twice = [index + 1 for index, chapter in enumerate(project["chapters"]) if candidate_count_for(project, chapter, index) == 2]
+    assert twice == [1, 4, 6, 7, 9]
+
+
 def test_select_best_candidate_uses_pairwise_judge_and_handles_swap():
     good = "他推开门，雨声灌进来。" * 20 + "她终于开口。"
     other = "他深吸一口气。" * 10 + "她终于开口。"

@@ -166,7 +166,7 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 19. 全书精修在全稿门禁失败时，优先精修贡献度最高的章节。连续三轮定稿分提升不到 1 分，或未通过项重复出现时，停止重跑，标记 `release_status=needs_author` 并列出原因；作品被人工修改后才能再次启动，也可以传 `force` 强制继续。
 20. 正文质量开关集中在 `app/writing/craft_settings.py`，保存在 `project.settings`，自动导演任务的 `config` 可逐项覆盖：`antislop_enabled`、`antislop_max_rewrites`、`antislop_logit_bias`、`candidate_count`（1–3）、`candidate_scope`（key/all）、`dialogue_rehearsal`（auto/always/off）、`critic_mode`（focused/single）、`rolling_replan`、`rolling_replan_window`。作者禁用短语保存在 `governance.banned_phrases`。
 21. 去套话（`app/writing/antislop.py`）：禁用词由三部分组成——作者禁用短语（一次也不允许）、通用 AI 套话和本书自动学习的高频短语（各允许出现一次）。llama.cpp 上，先经 `/tokenize` 解析出多字词元，再施加负向 `logit_bias`，单个常用字不受影响。所有服务在生成后只把超额出现的句子连同前后各一句，一次性送去局部改写，再拼回原文；改写仍含套话、长度异常或含换行时保留原句，从不因套话重写整章。手动生成通过 SSE `replace` 事件替换候选稿，候选稿语义不变。
-22. 关键章多候选（`app/writing/candidate_selection.py`）：开篇章、末章，以及路线或计划中带“高潮 / 反转 / 卷末”等标记或 `key_scene` 的章节，按 `candidate_count` 生成多份候选。每份候选带不同的变体提示，保证流检查点不会互相复用。先做确定性筛查（篇幅、套话、重复句、截断），再由规划模型两两比较（因果、人物能动性、对白辨识度、新鲜度、计划交付）；呈现顺序按内容哈希交换，以分散位置偏差。全部候选和比较理由写入任务的 `chapter_candidates`。修订时优先按证据局部修补问题段落，只有找不到可定位的证据段落才整章重写。
+22. 关键章多候选（`app/writing/candidate_selection.py`）：开篇章、末章，节拍表里标为高潮、揭开谜团或收住一卷的章节，以及路线或计划中带“高潮 / 反转 / 卷末”等标记或 `key_scene` 的章节，按 `candidate_count` 生成多份候选。每份候选带不同的变体提示，保证流检查点不会互相复用。先做确定性筛查（篇幅、套话、重复句、截断），再由规划模型两两比较（因果、人物能动性、对白辨识度、新鲜度、计划交付）；呈现顺序按内容哈希交换，以分散位置偏差。全部候选和比较理由写入任务的 `chapter_candidates`。修订时优先按证据局部修补问题段落，只有找不到可定位的证据段落才整章重写。
 23. 对白演出（`app/writing/dialogue_rehearsal.py`）：路线中点名的主要人物达到两个或以上时，每人单独调用一次，只能看到自己的档案、声纹样本和截至本章的知情范围。其他人物的 secrets、author_only / private 事实一律不提供。产出的意图、台词与动作作为“对白演出素材”注入正文提示词；与不可知事实共享两个以上四字片段的台词会被拦截。
 24. 分类审校（`app/review/focused_critics.py`）：按 ConStory 的五类错误分别审校——人物记忆与能力、事实细节、视角与语气、时间线 / 因果 / 弃坑、世界规则与地理。每个审校器只拿到本类所需的上下文，按块限长；系统提示与编号草稿完全相同，构成可缓存前缀。各类结果合并为原有审计格式，`critic_mode=single` 保留旧的单次审校。
 25. 稳定前缀：正文提示词的 system 消息只包含核心协议，同一作品内逐字节不变；按关键词激活的世界书移到 user 消息开头。llama.cpp 请求默认带 `cache_prompt`。
@@ -415,3 +415,4 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 236. 听众的答复里，只从一行里拿掉一个数的改动不再当成“同一个缘故又写一遍”丢掉（`app/planning/plan_questions.py::only_repeats`）。
 237. 熟人不知不觉露出来的那个记号，排进他自己动手的那一场，不排进别人只是求他、问他的那一场（`app/planning/reader_tasks.py::_let_slip`）。
 238. 每一卷讲给听众听的时候，程序自己先替读者问三句（`app/planning/own_questions.py`）：作者定死的最后那一天，那件事当场来了没有，原来不肯的人是亲眼看见什么才改的主意；谁做的一说破，到他再出场之前，他在哪里、为什么没有人拿他；全书停下来的那一章，主角在哪里、手里在做什么。八月十八写成了大家怎么被劝走，潮来没来没有一个字，几位读者都没有觉得不对。前一句和后一句的答案要写在那一章的“事件”里，“卷目标里写了”不算，没写进去就再问一遍。
+239. 哪几章写两份候选，看节拍表，不看路线里有没有“高潮”两个字（`app/writing/candidate_selection.py::_laid_out_as_key`）：没有哪条路线会说自己是高潮，全书一直在等的那一天和揭开谜底的几章，一直只写一稿。
