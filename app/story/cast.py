@@ -18,6 +18,8 @@ _STAGE = (
     "pov_character", "time_location", "goal", "conflict", "opening_beat", "key_choice", "turning_point",
     "emotional_turn", "exit_state", "ending_hook",
 )
+# A scar does not move to the other hand; clothes, bandages and tiredness do change.
+_MARK = re.compile(r"疤|痣|胎记|刺字|烙印|茧|盲|瞎|独眼|缺|断|瘸|跛|驼|六指|哑|聋|左撇子")
 # Where an extraction names people: part of the result, fields with one name, fields with a list.
 _PEOPLE = (
     ("character_updates", ("name",), ()),
@@ -58,6 +60,17 @@ def on_stage(project: dict[str, Any], chapter: dict[str, Any]) -> set[str]:
     ))
     return {names[0] for item in project.get("characters", []) or []
             if (names := names_of(item)) and any(name in text for name in names)}
+
+
+def fixed_marks(project: dict[str, Any], chapter: dict[str, Any], limit: int = 5) -> list[str]:
+    """What the people of this chapter carry on their body for good, one line each, from their cards."""
+    lines, stage = [], on_stage(project, chapter)
+    for item in project.get("characters", []) or []:
+        if isinstance(item, dict) and item.get("name") in stage:
+            clauses = re.split(r"[；;。，,\n]", str(item.get("appearance", "") or ""))
+            if marks := [clause.strip() for clause in clauses if _MARK.search(clause)]:
+                lines.append(f"{item['name']}：{'，'.join(marks)[:60]}")
+    return lines[:limit]
 
 
 def cast_names(project: dict[str, Any]) -> set[str]:

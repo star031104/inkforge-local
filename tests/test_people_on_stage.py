@@ -1,5 +1,6 @@
 """The writer gets full cards for the people of the chapter's scenes; the others are only mentioned."""
-from app.story.cast import on_stage
+from app.story.cast import fixed_marks, on_stage
+from app.story.chapter_contract import render_contract
 from app.story.memory_extraction import real_clashes
 from app.storage.schema.project import default_project
 from app.writing.context_builder import build_prompt
@@ -59,3 +60,18 @@ def test_a_note_counts_only_with_the_words_that_clash():
     text = "他记到十五夜。 第二天又写“第十五夜”。"
     kept = "前面写“记到十五夜”，后面又写“第十五夜”，两处差一夜"
     assert real_clashes([kept, "周主事是否另有用意，需确认", "“记到十五夜”与计划里写的不同"], text) == [kept]
+
+
+def test_what_is_on_a_body_for_good_is_checked_like_any_other_fact():
+    book = _book()
+    for item in book["characters"]:
+        item["appearance"] = {
+            "孟川": "右手两指缠着布，常穿旧青布衫", "崔守拙": "左眼盲，眼窝微陷；右手虎口有敲鼓磨出的厚茧；腰间挂一只旧铜漏",
+            "韩敬斋": "右手虎口有修塘落下的旧疤",
+        }.get(item["name"], "")
+    chapter = book["chapters"][0]
+    marks = fixed_marks(book, chapter)
+    assert marks == ["崔守拙：左眼盲，右手虎口有敲鼓磨出的厚茧"]  # a bandage comes off, and 韩敬斋 is not here
+    chapter["plan"].update(marks=marks, hard_facts=["台阶一共四十一级"])
+    text = render_contract(chapter)
+    assert "F1 台阶一共四十一级" in text and f"F2 {marks[0]}" in text and "不能换地方" in text

@@ -18,6 +18,7 @@ FACT_KEYS = {
     "grounds": "全书的底，写到时不能反过来（没写到不算缺失）",
     "keep": "必须保持的事实",
     "facts": "不能写错的时间、数字和物品归属",
+    "marks": "人物身上不会变的记号（写到时不能换地方、换样子；不必特意去写）",
 }
 
 
@@ -81,6 +82,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
         "grounds": _strings(plan.get("grounds"), 5),
         "keep": keep,
         "facts": [item for item in _strings(plan.get("hard_facts"), 8) if item not in keep],
+        "marks": _strings(plan.get("marks"), 5),
         "knowledge": _strings(plan.get("knowledge_limits"), 4),
         "forbid": _strings(first("must_avoid"), 8),
         "reserved": _strings(plan.get("reserved"), 4),

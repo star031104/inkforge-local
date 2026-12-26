@@ -19,6 +19,7 @@ from app.story.authority_text import (
     render_relationships,
 )
 from app.story.calendar import countdown_lines
+from app.story.cast import fixed_marks
 from app.story.clock import clock_notes, clock_times
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
 from app.story.chapter_moves import move_kind, render_recent_moves
@@ -318,6 +319,7 @@ def build_planning_handlers(
             return {
                 **plan, "hard_facts": list(dict.fromkeys([*sums, *plan["hard_facts"]])),
                 "grounds": chapter_core_facts(project, scene_text + planned, index + 1),
+                "marks": fixed_marks(project, {"plan": plan}),
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
             }
         except Exception as exc:

@@ -213,7 +213,7 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 65. 一个人两个名字（`app/story/cast.py`）：主角的本名和化名、原身的名字算同一个人，状态、关系、手里的东西记在一张卡上。
 66. 新名字不和旧名字混（`app/story/names_apart.py`）：正文里新冒出来的人，名字和已有的人只差一个字时，先换掉再交给审校；规划时看得到后面才出场的人叫什么。
 67. 写手只拿到场上的人（`app/story/cast.py::on_stage`、`app/writing/context_builder.py`）：完整人物卡只给本章场景里的人；计划里只是提到、禁止或以后才来的人，一行写明是谁、在哪。
-68. 事实逐条作答（`app/story/chapter_contract.py`、`app/review/focused_critics.py`）：合同里“本章不能写错的事实”编成 F1、F2……审校逐条回答正文写了什么、守住没有；写反的单独成为一条问题，照样经过复判。
+68. 事实逐条作答（`app/story/chapter_contract.py`、`app/review/focused_critics.py`）：合同里“本章不能写错的事实”编成 F1、F2……审校逐条回答正文写了什么、守住没有；写反的单独成为一条问题，照样经过复判。出场的人身上不会变的记号（疤、盲眼、缺耳，取自人物卡的外貌）也在其中，由 `cast.py::fixed_marks` 挑出来。
 69. 台账跟着结论走（`app/story/memory_extraction.py`、`matters.py`）：记忆提取的人物、物品、事项三步先看第一步定下的变化，封存、收走、退回不会漏记；每件没办完的事按编号回答办没办完，办完就销账；只有写明“第几夜”“第几天”的数才由程序接着往下数。
 70. 长期记忆的检索（`app/story/retrieval.py`）：少见的词权重更高，事实、原文、摘要、关系、事件轮流入选，每段只取最有用的一截，提示词里已经有的不再重复；全文索引用全书里少见的词去搜。章节规划按本章路线检索，并且带着更早各章的提要。
 71. 日期写法、写了两遍的句子、拿不动的东西（`app/story/calendar.py`、`app/review/local_quality.py`）：“五月初十二”这类写法在审校前由程序改正；同一章里意思几乎一样的两句连同两处位置一起报出来；写作和审校都要掂量重量和大小。

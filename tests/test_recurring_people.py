@@ -10,7 +10,7 @@ from app.story.temporal_context import chapter_context
 TEXTS = [
     "顾管事坐在柜台后头，算盘拨得飞快。\n“一文也不能少。”\n沈鸢没接话。",
     "船靠了岸，没有人来接。",
-    "顾管事把账本一合，左手少了一截小指。\n“一文也不能少。老规矩。”",
+    "顾管事把账本一合，左手少了一截小指。\n“一文也不能少。老规矩。”\n沈鸢低声说：“顾爷，再宽限几日。”顾管事没抬头。",
     "顾管事在门口拦住沈鸢。\n“姑娘，账要当面清。”\n轿夫站在一旁。\n轿夫抬头看天。",
 ]
 
@@ -30,7 +30,7 @@ def _project(count=4):
 
 CARD = {
     "same_person": True, "role": "当铺管事", "personality": "认账不认人", "voice": "话短，常说“一文也不能少”",
-    "dialogue_examples": ["一文也不能少。", "我最疼你了。"], "aliases": ["管事", "老板", "沈鸢"],
+    "dialogue_examples": ["一文也不能少。", "我最疼你了。"], "aliases": ["管事", "顾爷", "顾老板", "沈鸢"],
     "relationships": "盯着沈鸢还账", "knowledge": "知道沈鸢欠账", "state": "在门口拦人", "appearance": "左手少一截小指",
 }
 
@@ -57,7 +57,7 @@ def test_the_card_holds_only_what_the_text_says():
     level, message = asyncio.run(add_recurring_person(project, 3, _answer(CARD, seen)))
     card = project["characters"][-1]
     assert level == "success" and "顾管事" in message and "一文也不能少" in seen[0] and "沈鸢（渡口账房）" in seen[0]
-    assert card["dialogue_examples"] == ["一文也不能少。"] and card["aliases"] == ["管事"]
+    assert card["dialogue_examples"] == ["一文也不能少。"] and card["aliases"] == ["顾爷"]
     assert card["importance"] == "minor" and card["source"] == "auto" and card["description"] == "当铺的管事"
     # The card speaks for the person now, the ledger line does not say it again.
     assert "顾管事" not in render_minor_people(project, 4, "顾管事") and "顾管事" not in render_roster(project, 4)

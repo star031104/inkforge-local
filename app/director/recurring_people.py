@@ -94,8 +94,8 @@ def card_from(result: dict[str, Any], name: str, known: dict[str, Any], number: 
         "role": card["role"] or known.get("who", ""),
         "description": known.get("who", "") or card["role"],
         "appearance": card["appearance"] or known.get("look", ""),
-        # 主事 alone would lead every 主事 of the book to this card.
-        "aliases": [item for item in listed("aliases") if item in text and set(item) & set(name) and item not in taken | {name}][:4],
+        # With the surname only: 管事 alone would lead every 管事 of the book to this card.
+        "aliases": [item for item in listed("aliases") if item in text and name[0] in item and item not in taken | {name}][:4],
         "dialogue_examples": [item for item in listed("dialogue_examples") if item in text][:3],
         "importance": "minor", "active": True, "source": "auto", "since_chapter": number,
         "last_state_chapter_number": number, "state_baseline": {key: "" for key in DYNAMIC_FIELDS},
