@@ -153,16 +153,10 @@ def numbered_answers(raw: Any, questions: list[dict[str, str]]) -> list[tuple[di
     ]
 
 
-def _whole(edit: dict[str, Any], by_code: dict[str, tuple[str, str]], anew: str = "") -> dict[str, Any]:
-    """The edit with the whole line for its quote when the whole line was written anew: an answer changes more of it than one phrase.
-
-    The line ``anew`` is one that had to be shortened, so whatever comes back is all of it.
-    """
-    code = str(edit.get("code", "") or "").strip().strip("[]")
-    label, text = by_code.get(code, ("", ""))
+def _whole(edit: dict[str, Any], by_code: dict[str, tuple[str, str]]) -> dict[str, Any]:
+    """The edit with the whole line for its quote when the whole line was written anew: an answer changes more of it than one phrase."""
+    label, text = by_code.get(str(edit.get("code", "") or "").strip().strip("[]"), ("", ""))
     rewrite, quote = bare_line(edit.get("rewrite"), label), str(edit.get("quote", "") or "").strip()
-    if text and code == anew:
-        return {**edit, "quote": text}
     if not text or not verify_quote(f"{label}：{text}", quote, 0.75)["verified"]:
         return edit
     # 换来缺页登记 with a reason behind it is the end of the line still, however long the reason is.
@@ -209,8 +203,8 @@ def answering_edits(answer: Any, question: dict[str, str], rows: list[tuple[str,
     """The rewritten lines of one answer, each with a line that exists and a quote from it."""
     edits, by_code = answer.get("edits") if isinstance(answer, dict) else None, {code: (label, text) for code, label, text in rows}
     # What made him ask is proof enough, and the line it stands in is never too short to be one.
-    fact, anew = by_code.get(question["code"], ("", question["quote"]))[1], question.get("anew", "")
-    raw = {"conflicts": [{**_whole(item, by_code, anew), "fact": fact} for item in edits or [] if isinstance(item, dict)]}
+    fact = by_code.get(question["code"], ("", question["quote"]))[1]
+    raw = {"conflicts": [{**_whole(item, by_code), "fact": fact} for item in edits or [] if isinstance(item, dict)]}
     return accepted_conflicts(raw, rows, settled, room=ROOM, author=author)
 
 

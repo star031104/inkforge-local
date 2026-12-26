@@ -231,7 +231,7 @@ def _tell_apart(
     return items, taken, refused
 
 
-def _objection(items: list[dict[str, Any]], trial: list[dict[str, Any]], reading: Reading, code: str) -> str:
+def objection(items: list[dict[str, Any]], trial: list[dict[str, Any]], reading: Reading, code: str) -> str:
     """Why a rewrite may not stand, in words its reader can act on; ``""`` when it may.
 
     The climax had lost what the lead did.  Four readers put it back seven
@@ -269,9 +269,9 @@ def correct_lines(
             )
             continue
         trial = with_line(items, change["code"], change["after"])
-        if objection := _objection(items, trial, reading, change["code"]):
+        if against := objection(items, trial, reading, change["code"]):
             left.append(
-                f"[{change['code']}] 和“{change['fact'][:60]}”打架，上一次改成“{change['after'][:120]}”，没有采用：{objection}。"
+                f"[{change['code']}] 和“{change['fact'][:60]}”打架，上一次改成“{change['after'][:120]}”，没有采用：{against}。"
                 "这一章必须写到的事留着，只改打架的地方，再改一次"
             )
             continue

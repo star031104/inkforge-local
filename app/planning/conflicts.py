@@ -85,7 +85,7 @@ def bare_line(text: Any, label: str = "") -> str:
     return proper_days(line.strip())
 
 
-def _undated(rewrite: str, text: str, label: str) -> str:
+def undated(rewrite: str, text: str, label: str) -> str:
     """A rewrite without the day of its label in front, unless the line itself began with it."""
     noted = _NOTE.search(label)
     day = noted[1].strip() if noted else ""
@@ -139,7 +139,7 @@ def accepted_conflicts(
         if not code or any(code == other["code"] for other in accepted):
             continue
         label, text = by_code[code]
-        rewrite, piece = _undated(bare_line(item.get("rewrite"), label), text, label), verify_quote(text, quote, QUOTE_MATCH)
+        rewrite, piece = undated(bare_line(item.get("rewrite"), label), text, label), verify_quote(text, quote, QUOTE_MATCH)
         if rewrite and piece["verified"]:
             rewrite = _whole_line(text, piece["quote"], rewrite)
         elif len(_chinese_bigrams(text) & _chinese_bigrams(rewrite)) < KEEPS_REST * len(_chinese_bigrams(text)):

@@ -7,10 +7,6 @@ tide came.  The man who had pushed the lead was named before witnesses and gave
 orders two days later.  The last chapter told what became of the creditor, the
 watchman and the boy, and the man the whole book is about was a name on a list
 of debts.
-
-A fourth one the readings make themselves.  Each of them ties one more thread
-to the chapter where it fits, and in the end one chapter had a borrowed clock,
-a ditch, a half tally, a boy on the stairs, a visitor and an old man's nod.
 """
 from __future__ import annotations
 
@@ -28,8 +24,6 @@ _CLAUSE = re.compile(r"[^，、；;。：:！？\n]+")
 # 是谁推的, 谁抽走了那三页; 在谁手里 and 替谁做事 ask for something else.
 _WHO_DID = re.compile(r"(?<![在替给向跟和同为对帮])(?:谁|什么人|何人|哪个人)(?!的)")
 QUOTE = 40
-# A chapter of three thousand characters plays two or three things out; a line this long names twice as many.
-CROWDED, ROOMY, MOST_CROWDED = 200, 140, 2
 
 
 def _row(items: list[dict[str, Any]], number: int) -> dict[str, Any]:
@@ -91,23 +85,6 @@ def left_out(items: list[dict[str, Any]], last: int, names: list[str]) -> Questi
     )
 
 
-def crowded(items: list[dict[str, Any]]) -> list[Question]:
-    """Chapters that are to tell more than a chapter holds; the fullest first.
-
-    ``anew`` names the line that comes back shorter, whatever it was: nothing
-    of it is to be saved as the rest of a line of which a piece was rewritten.
-    """
-    full = sorted((item for item in items if len(str(item.get("event", "") or "")) > CROWDED), key=lambda item: -len(str(item["event"])))
-    return [
-        _about(
-            row, f"crowded.{row['number']}",
-            f"第{row['number']}章这一行排了一长串事，一章的篇幅哪一件都演不开。非当场演出来不可的是哪两三件？别的哪几件挪到前后哪一章，哪几件去掉了后面也照样讲得通？",
-            "一章里件件一两句带过，读者什么也记不住。这一条不受“原来写的别的事一件也不少”的限制：rewrite 只留要当场演的两三件和这一章必须写成的那件事，"
-            f"整行缩到{ROOMY}字以内；后面还用得着的，挪进前后哪一章的行里，写半句",
-        ) | {"anew": f"{row['number']}.event"} for row in full[:MOST_CROWDED]
-    ]
-
-
 def own_questions(
     project: dict[str, Any], duties: list[dict[str, str]], finale: Finale | None, last: int
 ) -> Callable[[list[dict[str, Any]]], list[Question]]:
@@ -120,6 +97,6 @@ def own_questions(
 
     def asks(items: list[dict[str, Any]]) -> list[Question]:
         found = [awaited(items, finale) if finale else None, exposed(items, duties, people), left_out(items, last, lead) if last else None]
-        return [*(question for question in found if question), *crowded(items)]
+        return [question for question in found if question]
 
     return asks

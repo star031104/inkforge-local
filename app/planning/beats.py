@@ -30,6 +30,7 @@ from app.planning.beat_review import (
     still_won,
 )
 from app.planning.chapter_questions import question_chapters
+from app.planning.cut_back import cut_back
 from app.planning.incidents import imagine_incidents
 from app.planning.danger import danger_duty, tell_danger
 from app.planning.doubts import beat_rows
@@ -644,7 +645,8 @@ async def plan_volume_beats(
     sheet, reading = sheet_reading(project, volume, done, duties, frozenset(settled))
     done, notes = await read_through(sheet, done, reading, completion)
     done, answered = await question_chapters(sheet, done, reading, completion)
-    return closed_sheet(project, volume, done, duties), [*warnings, *notes, *answered]
+    done, cut = await cut_back(sheet, done, reading, completion)
+    return closed_sheet(project, volume, done, duties), [*warnings, *notes, *answered, *cut]
 
 
 def _validate_shape(numbers: list[int]) -> Callable[[dict[str, Any]], None]:

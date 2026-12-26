@@ -28,7 +28,6 @@ from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.conflicts import bare_line
 from app.planning.doubts import Row, chapter_of
-from app.planning.own_questions import CROWDED
 from app.planning.plan_questions import (
     ANSWERS_SCHEMA,
     QUESTIONS_SCHEMA,
@@ -50,7 +49,7 @@ QUESTIONS, ROUNDS = 8, 2
 # What could not be written in is asked for again, in the end without the listener.
 UNANSWERED = 6
 # Questions of the program on top of his.
-MORE = 5
+MORE = 3
 _QUESTION, _ANSWER = QUESTIONS_SCHEMA["properties"]["questions"]["items"], ANSWERS_SCHEMA["properties"]["answers"]["items"]
 HEARD_SCHEMA = object_schema({"questions": {"type": "array", "maxItems": QUESTIONS, "items": _QUESTION}})
 TOLD_SCHEMA = object_schema({"answers": {"type": "array", "maxItems": QUESTIONS + UNANSWERED + MORE, "items": _ANSWER}})
@@ -115,8 +114,6 @@ def _open_still(question: dict[str, str], answer: dict[str, Any], rows: list[Row
     """
     if lost:
         return f"上一次的答复{'只写进去一半' if taken else '没有写进去'}：{'；'.join(lost[:3])}"
-    if any(edit["code"] == question.get("anew") and len(edit["after"]) > CROWDED for edit in taken):
-        return "上一次改过以后，这一行还是一长串：再拿掉几件，只留当场要演的"
     where, said = question.get("within"), str(answer.get("settled", "") or "").strip()
     if not where or any(edit["code"] == where for edit in taken):
         return ""
