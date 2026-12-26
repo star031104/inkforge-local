@@ -160,6 +160,21 @@ def test_matters_keep_their_code_their_day_and_their_progress():
     assert open_matters(project, 25) and all(item.get("due") for item in open_matters(project, 25)), "quiet ones drop out"
 
 
+def test_one_debt_is_not_entered_twice():
+    """还四十贯 for the collector and 还赌坊四十贯 for the house stood side by side in every plan, both due on the last of June."""
+    memory: dict = {}
+    first, later = _chapter(1, "定波七年五月初三", "六月三十，四十贯。"), _chapter(4, "定波七年五月初九", "赌坊那四十贯，六月三十。先抄十册，再搬十册。")
+    _settle(memory, first, 1, {"what": "还廖三的四十贯", "to": "廖三", "due": "六月三十", "evidence": "六月三十，四十贯"})
+    _settle(
+        memory, later, 4,
+        {"what": "欠赌坊四十贯，要还清", "to": "赌坊", "due": "六月三十", "progress": "借据押着", "evidence": "赌坊那四十贯"},
+        {"what": "把旧簿搬进后库", "due": "六月三十", "evidence": "再搬十册"}, {"what": "抄十册旧簿", "evidence": "先抄十册"}, {"what": "搬十册旧簿", "evidence": "再搬十册"},
+    )
+    states = matter_states(memory)
+    assert [states[code]["what"] for code in states] == ["欠赌坊四十贯，要还清", "把旧簿搬进后库", "抄十册旧簿", "搬十册旧簿"]
+    assert states["K1"]["set_chapter"] == 1 and states["K1"]["progress"] == "借据押着", "the old one goes on"
+
+
 def test_who_waits_is_named_once_and_nobody_waits_for_himself():
     memory: dict = {}
     chapter = _chapter(3, "定波七年六月初一", "他答应去问陶料的事。他自己也想查清那块牌。")

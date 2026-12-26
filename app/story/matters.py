@@ -19,7 +19,7 @@ from typing import Any
 from app.story.calendar import days_between, later_day, parse_story_dates
 from app.story.clock import clock_orders
 from app.story.day_count import day_table, distance_label, read_number
-from app.story.memory import relevance
+from app.story.memory import lexical_similarity, relevance
 from app.story.scales import scales_today
 from app.story.season import season_line
 from app.story.standing_errors import render_standing_errors
@@ -47,6 +47,9 @@ MAX_DAYS = 400
 RECENT_CHAPTERS = 5
 # After so many days there is at least one night nobody has written about.
 SKIPPED = 2
+# 还赌坊四十贯 and 还廖三的四十贯, both due on one day, are one debt.
+_FIGURE = re.compile(r"[\d零〇一二两三四五六七八九十百千万]{1,8}(?:贯|两|吊|文|元|块|册|张|页|本|石|斤|斗|亩|条|根|件|箱|车|船)")
+TWIN = 0.6
 MAX_UNSAID = 2
 # A chapter that was asked for a word and did not give it leaves the next ones in peace, and nobody asks a third time.
 ASKED_LATELY, ASKED_AT_MOST = 2, 2
@@ -99,6 +102,22 @@ def _known_code(raw: dict[str, Any], states: dict[str, dict[str, Any]]) -> str:
     return code if code in states else ""
 
 
+def _twin(what: str, due: str, states: dict[str, dict[str, Any]]) -> str:
+    """The code of an open matter this one repeats under new words: due the same day, and nearly the same words or the same figure.
+
+    The extraction that does not recognise a debt enters it once more, and from
+    then on it falls due twice in every plan.
+    """
+    figures = set(_FIGURE.findall(what))
+    for code, item in states.items():
+        if item.get("status") != "open" or days_between(due, item.get("due")) != 0:
+            continue
+        said = str(item.get("what", "") or "")
+        if figures & set(_FIGURE.findall(said)) or lexical_similarity(what, said) >= TWIN:
+            return code
+    return ""
+
+
 def apply_matter_updates(
     memory: dict[str, Any],
     chapter: dict[str, Any],
@@ -122,6 +141,7 @@ def apply_matter_updates(
         what = str(raw.get("what", "") or "").strip()[:60]
         if len(what) < 4 and not code:
             continue
+        code = code or _twin(what, _due(raw, today), states)
         quote, verified = verify(raw.get("evidence"))
         if not verified:
             warnings.append(f"“{what or code}”的期限或进度缺少可核验正文证据，未写入")
