@@ -53,7 +53,7 @@ from app.planning.opening import author_block
 from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
-from app.planning.reader_tasks import first_told
+from app.planning.reader_tasks import first_seen, first_told
 from app.planning.route_validation import volume_beat
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.written import standing, volume_text
@@ -359,7 +359,7 @@ def build_planning_handlers(
             return {
                 **plan, "hard_facts": list(dict.fromkeys([*sums, *plan["hard_facts"]])),
                 "grounds": chapter_core_facts(project, scene_text + planned, index + 1),
-                "marks": fixed_marks(project, {"plan": plan}),
+                "marks": fixed_marks(project, {"plan": plan}), "introduce": first_seen(project, index, plan),
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
             }
         except Exception as exc:

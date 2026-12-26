@@ -82,6 +82,8 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     task("读者要知道", str(route.get("reader_learns", "") or "").strip())
     task("读者要知道", str(plan.get("danger", "") or "").strip())
     task("读者要知道", str(plan.get("explain", "") or "").strip())
+    for line in _strings(plan.get("introduce"), 3):
+        task("读者要知道", line)
     task("关键选择", str(plan.get("key_choice", "") or "").strip())
     task("人物心里", str(plan.get("past", "") or "").strip())
     task("读者快忘了", str(plan.get("recall", "") or "").strip())

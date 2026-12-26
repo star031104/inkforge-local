@@ -100,6 +100,7 @@ def install(ctx: DirectorContext) -> None:
     _director_after_audit = ctx._director_after_audit
     _director_settle_hooks = ctx._director_settle_hooks
     _director_rolling_replan = ctx._director_rolling_replan
+    _director_settle_scales = ctx._director_settle_scales
     director_read_routes = ctx.director_read_routes
     _director_chapter_memory = ctx._director_chapter_memory
     _director_generate_prose = ctx._director_generate_prose
@@ -329,6 +330,7 @@ def install(ctx: DirectorContext) -> None:
     async def _run_chapters_phase(task: dict[str, Any], config: dict[str, Any]) -> None:
         """Per chapter: plan → draft → audit/revise → lock → memory settlement."""
         project = await _fill_memory_gaps(task, store.get(task["project_id"]))
+        project = await _director_settle_scales(task, project)
         chapters = project.get("chapters", [])
         for index in range(int(task.get("chapter_index", 0)), len(chapters)):
             chapter = project["chapters"][index]

@@ -13,6 +13,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from app.story.calendar import find_dates
 from app.story.memory import lexical_similarity, terms
 
 MAX_UNITS = 240
@@ -49,6 +50,9 @@ _NOTE_SECTION = ("想写", "主题", "文风", "风格", "要求", "说明", "�
 _NUMBER = r"(?:\d+|[零〇一二两三四五六七八九十百千万半]+)"
 _AGE = re.compile(rf"({_NUMBER})\s*(?:多|余|来)?\s*(?:岁|上下|出头|许)")
 _FIGURE = re.compile(rf"{_NUMBER}(?=[\u3400-\u9fff])")
+_CLAUSE = re.compile(r"[^，。；！？]+[，。；！？]?")
+# A day by which something has to be done belongs to a person as much as a scar does.
+_DUE = re.compile(r"到期|期限|为限|截止|约定|说好|定在|限在|前(?![后面头去来往日天夜])")
 
 
 def _has(section: str, words: Iterable[str]) -> bool:
@@ -343,13 +347,30 @@ def drop_conflicts(value: Any, author: str, known: str = "") -> str:
     text = str(value or "").strip()
     ages, figures = set(_AGE.findall(author)), _figures(author) | _figures(known)
     kept = [
-        clause for clause in re.findall(r"[^，。；！？]+[，。；！？]?", text)
+        clause for clause in _CLAUSE.findall(text)
         if not (ages and set(_AGE.findall(clause)) - ages) and not _figures(clause) - figures
     ]
     result = "".join(kept).strip()
     return result if result.endswith(("。", "！", "？", "”")) or not kept else result.rstrip("，；") + (
         "。" if text.endswith("。") else ""
     )
+
+
+def drop_dated_events(value: Any, author: str) -> str:
+    """``value`` without the clauses that say what somebody did on an exact day the author has not given.
+
+    五月初三上门，给宋九定下四十贯的账: the book opens on that day.  The card
+    told its first morning as an old story, and four chapters later the debt
+    had been made on the day he woke up.
+    """
+    text = str(value or "").strip()
+    known = {(date.month, date.day) for date, _start, _end in find_dates(author) if date.exact}
+    kept = [
+        clause for clause in _CLAUSE.findall(text)
+        if _DUE.search(clause) or all((date.month, date.day) in known for date, _start, _end in find_dates(clause) if date.exact)
+    ]
+    result = "".join(kept).strip()
+    return result.rstrip("，；") + "。" if kept and text.endswith("。") and not result.endswith("。") else result
 
 
 def card_from_author(facts: dict[str, Any], person: dict[str, Any], role: str = "") -> dict[str, Any]:

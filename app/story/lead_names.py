@@ -132,6 +132,20 @@ def naming_line(project: dict[str, Any], index: int, own: str = "") -> str:
     )
 
 
+def strangers_line(project: dict[str, Any]) -> str:
+    """A word to the writer when the lead goes on with another's life: every face is new to him.
+
+    孟川抬头看了一眼，是廖三: he had never seen the man, and nobody had said the name.
+    """
+    name = former_name(project)
+    if not name or str((project.get("narrative") or {}).get("pov", "")) == "omniscient":
+        return ""
+    return (
+        f"{names_of(lead_of(project))[0]}头一次见到的人，叙述里先写看得见的样子（年纪、衣着、手上的东西），"
+        "等有人叫出名字、本人报了名，或者他从字据、腰牌上看见了，后面才用名字。"
+    )
+
+
 def _in_place(line: str, wrong: str, name: str) -> tuple[str, int]:
     """One sentence with the name put right wherever nothing but he himself is meant."""
     if name in line:

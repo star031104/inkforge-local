@@ -42,6 +42,18 @@ def _guard_real_data_directory():
 
 
 @pytest.fixture(autouse=True)
+def _no_table_of_measures(monkeypatch):
+    """Every run of the director asks for it first, from a real endpoint; tests about it set their own."""
+    from app.api import container
+
+    async def nothing(_project):
+        return None, []
+
+    monkeypatch.setattr(container, "director_scales", nothing)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _guard_backup_location(monkeypatch):
     """Backups may be relocated at runtime (settings file); keep them out of data/."""
     from app.api import container

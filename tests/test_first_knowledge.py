@@ -4,6 +4,7 @@ import asyncio
 import pytest
 
 from app.director.incubator import _director_project_from_option
+from app.planning.author_facts import drop_dated_events
 from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.read_through import _limits
 from app.story.epistemics import render_epistemic_context
@@ -48,6 +49,16 @@ def test_what_the_lead_is_to_find_out_leaves_his_card():
 def test_an_answer_that_leaves_somebody_out_changes_nothing(answer):
     cards, notes, _asked = _settle(answer)
     assert cards == CARDS and len(notes) == 1 and "没有核对" in notes[0]
+
+
+def test_a_card_does_not_tell_what_the_book_is_about_to_tell():
+    """五月初三上门，给宋九定下四十贯的账: on that day the book opens, and he has never been there."""
+    author = "廖三：赌坊收账的，左耳缺了一块。四十贯的账六月三十到期。"
+    told = "赌坊收账人，左耳缺了一块。定波七年五月初三上门，给宋九看了借据。四十贯六月三十到期。"
+    assert drop_dated_events(told, author) == "赌坊收账人，左耳缺了一块。给宋九看了借据。四十贯六月三十到期。"
+    assert drop_dated_events("五月初三上门时，揣着借据", author) == "揣着借据"
+    assert drop_dated_events("他要在八月十八大潮前把塘修完。", author) == "他要在八月十八大潮前把塘修完。"
+    assert drop_dated_events("三年前在死亡名册上签过字。", author) == "三年前在死亡名册上签过字。"
 
 
 def test_the_first_chapter_is_told_what_he_does_not_know_yet():

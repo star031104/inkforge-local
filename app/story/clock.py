@@ -34,6 +34,11 @@ _COMPARED = re.compile(r"早|晚|迟|差|先|后|提前|推")
 _BOTH = re.compile(r"中间|之间|两者|两下|两个时[刻辰]|两处|前后|这一来一去")
 # 比昨日早了两刻 measures against a time that is not on the page.
 _OTHER_DAY = re.compile(r"比(?:昨|前|上|往|平日|平时|去年|头|早先|先前)[^，。；！？]{0,8}?(?:早|晚|迟|提|推)")
+# 每日迟三刻，推两日: how much a day adds is not how far the two times are apart.
+_RATE = re.compile(
+    r"(?:(?:每[日天夜晚]|逐[日夜]|日日|天天|夜夜|[日天夜]比一[日天夜])[^，。；！？]{0,8}"
+    r"|一[日天夜晚](?:就|便|要|得|总|约|大约)?(?:早|晚|迟|差|推|慢|快|挪)了?(?:约|大约|不到|近)?)$"
+)
 SLACK = 15
 
 
@@ -73,6 +78,7 @@ def _stated(sentence: str) -> list[re.Match[str]]:
         match for match in _LENGTH.finditer(sentence)
         if all(match.end() <= start or match.start() >= end for start, end in taken)
         and (_APART.search(sentence[:match.start()]) or re.match(r"(?:的|之)?差", sentence[match.end():]))
+        and not _RATE.search(sentence[:match.start()])
     ]
 
 

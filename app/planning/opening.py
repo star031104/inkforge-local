@@ -20,6 +20,7 @@ from app.planning.author_facts import (
     author_units,
     card_from_author,
     drop_conflicts,
+    drop_dated_events,
     fact_lines,
     fallback_author_facts,
     lead_lines,
@@ -52,6 +53,7 @@ from app.storage.schema.planning import normalize_reader_anchors
 from app.story.clock import shifted_notes
 from app.story.core_facts import render_core_facts
 from app.story.memory import lexical_similarity
+from app.story.scales import TITLE as SCALES_TITLE, render_scales
 
 # People beyond this get a plain card made of the author's sentences.
 DETAILED_CARDS = 10
@@ -96,11 +98,12 @@ def author_block(project: dict[str, Any], seed: Any, cloud: int = 8000, local: i
         return ""
     # Models know the old hours by heart and still count them wrong.
     sums = shifted_notes(text)
-    facts = render_core_facts(project)
+    facts, scales = render_core_facts(project), render_scales(project)
     return (
         "【作者原文（最高依据；与下面任何摘要不一致时，以这里为准）】\n" + text
         + (f"\n（时刻换算，已经算好，直接照用：{'；'.join(sums)}）" if sums else "")
         + (f"\n【不能写反的底】\n{facts}" if facts else "")
+        + (f"\n【{SCALES_TITLE}】\n{scales}" if scales else "")
     )
 
 
@@ -387,6 +390,8 @@ def create_opening_steps(structured_completion: Callable[..., Any]) -> OpeningSt
         result["role"] = str(target.get("role", result.get("role", ""))).strip()
         result.setdefault("aliases", [])
         result.setdefault("dialogue_examples", [])
+        for key in ("description", "state", "relationships"):
+            result[key] = drop_dated_events(result.get(key), "".join(public + hidden)) or result.get(key, "")
         if person:
             result["aliases"] = list(dict.fromkeys([*person["aliases"], *result["aliases"]]))[:6]
         if public or hidden:

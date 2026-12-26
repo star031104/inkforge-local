@@ -1,0 +1,25 @@
+"""The measures a book keeps to, held as a world entry of their own.
+
+``app.planning.scales`` writes the entry before the first chapter is planned;
+whoever plans, writes or checks a chapter reads the same lines.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+SOURCE = "scales"
+TITLE = "尺度（全书照此换算）"
+# Knowing what the writer reckons with is not the same as having measured it.
+UNKNOWN = "这是写作时换算用的底：人物没有量过、问过的，不能张口就说出来。"
+
+
+def scales_entry(project: dict[str, Any]) -> dict[str, Any] | None:
+    return next((
+        item for item in project.get("world_entries", []) or [] if isinstance(item, dict) and item.get("source") == SOURCE
+    ), None)
+
+
+def render_scales(project: dict[str, Any]) -> str:
+    """The table as it stands in the world book; ``""`` when there is none or the author has switched it off."""
+    entry = scales_entry(project)
+    return str(entry.get("content", "") or "").strip() if entry and entry.get("enabled", True) is not False else ""

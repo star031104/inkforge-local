@@ -36,6 +36,8 @@ _EACH = re.compile(r"每(?:天|日|夜|晚)|夜夜|天天|日日|逐[日夜]|一
 _TIMES = re.compile(
     r"(?<![第差剩要限够凑\d一二两三四五六七八九十百廿卅])(?P<number>\d{1,3}|[一二两三四五六七八九十百廿卅]{1,5})\s*个?(?:夜|晚|天|日)"
 )
+# 五根竹片 on the ninth night: what grows with the work was copied from the chapter before.
+GROWS = "跟着这件事一天天多起来的数（几条、几根、几页）也照天数加上去，不照抄前面写过的"
 LINES = 12
 # Without a deadline, a matter nobody has touched for this many chapters is no longer pressing.
 QUIET_CHAPTERS = 10
@@ -157,7 +159,7 @@ def _count_text(item: dict[str, Any], today: str) -> str:
         return ""
     if passed is None or passed <= 0:
         return f"数到第 {count}"
-    return f"{item.get('date')}数到第 {count}，照每天都算，今天是第 {count + passed}" + (
+    return f"{item.get('date')}数到第 {count}，照每天都算，今天是第 {count + passed}，{GROWS}" + (
         "；中间隔着的几天正文没有交代，本章要带一句" if passed >= SKIPPED else ""
     )
 
@@ -174,7 +176,7 @@ def _daily_text(item: dict[str, Any], today: str) -> str:
     most = f"，最多做到第 {read_number(done['number']) + passed} {unit}" if done else ""
     return (
         f"从{item['date']}到今天过了 {passed} 天，中间这几{unit}做没做，正文没有交代：本章要带一句，"
-        f"是照做了{most}，还是断了、为什么"
+        f"是照做了{most}，还是断了、为什么；{GROWS}"
     )
 
 

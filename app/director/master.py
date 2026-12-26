@@ -15,6 +15,7 @@ from app.planning.model import apply_volume_routes, normalize_master_plan, plann
 from app.planning.reveals import settle_reveals
 from app.llm.providers import is_local_endpoint
 from app.director.context import DirectorContext
+from app.story.scales import scales_entry
 
 
 def install(ctx: DirectorContext) -> None:
@@ -27,6 +28,7 @@ def install(ctx: DirectorContext) -> None:
     director_master_volume_details = ctx.director_master_volume_details
     director_plan_chapter_route = ctx.director_plan_chapter_route
     director_read_routes = ctx.director_read_routes
+    director_scales = ctx.director_scales
     director_volume_beats = ctx.director_volume_beats
     _director_event = ctx._director_event
     _save_director_task = ctx._save_director_task
@@ -175,9 +177,24 @@ def install(ctx: DirectorContext) -> None:
         task = _save_director_task(task, f"全书规划完成，共 {task['total_volumes']} 卷", "success")
         return task
 
+    async def _director_settle_scales(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+        """Write down once what the book's measures come to; asked for once per run, and never stops it."""
+        if scales_entry(project) or task.get("scales_asked"):
+            return project
+        _save_director_task(task, "正在定全书的尺度：计时、路程、工钱和反复要算的数，以后每一章照它算")
+        entry, notes = await director_scales(project)
+        task["scales_asked"] = True
+        for note in notes:
+            _director_event(task, note, "success" if entry else "warning")
+        if entry:
+            updated = {**project, "world_entries": [*(project.get("world_entries") or []), entry]}
+            project = store.save(project["id"], updated, reason="director-scales")
+        _save_director_task(task)
+        return project
+
     async def _run_volumes_phase(task: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         """Break every volume into checkpointed, re-audited chapter routes."""
-        project = store.get(task["project_id"])
+        project = await _director_settle_scales(task, store.get(task["project_id"]))
         total = len(project.get("planning", {}).get("volumes", []))
         for index in range(int(task.get("volume_index", 0)), total):
             # Every save returns a new project, so the volume is looked up again.
@@ -324,6 +341,7 @@ def install(ctx: DirectorContext) -> None:
         return task
 
     ctx.register(
+        _director_settle_scales,
         _run_master_phase,
         _run_volumes_phase,
     )

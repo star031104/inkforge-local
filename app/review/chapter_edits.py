@@ -62,9 +62,10 @@ EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的
 2. 一处改了，后面受它牵连的句子一起改。东西换了样子，人换了位置，某句话没有说过，后文就不能再照原来的写。
 3. 用最少的改动。能换几个字就不重写整句，能删一句就不补一段。
 4. 给了“以此为准”的，正文和它不合的说法一律照它改正，写得像本来就是这样，不解释，不补来历。
-5. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。要补人物明白、断定一件事的，写出他当场看见、摸到、听见的是哪一样，读者看得出他怎样想到这里；凭的东西不够，就写他起了疑心，不写成断定。
-6. 这一章要做到的事不能改没；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
-7. 标着“轻”的问题，如果改起来要牵动好几处，就不改。
+5. 同一个错出在几处，要说明白的那句话只在头一处说一次，别处只把数目、名字、说法换对；几处写上同一句解释，读者会觉得是补丁。
+6. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。要补人物明白、断定一件事的，写出他当场看见、摸到、听见的是哪一样，读者看得出他怎样想到这里；凭的东西不够，就写他起了疑心，不写成断定。
+7. 这一章要做到的事不能改没；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
+8. 标着“轻”的问题，如果改起来要牵动好几处，就不改。
 每处改动写成 edits 里的一条。from 和 to 是要换掉的第一句和最后一句的编号，只换一句就写同一个编号；text 是换上去的完整文字。
 - text 只写换掉的这几句。前后没有换的句子已经在正文里，不要再写一遍。
 - 一段话被编成好几句时，要连同引号整段换掉，引号必须成对。
@@ -353,6 +354,19 @@ async def edit_chapter(
     outcome: list[ChapterEdit] = []
     tries = 0
     order = {unit_id: position for position, (unit_id, _start, _sentence) in enumerate(split_draft_units(draft))}
+    paragraph = {position: unit_id.partition("-")[0] for unit_id, position in order.items()}
+
+    def beside(unit_id: str, number: int, applied: list[dict[str, Any]]) -> bool:
+        """Whether the sentence next to it, in one paragraph, was changed for the same finding.
+
+        五根竹片并着。五根都在。 is right again when the second becomes
+        五根都在，另外四根藏在墙根.
+        """
+        place = order.get(unit_id, -9)
+        return any(
+            number in row["n"] and row["first"] - 1 <= place <= row["last"] + 1 and paragraph[place] == paragraph[row["first"]]
+            for row in applied
+        ) if place >= 0 else False
 
     def validate(result: dict[str, Any]) -> None:
         nonlocal tries
@@ -370,7 +384,8 @@ async def edit_chapter(
             if row["severity"] == "low" or number in reasons:
                 continue
             missed = [] if row["category"] == UNWRITTEN else [
-                unit_id for unit_id in _listed_places(result, number) if order.get(unit_id, -1) not in touched
+                unit_id for unit_id in _listed_places(result, number)
+                if order.get(unit_id, -1) not in touched and not beside(unit_id, number, applied)
             ]
             if number not in done:
                 problems.append(f"第 {number} 条问题既没有改动，也没有写进 left")

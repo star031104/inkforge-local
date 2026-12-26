@@ -185,6 +185,16 @@ def test_a_place_the_model_saw_but_did_not_change_is_asked_for_again():
     assert edit_event(mended) == "对照全章改了 2 处，其余文字没有动"
 
 
+def test_the_sentence_next_to_a_mended_one_need_not_change_too():
+    """五根竹片并着。五根都在。: the second one said where the other four were, and a second answer was asked for."""
+    twice = DRAFT.replace("他摘下白灯", "白灯还亮着。他摘下白灯", 1)
+    one = {"places": [{"n": 1, "ids": ["P1-S1", "P5-S1", "P5-S2"]}],
+           "edits": [_edit("P1-S1", "宋九把红灯挂上桅杆。"), _edit("P5-S2", "他摘下来的却是红灯。")]}
+    completion, asked = _answering(one, one)
+    mended = asyncio.run(edit_chapter("验灯", twice, _audit(LAMPS), settings={}, completion=completion))
+    assert mended.changed == 2 and len(asked) == 1
+
+
 def test_a_finding_that_was_passed_over_is_asked_for_again():
     second = _finding("鼓点不对", "P3-S1")
     mended, asked = _mend(_audit(LAMPS, second), BOTH, {**BOTH, "left": [{"n": 2, "why": "原文没有写错"}]})

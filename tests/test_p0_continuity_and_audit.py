@@ -173,6 +173,21 @@ def test_a_later_volume_is_read_next_to_the_written_text_before_its_first_chapte
     assert task["opened_volumes"] == ["v2"] and any("改正 1 处" in str(event.get("message")) for event in task["events"])
 
 
+def test_an_older_plan_gets_its_table_of_measures_before_the_next_chapter(book, monkeypatch):
+    store, project, _replanned, _seen = book
+    asked = []
+
+    async def scales(current):
+        asked.append(sum(bool(chapter["content"]) for chapter in current["chapters"]))
+        return {"id": "s", "title": "尺度", "content": "一炷香：烧两刻", "constant": True, "canon": "hard", "source": "scales"}, ["全书的尺度已经定下"]
+
+    monkeypatch.setattr(container, "director_scales", scales)
+    task, saved = _run(store, project), store.get(project["id"])
+    assert asked == [0] and [entry["source"] for entry in saved["world_entries"]] == ["scales"]
+    assert any("全书的尺度已经定下" in str(event.get("message")) for event in task["events"])
+    assert all(chapter["content"] for chapter in saved["chapters"])
+
+
 def test_a_volume_that_cannot_be_read_again_is_written_as_planned(book, monkeypatch):
     store, project, _replanned, _seen = book
     project["planning"]["volumes"] = [

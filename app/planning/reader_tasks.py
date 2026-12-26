@@ -22,7 +22,8 @@ from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
 from app.story.anchors import lead_past, touches
 from app.story.calendar import days_between, find_dates, parse_story_dates
-from app.story.cast import cast_names
+from app.story.cast import cast_names, names_of, on_stage
+from app.story.lead_names import lead_of
 from app.story.matters import chapter_day
 
 # A clause is on the page when this share of its pairs of characters is; the ones the critics
@@ -39,6 +40,16 @@ EXPLAINED = 0.3
 # 昨夜又量了一道, 第三夜, 断了一夜: a word about the days nobody saw.
 _BETWEEN = re.compile(r"[昨前][天日夜晚]|[这那][几两三][天日夜晚]|第[一二三四五六七八九十百零\d]+[天日夜晚]|[夜天日]{2}|连着|照旧|照样|断了|落下")
 _BRACKETS = re.compile(r"（[^（）]*）|\([^()]*\)")
+# Whoever comes on stage for the first time is made known to the reader, not only named.
+INTRODUCED = 3
+FIRST_SEEN = "书里头一次写到"
+BESIDE, KNOWN_BY = 160, 2
+# So often in the narration of one chapter, and he was there.
+THERE = 3
+_AGE_ONLY = re.compile(r"^[一二三四五六七八九十百\d]+[多来几]?岁")
+_PART = re.compile(r"主角|男主|女主|反派|配角|对手|盟友|导师|功能|剧情|线索")
+_UNDERCOVER = re.compile(r"幕后|真凶|凶手|内鬼|卧底|奸细|主使|伪装|假扮|冒充|表面|实为|实则|真实身份|暗中|其实")
+_SPOKEN = re.compile(r"“[^“”]*”|「[^「」]*」")
 
 
 @dataclass(frozen=True)
@@ -117,6 +128,68 @@ def first_told(project: dict[str, Any], index: int, planned: str, lesson: str = 
     return ""
 
 
+def _office(person: dict[str, Any]) -> str:
+    """What he is to anybody who sees him; nothing when the card gives only his age, his part in the plot or his secret."""
+    role = str(person.get("role", "") or "")
+    if _UNDERCOVER.search(role):
+        return ""
+    clauses = (clause.strip() for clause in re.split(r"[，。；,;、]", role))
+    return next((
+        clause for clause in clauses if 2 <= len(clause) <= 20 and not _AGE_ONLY.match(clause) and not _PART.search(clause)
+    ), "")
+
+
+def _met(project: dict[str, Any], index: int) -> set[str]:
+    """Card names of everybody who has been on stage before chapter ``index + 1``."""
+    names = {
+        str(name) for item in project.get("memory", {}).get("timeline", []) or []
+        if isinstance(item, dict) and int(item.get("chapter_number", 0) or 0) <= index for name in item.get("participants") or []
+    }
+    told = [_SPOKEN.sub("", str(chapter.get("content", "") or "")) for chapter in project.get("chapters", [])[:index]]
+    return {
+        own[0] for person in project.get("characters", []) or [] if (own := names_of(person))
+        and (names & set(own) or any(sum(text.count(name) for name in own) >= THERE for text in told))
+    }
+
+
+def first_seen(project: dict[str, Any], index: int, plan: dict[str, Any]) -> list[str]:
+    """One line for everybody with a card who comes on stage for the first time in chapter ``index + 1``.
+
+    孟川抬头看了一眼，是廖三: the reader is given a name and has to guess who
+    the man is, and the lead, who has never seen him, knows it too.
+    """
+    lead, met = lead_of(project), _met(project, index)
+    stage = on_stage(project, {"plan": plan}) - met - {names_of(lead)[0] if lead else ""}
+    text = "\n".join(scene_beat(scene) for scene in normalize_scenes(plan.get("scenes")))
+    people = [person for person in project.get("characters", []) or [] if (names_of(person) or [""])[0] in stage]
+    people.sort(key=lambda person: min((place for name in names_of(person) if (place := text.find(name)) >= 0), default=len(text)))
+    return [
+        f"{FIRST_SEEN}{person['name']}：读者要当场看明白他是谁" + (f"（{office}）" if (office := _office(person)) else "")
+        + f"、和眼前的事有什么关系；{(names_of(lead) or ['主角'])[0]}不认得他的话，先写看见的样子，等有人叫出来、他自己报了名，再用名字"
+        for person in people[:INTRODUCED]
+    ]
+
+
+def _introduction(line: str, person: dict[str, Any], places: str) -> ReaderTask:
+    """He is known once a word of what he is, or of what he looks like, stands near his name.
+
+    望潮台 in the plan's own places says nothing about the man who keeps it.
+    """
+    names = names_of(person)
+    about = "，".join(str(person.get(key, "") or "")[:80] for key in ("role", "description", "appearance"))
+    for name in names:
+        about = about.replace(name, "|")
+    words = _chinese_bigrams(about) - _chinese_bigrams(places)
+
+    def told(text: str) -> bool:
+        return any(
+            len(words & _chinese_bigrams(text[max(0, found.start() - BESIDE) : found.end() + BESIDE])) >= KNOWN_BY
+            for name in names for found in re.finditer(re.escape(name), text)
+        )
+
+    return ReaderTask(line, told, lambda beat: float(any(name in beat for name in names)))
+
+
 def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -> list[ReaderTask]:
     """What chapter ``index + 1`` has to make its reader understand, thing by thing."""
     plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
@@ -141,6 +214,10 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
     if explain := str(plan.get("explain", "") or ""):
         event = explain.partition("：")[2].partition("（")[0]
         tasks.append(_named(explain, _explains(event, names)))
+    for line in plan.get("introduce") or []:
+        name = str(line).removeprefix(FIRST_SEEN).partition("：")[0]
+        if person := next((item for item in project.get("characters", []) or [] if name and item.get("name") == name), None):
+            tasks.append(_introduction(str(line), person, "".join(scene["place"] for scene in normalize_scenes(plan.get("scenes")))))
     for line in plan.get("owed") or []:
         what, _colon, asked = str(line).partition("：")
         tasks.append(_chore(str(line), what, asked))

@@ -74,6 +74,7 @@ from app.planning.opening import author_anchors, author_block, create_opening_st
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
 from app.planning.reveals import move_reveals, schedule_text
+from app.planning.scales import settle_scales
 from app.planning.schedule import consequences, told_too_early
 from app.planning.sides import names_of
 from app.planning.written import standing, volume_text
@@ -110,6 +111,7 @@ class DirectorPlanningService:
     volume_beats: Callable[..., Any]
     plan_chapter_route: Callable[..., Any]
     read_routes: Callable[..., Any]
+    scales: Callable[..., Any]
     full_outline: Callable[..., str]
     generate_incubator_core: Callable[..., Any]
     complete_incubator_option: Callable[..., Any]
@@ -126,6 +128,9 @@ def create_director_planning_service(
         project: dict[str, Any], config: dict[str, Any], cards: list[dict[str, Any]], facts: dict[str, Any]
     ) -> tuple[list[dict[str, Any]], list[str]]:
         return await settle_first_knowledge(project, config, cards, facts, structured_completion)
+
+    async def director_scales(project: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+        return await settle_scales(project, structured_completion)
 
     def _director_master_context(project: dict[str, Any], instruction: str = "") -> str:
         narrative = project.get("narrative", {})
@@ -1083,6 +1088,7 @@ def create_director_planning_service(
         volume_beats=director_volume_beats,
         plan_chapter_route=director_plan_chapter_route,
         read_routes=director_read_routes,
+        scales=director_scales,
         full_outline=_director_full_outline,
         generate_incubator_core=_generate_incubator_core,
         complete_incubator_option=_complete_incubator_option,
