@@ -7,6 +7,11 @@ So the author's own sentence becomes a duty that two chapters at least have to
 carry.  The other way round, the forty strings of cash due on the last day of
 June lay in his pocket on the twentieth of May, and nobody had to read on to
 learn how that would end.
+
+Where such work is the only way to what he wants (必须……才敢说准), a short book
+begins it in its first volume.  A contract had put all of it off to the second
+one and forbidden the first to touch it (不得开始连续十五日实测): the reader
+would have waited fifteen chapters for what he had opened the book for.
 """
 from __future__ import annotations
 
@@ -21,12 +26,18 @@ WORK_DUTY = "要连着做好些天的事"
 # From so many days on it is work the reader has to see; two chapters show it, and a volume has so many of them at most.
 FEWEST_DAYS, CHAPTERS, MOST_WORKS = 5, 2, 2
 LINE_CHARS = 100
+# In a book of so many volumes the first one is a third of it at least: what the book is about cannot wait for the second.
+SHORT_BOOK = 3
 # Money that is there so many days and chapters before it is due keeps nobody waiting.
 DAYS_AHEAD, CHAPTERS_AHEAD = 7, 2
 _N = r"[\d零〇一二两三四五六七八九十百]+"
 _RUN = re.compile(
-    rf"(?:连续|接连|连着|接着|一连)[^，。；！？\n\d零〇一二两三四五六七八九十百]{{0,8}}(?P<count>{_N})[多来几]?(?:天|日|夜|晚)(?![后前初])"
+    rf"(?:连续|接连|连着|接着|一连|连(?=[守测量抄练下走打跪等]))(?P<what>[^，。；！？\n\d零〇一二两三四五六七八九十百]{{0,8}})(?P<count>{_N})[多来几]?(?:天|日|夜|晚)(?![后前初])"
 )
+# 必须连续实测至少十五天才敢说准: there is no other way to what he wants.
+_NEEDED = re.compile(r"必须|得先|先[要得]|才[敢能会肯算]")
+_FILLING = re.compile(r"至少|起码|不少于|整整|足足|[满够了上过着地要得]")
+_AFTER = re.compile(r"[\u4e00-\u9fff]{1,10}?(?=[，。；！？才再就]|$)")
 # 十五天 in a plan, but not the day in 八月十五日.
 _DAYS = re.compile(rf"(?<![月\d零〇一二两三四五六七八九十百])(?P<count>{_N})[多来几]?(?:天|日|夜|晚)(?![后前初])")
 _SENTENCE = re.compile(r"[^。！？；\n]+")
@@ -52,13 +63,26 @@ def _runs(text: str) -> list[tuple[int, str]]:
     ]
 
 
+def needed_work(author: str) -> list[tuple[str, str]]:
+    """``(what is done, the author's sentence)`` for work of many days that is the only way to what the lead wants."""
+    found: dict[int, tuple[str, str]] = {}
+    for sentence in _SENTENCE.findall(author):
+        for match in _RUN.finditer(sentence):
+            count, after = read_number(match["count"]), _AFTER.match(sentence, match.end())
+            done = _FILLING.sub("", match["what"]) or _FILLING.sub("", after.group() if after else "")
+            if count >= FEWEST_DAYS and done and _NEEDED.search(sentence):
+                found.setdefault(count, (done, sentence.strip()[:LINE_CHARS]))
+    return list(found.values())[:MOST_WORKS]
+
+
 def long_works(volumes: list[dict[str, Any]], index: int, author: str) -> list[str]:
     """The sentences about such work that belong to this volume: the first one that counts the same days, or the first of all."""
     texts = [_text(volume) for volume in volumes]
     counted = [{read_number(match["count"]) for match in _DAYS.finditer(text)} for text in texts]
+    at_once = {sentence for _done, sentence in needed_work(author)} if len(volumes) <= SHORT_BOOK else set()
     found: dict[int, str] = {}
     for count, sentence in _runs(author):
-        if next((place for place, days in enumerate(counted) if count in days), 0) == index:
+        if (0 if sentence in at_once else next((place for place, days in enumerate(counted) if count in days), 0)) == index:
             found.setdefault(count, sentence)
     known = {count for count, _sentence in _runs(author)}.union(*counted[:index])
     for count, sentence in _runs(texts[index]) if index < len(texts) else ():

@@ -16,13 +16,14 @@ from typing import Any
 
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.comparisons import SENTENCES
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts, authors_words
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
 from app.planning.reveals import reveal_chapter
 from app.planning.schedule import span_days
 from app.story.calendar import days_between, find_dates, later_day, parse_story_dates
 from app.story.cast import names_of
+from app.story.core_facts import authors_words
 from app.story.evidence import verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]

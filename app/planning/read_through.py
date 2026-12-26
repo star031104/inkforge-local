@@ -24,7 +24,7 @@ from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.beat_review import owed_route_cut
 from app.planning.carried import ROUTE_TOLD, carry_over
 from app.planning.causes import find_loose_ends
-from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts, authors_words
+from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts
 from app.planning.danger import keep_told, let_him_think
 from app.planning.doubts import (
     BEAT_FIELDS,
@@ -37,15 +37,18 @@ from app.planning.doubts import (
     people_of,
     program_doubts,
     route_rows,
+    told_early,
 )
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_READ_THROUGH_PROMPT
 from app.planning.repeats import LESS_ALIKE, Pair, Verdict, alike, half_done, judge_pairs, likeness, told_anew
+from app.planning.reveals import secrets_text, still_secret
 from app.planning.rolling_replan import route_is_locked
 from app.planning.route_validation import _audit_route_checkpoint_prefix, _director_routes_before_volume
 from app.planning.traces import find_breaks, rename
 from app.planning.validation import character_name_bigrams
 from app.planning.written import standing, volume_text, written_events
+from app.story.core_facts import authors_words
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -75,6 +78,8 @@ class Reading:
     past: tuple[tuple[int, str, str], ...] = ()
     # What the volume is to bring about.  With it, the reading also asks what comes of every chapter.
     aims: str = ""
+    # The answers still to come, each with the chapter that brings it.
+    secrets: tuple[dict[str, Any], ...] = ()
     # Filled while reading: the other name of a minor person, and the one that stays.
     renamed: dict[str, str] = field(default_factory=dict)
 
@@ -110,12 +115,13 @@ def _limits(project: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _context(project: dict[str, Any], before: str) -> str:
+def _context(project: dict[str, Any], before: str, secrets: Iterable[dict[str, Any]] = ()) -> str:
     limits = _limits(project)
     return "\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
         f"【各人的底线，和开书时知道的事】\n{limits}" if limits else "",
+        secrets_text(secrets),
         f"【前面已经定下，不能改】\n{before}" if before else "",
     ) if part)
 
@@ -126,9 +132,10 @@ def _listed(rows: Iterable[Row]) -> str:
 
 async def find_clashes(
     project: dict[str, Any], rows: list[Row], *, before: str, doubts: list[str], completion: Completion,
+    secrets: Iterable[dict[str, Any]] = (),
 ) -> list[dict[str, str]]:
     """The accepted rewrites of one reading.  Raises what the model call raises."""
-    settled = _context(project, before)
+    settled = _context(project, before, secrets)
     listed = _listed(rows)
     numbered = "\n".join(f"{number}. {text}" for number, text in enumerate(doubts, start=1))
 
@@ -177,7 +184,7 @@ async def find_repeats(
         return _listed(own) if number in free else f"第{number}章（不能改）：{texts[number]}"
 
     found = await judge_pairs(
-        project.get("settings", {}), f"{_context(project, reading.before)}\n\n【这一卷的计划（还没有动笔）】\n{_listed(rows)}",
+        project.get("settings", {}), f"{_context(project, reading.before, reading.secrets)}\n\n【这一卷的计划（还没有动笔）】\n{_listed(rows)}",
         pairs, lines, shown, free, again, completion,
     )
     done.update(pairs)
@@ -268,7 +275,7 @@ async def _follow(
     second one, whose repairs hold the plot together.
     """
     rows = [row for row in reading.rows(items) if chapter_of(row[0]) not in reading.kept]
-    settings, settled, listed = project.get("settings", {}), _context(project, reading.before), _listed(rows)
+    settings, settled, listed = project.get("settings", {}), _context(project, reading.before, reading.secrets), _listed(rows)
     people = people_of(project)
     readers = [find_breaks(
         settings, rows, settled=settled, listed=listed, carded=[name for person in people for name in person], completion=completion,
@@ -323,8 +330,8 @@ async def read_through(
         twins, clashes = await asyncio.gather(
             find_repeats(project, every, reading, judged, again, completion),
             find_clashes(
-                project, rows, before=reading.before, completion=completion,
-                doubts=program_doubts(rows, dates, fixed, names, project, reading.past) + left,
+                project, rows, before=reading.before, completion=completion, secrets=reading.secrets,
+                doubts=told_early(rows, reading.secrets, project) + program_doubts(rows, dates, fixed, names, project, reading.past) + left,
             ),
             return_exceptions=True,
         )
@@ -428,6 +435,7 @@ async def read_routes(
             standing(project, end + 1, volume_text(volume)),
         ) if part),
         earlier=tuple(earlier), kept=kept, past=dated_before(project, volume),
+        secrets=still_secret(project, int(volume["chapter_start"]), end),
     )
     before = items
     items, notes = await read_through(project, items, reading, completion)

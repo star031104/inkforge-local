@@ -13,6 +13,7 @@ from typing import Any
 from app.planning.amounts import unearned
 from app.planning.answers import unnamed_people
 from app.planning.custody import out_of_custody
+from app.planning.reveals import HALF_SEEN, known_words, seen_too_soon
 from app.planning.validation import _chinese_bigrams
 from app.story.calendar import find_dates
 from app.story.cast import names_of
@@ -209,6 +210,17 @@ def people_of(project: dict[str, Any]) -> list[list[str]]:
     return [
         names for item in project.get("characters", []) if isinstance(item, dict) and (names := names_of(item))
     ] + [[name] for name in later_people(project, 0)]
+
+
+def told_early(rows: Iterable[Row], secrets: Iterable[dict[str, Any]], project: dict[str, Any]) -> list[str]:
+    """Lines in which somebody watches what a later chapter is there to bring out; notes for the writer are not on stage."""
+    people, known = [name for names in people_of(project)[1:] for name in names], known_words(project)
+    staged = [(code, text) for code, _label, text in rows if not code.split(".")[1].startswith(tuple(key for key, _field, _name in ROUTE_LISTS))]
+    return [
+        f"[{code}] 第 {item['reveal_chapter']} 章才揭开“{item['question']}”，这一行已经让人看见了谜底（{seen[:60]}）：{HALF_SEEN}"
+        for code, text in staged for item in secrets
+        if chapter_of(code) < item["reveal_chapter"] and (seen := seen_too_soon(text, item, people, known))
+    ]
 
 
 def program_doubts(

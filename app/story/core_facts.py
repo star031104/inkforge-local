@@ -22,11 +22,34 @@ SAME_ANSWER = 0.12
 SAME_SECRET = 0.5
 # 他会不会开口 asks what somebody will choose; its answer is the plot, not a secret.
 CHOICE = re.compile(r"会不会|能不能|要不要|是否会|能否|会.{1,24}吗|能.{1,24}吗")
+_FIGURE = re.compile(r"[零〇一二两三四五六七八九十百千万\d]{2,}")
+_SENTENCE = re.compile(r"[^。！？；\n]+")
+_CLAIMS = re.compile(r"[报说称讲写认]")
 
 
 def _master(project: dict[str, Any]) -> dict[str, Any]:
     planning = project.get("planning", {}) if isinstance(project.get("planning"), dict) else {}
     return planning.get("master") or {}
+
+
+def both_claimed(author: Any, text: Any) -> bool:
+    """官府报死三十一人，盐户们说是一百一十八人: each side says its figure aloud, and only the proof is kept back.
+
+    Counted as a secret, the widow was not allowed to say what every household
+    of hers knows until the book was two thirds over.
+    """
+    figures = set(_FIGURE.findall(str(text or "")))
+    for sentence in _SENTENCE.findall(str(author or "")):
+        told = [set(_FIGURE.findall(clause)) for clause in re.split("[，、,]", sentence) if _CLAIMS.search(clause) and _FIGURE.search(clause)]
+        claimed = set().union(*told)
+        if len(told) > 1 < len(claimed) and claimed <= figures:
+            return True
+    return False
+
+
+def authors_words(project: dict[str, Any]) -> str:
+    """What the author wrote himself, and nothing that was made out of it."""
+    return str(project.get("production_spec", "") or project.get("premise", "") or "")
 
 
 def core_facts(project: dict[str, Any]) -> list[dict[str, Any]]:
@@ -92,7 +115,11 @@ def render_core_facts(project: dict[str, Any], number: int = 0) -> str:
         hidden = is_hidden(project, item, number)
         chapter = told_in(project, item) if hidden else 0
         until = f"第 {chapter} 章揭开之前" if chapter else "揭开之前"
-        lines.append(f"- {fact_line(item)}" + (f"｜{until}读者和人物都不知道，只能照它埋线索，不能说破" if hidden else ""))
+        kept = (
+            f"｜两边各说各的，当面说、当面争都可以；{until}谁也拿不出证据，不能写成已经证实" if hidden and both_claimed(authors_words(project), item["line"])
+            else f"｜{until}读者和人物都不知道，只能照它埋线索，不能说破" if hidden else ""
+        )
+        lines.append(f"- {fact_line(item)}{kept}")
     return "\n".join(lines)
 
 

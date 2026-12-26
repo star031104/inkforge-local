@@ -71,11 +71,6 @@ def _whole_line(text: str, quote: str, rewrite: str) -> str:
     return f"{before}{rewrite.rstrip('。；，')}{quote[-1] if quote[-1] in '。；，' else ''}{after}"
 
 
-def authors_words(project: dict[str, Any]) -> str:
-    """What the author wrote himself, and nothing that was made out of it."""
-    return str(project.get("production_spec", "") or project.get("premise", "") or "")
-
-
 def accepted_conflicts(
     raw: Any, rows: list[tuple[str, str, str]], settled: str, room: int = 0, author: str = ""
 ) -> list[dict[str, str]]:

@@ -88,9 +88,14 @@ def _whole(item: dict[str, Any], key: str, unit: str) -> int:
     return read_number(match["value"]) if match else 0
 
 
+_ITS_DAY = re.compile(r"^(?:[\u4e00-\u9fff]{2,4}年)?[正一二三四五六七八九十冬腊]{1,2}月[初廿卅]?[一二三四五六七八九十]{1,3}[日号]?(?:那天|当天|当日|的)*")
+
+
 def daily_line(item: dict[str, Any], fixed: Iterable[tuple[str, str]] = ()) -> tuple[str, str]:
     """``(line, what is wrong)`` for one row a model has given; ``fixed`` are the author's own days."""
     kind, what, day = (_field(item, key) for key in ("kind", "what", "day"))
+    # 五月初三　八月十八大潮到来时刻：寅时六刻: what comes every day has no day in its name.
+    what = without_day if len(without_day := _ITS_DAY.sub("", what)) >= 2 else what
     if not 0 < len(what) <= 30 or _first(day) is None:
         return "", f"daily 里“{what or kind}”要写明是什么，day 写到几月几日"
     if kind == "周期":

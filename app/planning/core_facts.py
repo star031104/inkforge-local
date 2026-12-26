@@ -19,13 +19,13 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.planning.answers import settle_answers, unnamed_people
 from app.planning.comparisons import SENTENCES, closing_words, stands_for, wanted_lines
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts, authors_words
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.danger import with_danger
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
 from app.planning.schedule import day_of_chapter
 from app.planning.validation import _chinese_bigrams
-from app.story.core_facts import render_core_facts
+from app.story.core_facts import authors_words, render_core_facts
 from app.story.evidence import verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]

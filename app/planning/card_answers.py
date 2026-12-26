@@ -24,11 +24,12 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.comparisons import SENTENCES
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts, authors_words
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_CARD_ANSWERS_PROMPT
 from app.planning.validation import _chinese_bigrams
 from app.story.cast import names_of
+from app.story.core_facts import authors_words
 from app.story.evidence import verify_quote
 from app.story.scales import SOURCE as SCALES
 

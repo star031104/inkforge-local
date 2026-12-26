@@ -15,7 +15,7 @@ from app.planning.danger import OPENING_CHAPTERS, tell_danger, untold
 from app.planning.long_work import CHAPTERS as WORK_CHAPTERS, early_money, thin_work
 from app.planning.milestones import GOAL_DUTY, tells_goal
 from app.planning.retelling import retold, same_scene
-from app.planning.reveals import leaks
+from app.planning.reveals import HALF_SEEN, leaks, seen_too_soon
 from app.planning.route_validation import takes_turn
 from app.planning.schedule import (
     Finale,
@@ -42,6 +42,8 @@ OWED_KEPT = 0.75
 CUT = 100
 # Chapters an answer may move away from the one the bible keeps for it.
 REVEAL_SLACK = 3
+# What a chapter shows the reader.
+_SEEN = ("event", "scene", "gain", "reader_learns")
 # Devices that turn a volume into one long cat-and-mouse game when overused.
 DEVICES = {
     "限期逼迫": re.compile(r"限[他她其]?[一二三四五六七八九十两半]{1,2}(?:日|天|个?时辰)|[三五七十]日之内|[三五七十]日内"),
@@ -113,17 +115,23 @@ def _losing_streaks(beats: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def _early_answers(beats: list[dict[str, Any]], duties: list[dict[str, str]], known: set[str]) -> list[str]:
-    """Chapters whose event tells the answer of a mystery that is answered later."""
+def _early_answers(
+    beats: list[dict[str, Any]], duties: list[dict[str, str]], known: set[str], people: Iterable[str]
+) -> list[str]:
+    """Chapters that tell the answer of a mystery that is answered later, or let somebody watch it."""
     problems = []
     for duty in duties:
-        if duty["kind"] != "M" or not duty["truth"]:
+        if duty["kind"] != "M" or not duty["truth"] or duty.get("aloud"):
             continue
         placed = [item["number"] for item in beats if duty["code"] in item["covers"]]
         until = max(placed, default=0) if duty["revealed"] else beats[-1]["number"] + 1
         for item in beats:
-            if item["number"] < until and leaks([item["event"]], [{**duty, "reveal_chapter": until}], known):
+            if item["number"] >= until:
+                continue
+            if leaks([item["event"]], [{**duty, "reveal_chapter": until}], known):
                 problems.append(f"第 {item['number']} 章把谜团“{duty['question']}”的答案写出来了，这一章只能露出一条线索")
+            elif seen := seen_too_soon("。".join(str(item.get(key, "")) for key in _SEEN), duty, people, known):
+                problems.append(f"第 {item['number']} 章让人当场看见了谜团“{duty['question']}”的谜底（{seen[:50]}）：{HALF_SEEN}")
     return problems
 
 
@@ -258,7 +266,7 @@ def review_beats(
         if len(used) > MAX_DEVICE_USES:
             problems.append(f"“{name}”在第 {'、'.join(used)} 章反复使用，最多保留两次，其余换一种推进")
     problems += _staging_problems(beats) + _losing_streaks(beats)
-    problems += _early_answers(beats, duties, known or set()) + _moved_reveals(beats, duties)
+    problems += _early_answers(beats, duties, known or set(), list(people)) + _moved_reveals(beats, duties)
     problems += _hollow_duties(beats, duties, set(names)) + thin_work(beats, duties) + early_money(beats, duties)
     problems += stalemates(beats, people) + split_events(beats, duties, set(names))
     problems += clock_problems(item["event"] for item in beats)

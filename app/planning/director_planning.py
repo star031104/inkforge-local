@@ -72,6 +72,7 @@ from app.planning.card_answers import settle_card_answers
 from app.planning.core_facts import settle_bible
 from app.planning.danger import let_him_think
 from app.planning.first_knowledge import settle_first_knowledge
+from app.planning.first_volume import owed_notes, owed_text
 from app.planning.opening import author_anchors, author_block, create_opening_steps
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
@@ -296,7 +297,7 @@ def create_director_planning_service(
     【全书故事圣经】
     {json.dumps(story, ensure_ascii=False)}
     【谜团在哪一章揭开】
-    {schedule_text(answers, spec["chapter_start"], spec["chapter_end"], total, bible.get("reasons"))}
+    {schedule_text(answers, spec["chapter_start"], spec["chapter_end"], total, bible.get("reasons"), project.get("production_spec"))}{owed_text(project, bible, index, len(specs))}
     【已有故事主脊】
     {bounded_excerpt(project.get('outline', ''), 2600)}
     【全书固定分卷范围】
@@ -374,7 +375,9 @@ def create_director_planning_service(
 
         result, notes = await revise_step(
             structured_completion, project.get("settings", {}), messages, result, "contract",
-            lambda contract: scope.notes(contract_texts(contract)),
+            lambda contract: scope.notes(contract_texts(contract)) + owed_notes(
+                project, bible, index, len(specs), [contract.get(key, "") for key in ("goal", "conflict", "ending_state")], where="goal、conflict、ending_state",
+            ),
             validate=validate_with_mandate, max_tokens=1700, token_ceiling=2300,
         )
         warnings += notes + follow_early_answers(bible, scope.leaks(contract_texts(result["contract"])), spec)
@@ -438,7 +441,7 @@ def create_director_planning_service(
     【精简故事圣经】
     {json.dumps(bible_core, ensure_ascii=False)}
     【谜团在哪一章揭开】
-    {schedule_text(bible.get("mystery_answers"), spec["chapter_start"], spec["chapter_end"], total, bible.get("reasons"))}
+    {schedule_text(bible.get("mystery_answers"), spec["chapter_start"], spec["chapter_end"], total, bible.get("reasons"), project.get("production_spec"))}{owed_text(project, bible, index, len(specs))}
     【本次固定范围】
     {json.dumps(spec, ensure_ascii=False)}
     【本次必须扩写的契约】
@@ -516,7 +519,8 @@ def create_director_planning_service(
         def synopsis_notes(core: dict[str, Any]) -> list[str]:
             sentences = re.split(r"[。；！？\n]", str(core.get("synopsis", "")))
             early = told_too_early(core.get("synopsis", ""), fixed[-1].get("date"), later, scope.names) if later else []
-            return scope.notes([core.get("synopsis", "")]) + record_notes(sentences, "synopsis ") + ([
+            owed = owed_notes(project, bible, index, len(specs), [core.get("synopsis", "")], where="synopsis ")
+            return scope.notes([core.get("synopsis", "")]) + record_notes(sentences, "synopsis ") + owed + ([
                 f"这些是{fixed[-1].get('date', '高潮')}以后才发生的事，写到了那一天前面：{'；'.join(f'“{text[:50]}”' for text in early)}。"
                 "前面只写到还没有结果的那一步"
             ] if early else [])
@@ -560,7 +564,7 @@ def create_director_planning_service(
     【前面各卷已经发生（只能承接后果，不得再写一遍）】
     {earlier or '这是第一卷，前面没有内容。'}
     【谜团在哪一章揭开】
-    {schedule_text(bible.get("mystery_answers"), specs[index]["chapter_start"], specs[index]["chapter_end"], total, bible.get("reasons"))}
+    {schedule_text(bible.get("mystery_answers"), specs[index]["chapter_start"], specs[index]["chapter_end"], total, bible.get("reasons"), project.get("production_spec"))}{owed_text(project, bible, index, len(specs))}
     【本卷范围与契约{'（最后一卷，全部支线都要收）' if index == len(contracts) - 1 else ''}】
     {json.dumps(specs[index], ensure_ascii=False)}
     {json.dumps(_compact_volume_contracts([contracts[index]], 0)[0], ensure_ascii=False)}{volume_days(contracts[index])}
@@ -641,6 +645,10 @@ def create_director_planning_service(
                 *scope.notes(detail_texts(details)), *record_notes(points, "turning_points "),
                 *undated_notes(points, contracts[index].get("time_span")),
                 *unanswered_notes(points, due, scope.names, lambda chapter: day_of_chapter(fixed, total, chapter)),
+                *owed_notes(
+                    project, bible, index, len(specs), [item for key in ("turning_points", "character_arcs", "subplots") for item in details.get(key, [])],
+                    forbidden=details.get("must_avoid", []), where="turning_points、character_arcs、subplots ", everybody=True,
+                ),
             ]
 
         result, notes = await revise_step(

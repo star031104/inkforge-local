@@ -22,6 +22,7 @@ from app.llm.structured_output import PLAN
 from app.story.calendar import find_dates, parse_story_dates
 from app.story.chapter_moves import about_records
 from app.story.clock import clock_problems
+from app.story.core_facts import authors_words, both_claimed
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -56,6 +57,7 @@ def volume_scope(
     project: dict[str, Any], answers: Any, spec: dict[str, int], total: int, earlier: list[dict[str, Any]]
 ) -> VolumeScope:
     _due, kept, _told = split_answers(answers, int(spec["chapter_start"]), int(spec["chapter_end"]), total)
+    kept = [item for item in kept if not both_claimed(authors_words(project), item["truth"])]
     # Whoever only the answers name has to be met before he is unmasked: who he is gives nothing away.
     met = {
         word for item in answers or [] if isinstance(item, dict) for person in item.get("newcomers") or []

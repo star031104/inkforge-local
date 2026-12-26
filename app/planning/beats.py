@@ -37,13 +37,24 @@ from app.planning.milestones import GOAL_DUTY, unplaced_goals
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
 from app.planning.read_through import Reading, dated_before, read_through
-from app.planning.reveals import known_words, leaks, reasons_in, reveal_duty, split_answers
+from app.planning.reveals import (
+    ALOUD,
+    TORN,
+    known_words,
+    last_chapter,
+    leaks,
+    reasons_in,
+    reveal_duty,
+    split_answers,
+    still_secret,
+)
 from app.planning.route_validation import volume_beat
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
 from app.planning.written import standing, volume_text, written_events
 from app.story.calendar import StoryDate, gap_days, parse_story_dates
 from app.story.chapter_moves import move_kind
+from app.story.core_facts import CHOICE, authors_words, both_claimed
 from app.story.memory import lexical_similarity, terms
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -230,9 +241,7 @@ def _mystery_duties(project: dict[str, Any], start: int, end: int, *, last: bool
     """A clue or an answer for every mystery an earlier volume has not already answered."""
     planning = project.get("planning", {})
     answers = planning.get("master", {}).get("mystery_answers", [])
-    volumes = planning.get("volumes", [])
-    whole = max([end, *(int(item.get("chapter_end", 0) or 0) for item in volumes)])
-    due, kept, _told = split_answers(answers, start, end, whole)
+    due, kept, _told = split_answers(answers, start, end, last_chapter(project, end))
     if not answers:
         due = [
             {"question": str(item.get("title", "")), "truth": "", "reveal_chapter": 0}
@@ -246,12 +255,17 @@ def _mystery_duties(project: dict[str, Any], start: int, end: int, *, last: bool
         truth = f"真相：{item['truth']}" if item["truth"] else ""
         why = "；".join(reasons_in(item["truth"], planning.get("master", {}).get("reasons"))) if revealed else ""
         where = f"（约第 {item['reveal_chapter']} 章）" if item["reveal_chapter"] else ""
+        aloud = not revealed and both_claimed(authors_words(project), item["truth"])
+        meanwhile = (
+            f"本卷不证实。{ALOUD}" if aloud else f"本卷不写他怎么选。{TORN}" if CHOICE.search(item["question"])
+            else "本卷只留一条具体线索，不揭开：读者起了疑，还说不出是谁做的、东西在哪里"
+        )
         rows.append({
             "code": f"M{number}", "kind": "M", "question": item["question"], "truth": item["truth"],
-            "revealed": "yes" if revealed else "", "chapter": str(item["reveal_chapter"] or ""),
+            "revealed": "yes" if revealed else "", "chapter": str(item["reveal_chapter"] or ""), "aloud": "yes" if aloud else "",
             "text": f"谜团“{item['question']}”：" + (
                 f"本卷揭开{where}。{truth}{why and f'他自己的道理也要让人听见——{why}'}" if revealed
-                else f"本卷只留一条具体线索，不揭开。{truth and f'（只给你看的{truth}）'}"
+                else f"{meanwhile}。{truth and f'（只给你看的{truth}）'}"
             ),
         })
     return rows
@@ -382,6 +396,8 @@ def _step(duty: dict[str, str], last: bool, first: bool = False) -> str:
     if duty["kind"] == "M":
         if duty.get("revealed") and last:
             return reveal_duty(duty["question"]) + (f"：{duty['truth']}" if duty.get("truth") else "")
+        if duty.get("aloud") or CHOICE.search(duty["question"]):
+            return f"谜团“{duty['question']}”：{ALOUD if duty.get('aloud') else TORN}"
         return f"给谜团“{duty['question']}”留一条读者看得见的线索，不揭开"
     return work_step(duty, first) if duty["kind"] == "W" else duty["text"]
 
@@ -568,6 +584,10 @@ async def plan_volume_beats(
         item["event"] = settled.get(item["number"]) or item["event"]
     bound = frozenset(settled)
     laid, peak = done, finale.climax if finale else next((item["number"] for item in done if item["climax"]), 0)
+    placed = {
+        duty["question"]: max(numbers) for duty in duties if duty["kind"] == "M" and duty["revealed"]
+        if (numbers := [item["number"] for item in done if duty["code"] in item["covers"]])
+    }
     done, notes = await read_through(project, done, Reading(
         what=f"第 {index + 1} 卷的节拍表",
         rows=lambda rows: beat_rows(rows, {item["code"]: item.get("short") or item["text"] for item in duties if item["kind"] in "TEGW"}),
@@ -580,6 +600,7 @@ async def plan_volume_beats(
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),
         ) if part),
         earlier=tuple(scenes), kept=bound, past=dated_before(project, volume), aims=volume_aims(volume),
+        secrets=still_secret(project, start, end, placed),
     ), completion)
     warnings += notes
     tell_danger(done, duties)
@@ -703,7 +724,7 @@ def chapter_beat_text(project: dict[str, Any], volume: dict[str, Any], number: i
             f"- {item['question']}：{item['truth']}（揭开时机："
             + "，".join(part for part in (
                 f"第{item['reveal_chapter']}章" if item.get("reveal_chapter") else "", item.get("reveal", "")
-            ) if part) + "）"
+            ) if part) + "）" + (f"｜{ALOUD}" if both_claimed(authors_words(project), item["truth"]) else "")
             for item in answers
         ]
         reasons = project.get("planning", {}).get("master", {}).get("reasons")

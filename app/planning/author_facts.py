@@ -20,6 +20,7 @@ MAX_UNITS = 240
 MAX_PEOPLE = 16
 MAX_RULES = 14
 MAX_MYSTERIES = 8
+_NEVER_TOLD = re.compile(r"没有?[跟对向和][^，。；]{0,6}[说提讲]|谁[也都]没[告说提讲]|没有?告诉|从[没未]有?[跟对向和]?[^，。；]{0,6}[说提讲]")
 MAX_DATES = 12
 # Share of a model sentence found in the author's text that makes it a restatement.
 REPEATED_SHARE = 0.6
@@ -251,6 +252,8 @@ def normalize_author_facts(raw: Any, units: list[dict[str, Any]]) -> dict[str, A
         numbers = _ids(item.get("ids"), known) if question else []
         if numbers and not any(lexical_similarity(question, other["question"]) >= 0.7 for other in mysteries):
             mysteries.append({"question": question, "ids": numbers})
+    if untold := _untold(people, by_id, mysteries):
+        mysteries.insert(MAX_MYSTERIES - 1, untold)
 
     dates = []
     for item in raw.get("dates") or []:
@@ -265,6 +268,22 @@ def normalize_author_facts(raw: Any, units: list[dict[str, Any]]) -> dict[str, A
         "units": units, "people": people, "rules": rules[:MAX_RULES],
         "mysteries": mysteries[:MAX_MYSTERIES], "dates": dates[:MAX_DATES],
     }
+
+
+def _untold(people: list[dict[str, Any]], by_id: dict[int, dict[str, Any]], mysteries: list[dict[str, Any]]) -> dict[str, Any]:
+    """这件事他没跟任何人说过 asks a question of its own: whom will he tell?  ``{}`` when it is asked already.
+
+    Left to the model it was among the questions in three books out of five;
+    in the other two nobody planned a word about it in thirty chapters.
+    """
+    lead = people[0] if people else {"hidden_ids": [], "ids": []}
+    said = [number for number in (*lead["hidden_ids"], *lead["ids"]) if number in by_id and _NEVER_TOLD.search(by_id[number]["text"])]
+    secret = lead["hidden_ids"] or said
+    if not said or any({*secret, *said} & set(item["ids"]) for item in mysteries):
+        return {}
+    text = "".join(by_id[number]["text"] for number in secret)
+    about = next((item["name"] for item in people[1:] if not item["on_stage"] and item["name"] in text), "")
+    return {"question": f"{lead['name']}会说出{f'{about}的事' if about else '一直没跟人说过的那件事'}吗？", "ids": secret}
 
 
 def fallback_author_facts(units: list[dict[str, Any]]) -> dict[str, Any]:

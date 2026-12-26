@@ -8,12 +8,13 @@ import pytest
 from app.planning.answers import settle_answers
 from app.planning.beat_review import owed_cut
 from app.planning.beats import complete_beats, normalize_beats, review_beats, saved_beats, volume_duties
-from app.planning.conflicts import accepted_conflicts, authors_words
+from app.planning.conflicts import accepted_conflicts
 from app.planning.director_planning import create_director_planning_service
 from app.planning.long_work import WORK_DUTY, early_money, long_works, thin_work
 from app.planning.volume_checks import unanswered_notes, undated_notes
 from app.storage.schema.project import ensure_project_defaults
 from app.story.clock import clock_shifts, loses_shift
+from app.story.core_facts import authors_words
 
 SPEC = (
     "官颁潮历写着八月十八大潮未时三刻到，真正的大潮会早来一个多时辰。\n"
@@ -37,7 +38,10 @@ def test_the_authors_own_sentence_becomes_a_duty_of_the_volume_that_counts_its_d
     [line] = long_works([FIRST, SECOND], 0, SPEC)
     assert line == "他没有仪器，必须连续实测至少十五天才敢说准，而且起初误差有半个时辰"
     assert long_works([FIRST, SECOND], 1, SPEC) == [], "the second volume only speaks of what is done"
-    assert long_works([SECOND | {"synopsis": ""}, FIRST], 1, SPEC) == [line], "it belongs where the days are counted"
+    elsewhere = SECOND | {"synopsis": ""}
+    assert long_works([elsewhere, FIRST], 0, SPEC) == [line], "there is no other way to what he wants: a short book begins with it"
+    assert long_works([elsewhere, elsewhere, elsewhere, FIRST], 3, SPEC) == [line], "in a long one it belongs where the days are counted"
+    assert long_works([elsewhere, FIRST], 1, SPEC.replace("必须", "").replace("才敢说准", "")), "and so does work that just happens"
     assert long_works([{"goal": "还债"}, {"goal": "救人"}], 0, SPEC) == [line], "nobody has taken it up: the first volume does"
 
 
