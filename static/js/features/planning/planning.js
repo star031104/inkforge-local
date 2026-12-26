@@ -292,7 +292,7 @@ function planFactsNotice(p){
 function volumeBeatsBox(v){
   const beats=asArray(v.beats);
   if(!beats.length)return "";
-  return `<details class="route-list"><summary>本卷节拍表（${beats.length} 章，每章的日期和事件）</summary>${beats.map(b=>`<p><b>第${+b.number||"?"}章</b>${b.date?` · ${escapeHtml(b.date)}`:""}：${escapeHtml(b.event||"")}${asArray(b.duties).length?`<br><span class="muted">必须写到：${asArray(b.duties).map(escapeHtml).join("；")}</span>`:""}${b.reader_learns?`<br><span class="muted">读者要弄明白：${escapeHtml(b.reader_learns)}</span>`:""}</p>`).join("")}</details>`;
+  return `<details class="route-list"><summary>本卷节拍表（${beats.length} 章，每章的日期和事件）</summary>${beats.map(b=>`<p><b>第${+b.number||"?"}章</b>${b.date?` · ${escapeHtml(b.date)}`:""}：${escapeHtml(b.event||"")}${asArray(b.duties).length?`<br><span class="muted">必须写到：${asArray(b.duties).map(escapeHtml).join("；")}</span>`:""}${b.gain?`<br><span class="muted">主角当场办成：${escapeHtml(b.gain)}</span>`:""}${b.reader_learns?`<br><span class="muted">读者要弄明白：${escapeHtml(b.reader_learns)}</span>`:""}</p>`).join("")}</details>`;
 }
 function planModal(){
   const c=chapter(),p=c.plan||(c.plan={goal:"",conflict:"",must_keep:[],must_avoid:[],turning_point:"",ending_hook:""});
