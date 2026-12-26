@@ -16,6 +16,7 @@ from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_INCIDENTS_PROMPT
 from app.story.chapter_moves import about_records
 from app.story.memory import lexical_similarity
+from app.story.season import out_of_season, seasons_of
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -69,7 +70,7 @@ async def imagine_incidents(
         f"- {item.get('title', '')}：{str(item.get('content', ''))[:160]}" for item in project.get("world_entries", [])[:16]
         if isinstance(item, dict)
     )
-    earlier = "\n".join(f"- {text[:80]}" for text in told[-40:])
+    earlier, seasons = "\n".join(f"- {text[:80]}" for text in told[-40:]), seasons_of(project, volume.get("time_span"))
     user = f"""{author_block(project, project.get('production_spec', ''), 5000, 1500)}
 【作者规则】
 {bounded_excerpt(project.get('book_rules', ''), 1600)}
@@ -79,6 +80,7 @@ async def imagine_incidents(
 {world or '见作者原文。'}
 【这一卷】
 《{volume.get('title', '')}》，{volume.get('time_span', '') or '时间未写明'}，主要在{volume.get('primary_arena', '') or '作者原文里的地方'}
+{f"时令：{seasons}。天气、衣着、草木、活计都照这个想{chr(10)}" if seasons else ''}\
 梗概：{volume.get('synopsis', '')}
 关键转折：{'；'.join(str(item) for item in volume.get('turning_points', []))}
 【已经写过的事】
@@ -94,4 +96,4 @@ async def imagine_incidents(
         )
     except (ValueError, KeyError, TypeError) as exc:
         return [], [f"本卷的现场事件没有想出来，直接排节拍表：{str(exc)[:120]}"]
-    return usable_incidents(result, told), warnings
+    return [line for line in usable_incidents(result, told) if not out_of_season(project, line, volume.get("time_span"))], warnings

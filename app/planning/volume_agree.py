@@ -15,13 +15,14 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
-from app.planning.comparisons import SENTENCES
+from app.planning.comparisons import SENTENCES, with_sentences
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
+from app.planning.planned_days import day_doubts, exact_days, kept_day, planned_day
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
 from app.planning.reveals import reveal_chapter
 from app.planning.schedule import climax_chapter, day_in_volume, last_fixed_day, span_days
-from app.story.calendar import StoryDate, days_between, find_dates, parse_story_dates
+from app.story.calendar import find_dates, parse_story_dates
 from app.story.cast import names_of
 from app.story.core_facts import authors_words
 from app.story.evidence import verify_quote
@@ -38,8 +39,6 @@ PERSON = {"state": "开书时", "knowledge": "知道", "hard_limits": "不会做
 PERSON_CHARS, PEOPLE_CHARS = 110, 4000
 # Volumes read in one call; more of them would no longer be read line by line.
 AT_ONCE, ROUNDS = 4, 3
-# A day that was reckoned from the number of a chapter is right by a week or so.
-ABOUT_DAYS = 8
 # 已在第24章被扣问: the list of answers counts in chapters, the story does not.
 _CHAPTER = re.compile(r"[在到于]?第\s*[\d零一二三四五六七八九十百]+\s*章(?:里|中|以?前|以?后|时|才|便|就)?")
 _BEGINS = re.compile(r"^[，,、；;：:。\s]+")
@@ -60,20 +59,21 @@ def volume_rows(volumes: list[dict[str, Any]], first: int = 1) -> list[tuple[str
     return rows
 
 
-def _rewritten(volumes: list[dict[str, Any]], changes: list[dict[str, str]]) -> list[dict[str, Any]]:
+def rewrite_volumes(volumes: list[dict[str, Any]], changes: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """The volumes with their lines replaced, all of one field at once: the codes count the sentences as they were."""
     fixed = [{**volume} for volume in volumes]
+    texts: dict[tuple[int, str], dict[int, str]] = {}
     for change in changes:
         number, key, place = change["code"].split(".")
-        volume, at, after = fixed[int(number) - 1], int(place) - 1, change["after"]
+        volume, after = fixed[int(number) - 1], change["after"]
         if not _CHAPTER.search(change["before"]):
             after = _BEGINS.sub("", _CHAPTER.sub("", after))
         if key in LISTS:
-            volume[key] = [after if index == at else item for index, item in enumerate(volume[key])]
-            continue
-        pieces = SENTENCES.findall(str(volume[key]))
-        end = pieces[at].strip()[-1:]
-        pieces[at] = after if after[-1:] in "。！？；" else after + (end if end in "。！？；" else "")
-        volume[key] = "".join(pieces)
+            volume[key] = [after if index == int(place) else item for index, item in enumerate(volume[key], start=1)]
+        else:
+            texts.setdefault((int(number) - 1, key), {})[int(place)] = after
+    for (index, key), sentences in texts.items():
+        fixed[index][key] = with_sentences(fixed[index][key], sentences)
     return fixed
 
 
@@ -113,34 +113,11 @@ def _about(chapter: int, volumes: list[dict[str, Any]], places: list[tuple[int, 
     return ""
 
 
-def _exact_days(text: str) -> list[tuple[StoryDate, str]]:
-    return [(date, text[first:last]) for date, first, last in find_dates(text) if date.exact]
-
-
-def _kept_day(change: dict[str, str], estimates: list[str]) -> dict[str, str]:
-    """The change without a day that rests on nothing but where a chapter lies.
-
-    大约八月十六 stood beside chapter twenty-eight, and the confession after the
-    flood of 八月十八, planned for 八月二十, was moved in front of the flood.
-    """
-    guessed = {(date.month, date.day) for text in estimates for date, _written in _exact_days(text)}
-    old, after = _exact_days(change["before"]), change["after"]
-    for date, written in _exact_days(after):
-        if (date.month, date.day) not in guessed or any((date.month, date.day) == (day.month, day.day) for day, _text in old):
-            continue
-        near = next((text for _day, text in old if abs(days_between(text, written) or 0) <= ABOUT_DAYS), "")
-        if near:
-            after = after.replace(written, near, 1)
-        elif not old and after.startswith(written):
-            after = after[len(written):].lstrip("，,、 ")
-    return {**change, "after": after}
-
-
 def _moved_days(volumes: list[dict[str, Any]], changes: list[dict[str, str]], names: list[str]) -> list[dict[str, Any]]:
     """What a volume forbids is not read with the rest: it goes on naming the day something was moved away from."""
     volumes = list(volumes)
     for change in changes:
-        old, new = _exact_days(change["before"]), _exact_days(change["after"])
+        old, new = exact_days(change["before"]), exact_days(change["after"])
         who = [name for name in names if name in change["before"]]
         index = int(change["code"].split(".")[0]) - 1
         lines = volumes[index].get("must_avoid")
@@ -152,17 +129,19 @@ def _moved_days(volumes: list[dict[str, Any]], changes: list[dict[str, str]], na
     return volumes
 
 
-def _schedule(answers: Any, total: int, volumes: list[dict[str, Any]], places: list[tuple[int, int]], big_day: str) -> tuple[str, list[str]]:
-    """The answers with the chapter each comes out in, and the days those chapters are thought to fall on."""
+def _schedule(bible: dict[str, Any], total: int, volumes: list[dict[str, Any]], places: list[tuple[int, int]], big_day: str) -> tuple[str, list[str]]:
+    """The answers with the chapter each comes out in and the day the spine gives it, and the days that could only be reckoned."""
     lines, days = [], []
-    for item in answers or []:
+    for item in bible.get("mystery_answers") or []:
         if not isinstance(item, dict) or not item.get("question") or not item.get("truth"):
             continue
         chapter = reveal_chapter(item, total)
-        day = _about(chapter, volumes, places, (climax_chapter(total), big_day))
-        days += [day] if day else []
+        about = _about(chapter, volumes, places, (climax_chapter(total), big_day))
+        days += [about] if about else []
+        planned = planned_day(f"{item['question']}{item['truth']}{item.get('reveal', '')}", bible.get("main_plot"))
+        when = f"（主线写在{planned}）" if planned else f"（大约{about}）" if about else ""
         lines.append(
-            f"- 第 {chapter} 章{f'（大约{day}）' if day else ''}才揭开：{item['question']}答案：{item['truth']}"
+            f"- 第 {chapter} 章{when}才揭开：{item['question']}答案：{item['truth']}"
             + (f"怎样揭开：{item['reveal']}" if item.get("reveal") else "")
         )
     return "\n".join(lines), days
@@ -173,7 +152,7 @@ def _corrected(changed: list[dict[str, str]]) -> str:
     return "\n".join(f"- {item['label']}“{item['before'][:90]}”改成了“{item['after'][:90]}”，因为：{item['fact'][:60]}" for item in changed)
 
 
-def _people(project: dict[str, Any]) -> str:
+def people_lines(project: dict[str, Any]) -> str:
     """Everybody in one line: how he stands at the opening, what he knows, hides and never does."""
     lines = []
     for card in project.get("characters", []) or []:
@@ -202,18 +181,20 @@ async def agree_volumes(
     if not total:
         return volumes, ["分卷规划没有连起来核对：不知道每一卷有几章"] if volumes else []
     big_day = last_fixed_day(project.get("planning", {}).get("fixed_dates"))
-    schedule, estimates = _schedule(bible.get("mystery_answers"), total, volumes, places, big_day)
-    people, names = _people(project), [name for card in project.get("characters", []) or [] if isinstance(card, dict) for name in names_of(card)]
-    reasons = "\n".join(f"- {line}" for line in bible.get("reasons") or [])
+    schedule, estimates = _schedule(bible, total, volumes, places, big_day)
+    people, names = people_lines(project), [name for card in project.get("characters", []) or [] if isinstance(card, dict) for name in names_of(card)]
+    reasons, explained = ("\n".join(f"- {line}" for line in bible.get(key) or []) for key in ("reasons", "explained"))
     settled = "\n\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
         f"【谜底，和各在第几章揭开】\n{schedule}" if schedule else "",
         f"【做这些事的人的缘故】\n{reasons}" if reasons else "",
         f"【人物卡】\n{people}" if people else "",
+        f"【有人问过、已经定下来的】\n{explained}" if explained else "",
     ) if part)
     changed: list[dict[str, str]] = []
     notes: list[str] = []
+    spine = bible.get("main_plot")
     for start in range(0, len(volumes), AT_ONCE):
         before = len(changed)
         for _round in range(ROUNDS):
@@ -222,12 +203,15 @@ async def agree_volumes(
             rows = volume_rows([volumes[index] for index in shown], shown[0] + 1)
             listed = f"（{_places(volumes, places, shown)}）\n" + "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
             corrected = _corrected(changed[before:])
+            doubts = "\n".join(f"- {doubt}" for doubt in day_doubts(((f"[{code}] ", text) for code, _label, text in rows), spine))
             try:
                 result, _warnings = await completion(
                     project.get("settings", {}),
                     [
                         {"role": "system", "content": DIRECTOR_VOLUMES_CHECK_PROMPT},
                         {"role": "user", "content": f"{settled}\n\n【分卷规划】\n{listed}" + (
+                            f"\n\n【程序照全书主线对出来的日子（说的是不是同一件事，逐条核对；是，就照主线的日子改）】\n{doubts}" if doubts else ""
+                        ) + (
                             f"\n\n【前面几遍已经改过的。先看别的行里还有没有同样的错，有就照同一个意思改掉】\n{corrected}" if corrected else ""
                         )},
                     ],
@@ -238,14 +222,14 @@ async def agree_volumes(
                 notes.append(f"分卷规划没有连起来核对：{str(exc)[:120]}")
                 break
             found = [
-                kept for item in accepted_conflicts(result, rows, f"{settled}\n{listed}", author=authors_words(project))
+                kept for item in accepted_conflicts(result, rows, f"{settled}\n{listed}\n{doubts}", author=authors_words(project))
                 # A line is no proof against itself.
                 if not verify_quote(item["before"], item["fact"], 0.9)["verified"]
-                and (kept := _kept_day(item, estimates))["after"] != item["before"]
+                and (kept := kept_day(item, estimates, spine))["after"] != item["before"]
             ]
             if not found:
                 break
-            volumes = _moved_days(_rewritten(volumes, found), found, names)
+            volumes = _moved_days(rewrite_volumes(volumes, found), found, names)
             changed += found
     if changed:
         notes.insert(0, f"分卷规划有 {len(changed)} 处漏了底或自相矛盾，已改正：" + "；".join(

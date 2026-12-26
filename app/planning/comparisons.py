@@ -6,6 +6,7 @@ text, and recognised again in what a model has written about them.
 from __future__ import annotations
 
 import re
+from itertools import count
 from typing import Any
 
 from app.planning.validation import _chinese_bigrams
@@ -14,6 +15,7 @@ MAX_WANTED = 4
 # How much of an author's clause a line must repeat to stand for it.
 COVERED = 0.5
 SENTENCES = re.compile(r"[^。！？；\n]+[。！？；]?")
+ENDS = "。！？；"
 _CLAUSE = re.compile(r"[^，。！？；：\n]+")
 NUMERALS = "\\d零一二两三四五六七八九十百千半几多整"
 # 真正的大潮会早来一个多时辰, 晚了二十分钟, 一个结是一条命: turned around, they spoil the book.
@@ -25,6 +27,24 @@ _DIRECTION = re.compile(
 )
 # 迟报二十分钟 says the same as 晚了二十分钟.
 _SAME_WAY = (("早", "提前"), ("晚", "迟", "推迟"))
+
+
+def with_sentences(text: Any, wanted: dict[int, str]) -> str:
+    """The text with some of its sentences, counted from one, written anew in one go.
+
+    One after another they miss: a rewrite with a semicolon in it makes two
+    sentences of one, every later number points one sentence too far on, and
+    what stood there is gone.
+    """
+    counted = count(1)
+
+    def one(found: re.Match[str]) -> str:
+        sentence, end = wanted.get(next(counted)), found[0].strip()[-1:]
+        if sentence is None:
+            return found[0]
+        return sentence if sentence[-1:] in ENDS or end not in ENDS else sentence + end
+
+    return SENTENCES.sub(one, str(text or ""))
 
 
 def same_way(direction: str) -> tuple[str, ...]:

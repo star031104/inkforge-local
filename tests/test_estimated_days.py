@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 
+from app.planning.planned_days import day_doubts, kept_day, planned_day
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
 from app.planning.schedule import day_in_volume, last_fixed_day
 from app.planning.volume_agree import agree_volumes
@@ -102,3 +103,49 @@ def test_a_day_that_was_moved_does_not_stay_among_what_is_forbidden():
 def test_the_reader_is_told_what_an_estimate_is_worth():
     assert "前后差几天都对" in DIRECTOR_VOLUMES_CHECK_PROMPT and "它的后果都在那一天以后" in DIRECTOR_VOLUMES_CHECK_PROMPT
     assert "在场的人当场就会明白、会追问" in DIRECTOR_VOLUMES_CHECK_PROMPT
+
+
+SPINE = "五月初三，宋九醒来。七月下旬，宋九对出潮簿缺的三页；八月十二他对钟四娘说出老梁的事；八月十六崔守拙说出看见韩敬斋推宋九下望潮台。"
+TOLD = [
+    {"question": "孟川会说出老梁的事吗？", "truth": "会，他对钟四娘说出老梁的事。", "reveal": "宋九在潮房对钟四娘说出来。", "reveal_chapter": 24},
+    {"question": "是谁把宋九推下望潮台？", "truth": "韩敬斋。", "reveal": "崔守拙说出看见韩敬斋推宋九下望潮台。", "reveal_chapter": 26},
+    {"question": "裴让之是来做什么的？", "truth": "来查错的。", "reveal": "他拿出司潮监的密令", "reveal_chapter": 20},
+]
+LATER = [VOLUMES[0], {
+    **VOLUMES[1], "must_keep": ["宋九左手写字；八月十六对钟四娘说出老梁的事，说完才睡得着。"],
+    "turning_points": ["八月十六，宋九在潮房对钟四娘说出六年前晚报的事，老梁没撤下来。", "八月十七，崔守拙当场说出看见韩敬斋推宋九下望潮台。", "八月十八，大潮早到，塘塌。"],
+}]
+
+
+def test_a_day_the_spine_names_is_worth_more_than_an_estimate():
+    """The reading that put 八月十六 right was stopped, because all it had to go by was 大约八月十二."""
+    assert [planned_day(item["question"] + item["truth"] + item["reveal"], SPINE) for item in TOLD] == ["八月十二", "八月十六", ""]
+    asked: list[str] = []
+    right = {
+        "code": "2.turning_points.1", "quote": "八月十六，宋九在潮房对钟四娘说出", "fact": "第 24 章（主线写在八月十二）才揭开：孟川会说出老梁的事吗？",
+        "rewrite": "八月十二，宋九在潮房对钟四娘说出六年前晚报的事，老梁没撤下来。",
+    }
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[-1]["content"])
+        return {"conflicts": [right] if len(asked) == 1 else []}, []
+
+    volumes, _notes = asyncio.run(agree_volumes(_project(), {"mystery_answers": TOLD, "main_plot": SPINE}, LATER, completion))
+    assert volumes[1]["turning_points"][0].startswith("八月十二"), "the spine has it on that day"
+    assert "第 24 章（主线写在八月十二）才揭开" in asked[0] and "第 20 章（大约" in asked[0]
+    doubts = asked[0].split("【程序照全书主线对出来的日子")[1]
+    assert [line[2:].split(" ")[0] for line in doubts.splitlines()[1:]] == ["[2.turning_points.1]", "[2.turning_points.2]", "[2.must_keep.1]"]
+    assert "写的是八月十七，主线里写在八月十六：“八月十六崔守拙说出看见" in doubts
+    assert "[2.turning_points.1]" not in asked[1].split("【程序照全书主线对出来的日子")[1], "what has been put right is no doubt any more"
+
+
+def test_a_day_that_is_only_reckoned_does_not_narrow_down_a_planned_one():
+    moved = {"before": "七月下旬从装订线里对出缺页", "after": "七月二十从装订线里对出缺页"}
+    assert kept_day(moved, ["七月二十"])["after"] == moved["before"]
+    assert kept_day(moved, ["七月十八"])["after"] == moved["after"] == kept_day(moved, ["七月二十"], "七月二十，宋九从装订线里对出缺页。")["after"]
+    assert planned_day("宋九从潮簿对出缺的三页", SPINE) == "七月下旬" and planned_day("宋九从潮簿对出缺的三页", SPINE.replace("下旬", "")) == "", "a whole month is no day"
+
+
+def test_lines_on_the_day_of_the_spine_are_no_doubt():
+    rows = [("甲", "七月廿三，宋九对出潮簿缺的三页。"), ("乙", "八月十二到八月十六，他对钟四娘说出老梁的事。"), ("丙", "他对钟四娘说出老梁的事。"), ("丁", "八月初二，钟四娘说绳子要收。")]
+    assert day_doubts(rows, SPINE) == [] == day_doubts(rows, "") == day_doubts(rows, None)

@@ -18,10 +18,11 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.planning.answers import settle_answers, unnamed_people
-from app.planning.comparisons import SENTENCES, closing_words, stands_for, wanted_lines
+from app.planning.comparisons import SENTENCES, closing_words, stands_for, wanted_lines, with_sentences
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.danger import with_danger
 from app.planning.opening import author_block
+from app.planning.planned_days import kept_day, planned_day
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
 from app.planning.schedule import day_of_chapter
 from app.planning.validation import _chinese_bigrams
@@ -71,22 +72,25 @@ def _answers(bible: dict[str, Any]) -> str:
     return "\n".join(f"- {item.get('question', '')}{item.get('truth', '')}" for item in rows if isinstance(item, dict))
 
 
-def _scheduled(project: dict[str, Any], bible: dict[str, Any]) -> str:
-    """The answers with the chapter each comes out in, about which day that is, and what becomes of whoever did it."""
+def _scheduled(project: dict[str, Any], bible: dict[str, Any]) -> tuple[str, list[str]]:
+    """The answers with the chapter and the day each comes out on, and what becomes of whoever did it; and the days that are only reckoned."""
     total, fixed = int(project.get("narrative", {}).get("target_chapters", 0) or 0), project.get("planning", {}).get("fixed_dates")
-    lines = []
+    lines, reckoned = [], []
     for item in bible.get("mystery_answers") or []:
         if isinstance(item, dict):
             chapter = int(item.get("reveal_chapter") or 0)
-            day = day_of_chapter(fixed, total, chapter) if chapter else ""
-            when = f"（第 {chapter} 章{f'，大约{day}，' if day else ''}才揭开）" if chapter else ""
+            planned = planned_day(f"{item.get('question', '')}{item.get('truth', '')}{item.get('reveal', '')}", bible.get("main_plot"))
+            about = day_of_chapter(fixed, total, chapter) if chapter and not planned else ""
+            reckoned += [about] if about else []
+            day = f"，主线写在{planned}，" if planned else f"，大约{about}，" if about else ""
+            when = f"（第 {chapter} 章{day}才揭开）" if chapter else ""
             fates = "；".join(str(text).rstrip("。") for text in item.get("fates") or [])
             scene = str(item.get("reveal", "") or "").strip().rstrip("。")
             lines.append(
                 f"- {item.get('question', '')}{item.get('truth', '')}{when}"
                 + (f"揭开的场面：{scene}。" if scene else "") + (f"结局里：{fates}。" if fates else "")
             )
-    return "\n".join([*lines, *(f"- 做这件事的人的缘故：{line}" for line in bible.get("reasons") or [])])
+    return "\n".join([*lines, *(f"- 做这件事的人的缘故：{line}" for line in bible.get("reasons") or [])]), reckoned
 
 
 def usable_core_facts(raw: Any, author: str, answers: str) -> list[dict[str, Any]]:
@@ -139,24 +143,14 @@ def project_rows(project: dict[str, Any], bible: dict[str, Any]) -> list[tuple[s
     ]
 
 
-def _with_sentence(text: Any, position: int, sentence: str) -> str:
-    pieces = SENTENCES.findall(str(text or ""))
-    end = pieces[position].strip()[-1:]
-    pieces[position] = sentence if sentence[-1:] in "。！？；" else sentence + (end if end in "。！？；" else "。")
-    return "".join(pieces)
-
-
 def rewrite_bible(bible: dict[str, Any], changes: list[dict[str, str]], project: dict[str, Any] | None = None) -> dict[str, Any]:
     """The bible with its lines replaced; new wording for fields of the project waits under ``project_text``."""
     fixed = {**bible}
+    texts: dict[str, dict[int, str]] = {}
     for change in changes:
         name, _, part = change["code"].partition(".")
-        if name in PROJECT_FIELDS:
-            own = fixed.get("project_text") or {}
-            text = _with_sentence(own.get(name) or (project or {}).get(name), int(part) - 1, change["after"])
-            fixed["project_text"] = {**own, name: text}
-        elif name in TEXT_FIELDS:
-            fixed[name] = _with_sentence(fixed.get(name), int(part) - 1, change["after"])
+        if name in PROJECT_FIELDS or name in TEXT_FIELDS:
+            texts.setdefault(name, {})[int(part)] = change["after"]
         elif name in LIST_FIELDS:
             fixed[name] = [change["after"] if number == int(part) else item for number, item in enumerate(fixed[name], start=1)]
         else:
@@ -165,6 +159,12 @@ def rewrite_bible(bible: dict[str, Any], changes: list[dict[str, str]], project:
                 {**item, part: change["after"]} if number == wanted else item
                 for number, item in enumerate(fixed["mystery_answers"], start=1)
             ]
+    for name, sentences in texts.items():
+        if name in PROJECT_FIELDS:
+            own = fixed.get("project_text") or {}
+            fixed["project_text"] = {**own, name: with_sentences(own.get(name) or (project or {}).get(name), sentences)}
+        else:
+            fixed[name] = with_sentences(fixed.get(name), sentences)
     return fixed
 
 
@@ -216,10 +216,11 @@ async def agree_with_author(
 ) -> tuple[dict[str, Any], list[str]]:
     """``(bible, notes)`` with the lines rewritten that clash with the author, the answers or the core facts."""
     facts = render_core_facts({**project, "planning": {"master": bible}})
+    scheduled, reckoned = _scheduled(project, bible)
     settled = "\n".join(part for part in (
         _author(project),
         f"【不能写反的底】\n{facts}" if facts else "",
-        f"【已经定下的谜底，和各在什么时候揭开】\n{_scheduled(project, bible)}" if bible.get("mystery_answers") else "",
+        f"【已经定下的谜底，和各在什么时候揭开】\n{scheduled}" if bible.get("mystery_answers") else "",
     ) if part)
     changes: list[dict[str, str]] = []
     notes: list[str] = []
@@ -241,7 +242,10 @@ async def agree_with_author(
         except Exception as exc:  # noqa: BLE001 - an unchecked bible is still usable
             notes.append(f"全书规划没有和作者原文逐句核对：{str(exc)[:120]}")
             break
-        found = accepted_conflicts(result, rows, settled, author=authors_words(project))
+        found = [
+            kept for item in accepted_conflicts(result, rows, settled, author=authors_words(project))
+            if (kept := kept_day(item, reckoned, bible.get("main_plot")))["after"] != item["before"]
+        ]
         if not found:
             break
         bible = rewrite_bible(bible, found, project)

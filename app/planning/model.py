@@ -640,6 +640,6 @@ def apply_volume_routes(project: dict[str, Any], volume_id: str) -> dict[str, An
             previous_route_id or not chapter.get("scene_goal")
         ):
             chapter["scene_goal"] = route["goal"]
-        if not chapter.get("content") and not str(chapter.get("story_date", "") or "").strip():
-            chapter["story_date"] = str(route.get("story_date", "") or "")
+        if not chapter.get("content") and (previous_route_id or not str(chapter.get("story_date", "") or "").strip()):
+            chapter["story_date"] = str(route.get("story_date") or chapter.get("story_date") or "")
     return result

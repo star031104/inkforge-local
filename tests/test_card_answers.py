@@ -307,8 +307,12 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
         saved["project"] = project
         return project
 
+    async def heard(_project, bible, volumes):
+        order.append("questions")
+        return bible, volumes, []
+
     ctx = SimpleNamespace(
-        store=SimpleNamespace(get=lambda _id: saved["project"], save=keep),
+        store=SimpleNamespace(get=lambda _id: saved["project"], save=keep), director_question_plan=heard,
         director_affair=step("affair", lambda _project: {"past": "旧事", "answers": ANSWERS, "silence": "塘工见水比鼓早，只当敲鼓的打了瞌睡，从来没有人报上去。"}),
         director_master_bible=step("bible", lambda _project, _instruction, affair: {"mystery_answers": affair["answers"]}),
         director_card_answers=step("cards", lambda project, bible: {
@@ -331,9 +335,9 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
     })
     master.install(ctx)
     task = asyncio.run(found["_run_master_phase"]({"project_id": "p"}, {"preferred_volume_count": 1}))
-    assert order == ["table", "affair", "bible", "cards", "contract", "core", "details", "volumes"], "whoever plans a debt knows what a day's work brings"
+    assert order == ["table", "affair", "bible", "cards", "contract", "core", "details", "questions", "volumes"], "whoever plans a debt knows what a day's work brings"
     assert [item["content"][:8] for item in saved["project"]["world_entries"]] == ["短工一天：八十文", "塘工见水比鼓早，"], "every chapter knows why nobody speaks of it"
     assert [item["name"] for item in saved["project"]["characters"]] == ["孟川", "韩敬斋", "裴让之", "周怀安"]
     assert saved["project"]["planning"]["volumes"][0]["synopsis"] == saved["project"]["outline"] == "没有漏底"
-    assert task["cards_agreed"] and task["volumes_agreed"] and task["phase"] == "volumes"
+    assert task["cards_agreed"] and task["volumes_agreed"] and task["plan_heard"] and task["phase"] == "volumes"
     assert saved["project"]["narrative"] == {"target_chapters": 4, "ending_direction": "周怀安刺配"}, "what the first step guessed is gone"

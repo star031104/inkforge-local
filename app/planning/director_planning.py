@@ -74,6 +74,8 @@ from app.planning.danger import let_him_think
 from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.first_volume import owed_notes, owed_text
 from app.planning.opening import author_anchors, author_block, create_opening_steps
+from app.planning.plan_questions import question_plan
+from app.planning.planned_days import day_doubts
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
 from app.planning.reveals import move_reveals, schedule_text, split_answers
@@ -131,6 +133,7 @@ class DirectorPlanningService:
     scales: Callable[..., Any]
     card_answers: Callable[..., Any]
     agree_volumes: Callable[..., Any]
+    question_plan: Callable[..., Any]
     full_outline: Callable[..., str]
     generate_incubator_core: Callable[..., Any]
     complete_incubator_option: Callable[..., Any]
@@ -158,6 +161,11 @@ def create_director_planning_service(
         project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]]
     ) -> tuple[list[dict[str, Any]], list[str]]:
         return await agree_volumes(project, bible, volumes, structured_completion)
+
+    async def director_question_plan(
+        project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+        return await question_plan(project, bible, volumes, structured_completion)
 
     def _director_master_context(project: dict[str, Any], instruction: str = "") -> str:
         narrative = project.get("narrative", {})
@@ -644,6 +652,9 @@ def create_director_planning_service(
             return [
                 *scope.notes(detail_texts(details)), *record_notes(points, "turning_points "),
                 *undated_notes(points, contracts[index].get("time_span")),
+                *(f"{doubt}。是同一件事，就照主线的日子写" for doubt in day_doubts((
+                    (f"{key} 第{place}条", str(text)) for key in ("turning_points", "must_keep") for place, text in enumerate(details.get(key) or [], start=1)
+                ), bible.get("main_plot"))),
                 *unanswered_notes(points, due, scope.names, lambda chapter: day_of_chapter(fixed, total, chapter)),
                 *owed_notes(
                     project, bible, index, len(specs), [item for key in ("turning_points", "character_arcs", "subplots") for item in details.get(key, [])],
@@ -1156,6 +1167,7 @@ def create_director_planning_service(
         scales=director_scales,
         card_answers=director_card_answers,
         agree_volumes=director_agree_volumes,
+        question_plan=director_question_plan,
         full_outline=_director_full_outline,
         generate_incubator_core=_generate_incubator_core,
         complete_incubator_option=_complete_incubator_option,

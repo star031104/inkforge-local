@@ -15,6 +15,7 @@ from app.planning.route_validation import _audit_route_checkpoint_prefix
 from app.planning.model import apply_volume_routes, normalize_master_plan, planned_volume_count
 from app.planning.opening import with_opening_day
 from app.planning.reveals import settle_reveals
+from app.planning.scales import with_nights
 from app.llm.providers import is_local_endpoint
 from app.director.context import DirectorContext
 from app.story.scales import scales_entry
@@ -34,6 +35,7 @@ def install(ctx: DirectorContext) -> None:
     director_scales = ctx.director_scales
     director_card_answers = ctx.director_card_answers
     director_agree_volumes = ctx.director_agree_volumes
+    director_question_plan = ctx.director_question_plan
     director_volume_beats = ctx.director_volume_beats
     _director_event = ctx._director_event
     _save_director_task = ctx._save_director_task
@@ -185,11 +187,8 @@ def install(ctx: DirectorContext) -> None:
             )
 
         if not task.get("volumes_agreed"):
-            _save_director_task(task, "全书规划 3/3：正在把各卷连起来通读，找漏底和自相矛盾的地方")
-            expanded, agree_notes = await director_agree_volumes(project, bible, expanded)
-            task["master_volumes"], task["volumes_agreed"] = expanded, True
-            for note in agree_notes:
-                _director_event(task, note, "success" if "已改正" in note else "warning")
+            bible, expanded = await _director_hear_the_plan(task, project, bible, expanded)
+            task["master_bible"], task["master_volumes"], task["volumes_agreed"] = bible, expanded, True
             task = _save_director_task(task)
 
         raw_planning = {
@@ -220,11 +219,50 @@ def install(ctx: DirectorContext) -> None:
         task = _save_director_task(task, f"全书规划完成，共 {task['total_volumes']} 卷", "success")
         return task
 
+    async def _director_hear_the_plan(
+        task: dict[str, Any], project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """``(bible, volumes)`` with a listener's questions answered in their lines, then read for what clashes or tells too much."""
+        _save_director_task(task, "全书规划 3/3：请一位没听过的人把大纲从头听一遍，看他会追问什么")
+        bible, volumes, notes = await director_question_plan(project, bible, volumes)
+        for note in notes:
+            _director_event(task, note, "success" if "写进大纲" in note else "warning")
+        _save_director_task(task, "全书规划 3/3：正在把各卷连起来通读，找漏底和自相矛盾的地方")
+        volumes, notes = await director_agree_volumes(project, bible, volumes)
+        for note in notes:
+            _director_event(task, note, "success" if "已改正" in note else "warning")
+        task["plan_heard"] = True
+        return bible, volumes
+
+    async def _director_hear_an_older_plan(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+        """The same for a book whose volumes were settled before anybody listened, as long as no chapter hangs on them."""
+        planning = project.get("planning", {})
+        if task.get("plan_heard") or int(task.get("volume_index", 0)) or not planning.get("volumes") or not planning.get("master"):
+            return project
+        bible, volumes = await _director_hear_the_plan(task, project, planning["master"], planning["volumes"])
+        checkpoints = task.get("route_checkpoints") if isinstance(task.get("route_checkpoints"), dict) else {}
+        for index, (before, after) in enumerate(zip(planning["volumes"], volumes)):
+            if before != after:
+                # The beats and routes were laid out along the lines as they were.
+                volumes[index] = {key: value for key, value in after.items() if key != "beats"} | {"chapters": []}
+                checkpoints.pop(after.get("id"), None)
+        task["route_checkpoints"] = checkpoints
+        master = {**bible, "full_outline": _director_full_outline(volumes)}
+        project = store.save(
+            project["id"], {**project, "outline": master["full_outline"], "planning": {**planning, "master": master, "volumes": volumes}},
+            reason="director-plan-heard",
+        )
+        _save_director_task(task)
+        return project
+
     async def _director_settle_scales(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
         """Write down once what the book's measures come to; asked for once per run, and never stops it."""
         if (named := with_opening_day(project)) is not project:
             project = store.save(project["id"], named, reason="director-opening-day")
             _director_event(task, f"作者写明故事从{named['planning']['fixed_dates'][0]['date']}开始，补进定死的日子")
+        if (nightly := with_nights(project)) is not project:
+            project = store.save(project["id"], nightly, reason="director-scales")
+            _director_event(task, "作者写明白天来、夜里也来的，时刻表补成一昼夜两回")
         if scales_entry(project) or task.get("scales_asked"):
             return project
         _save_director_task(task, "正在定全书的尺度：计时、路程、工钱和反复要算的数，以后每一章照它算")
@@ -241,6 +279,7 @@ def install(ctx: DirectorContext) -> None:
     async def _run_volumes_phase(task: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         """Break every volume into checkpointed, re-audited chapter routes."""
         project = await _director_settle_scales(task, store.get(task["project_id"]))
+        project = await _director_hear_an_older_plan(task, project)
         total = len(project.get("planning", {}).get("volumes", []))
         for index in range(int(task.get("volume_index", 0)), total):
             # Every save returns a new project, so the volume is looked up again.

@@ -57,9 +57,30 @@ _TWO = re.compile(r"^(?P<left>[^比]{1,12})比(?P<right>[^早晚比]{1,12})(?P<w
 _NO_MATTER = frozenset("时刻日天夜早晚的一了到")
 # 把误差从四刻缩到七刻 took how far the calendar is out for how badly he measures, and the reading made it grow.
 APART = "上面两套时刻差多少，说的是写着的和真的差多少，不是谁量错了多少。人量得准不准（误差）另外写，越量越小。"
+# 白天敲鼓：涨潮三通 and 夜里挂灯：涨潮挂红灯 are two tides.
+_BY_DAY = re.compile(r"白[天日昼]|日[里间]")
+# What a sentence says from 白天 on, up to 夜里, and the other way round.
+_STRETCH = re.compile(r"(?:白[天日昼]|日[里间]|夜[里间晚]|入夜|晚[上间]|半夜)(?:(?!白[天日昼]|日[里间]|夜[里间晚]|入夜|晚[上间]|半夜)[^。；！？\n])*")
+_SAYS_WHEN = re.compile(r"(?:到来|来到|来|到|涨到|开始)?的?(?:时[刻辰候间]|钟点)$")
 # 一个时辰，即八刻; 一个时辰零三刻; 半个时辰; 十一刻.
 _LONG = re.compile(rf"(?P<half>半)个?时辰|(?P<hours>{_N})个?(?P<more>半)?时辰(?:[零又加]?(?P<rest>{_N})刻)?|(?P<quarters>{_N})刻")
 _SPAN = re.compile(rf"^[^，。；\d零〇一二两三四五六七八九十百]{{0,4}}[，,]?[共整合计总一是有]{{0,3}}?(?P<days>{_N})[天日](?![后前初])")
+
+
+def by_night_too(text: str, author: str) -> str:
+    """The table with 一昼夜两回 for what the author has come by day and by night.
+
+    A table that let the tide in once a day left every night at the lamp of
+    the tower without an hour, and each of those chapters made one up.
+    """
+    stretches = _STRETCH.findall(author)
+
+    def twice(match: re.Match[str]) -> str:
+        what = _SAYS_WHEN.sub("", match["what"].strip()) or match["what"]
+        by_day = {bool(_BY_DAY.match(stretch)) for stretch in stretches if what in stretch}
+        return f"{match[0]}，一昼夜两回" if len(by_day) == 2 and not match["times"] else match[0]
+
+    return _HOUR.sub(twice, text)
 
 
 def clock_label(minutes: int) -> str:

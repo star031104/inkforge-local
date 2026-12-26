@@ -25,7 +25,8 @@ _WESTERN_DAY = re.compile(r"\d|[〇零]|月[一二三四五六七八九十]{1,3}
 _HOT = {"old": (4, 5, 6, 7), "western": (6, 7, 8)}
 _COLD = {"old": (11, 12, 1), "western": (12, 1, 2)}
 _WINTRY = re.compile(
-    r"冻(?:得(?!住)|红|僵|疮|裂)|(?:[呼呵哈喷吐]出?|嘴[里边角]|鼻孔里?)[^，。！？]{0,5}白[气雾]|结了?(?:一层|薄)*冰|冰[碴凌]|冻土"
+    r"冻(?:得(?!住)|[红僵疮裂硬透土墨])|(?:[呼呵哈喷吐]出?|嘴[里边角]|鼻孔里?)[^，。！？]{0,5}白[气雾]|结了?(?:一层|薄)*冰|冰[碴凌]"
+    r"|[呵哈][了着]?(?:口|一口)?(?:热)?气[^，。！？]{0,2}[化暖焐捂]|呵[冻手]"
     r"|积雪|[下落]着?雪|雪[地花片]|风雪|踩着雪|[穿裹披套][^，。！？]{0,6}(?:棉[袄袍衣]|皮袄)|手炉|炭盆"
 )
 _SUMMERY = re.compile(
@@ -84,3 +85,27 @@ def season_slips(project: dict[str, Any], text: Any, today: Any) -> list[dict[st
         if (word := wrong.search(sentence)) and not _ELSEWHERE.search(sentence):
             found.append({"quote": sentence, "said": word.group(0), "season": (_OLD if calendar == "old" else _WESTERN)[month - 1]})
     return found
+
+
+def seasons_of(project: dict[str, Any], span: Any) -> str:
+    """五月，仲夏，天热；六月，盛夏，最热的时候: every month between the first day of ``span`` and the last, for whoever invents what happens in them."""
+    calendar, first = _month(span)
+    if not first or _own_weather(project):
+        return ""
+    last = parse_story_dates(str(span))[-1].month
+    count = (last - first) % 12 + 1 if 1 <= last <= 12 else 1
+    names = _OLD if calendar == "old" else _WESTERN
+    return "；".join(names[(first - 1 + step) % 12] for step in range(count))
+
+
+def out_of_season(project: dict[str, Any], text: Any, span: Any) -> bool:
+    """Whether what happens cannot happen then: on the day it names, or else in no month of the span."""
+    if parse_story_dates(str(text or "")):
+        return bool(season_slips(project, text, text))
+    calendar, first = _month(span)
+    if not first:
+        return False
+    last = parse_story_dates(str(span))[-1].month
+    mark = "初一" if calendar == "old" else "1日"
+    months = [(first - 1 + step) % 12 + 1 for step in range((last - first) % 12 + 1 if 1 <= last <= 12 else 1)]
+    return all(season_slips(project, text, f"{month}月{mark}") for month in months)

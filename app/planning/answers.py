@@ -63,6 +63,8 @@ SOON_AFTER = 2
 OF_THE_SIGN = 2
 # 六月三十上门那天 in the scene of an answer is wrong as soon as the answer moves to another chapter.
 _DAY = re.compile(r"[正一二三四五六七八九十冬腊]月[初十廿卅一二三四五六七八九]")
+# 死了多少人: what is counted, and the figures an answer has for it.
+_HOW_MANY, _FIGURE = re.compile(r"(?:多少|几)([^\s，。、？?！!的了]{1,2})"), "[一二两三四五六七八九十百千万零〇\\d]{2,}"
 
 _TEXT = {"type": "string"}
 ANSWERS_SCHEMA = object_schema({
@@ -228,6 +230,24 @@ def told_by_another(
     return found
 
 
+def figures_told_early(questions: list[str], texts: dict[int, str], chapters: dict[int, int]) -> list[tuple[int, int, str]]:
+    """``(earlier, later, figure)``: answers with the figure in them that a later one is there to settle.
+
+    The missing pages said 一百一十八 in chapter twelve; when the woman who had
+    counted the dead laid her knots on the table in chapter twenty, everybody
+    knew the number.
+    """
+    found = []
+    for later, question in enumerate(questions, start=1):
+        if not (counted := _HOW_MANY.search(question)):
+            continue
+        figures = dict.fromkeys(re.findall(rf"({_FIGURE})[{re.escape(counted[1])}]", texts.get(later, "")))
+        for earlier, text in texts.items():
+            if 0 < chapters.get(earlier, 0) < chapters.get(later, 0):
+                found += [(earlier, later, figure) for figure in figures if figure in re.findall(_FIGURE, text)]
+    return found
+
+
 def fates_of(people: Any, truth: str, aliases: dict[str, list[str]]) -> list[tuple[list[str], str]]:
     """``(names of one person, what becomes of them)`` for everybody who does harm in this answer."""
     rows = []
@@ -364,6 +384,14 @@ def _still_open(rows: dict[int, dict[str, Any]], answers: list[dict[str, Any]], 
                 "后面的人物却还得装作不知道" for one, other, name in early
             )
             + "\n两条放到同一章揭开；要早一点给读者东西，前面就只写到有人起疑，不写明是谁。reveal 也照新的那一章写。"
+        )
+    told = {number: f"{row.get('truth', '')}{row.get('reveal', '')}" for number, row in rows.items()}
+    if figures := figures_told_early([str(item["question"]) for item in answers], told, chapters):
+        parts.append(
+            "\n【上一次的结论里，数目说早了】\n" + "\n".join(
+                f"- 第 {one} 条（第 {chapters[one]} 章）里已经写着“{figure}”，第 {other} 条（第 {chapters[other]} 章）问的正是多少" for one, other, figure in figures
+            )
+            + "\n前一条的 truth 和 reveal 里拿掉这个数，只写到看得出少了什么、有人不想让人看见什么；多少留给后一条。只是有人这么说、本来人人听过的数可以留，写明是谁说的。"
         )
     if late := _nothing_early(chapters.values(), total):
         parts.append(f"\n【上一次的结论里，揭开的时候排得不匀】\n- {late}")

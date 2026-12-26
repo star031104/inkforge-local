@@ -58,6 +58,7 @@ from app.story.calendar import StoryDate, gap_days, parse_story_dates
 from app.story.chapter_moves import move_kind
 from app.story.core_facts import CHOICE, authors_words, both_claimed
 from app.story.memory import lexical_similarity, terms
+from app.story.season import seasons_of
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -497,6 +498,7 @@ def beats_context(
 {f"{now}{chr(10)}" if now else ''}【本卷】
 第 {index + 1}/{total} 卷《{volume.get('title', '')}》，第 {start}-{end} 章{'；这是最后一卷' if index == total - 1 else ''}
 时间跨度：{volume.get('time_span', '')}
+{f"时令：{seasons}。天气、衣着、草木、活计都照这个写{chr(10)}" if (seasons := seasons_of(project, volume.get('time_span'))) else ''}\
 主要场域：{volume.get('primary_arena', '')}
 目标：{volume.get('goal', '')}
 冲突：{volume.get('conflict', '')}

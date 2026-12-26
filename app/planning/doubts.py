@@ -21,6 +21,7 @@ from app.story.clock import clock_problems
 from app.story.day_count import day_slips
 from app.story.deadlines import countdown_doubts, unanswered
 from app.story.names_apart import later_people
+from app.story.season import season_slips
 
 Row = tuple[str, str, str]
 
@@ -43,6 +44,8 @@ WORN_LENGTH, WORN_LONGEST, WORN_CHAPTERS = 5, 12, 5
 # Endings this near to each other stop at the same spot when they share this part of the shorter one's words.
 ENDINGS_APART, SAME_ENDING, SAME_WORDS = 4, 0.26, 7
 _SHOWN = (".title", ".goal", ".turning_point", ".ending_hook", ".event")
+# 同日到赌坊领账页，又到旧闸帮抬民夫: a chapter has room for two such places at most.
+_ON_TO, PLACES = re.compile(r"(?:同日|同一天|当天|当日|又|再|接着|随后|然后|转身)(?:又|再)?(?:赶|跑|绕)?(?:到|去|回到|回)(?!来)[^，。；！？\n]{1,14}"), 2
 _HAN = re.compile(r"[\u3400-\u9fff]+")
 
 
@@ -133,6 +136,14 @@ def _firsts(chapters: dict[int, str], names: set[str]) -> list[str]:
         for other, earlier, known in claims[:position]
         if number != other and len(words & known) >= FIRST_WORDS
     ][:3] + twice[:1]
+
+
+def _crowded(rows: Iterable[Row]) -> list[str]:
+    """Chapters that run from place to place: with four errands in it none of them becomes a scene."""
+    return [
+        f"第 {chapter_of(code)} 章一天里跑了好几处（{'；'.join(places[:3])}）：一章只写得下一两场，留下最要紧的，其余挪到前后的章，或者拿掉"
+        for code, _label, text in rows if code.endswith(".event") and len(places := _ON_TO.findall(text)) >= PLACES
+    ]
 
 
 def _pieces(text: str, shortest: int, longest: int) -> set[str]:
@@ -239,8 +250,13 @@ def program_doubts(
         f"第{number}章：{date}到{item['day']}还有{item['right']}，不是{item['said']}"
         for number, date, text in dated for item in day_slips(text, date)
     ]
+    doubts += [
+        f"第{number}章：{date}是{item['season']}，这时候没有“{item['said']}”：换成这个时令会有的麻烦，写到它的章名和别的行一起改"
+        for number, date, text in dated for item in season_slips(project or {}, text, date)[:1]
+    ]
     doubts += countdown_doubts(dated, fixed) + unanswered([*past, *dated], people, min(chapters, default=0))
     doubts += unearned(chapters) + out_of_custody(chapters, people)
+    doubts += _crowded(rows)
     doubts += _firsts(chapters, names) + _handed_around(chapters, names) + _worn_out(rows, names)
     doubts += _same_endings(rows, names)
     doubts += [

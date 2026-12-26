@@ -24,7 +24,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.answers import telltale_things
-from app.planning.comparisons import SENTENCES
+from app.planning.comparisons import SENTENCES, with_sentences
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_CARD_ANSWERS_PROMPT
@@ -133,14 +133,12 @@ def _with_reasons(cards: list[dict[str, Any]], reasons: Any, lead: str) -> list[
 def _with_changes(entries: list[dict[str, Any]], changes: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Cards and world entries, in the order they were numbered, with the rewritten lines."""
     fixed = [{**entry} for entry in entries]
+    texts: dict[tuple[int, str], dict[int, str]] = {}
     for change in changes:
         number, key, place = change["code"].split(".")
-        entry = fixed[int(number) - 1]
-        pieces = SENTENCES.findall(str(entry.get(key, "") or ""))
-        end = pieces[int(place) - 1].strip()[-1:]
-        after = change["after"].rstrip("。；")
-        pieces[int(place) - 1] = after + (end if end in "。；！？" else "")
-        entry[key] = "".join(pieces)
+        texts.setdefault((int(number) - 1, key), {})[int(place)] = change["after"].rstrip("。；")
+    for (index, key), sentences in texts.items():
+        fixed[index][key] = with_sentences(fixed[index].get(key), sentences)
     return fixed
 
 

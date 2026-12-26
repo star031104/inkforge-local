@@ -23,6 +23,7 @@ from app.planning.prompts import DIRECTOR_SCALES_PROMPT
 from app.story.clock import ClockShift, clock_shifts
 from app.story.daily import (
     against_author,
+    by_night_too,
     correct_spans,
     daily_line,
     gap_line,
@@ -224,7 +225,7 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
     except Exception as exc:  # noqa: BLE001 - every chapter can still be planned
         return None, [f"全书的尺度没有定下来，照原来的设定继续：{str(exc)[:120]}"]
     daily, _wrong, changed = _daily(result, fixed, author)
-    rows = _measures(result, daily, author)
+    daily, rows = [by_night_too(line, author) for line in daily], _measures(result, daily, author)
     if gap := _gap(daily, rows, fixed, author):
         daily.append(gap)
         changed.append(f"表里没有写两套时刻差多少，先照这个算：{gap}")
@@ -243,3 +244,11 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
     if daily and fixed and (then := on_the_day("；".join(daily), fixed[-1][0])):
         notes.append(f"天天在变的数由程序按日期算，{fixed[-1][0]}是：{then}")
     return entry, notes
+
+
+def with_nights(project: dict[str, Any]) -> dict[str, Any]:
+    """The project with 一昼夜两回 in a table written without it; the same object when nothing is missing."""
+    entry = scales_entry(project)
+    if not entry or (told := by_night_too(str(entry.get("content", "") or ""), str(project.get("production_spec", "") or ""))) == entry.get("content"):
+        return project
+    return {**project, "world_entries": [{**item, "content": told} if item is entry else item for item in project["world_entries"]]}

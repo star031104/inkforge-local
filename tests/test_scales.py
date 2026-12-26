@@ -8,10 +8,10 @@ import pytest
 from app.planning.model import planning_constraints
 from app.planning.hours import hour_note
 from app.planning.opening import author_block
-from app.planning.scales import _OPEN, _said, settle_scales
+from app.planning.scales import _OPEN, _said, settle_scales, with_nights
 from app.story.authority_text import render_lore
 from app.story.clock import clock_shifts
-from app.story.daily import against_author, beside, daily_line, meet_author, on_the_day
+from app.story.daily import against_author, beside, by_night_too, daily_line, hours_on, meet_author, on_the_day
 from app.story.matters import render_reckoning
 from app.story.scales import SOURCE, render_scales, scales_today
 from app.story.sums import work_sums
@@ -282,6 +282,26 @@ def test_the_table_reaches_back_to_the_first_day_of_the_book():
 ])
 def test_an_hour_and_a_quarter_are_one_kind_of_number(value, value2, said):
     assert daily_line({**GAP, "value": value, "value2": value2})[0].endswith(said)
+
+
+NIGHTS = "白天敲鼓：涨潮三通，落潮两通。夜里不敲鼓，改挂灯：涨潮挂红灯，落潮挂白灯。"
+
+
+@pytest.mark.parametrize(("what", "author", "times"), [
+    ("涨潮", NIGHTS, 2), ("涨潮时刻", NIGHTS, 2), ("涨潮", "白天敲鼓：涨潮三通。", 1), ("开城门", f"{NIGHTS}白天开城门，夜里落锁。", 1), ("潮头", NIGHTS, 1),
+])
+def test_what_comes_by_day_and_by_night_comes_twice(what, author, times):
+    """The water came once a day, and every night at the lamp of the tower was without an hour."""
+    told = by_night_too(daily_line({**TIDE, "what": what, "times": "1"})[0], author)
+    assert len(hours_on(told, "八月十八")[0][1]) == times and by_night_too(told, author) == told
+
+
+def test_a_table_written_without_the_nights_gets_them():
+    entry, _notes, _asked = _settle(_project(planning=FIXED, production_spec=SPEC + NIGHTS), {**TABLE, "daily": [{**TIDE, "what": "涨潮", "times": ""}, GAP]})
+    assert "每天往后推三刻，一昼夜两回" in entry["content"]
+    older = _project(production_spec=SPEC + NIGHTS, world_entries=[{"title": "别的"}, {**entry, "content": entry["content"].replace("，一昼夜两回", "")}])
+    assert with_nights(older)["world_entries"] == [{"title": "别的"}, entry] and with_nights(with_nights(older)) == with_nights(older)
+    assert "一昼夜" not in older["world_entries"][1]["content"] and with_nights({"world_entries": []}) == {"world_entries": []}
 
 
 def test_a_table_without_the_hour_says_that_it_is_missing():

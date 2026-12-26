@@ -27,7 +27,10 @@ _PART = re.compile(r"[^，。；：！？\n]+")
 _CLAUSE = re.compile(r"[^，、。；：！？\n]+")
 _JOINT = re.compile(r"^(?:并且?|而且|再|又|然后|最终|最后|从而|以及)(?=[\u4e00-\u9fff]{4})")
 # 右手仍未痊愈 is how things stay, not something somebody brings about.
-_STAYS = re.compile(r"仍|尚未|还没|还未|没有|依旧|照旧|不再|未愈|未能|继续|无法|不得|不许|不能|不敢|否则|只[在有剩]")
+_STAYS = re.compile(r"仍|尚未|还没|还未|没有|依旧|照旧|不再|未愈|未能|继续|无法|不得|不许|不能|不敢|不提|不说|不交|否则|只[在有剩]")
+# 手里有实测私簿、旧闸水痕和缺页登记 is what other events have brought him: one chapter told to
+# bring it about hands over again what the next one is there for.
+_HOLDS = re.compile(r"^[^，。；：成变]{0,4}?(?:手[里中上头]|身上|怀里|身边)(?:已经?|只|还)?(?:有|握|攥|留|存|多了)")
 # 满十五天 can be looked for in an event; 让一个人相信他 is told in words of its own.
 _COUNTED = re.compile(r"[二三四五六七八九十百千半\d]|一个多")
 
@@ -63,6 +66,8 @@ def _open_parts(sentence: str, told: list[set[str]], names: set[str]) -> list[st
     """The parts of a sentence no text speaks for, with those too short to be judged; nothing when all is told."""
     parts, untold = [], False
     for part in _PART.findall(sentence):
+        if _HOLDS.match(part.strip()):
+            continue
         clauses = _clauses(part, names)
         missing = any(all(_share(clause, text) < SPOKEN_FOR for text in told) for clause in clauses)
         untold = untold or missing
