@@ -9,8 +9,9 @@ The reader of the book asks at once, and the outline has been asked in the
 same way before its volumes were laid out.  So every volume is told to a
 listener as well: he plays each chapter through and asks what became of it,
 and a second call, in the author's place, writes the answer into the chapter
-where it happens.  What the program itself asks (``own_questions``) is put to
-the author along with it.
+where it happens.  Before he asks, he lists what was done on somebody's word
+and how each of these ended (``outcomes``); what has no end is asked by the
+program, along with what it asks of every volume (``own_questions``).
 
 An answer that is lost on its way into the plan is worse than none, because
 the listener has been told that it was given.  So whatever could not be
@@ -28,6 +29,7 @@ from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.conflicts import bare_line
 from app.planning.doubts import Row, chapter_of
+from app.planning.outcomes import MOST, WAITS_SCHEMA, untold
 from app.planning.plan_questions import (
     ANSWERS_SCHEMA,
     QUESTIONS_SCHEMA,
@@ -51,8 +53,8 @@ UNANSWERED = 6
 # Questions of the program on top of his.
 MORE = 3
 _QUESTION, _ANSWER = QUESTIONS_SCHEMA["properties"]["questions"]["items"], ANSWERS_SCHEMA["properties"]["answers"]["items"]
-HEARD_SCHEMA = object_schema({"questions": {"type": "array", "maxItems": QUESTIONS, "items": _QUESTION}})
-TOLD_SCHEMA = object_schema({"answers": {"type": "array", "maxItems": QUESTIONS + UNANSWERED + MORE, "items": _ANSWER}})
+HEARD_SCHEMA = object_schema({"waits": WAITS_SCHEMA, "questions": {"type": "array", "maxItems": QUESTIONS, "items": _QUESTION}})
+TOLD_SCHEMA = object_schema({"answers": {"type": "array", "maxItems": QUESTIONS + UNANSWERED + MORE + MOST, "items": _ANSWER}})
 
 
 def told_once(edits: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -152,10 +154,13 @@ async def question_chapters(
                 raw, _warnings = await completion(
                     settings,
                     [{"role": "system", "content": DIRECTOR_CHAPTER_QUESTIONS_PROMPT}, {"role": "user", "content": f"{told}{heard}"}],
-                    temperature=0.4, max_tokens=2200, timeout_seconds=240, workload="planning", schema=HEARD_SCHEMA,
+                    temperature=0.4, max_tokens=3600, timeout_seconds=240, workload="planning", schema=HEARD_SCHEMA,
                     think=CHECK, think_tokens=LONG_READ_TOKENS,
                 )
-                questions += usable_questions(raw, rows, QUESTIONS)
+                waits = [item for item in untold(raw, rows) if item["key"] not in put and all(item["code"] != other["code"] for other in questions)]
+                put |= {item["key"] for item in waits}
+                own += waits
+                questions += [*waits, *usable_questions(raw, rows, QUESTIONS)]
             except Exception as exc:  # noqa: BLE001 - a volume nobody has asked about is still a volume
                 notes.append(f"没有人把{reading.what}从头听一遍：{str(exc)[:120]}")
                 listens = hearing
