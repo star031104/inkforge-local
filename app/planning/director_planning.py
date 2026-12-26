@@ -72,6 +72,7 @@ from app.planning.affair import affair_text, design_affair, with_affair
 from app.planning.card_answers import settle_card_answers
 from app.planning.core_facts import settle_bible
 from app.planning.danger import let_him_think
+from app.planning.endings import LAST_CHAPTER, check_last_chapter, ending_wish, ends_on_words
 from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.first_volume import owed_notes, owed_text
 from app.planning.opening import author_anchors, author_block, create_opening_steps
@@ -84,6 +85,7 @@ from app.planning.scales import settle_scales
 from app.planning.schedule import chapter_days, consequences, day_of_chapter, span_days, told_too_early
 from app.planning.sides import names_of
 from app.planning.written import standing, volume_text
+from app.story.lead_names import lead_of
 from app.story.scales import SOURCE as SCALES, render_scales
 from app.planning.volume_agree import agree_volumes
 from app.planning.volume_checks import (
@@ -764,7 +766,7 @@ def create_director_planning_service(
         climax = next((int(item["number"]) for item in volume.get("beats", []) if item.get("climax")), 0)
         if final:
             ending_note = (
-                "这是全书最后一章：写出结局和人物付出的代价，不再开新的悬念" if last_volume
+                LAST_CHAPTER if last_volume
                 else "这是卷末章：必须完成卷目标并形成下一卷触发"
             )
         elif climax and chapter_number == climax:
@@ -782,6 +784,7 @@ def create_director_planning_service(
             }
             for item in project.get("characters", [])[:16]
         ]
+        varied = "" if final and last_volume else ending_wish(comparison_routes)
         context = f"""{author_block(project, project.get('production_spec', ''), 4000, 900)}
     【全书方向】
     核心主题：{bounded_excerpt(master.get('theme', ''), 260)}
@@ -808,6 +811,7 @@ def create_director_planning_service(
     【本卷已经保存的因果链】
     {json.dumps(current_volume_chain, ensure_ascii=False) if current_volume_chain else '本章是本卷开篇，尚无前章路线'}
     必须直接承接最后一条 ending_hook；不得把本卷已经发生的事件重新开场。must_keep 与 must_avoid 各只选本章直接相关的 1-3 条，不得复制整卷清单。
+    {varied}
     【本次唯一任务】
     只规划第 {chapter_number} 章，这是本卷第 {position + 1}/{count} 章。
     作者指定章种子：{chapter_seed or '未指定；只按本章岗位设计局部事件'}
@@ -973,6 +977,10 @@ def create_director_planning_service(
                         candidate, volume, position, count
                     )
                 validate_director_route_language(project, candidate, volume)
+                if final and last_volume and has_beat:
+                    check_last_chapter(candidate, names_of(lead_of(project)))
+                if varied and has_beat and not attempt and ends_on_words(candidate):
+                    raise ValueError("前两章都收在一句话上，这一章又收在一句话上：只改 ending_hook，换成主角做的一件事或者眼前一样东西的变化")
                 if not chapter_seed:
                     validate_director_assigned_turn(candidate, assigned_turn, name_terms)
                     validate_director_future_turns(candidate, future_turns, name_terms, own_beat)
