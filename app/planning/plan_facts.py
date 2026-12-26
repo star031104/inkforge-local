@@ -29,6 +29,7 @@ from app.story.authority_text import OWN_SECRETS, render_settled
 from app.story.cast import named_in
 from app.story.clock import clock_slips
 from app.story.day_count import correct_day_counts
+from app.story.chapter_contract import still_to_learn
 from app.story.fact_slips import slip_lines
 from app.story.matters import chapter_day
 
@@ -256,8 +257,7 @@ async def check_plan_facts(
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
-    route = project["chapters"][index].get("route")
-    lesson = str(route.get("reader_learns", "") or "").strip() if isinstance(route, dict) else ""
+    lesson = "；".join(still_to_learn(project["chapters"][index].get("route"), plan))
     told = f"\n【读者到这一章末要弄明白（这一章里总要有人说到、做到）】\n{lesson}" if lesson else ""
     try:
         result, _warnings = await completion(

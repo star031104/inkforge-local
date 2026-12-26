@@ -42,7 +42,9 @@ def test_what_the_lead_is_to_find_out_leaves_his_card():
     cards, notes, asked = _settle(ANSWER)
     assert "潮簿缺的三页写了什么" in asked[0] and "原身被人推下望潮台" in asked[0] and SEED[:20] in asked[0]
     assert cards[0]["knowledge"].startswith("自己是水文观测员孟川") and "缺三页" not in cards[0]["knowledge"]
-    assert cards[0]["learns_later"] == ["有人推了他：崔守拙后来说出来", "潮簿缺三页：翻旧簿时发现"]
+    assert cards[0]["learns_later"] == ["有人推了他：崔守拙后来说出来", "潮簿缺三页：翻旧簿时发现", "谁把宋九推下望潮台：后来才一步步查明"], (
+        "what the whole book asks he has to find out, and what is there already is not told twice"
+    )
     assert cards[1]["knowledge"] == CARDS[1]["knowledge"], "the old man did see it"
     assert len(notes) == 1 and "《宋九》还不知道：有人推了他" in notes[0] and "崔守拙》" not in notes[0]
 
@@ -95,7 +97,7 @@ def test_a_man_in_another_mans_life_has_nothing_from_hearsay():
     kept = settle(wrong, wrong)
     assert kept["knowledge"] == known, "asked for twice in vain, the program takes it out"
     assert kept["learns_later"][:2] == ["醒来成了书手宋九：先要听人说起或亲眼看见", "欠赌坊四十贯：先要听人说起或亲眼看见"]
-    assert kept["learns_later"][-1] == "谁推的他：守台人后来说"
+    assert kept["learns_later"][-3:] == ["谁推的他：守台人后来说", "谁把宋九推下望潮台：后来才一步步查明", "潮簿缺的三页写了什么：后来才一步步查明"]
     old_form = "在潮位站干了十四年；欠赌坊四十贯；人人都当他是混日子的"
     assert settle(old_form, old_form)["knowledge"] == "在潮位站干了十四年", "one line with semicolons is taken apart"
     nothing = settle("欠赌坊四十贯", "欠赌坊四十贯")
@@ -109,6 +111,35 @@ def test_a_man_in_another_mans_life_has_nothing_from_hearsay():
     first, later = character_card(kept, 1), character_card(kept, 2)
     assert "这时候想的：先弄清楚自己在哪里" in first and "查清旧潮簿" not in first
     assert "目标：还清欠账，查清旧潮簿" in later
+
+
+def test_nobody_is_told_beforehand_who_he_really_is():
+    """Six of eight cards had 宋九已换成孟川 among what they would learn; the author lets him tell one person at most."""
+    seed = "孟川是水文站观测员。他醒来时成了书手宋九，欠赌坊四十贯。只有他自己知道自己是孟川。钟四娘管着六十二户盐户。"
+    people = [
+        {"name": "孟川", "aliases": ["宋九"], "on_stage": True, "ids": [1, 2], "hidden_ids": []},
+        {"name": "钟四娘", "aliases": [], "on_stage": True, "ids": [4], "hidden_ids": []},
+    ]
+    units = [{"id": number, "section": "", "text": text + "。"} for number, text in enumerate(seed.rstrip("。").split("。"), start=1)]
+    cards = [{"name": "孟川", "aliases": ["宋九"], "role": "主角", "knowledge": "在水文站当差"}, {"name": "钟四娘", "role": "段长", "knowledge": "管六十二户盐户"}]
+    later = ["宋九已换成孟川：后来从言行察觉", "宋九像换了个人：后来认出", "宋九会算潮：后来见他推算"]
+    answer = {"people": [
+        {"name": "孟川", "knows": [{"fact": "在水文站当差", "how": "经历"}], "later": ["欠四十贯：听人讨债"], "goal": "先弄清这是哪里", "state": "躺在一堆簿子中间"},
+        {"name": "钟四娘", "knows": [{"fact": "管六十二户盐户", "how": "经历"}], "later": later},
+    ]}
+
+    def settle(facts):
+        async def completion(*_args, validate, **_options):
+            validate(answer)
+            return answer, []
+
+        return asyncio.run(settle_first_knowledge({"settings": {}}, {"seed": seed}, cards, facts, completion))[0]
+
+    facts = {**FACTS, "units": units, "people": people}
+    assert settle(facts)[1]["learns_later"] == later[2:]
+    # The author himself says that she will know.
+    units[3]["text"] = "钟四娘管着六十二户盐户，后来知道他是孟川。"
+    assert settle(facts)[1]["learns_later"] == later
 
 
 @pytest.mark.parametrize("answer", [{"people": ANSWER["people"][:1]}, {"people": [{**ANSWER["people"][0], "knows": ""}, ANSWER["people"][1]]}])

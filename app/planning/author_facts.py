@@ -23,6 +23,8 @@ MAX_MYSTERIES = 8
 MAX_DATES = 12
 # Share of a model sentence found in the author's text that makes it a restatement.
 REPEATED_SHARE = 0.6
+# What a sentence that mostly repeats the author has to add to be worth keeping.
+NEW_PART = 8
 # Below this the idea fits into every prompt as it is; sorting it would cost a
 # call and give nothing back.
 MIN_UNITS = 5
@@ -50,7 +52,11 @@ _NOTE_SECTION = ("想写", "主题", "文风", "风格", "要求", "说明", "�
 _NUMBER = r"(?:\d+|[零〇一二两三四五六七八九十百千万半]+)"
 _AGE = re.compile(rf"({_NUMBER})\s*(?:多|余|来)?\s*(?:岁|上下|出头|许)")
 _FIGURE = re.compile(rf"{_NUMBER}(?=[\u3400-\u9fff])")
+# 一, 两半, 另一半: a part of something, never an amount that could be wrong.
+_NO_FIGURE = re.compile(r"^[一两半几]+$")
 _CLAUSE = re.compile(r"[^，。；！？]+[，。；！？]?")
+# 就是谁约他上台的 hangs on the clause before it and says nonsense alone.
+_LEANS = re.compile(r"^(?:就|便|才|则|也|都|却|所以|因此|因而|于是|结果|这样|那么|而|并|从而|以致)")
 # A day by which something has to be done belongs to a person as much as a scar does.
 _DUE = re.compile(r"到期|期限|为限|截止|约定|说好|定在|限在|前(?![后面头去来往日天夜])")
 
@@ -306,7 +312,7 @@ def person_lines(facts: dict[str, Any], person: dict[str, Any] | None) -> tuple[
 
 
 def _figures(text: str) -> set[str]:
-    return {match for match in _FIGURE.findall(text) if match not in {"一", "两", "半"}}
+    return {match for match in _FIGURE.findall(text) if not _NO_FIGURE.match(match)}
 
 
 def _said_already(sentence: str, base: str) -> bool:
@@ -331,9 +337,11 @@ def merge_author_text(author: list[str], model: Any, limit: int, known: str = ""
             continue
         if _figures(sentence) - figures:
             continue
-        if _said_already(sentence, base):
+        # 他相信……；三年前是他签的字: the half the author has said already is not said again.
+        added = "".join(part for part in re.findall(r"[^；]+；?", sentence) if not _said_already(part, base))
+        if not added or (len(added) < NEW_PART and _said_already(sentence, base)):
             continue
-        kept.append(sentence)
+        kept.append(added)
     merged = base
     for sentence in kept:
         if len(merged) + len(sentence) > limit:
@@ -346,10 +354,15 @@ def drop_conflicts(value: Any, author: str, known: str = "") -> str:
     """``value`` without the clauses that give another age or an unknown figure."""
     text = str(value or "").strip()
     ages, figures = set(_AGE.findall(author)), _figures(author) | _figures(known)
-    kept = [
-        clause for clause in _CLAUSE.findall(text)
-        if not (ages and set(_AGE.findall(clause)) - ages) and not _figures(clause) - figures
-    ]
+    kept: list[str] = []
+    dropped = ""
+    for clause in _CLAUSE.findall(text):
+        hangs = dropped and dropped[-1] not in "。；！？" and _LEANS.match(clause)
+        if hangs or (ages and set(_AGE.findall(clause)) - ages) or _figures(clause) - figures:
+            dropped = clause
+            continue
+        kept.append(clause)
+        dropped = ""
     result = "".join(kept).strip()
     return result if result.endswith(("。", "！", "？", "”")) or not kept else result.rstrip("，；") + (
         "。" if text.endswith("。") else ""

@@ -63,14 +63,17 @@ def install(ctx: DirectorContext) -> None:
 
         if not task.get("cards_agreed"):
             # The cards were written before anybody had decided who did it.
-            _save_director_task(task, "全书规划 1/3：正在拿定下来的谜底核对人物卡")
-            characters, card_notes = await director_card_answers(project, bible)
-            if characters:
-                project = store.save(project["id"], {**project, "characters": characters}, reason="director-card-answers")
+            _save_director_task(task, "全书规划 1/3：正在拿定下来的谜底核对人物卡和世界书")
+            changed, card_notes = await director_card_answers(project, bible)
+            if changed:
+                project = store.save(project["id"], {**project, **changed}, reason="director-card-answers")
             task["cards_agreed"] = True
             for note in card_notes:
-                _director_event(task, note, "success" if characters else "warning")
+                _director_event(task, note, "success" if changed else "warning")
             task = _save_director_task(task)
+
+        # What a day's work brings and how many days there are decides what a volume can achieve.
+        project = await _director_settle_scales(task, project)
 
         contracts = task.get("master_contracts")
         if not isinstance(contracts, list):

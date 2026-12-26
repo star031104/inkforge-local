@@ -24,12 +24,16 @@ from app.planning.validation import _chinese_bigrams
 from app.story.anchors import lead_past, touches
 from app.story.calendar import days_between, find_dates, parse_story_dates
 from app.story.cast import cast_names, names_of, on_stage
+from app.story.chapter_contract import still_to_learn
 from app.story.lead_names import lead_of
 from app.story.matters import chapter_day
 
 # A clause is on the page when this share of its pairs of characters is; the ones the critics
 # found missing had none to a sixth of them, and most of those they found had a third and more.
 TOLD = 0.2
+# The reader knows it already when so much of every clause stands in two neighbouring paragraphs of an
+# earlier chapter: 0.57 and more where it had been told, a third and less everywhere else.
+KNOWN = 0.5
 # A scene's plan speaks of something when it has this share of it.
 SPOKEN_OF = 0.3
 FEWEST_PAIRS = 4
@@ -66,15 +70,42 @@ def _longest_first(project: dict[str, Any]) -> list[str]:
     return sorted(cast_names(project), key=len, reverse=True)
 
 
+def _pairs(text: str, names: list[str]) -> set[str]:
+    for name in names:
+        text = text.replace(name, "|")
+    return _chinese_bigrams(text)
+
+
+def _clauses(part: str, names: list[str]) -> list[set[str]]:
+    return [found for clause in _BRACKETS.sub("", part).split("，") if len(found := _pairs(clause, names)) >= FEWEST_PAIRS]
+
+
+def known_before(project: dict[str, Any], index: int, lesson: Any) -> list[tuple[str, int]]:
+    """``(part of the lesson, chapter)`` for whatever an earlier chapter has told its reader already.
+
+    Every route is laid out before the first line is written.  The first
+    chapter told of the twenty minutes that cost a man his life; the second
+    was still to teach the reader just that, and told it again word for word.
+    """
+    names, rows = _longest_first(project), []
+    for part in still_to_learn({"reader_learns": lesson}, None):
+        if not (clauses := _clauses(part, names)):
+            continue
+        for number, chapter in enumerate(project.get("chapters", [])[:index], start=1):
+            pages = [line for line in str(chapter.get("content", "") or "").split("\n") if line.strip()]
+            near = [_pairs(line + after, names) for line, after in zip(pages, [*pages[1:], ""], strict=True)]
+            if any(all(len(clause & words) >= KNOWN * len(clause) for clause in clauses) for words in near):
+                rows.append((part, number))
+                break
+    return rows
+
+
 def _learned(part: str, names: list[str]) -> ReaderTask | None:
     """One thing from the route's list of what the reader gets to know."""
     def pairs(text: str) -> set[str]:
-        for name in names:
-            text = text.replace(name, "|")
-        return _chinese_bigrams(text)
+        return _pairs(text, names)
 
-    plain = _BRACKETS.sub("", part)
-    clauses = [found for clause in plain.split("，") if len(found := pairs(clause)) >= FEWEST_PAIRS]
+    clauses = _clauses(part, names)
     if not clauses:
         return None
     whole = set().union(*clauses)
@@ -198,8 +229,7 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
     plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
     route = chapter.get("route") if isinstance(chapter.get("route"), dict) else {}
     names, longest_first = cast_names(project), _longest_first(project)
-    parts = [part.strip(" ，、") for part in re.split(r"[；。\n]", str(route.get("reader_learns", "") or ""))]
-    tasks = [task for part in parts if (task := _learned(part, longest_first))]
+    tasks = [task for part in still_to_learn(route, plan) if (task := _learned(part, longest_first))]
     if plan.get("danger") and (known := greatest_danger(project))[0]:
         _line, clause, direction = known
         day = closing_words(project)
@@ -292,5 +322,8 @@ def reader_note(
             "这一场里正好碰得上就讲清楚；要等后面的场才查出来、才发生的，这里不提。"
         ))
     if here or missed:
-        lines.append("讲清楚靠他的一个念头、一句话或一个动作，不停下来讲解。")
+        lines.append(
+            "讲清楚靠他的一个念头、一句话或一个动作，不停下来讲解。他自己没有门路知道的，让知道的人当场说出口，"
+            "或者只写他看见的样子，叙述不抢着替他说破。"
+        )
     return "\n".join(lines)

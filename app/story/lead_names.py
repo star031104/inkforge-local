@@ -77,7 +77,7 @@ def taken_over(project: dict[str, Any]) -> str:
 
 def identity_fact(project: dict[str, Any]) -> dict[str, Any] | None:
     """Who knows whom in such a book, for the list of what must not be turned around."""
-    name = former_name(project)
+    name = taken_over(project)
     if not name:
         return None
     return {
@@ -145,7 +145,7 @@ def strangers_line(project: dict[str, Any]) -> str:
 
     孟川抬头看了一眼，是廖三: he had never seen the man, and nobody had said the name.
     """
-    name = former_name(project)
+    name = taken_over(project)
     if not name or str((project.get("narrative") or {}).get("pov", "")) == "omniscient":
         return ""
     return (

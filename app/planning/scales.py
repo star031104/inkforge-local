@@ -44,6 +44,8 @@ _OPEN = re.compile(
 )
 # 每日迟三刻 among the fixed measures would leave the counting to every chapter after all.
 _MOVES = re.compile(r"(?:每[天日夜]|逐[日天]|一天天|往后每)[^，。；]{0,6}(?:推|迟|晚|早|提前|[加减增多少差])")
+# An old count of the day; the clock of the book reckons with eight quarters to the 时辰.
+_HUNDRED = re.compile(r"(?:一百|百|100)刻")
 _TEXT = {"type": "string"}
 _DAILY_KEYS = ("kind", "what", "day", "value", "step", "times", "day2", "value2")
 SCALES_SCHEMA = object_schema({
@@ -56,6 +58,8 @@ def _rows(result: dict[str, Any]) -> list[tuple[str, str]]:
     rows = []
     for item in result.get("scales") or []:
         what, comes_to = (correct_spans(str(item.get(key, "") or "").strip(" 。；：")) for key in ("what", "is"))
+        if re.search(r"昼夜|[一整][天日]", f"{what}{comes_to}"):
+            comes_to = _HUNDRED.sub("九十六刻", comes_to)
         if what and len(what) <= WHAT_LENGTH and len(comes_to) <= IS_LENGTH and _NUMERAL.search(comes_to):
             rows.append((what, comes_to))
     return rows[:MOST]
@@ -117,7 +121,7 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
     ]
     dates = "\n".join(f"- {day}：{event}" for day, event in fixed)
     author = str(project.get("production_spec", "") or project.get("premise", ""))
-    world, said, tries = _world(project), _said(project), 0
+    world, said, shifts, tries = _world(project), _said(project), clock_shifts(author), 0
 
     def validate(result: dict[str, Any]) -> None:
         nonlocal tries
@@ -130,7 +134,13 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
         if tries > 1:
             return
         # Asked for once more; a table with one open line is still better than none.
-        wrong = _daily(result, fixed, author)[1]
+        daily, wrong = _daily(result, fixed, author)
+        if not daily and not wrong and shifts:
+            wrong.append(
+                f"daily 是空的，可作者写了两套对不上的时刻：{shifts[0].time.text}，和比它{'早' if shifts[0].early else '晚'}"
+                f"{shifts[0].said}的那一个。每一章都要知道当天是几时、两套差多少：那样东西的时刻每天推几刻、差的数从头一天到"
+                f"{shifts[0].day or '那一天'}怎么变、隔几天来一回的，各写一条。真的一天也不变，就照原样再交一次"
+            )
         if vague := [what for what, comes_to in rows if _OPEN.search(comes_to)]:
             wrong.append(f"{'、'.join(vague[:4])} 没有写死：只写一个数，不写大约、几、一到两")
         if moving := [what for what, comes_to in rows if _MOVES.search(f"{what}{comes_to}")]:

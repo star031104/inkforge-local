@@ -1,4 +1,4 @@
-"""Slips a program can prove: a wrong office and a wrong sum of clock times.
+"""Slips a program can prove: a wrong office, a wrong sum of clock times, frost in June.
 
 A 通判 who is called 主事 from chapter seventeen on, or a tide that comes 差一个
 时辰 when the two times named are two and a half apart, reads as forgetting.
@@ -12,6 +12,7 @@ from typing import Any
 from app.story.clock import clock_shifts, clock_slips, shift_slips
 from app.story.day_count import day_slips
 from app.story.matters import chapter_day
+from app.story.season import season_slips
 
 # Longer words first: 副主任 before 主任.  Forms of address (大人, 先生, 掌柜) are free.
 OFFICES = tuple(sorted((
@@ -158,6 +159,16 @@ def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[di
             "source": SLIPS,
         }
         for item in day_slips(draft, today)[:3]
+    ]
+    issues += [
+        {
+            "severity": "medium", "category": "时令不对",
+            "message": f"本章的日子是{today}（{item['season']}），正文写了“{item['said']}”",
+            "suggestion": "改成这个时节该有的样子，或者把这几个字删掉，别的不动。",
+            "evidence": [item["quote"]], "authority_evidence": f"{today}：{item['season']}",
+            "source": SLIPS,
+        }
+        for item in season_slips(project, draft, today)[:3]
     ]
     return issues
 

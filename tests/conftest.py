@@ -53,7 +53,7 @@ def _no_reading_beside_the_steps(monkeypatch):
         return None, []
 
     async def no_cards(_project, _bible):
-        return [], []
+        return {}, []
 
     async def same_volumes(_project, _bible, volumes):
         return volumes, []

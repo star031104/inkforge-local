@@ -22,8 +22,16 @@ from app.story.authority_text import (
 from app.story.calendar import countdown_lines
 from app.story.cast import fixed_marks, names_of
 from app.story.clock import clock_notes, clock_shifts, clock_times
-from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, opening_note, previous_ending_text
-from app.story.chapter_contract import CORE_KEYS, plan_itself
+from app.story.chapter_boundary import (
+    PREVIOUS_ENDING_TITLE,
+    closing_note,
+    counted_again,
+    left_hanging,
+    opening_note,
+    previous_ending_text,
+    without_count,
+)
+from app.story.chapter_contract import CORE_KEYS, plan_itself, still_to_learn
 from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
 from app.story.core_facts import chapter_core_facts, render_core_facts
@@ -54,7 +62,7 @@ from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
 from app.planning.price import render_owed
-from app.planning.reader_tasks import first_seen, first_told
+from app.planning.reader_tasks import first_seen, first_told, known_before
 from app.planning.route_validation import volume_beat
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.written import standing, volume_text
@@ -175,9 +183,12 @@ def build_planning_handlers(
             body.instruction, focus, chapter.get("scene_goal", ""), chapter.get("content", "")[-3000:],
         ])
         # What the reader has to be told, or told again, belongs to a scene of the plan, one thing at a time.
-        danger = danger_task(project, index, str((route or {}).get("reader_learns") or beat.get("reader_learns") or ""))
+        lesson = str((route or chapter.get("route") or {}).get("reader_learns") or beat.get("reader_learns") or "")
+        danger = danger_task(project, index, lesson)
+        known = known_before(project, index, lesson)
         asked = None if danger or past_due(project, index) else anchor_due(project, index, scene_text)
-        owed = unsaid(project, index, set(names_of(lead_of(project))))
+        hanging = left_hanging(project, index)
+        owed = [line for line in (hanging, *unsaid(project, index, set(names_of(lead_of(project))))) if line]
         earlier = project.get("chapters", [])[: max(0, index - 4)]
         previous = project.get("chapters", [])[len(earlier) : index]
         recap = render_story_digest({**project, "chapters": earlier}, 1500 if local else 4000)
@@ -220,6 +231,8 @@ def build_planning_handlers(
     【分层规划】
     {bounded_excerpt(render_planning_context(project, index), 8000)}
     {chapter_beat_text(project, volume or {}, index + 1)}{f"{chr(10)}    【本章还要让读者弄明白】{chr(10)}    {danger}" if danger else ''}
+    【读者前面已经知道的（路线里还列着也不再排、不当新发现、不从头再讲；用得上就直接拿它往前走一步）】
+    {'；'.join(f"{part}（第{number}章讲过）" for part, number in known) or '没有。'}
     【故事日历】
     本章日期：{chapter.get('story_date') or beat.get('date') or '承接上一章'}{"；" + "；".join(dates) if dates else ''}
     【日子、期限和没办完的事（天数由程序按日期算好；写到还剩几天、第几夜、抄到哪里时照它，不要自己另算）】
@@ -237,7 +250,9 @@ def build_planning_handlers(
     【近章推进方式】
     {render_recent_moves(project, index) or '（暂无记录）'}
     【怎么开头（opening_beat 照这个写）】
-    {opening_note(project, index) or '从正在发生的事开始。'}
+    {opening_note(project, index) or '从正在发生的事开始。'}{f"{chr(10)}    {hanging}。" if hanging else ''}
+    【怎么收尾】
+    {closing_note(project, index) or '停在这一章新发生的事上。'}
     【读者读完上一章的意见（说的毛病本章不要再犯；出的主意只作参考，和路线、事实冲突就不用）】
     {literary_advice(project, index) or '（暂无）'}
     【前面几章付出的代价、落下的把柄（该有人来讨、来用；已经有了下文的不再提）】
@@ -304,13 +319,14 @@ def build_planning_handlers(
                     f"退出：{route_value('ending_hook', result.get('ending_hook', ''))}",
                 ]
             thread_actions = _known_thread_actions(project, _joined_items(result.get("thread_actions"), 5))
+            again = counted_again(project, index)
             plan = {
                 "goal": str(route_value("goal", result.get("goal", ""))),
                 "conflict": str(route_value("conflict", result.get("conflict", ""))),
                 "must_keep": [str(item) for item in route_value("must_keep", result.get("must_keep", []))][:8],
                 "must_avoid": [str(item) for item in route_value("must_avoid", result.get("must_avoid", []))][:8],
                 "turning_point": str(route_value("turning_point", result.get("turning_point", ""))),
-                "ending_hook": str(route_value("ending_hook", result.get("ending_hook", ""))),
+                "ending_hook": without_count(str(route_value("ending_hook", result.get("ending_hook", ""))), again),
                 "chapter_type": str(result.get("chapter_type", "")),
                 "pov_character": str(result.get("pov_character", "")),
                 "time_location": str(result.get("time_location", "")),
@@ -326,11 +342,12 @@ def build_planning_handlers(
                 "reminders": reminders(project, index, asked),
                 "emotional_turn": str(result.get("emotional_turn", "")),
                 "thread_actions": thread_actions,
-                "exit_state": str(route_value("ending_hook", result.get("exit_state", ""))),
+                "exit_state": without_count(str(route_value("ending_hook", result.get("exit_state", ""))), again),
                 "ending_type": str(result.get("ending_type", "")),
                 "danger": danger,
                 "recall": anchor_task(asked),
                 "owed": owed,
+                "known_before": [part for part, _number in known],
                 **plan_debate_entry(route, chapter.get("plan"), result),
                 "fallback": False,
                 "warnings": warnings + evaluate_hook_admission(
@@ -340,7 +357,7 @@ def build_planning_handlers(
             plan["past"] = past_task(project, index, plan)
             plan["explain"] = first_told(
                 project, index, json.dumps({key: plan[key] for key in (*CORE_KEYS, "opening_beat", "scenes")}, ensure_ascii=False),
-                str(route.get("reader_learns", "") or ""),
+                "；".join(still_to_learn(route, plan)),
             )
             if craft_setting(project, "plan_review", body.config):
                 target_words = int(
@@ -371,7 +388,7 @@ def build_planning_handlers(
             if recoverable_model_error(exc):
                 return {
                     **fallback_chapter_plan(project, index, chapter, planning_exception_detail(exc)),
-                    "danger": danger, "recall": anchor_task(asked), "owed": owed,
+                    "danger": danger, "recall": anchor_task(asked), "owed": owed, "known_before": [part for part, _number in known],
                 }
             raise ServiceError(
                 502, f"章节规划失败：{planning_exception_detail(exc)}"

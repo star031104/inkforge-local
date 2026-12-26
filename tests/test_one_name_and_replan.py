@@ -15,7 +15,7 @@ from app.review.focused_critics import changed_callbacks
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_boundary import last_lines, opening_note
 from app.story.core_facts import chapter_core_facts, core_facts, render_core_facts
-from app.story.lead_names import former_name, identity_fact, keep_name, narrated_name, naming_line, other_names
+from app.story.lead_names import former_name, identity_fact, keep_name, narrated_name, naming_line, other_names, strangers_line
 from app.story.recalls import past_days, render_recalls
 from app.writing.context_builder import build_prompt
 from tests.test_round3_runtime_director import BODY, _install_fakes, _start, _three_chapter_project, store  # noqa: F401
@@ -242,8 +242,11 @@ def test_whoever_knew_the_former_man_knows_the_lead():
     # An alias somebody took for himself, or a lead with one name, has no acquaintances to inherit.
     alias = _two_names(premise="孟川化名宋九进了潮房。")
     assert other_names(alias) == ["宋九"] and former_name(alias) == "" and identity_fact(alias) is None
-    single = _two_names(characters=[{"id": "a", "name": "宋九", "role": "主角"}])
+    single = _two_names(characters=[{"id": "a", "name": "宋九", "role": "主角"}], premise="书手宋九在潮房抄了三年历。")
     assert identity_fact(single) is None and len(core_facts(single)) == 2
+    # The card may carry the name of the man he has become; the strangers are strangers all the same.
+    card = _two_names(characters=[{"id": "a", "name": "宋九", "role": "主角"}])
+    assert "以前就认得宋九的人" in identity_fact(card)["line"] and "头一次见到的人" in strangers_line(card)
 
 
 def test_the_narration_keeps_the_name_it_began_with():

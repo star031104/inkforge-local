@@ -4,6 +4,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.story.calendar import days_between, find_dates
+from app.story.matters import chapter_day
+
 PREVIOUS_ENDING_MIN_CHARS = 400
 PREVIOUS_ENDING_MAX_CHARS = 1000
 PREVIOUS_ENDING_TITLE = "上一章真实结尾（只用于承接，不复述、不重写）"
@@ -12,6 +15,18 @@ _CALENDAR = re.compile(
     r"^[^，。！？“]{0,8}?(?:[正一二三四五六七八九十冬腊\d]{1,3}月[初十廿二三\d]|第[一二三四五六七八九十\d]+[天日夜]|[次翌当]日|[当这][天夜晚]"
     r"|清[晨早]|傍晚|晌午|天(?:刚|还没|色|光|一亮|亮)|[子丑寅卯辰巳午未申酉戌亥]时)"
 )
+# 他得赶在单子递上去之前问清, 明早去翻: somebody goes to bed on something he has to do at once.
+_AT_ONCE = re.compile(
+    r"赶在|抢在|明[天日早晚]|明儿|[今当][夜晚](?:就|要|得)|天(?:一)?亮(?:就|前|以?后)|天黑(?:之|以)?前|(?<!没)(?:马上|立刻)|这就|得先|必须先|先得|不能再?等|来不及"
+)
+_SPOKEN_OF_LATER = 2
+# The books a chapter closes on: a sum of money, or how many days are left.
+_SUM = re.compile(r"[零一二三四五六七八九十百千两\d]+(?:[贯两文钱块元]|万(?:贯|两|元|块)?)(?![天日年月点刻里])")
+_LEFT = re.compile(r"(?:还有|还剩|只剩|剩下?|不足|不到)[零一二三四五六七八九十百两\d]+(?:来|多)?[天日]|[零一二三四五六七八九十百\d]{2,}天")
+DAYS_LEFT = "还剩几天"
+# This close to the day the count belongs into the story.
+NEAR_DAYS = 6
+CLOSING_CHARS = 260
 
 
 def previous_ending_text(project: dict[str, Any], index: int) -> str:
@@ -90,3 +105,63 @@ def opening_note(project: dict[str, Any], index: int) -> str:
         f"前几章都是先报日子、时辰再开场：{listed}。这一章的第一句不报日子，也不写天色，"
         "从一句话、一个动作或者一件正在变的东西开始；是哪一天、中间隔了几天，放到第二三句以后顺手带出来。"
     )
+
+
+def left_hanging(project: dict[str, Any], index: int) -> str:
+    """What the last chapter closed on somebody having to do at once, when days have gone by since.
+
+    他得赶在那张单子递上去之前问清; the next chapter begins three days later,
+    he asks in passing, and nobody ever speaks of the list again.
+    """
+    chapters = project.get("chapters", [])
+    if not 0 < index < len(chapters):
+        return ""
+    gap = days_between(chapter_day(project, index - 1), chapter_day(project, index)) or 0
+    sentences = re.findall(r"[^。！？!?\n]+[。！？!?”’」』]*", str(chapters[index - 1].get("content", "") or "").strip()[-CLOSING_CHARS:])
+    meant = next((item.strip() for item in reversed(sentences[-5:]) if _AT_ONCE.search(item)), "")
+    if gap < _SPOKEN_OF_LATER or not meant:
+        return ""
+    return (
+        f"上一章停在「{meant.replace('：', '，')}」：到今天已经过了{gap}天，写清这件事后来办了没有、为什么耽搁、赶没赶上，"
+        "落下什么后果；开头几句就够"
+    )
+
+
+def _counted(text: str, today: str) -> set[str]:
+    """The sums and far-off days a closing passage reads out."""
+    days = {
+        text[start:end].strip() for date, start, end in find_dates(text)
+        if date.exact and (days_between(today, text[start:end]) or NEAR_DAYS + 1) > NEAR_DAYS
+    }
+    return days | set(_SUM.findall(text)) | ({DAYS_LEFT} if _LEFT.search(text) else set())
+
+
+def counted_again(project: dict[str, Any], index: int, back: int = 3) -> list[str]:
+    """Sums and days at least two of the last chapters have closed on."""
+    closings = [
+        _counted(str(chapter.get("content", "") or "").strip()[-CLOSING_CHARS:], chapter_day(project, place))
+        for place, chapter in list(enumerate(project.get("chapters", [])[:max(0, index)]))[-back:]
+    ]
+    return sorted({item for closing in closings for item in closing if sum(item in other for other in closings) >= 2})
+
+
+def closing_note(project: dict[str, Any], index: int) -> str:
+    """Another way to close when the last chapters all ended on the same sums."""
+    again = counted_again(project, index)
+    return (
+        f"前几章末尾都在盘账：{'、'.join(again)}。这一章结尾不再报这些，也不清点手里还剩什么；停在这一章新发生的事上。"
+    ) if again else ""
+
+
+def without_count(ending: str, again: list[str]) -> str:
+    """A planned ending without the clauses that only read out ``again``; an ending that is nothing else stays."""
+    if not again:
+        return ending
+    clauses = re.findall(r"[^，；。]+[，；。]?", ending)
+    words = [item for item in again if item != DAYS_LEFT]
+    kept = [
+        clause for clause in clauses
+        if not (any(word in clause for word in words) or (DAYS_LEFT in again and _LEFT.search(clause)))
+    ]
+    text = "".join(kept).strip("，；")
+    return ending if len(text) < 6 else text if text.endswith("。") or not ending.endswith("。") else f"{text}。"

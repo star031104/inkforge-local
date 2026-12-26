@@ -106,6 +106,9 @@ def test_headings_decide_when_the_model_fails():
 def test_model_text_may_add_but_not_contradict():
     merged = merge_author_text(["二十九岁，不识字。"], "她今年已经三十五岁了。她爱唱号子，嗓门很大。她手下管着八百户人家。", 200)
     assert merged == "二十九岁，不识字。她爱唱号子，嗓门很大。"
+    believes = "他相信说出真相朝廷就会停掉修塘银子，死的人会更多。"
+    half_new = merge_author_text([believes], f"{believes[:-1]}；三年前压数是他亲手签的字。", 200, "三年前压下死亡人数")
+    assert half_new == f"{believes}三年前压数是他亲手签的字。", "the half the author has said is not said twice"
     assert drop_conflicts("脸上有疤，约四十岁，走路快。", "二十九岁") == "脸上有疤，走路快。"
     assert drop_conflicts("手下有三千民夫。", "二十九岁", "三千民夫修塘") == "手下有三千民夫。"
 

@@ -39,6 +39,9 @@ from app.writing.prose import (
     _strip_nonfinal_scene_violations,
     _strip_unsupported_recollections,
     _trim_incomplete_prose_tail,
+    quote_style,
+    same_quotes,
+    without_seam,
 )
 from app.story.history import render_story_date
 from app.story.retrieval import render_memories, retrieve_memories
@@ -650,12 +653,13 @@ def install(ctx: DirectorContext) -> None:
             raise ValueError("模型返回的正文不足 100 字")
         return text
 
-    def _with_his_name(task: dict[str, Any], project: dict[str, Any], index: int, text: str) -> str:
-        """The page with the lead called as in the chapters before it."""
+    def _as_before(task: dict[str, Any], project: dict[str, Any], index: int, text: str, written: str = "") -> str:
+        """The page with the lead called, and speech marked, as in the pages before it."""
         text, other, places = keep_name(project, index, text)
         if places:
             _record_task_event(task, f"叙述里把主角改叫成了“{other}”，已照前面各章改回 {places} 处", "info")
-        return text
+        pages = (written, *(chapter.get("content") for chapter in reversed(project.get("chapters", [])[:index])))
+        return same_quotes(text, next((style for page in pages if (style := quote_style(page))), ""))
 
     async def _write_scene_by_scene(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], scenes: list[dict[str, str]],
@@ -691,11 +695,11 @@ def install(ctx: DirectorContext) -> None:
             text = await asyncio.wait_for(receive(working["settings"], build.messages), timeout=900)
             text, _notes = _sanitize_generated_prose(text)
             text, _repair = _trim_incomplete_prose_tail(text)
-            text = _clean_repair_continuation(written, text).strip() if written else text.strip()
+            text = without_seam(written, _clean_repair_continuation(written, text).strip()) if written else text.strip()
             if _prose_char_count(text) < 80:
                 raise ValueError(f"第 {number} 场正文不足 80 字")
             # The scenes after this one go on with the name they find here.
-            return _with_his_name(task, project, index, text)
+            return _as_before(task, project, index, text, written)
 
         for number in range(1, len(scenes) + 1):
             text = await write(number)
@@ -813,7 +817,7 @@ def install(ctx: DirectorContext) -> None:
             selection=selection, rehearsal=rehearsal, lookback=lookback,
         )
         index = _chapter_number(project, chapter) - 1
-        text = _with_his_name(task, project, index, text)
+        text = _as_before(task, project, index, text)
         text, renamed = keep_apart(project, index, proper_days(text))
         for old, new, like in renamed:
             _record_task_event(task, f"正文里新出现的“{old}”和“{like}”名字太像，容易看成一个人，已改叫“{new}”", "info")

@@ -72,6 +72,46 @@ def close_quotes(text: str) -> str:
     return "\n".join(lines)
 
 
+# Outer pair and inner pair of the two ways to mark speech.
+_MARKS = {"“": "“”‘’", "「": "「」『』"}
+
+
+def quote_style(text: Any) -> str:
+    """``“`` or ``「``, whichever most speeches of ``text`` stand in; ``""`` when nobody speaks."""
+    curved, square = str(text or "").count("“"), str(text or "").count("「")
+    return "" if not curved and not square else "「" if square > curved else "“"
+
+
+def same_quotes(text: str, style: str = "") -> str:
+    """``text`` with its speech in one kind of marks: ``style``, or the one most of it stands in.
+
+    The third scene of a chapter came back in 「」 after two in “”.
+    """
+    style = style or quote_style(text)
+    other = next((mark for mark in _MARKS if mark != style), "")
+    if style not in _MARKS or other not in text:
+        return text
+    ours, theirs = _MARKS[style], _MARKS[other]
+    lines = []
+    for line in text.split("\n"):
+        open_marks: list[str] = []  # the closing marks still to come
+        turned = []
+        for char in line:
+            if char in (ours[0], theirs[0]) or (char == theirs[2] and open_marks):
+                inner = bool(open_marks)
+                open_marks.append(ours[3] if inner else ours[1])
+                char = ours[2] if inner else ours[0]
+            elif char in theirs[1::2] and open_marks:
+                char = open_marks.pop()
+            elif char in ours[1::2] and open_marks and open_marks[-1] == char:
+                open_marks.pop()
+            elif char == theirs[1]:
+                char = ours[1]
+            turned.append(char)
+        lines.append("".join(turned))
+    return "\n".join(lines)
+
+
 def _trim_incomplete_prose_tail(text: str) -> tuple[str, str]:
     """Drop only a short unfinished tail after the last balanced sentence.
 
@@ -184,6 +224,17 @@ def _ensure_final_route_closure(
 
 def _normalize_prose_unit(text: str) -> str:
     return re.sub(r"\s+", "", str(text or ""))
+
+
+def without_seam(written: str, text: str) -> str:
+    """The next scene without the step the last one closed on: …，退到塘埂上。 / 孟川退到塘埂上，没走远。"""
+    last = re.split(r"[。！？!?\n]", str(written or "").rstrip("。！？!?…”’」』 \n"))[-1]
+    first = re.match(r"([^，。！？!?“”「」\n]{4,30})，(?=\S)", text)
+    for clause in re.split(r"[，；]", last) if first else ():
+        clause = clause.strip()
+        if len(clause) >= 4 and first[1].endswith(clause) and len(first[1]) - len(clause) <= 4:
+            return first[1][: -len(clause)] + text[first.end():]
+    return text
 
 
 def _dedupe_adjacent_sentence_blocks(text: str) -> str:

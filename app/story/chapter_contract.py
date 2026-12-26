@@ -7,6 +7,7 @@ fact that may not be written wrong (F1, F2 …).
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.story.memory import normalize_thread_status
@@ -14,7 +15,7 @@ from app.story.memory import normalize_thread_status
 CORE_KEYS = ("goal", "conflict", "turning_point", "ending_hook")
 STATUS_LABELS = {"done": "完成", "partial": "部分完成", "missing": "未完成"}
 # What the checks of a plan noted on it; a line they have corrected still stands there as it was.
-PLAN_NOTES = ("review", "warnings", "fallback", "reminders")
+PLAN_NOTES = ("review", "warnings", "fallback", "reminders", "known_before")
 # Checked one by one: a fact among twenty lines of plan is easily read over.
 FACT_KEYS = {
     "grounds": "全书的底，写到时不能反过来（没写到不算缺失）",
@@ -42,6 +43,13 @@ def plan_itself(plan: Any) -> dict[str, Any]:
     plan = _dict(plan)
     left_out = {*PLAN_NOTES, *(("scene_beats",) if plan.get("scenes") else ())}
     return {key: value for key, value in plan.items() if key not in left_out and value not in ("", [], {}, None)}
+
+
+def still_to_learn(route: Any, plan: Any) -> list[str]:
+    """What the route wants the reader to know, thing by thing, without what earlier chapters have told."""
+    told = set(_dict(plan).get("known_before") or [])
+    parts = [part.strip(" ，、") for part in re.split(r"[；。\n]", str(_dict(route).get("reader_learns", "") or ""))]
+    return [part for part in parts if part and part not in told]
 
 
 def contract_threads(project: dict[str, Any], chapter: dict[str, Any]) -> list[dict[str, Any]]:
@@ -79,7 +87,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
             tasks.append({"id": f"C{len(tasks) + 1}", "kind": kind, "text": text})
 
     task("目标", core["goal"])
-    task("读者要知道", str(route.get("reader_learns", "") or "").strip())
+    task("读者要知道", "；".join(still_to_learn(route, plan)))
     task("读者要知道", str(plan.get("danger", "") or "").strip())
     task("读者要知道", str(plan.get("explain", "") or "").strip())
     for line in _strings(plan.get("introduce"), 3):

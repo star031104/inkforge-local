@@ -5,12 +5,16 @@ the desk of a man who, by the answer, never had them; the one who asked the
 victim up the tower "does not know" of any meeting; nobody wonders why the
 envoy has come but the envoy himself, who is not told either; and the culprit
 has no card at all until he has walked through three chapters without a face.
-One call reads the cards next to the answers.  A line is rewritten only with
-proof, everybody gets to know what he did, saw or holds himself, and whoever
-the answers brought into the book gets a card before he is first met.
+The world book was written without the cards as well: there the keeper of the
+tower puts every tide on paper, and on his card he never writes one down.
+One call reads all of it next to the answers, and once more what it has
+changed.  A line is rewritten only with proof, everybody gets to know what he
+did, saw or holds himself, and whoever the answers brought into the book gets
+a card before he is first met.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -23,6 +27,8 @@ from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_CARD_ANSWERS_PROMPT
 from app.planning.validation import _chinese_bigrams
 from app.story.cast import names_of
+from app.story.evidence import verify_quote
+from app.story.scales import SOURCE as SCALES
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -33,8 +39,12 @@ FIELDS = {
 CARD_FIELDS = ("role", "description", "appearance", "personality", "voice", "goal", "hard_limits", "relationships", "secrets")
 NEEDED = ("role", "appearance", "voice", "secrets")
 KNOWS_LENGTH = (6, 60)
+ROUNDS = 2
 # A line about the same thing shares this much of its shorter side.
 SAME = 0.6
+# 谜底未载其相貌: a card speaks about the man, not about the papers it was made from.
+_ABOUT_THE_PAPERS = re.compile(r"谜底|书中|原文|作者|人物[表卡]|输入|[未没]有?(?:载|写|提|说明|交代|详)|不详")
+_CLAUSE = re.compile(r"[^，；。！？]+[，；。！？]*")
 _TEXT = {"type": "string"}
 CARD_ANSWERS_SCHEMA = object_schema({
     "conflicts": CONFLICT_SCHEMA["properties"]["conflicts"],
@@ -47,31 +57,57 @@ def _cards(project: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in project.get("characters", []) or [] if isinstance(item, dict) and names_of(item)]
 
 
-def card_rows(cards: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
-    """The cards sentence by sentence as ``(code, label, text)``."""
+def _world(project: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a model has put into the world book; the author's own entries and the table stand as they are."""
     return [
-        (f"{number}.{key}.{place}", f"{card['name']} {label}", part.strip())
-        for number, card in enumerate(cards, start=1) for key, label in FIELDS.items()
-        for place, part in enumerate(SENTENCES.findall(str(card.get(key, "") or "")), start=1)
+        item for item in project.get("world_entries", []) or []
+        if isinstance(item, dict) and item.get("content") and item.get("enabled", True) is not False and item.get("source") not in {"author", SCALES}
     ]
 
 
-def _with_changes(cards: list[dict[str, Any]], changes: list[dict[str, str]]) -> list[dict[str, Any]]:
-    fixed = [{**card} for card in cards]
+def card_rows(cards: list[dict[str, Any]], world: list[dict[str, Any]] | None = None) -> list[tuple[str, str, str]]:
+    """The cards, and the world book after them, sentence by sentence as ``(code, label, text)``."""
+    entries = [
+        (number, key, f"{card['name']} {label}", card.get(key))
+        for number, card in enumerate(cards, start=1) for key, label in FIELDS.items()
+    ] + [
+        (number, "content", f"世界书《{item.get('title', '')}》", item["content"]) for number, item in enumerate(world or [], start=len(cards) + 1)
+    ]
+    return [
+        (f"{number}.{key}.{place}", label, part.strip())
+        for number, key, label, text in entries for place, part in enumerate(SENTENCES.findall(str(text or "")), start=1)
+    ]
+
+
+def _with_changes(entries: list[dict[str, Any]], changes: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """Cards and world entries, in the order they were numbered, with the rewritten lines."""
+    fixed = [{**entry} for entry in entries]
     for change in changes:
         number, key, place = change["code"].split(".")
-        card = fixed[int(number) - 1]
-        pieces = SENTENCES.findall(str(card.get(key, "") or ""))
+        entry = fixed[int(number) - 1]
+        pieces = SENTENCES.findall(str(entry.get(key, "") or ""))
         end = pieces[int(place) - 1].strip()[-1:]
         after = change["after"].rstrip("。；")
         pieces[int(place) - 1] = after + (end if end in "。；！？" else "")
-        card[key] = "".join(pieces)
+        entry[key] = "".join(pieces)
     return fixed
 
 
 def _same(left: str, right: str) -> bool:
     first, second = _chinese_bigrams(left), _chinese_bigrams(right)
     return bool(first and second) and len(first & second) >= SAME * min(len(first), len(second))
+
+
+def _without_echoes(text: Any) -> str:
+    """A field in which a rewritten line says what the next one said already, told once, the longer way."""
+    kept: list[str] = []
+    for part in SENTENCES.findall(str(text or "")):
+        twin = next((place for place, other in enumerate(kept) if _same(other, part)), None)
+        if twin is None:
+            kept.append(part)
+        elif len(part) > len(kept[twin]):
+            kept[twin] = part
+    return "".join(kept)
 
 
 def _with_own(cards: list[dict[str, Any]], own: Any, lead: str) -> tuple[list[dict[str, Any]], list[str]]:
@@ -101,15 +137,20 @@ def _newcomers(answers: list[dict[str, Any]]) -> dict[str, str]:
     }
 
 
+def _about_him(text: Any) -> str:
+    """A field of a new card without the clauses that only say that nothing is known."""
+    return "".join(part for part in _CLAUSE.findall(str(text or "").strip()) if not _ABOUT_THE_PAPERS.search(part)).strip("，；")
+
+
 def _new_cards(raw: Any, wanted: dict[str, str]) -> list[dict[str, Any]]:
     cards = []
     for item in raw if isinstance(raw, list) else []:
         name = str(item.get("name", "") or "").strip() if isinstance(item, dict) else ""
-        if name not in wanted or any(name == card["name"] for card in cards) or any(not str(item.get(key, "") or "").strip() for key in NEEDED):
+        given = {key: _about_him(item.get(key)) for key in CARD_FIELDS} if name in wanted else {}
+        if not given or any(name == card["name"] for card in cards) or any(not given[key] for key in NEEDED):
             continue
         cards.append({
-            "id": str(uuid.uuid4()), "name": name, "aliases": [], "importance": "supporting", "active": True,
-            **{key: str(item.get(key, "") or "").strip() for key in CARD_FIELDS},
+            "id": str(uuid.uuid4()), "name": name, "aliases": [], "importance": "supporting", "active": True, **given,
             "values": "", "fears": "", "contradictions": "", "mannerisms": "", "arc": "", "state": "", "knowledge": "",
             "learns_later": [], "dialogue_examples": [], "location": "", "items": "", "emotion": "",
         })
@@ -118,44 +159,72 @@ def _new_cards(raw: Any, wanted: dict[str, str]) -> list[dict[str, Any]]:
 
 async def settle_card_answers(
     project: dict[str, Any], bible: dict[str, Any], completion: Completion
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """``(characters, notes)``; an empty list when nothing is to be changed.  Never stops planning."""
-    cards = _cards(project)
+) -> tuple[dict[str, Any], list[str]]:
+    """``(the changed parts of the project, notes)``; no parts when nothing is to be changed.  Never stops planning."""
+    cards, world = _cards(project), _world(project)
     answers = [item for item in bible.get("mystery_answers") or [] if isinstance(item, dict) and item.get("question") and item.get("truth")]
     if not cards or not answers:
-        return [], []
+        return {}, []
     wanted = {name: identity for name, identity in _newcomers(answers).items() if not any(name in names_of(card) for card in cards)}
     listed = "\n".join(f"{number}. {item['question']}{item['truth']}" for number, item in enumerate(answers, start=1))
     settled = "\n\n".join((
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600), f"【已经定下的谜底】\n{listed}",
     ))
-    rows, tries = card_rows(cards), 0
+    lead, count, tries = str(cards[0]["name"]), len(cards), 0
+    entries = [*cards, *world]
+    new: list[dict[str, Any]] = []
+    notes: list[str] = []
 
     def validate(result: dict[str, Any]) -> None:
         nonlocal tries
         tries += 1
-        if missing := [name for name in wanted if not any(card["name"] == name for card in _new_cards(result.get("newcomers"), wanted))]:
-            if tries == 1:
-                raise ValueError(f"newcomers 里还缺 {'、'.join(missing)}，或者 role、appearance、voice、secrets 空着")
+        given = {card["name"] for card in _new_cards(result.get("newcomers"), wanted)}
+        if tries == 1 and (missing := [name for name in wanted if name not in given]):
+            raise ValueError(
+                f"newcomers 里还缺 {'、'.join(missing)}，或者 role、appearance、voice、secrets 空着。相貌、脾气、说话的样子没有人写过，"
+                "由你照他的身份来定，不能写“没有写”“不详”"
+            )
 
-    try:
-        result, _warnings = await completion(
-            project.get("settings", {}),
-            [
-                {"role": "system", "content": DIRECTOR_CARD_ANSWERS_PROMPT},
-                {"role": "user", "content": "\n\n".join(part for part in (
-                    settled, "【人物卡】\n" + "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows),
-                    "【还没有人物卡的人】\n" + "\n".join(f"- {name}：{identity}" for name, identity in wanted.items()) if wanted else "",
-                ) if part)},
-            ],
-            temperature=0.2, max_tokens=2000 + 700 * len(wanted), timeout_seconds=240, workload="planning",
-            schema=CARD_ANSWERS_SCHEMA, validate=validate, think=CHECK,
-        )
-    except Exception as exc:  # noqa: BLE001 - the book can be planned on the first cards
-        return [], [f"人物卡没有和谜底核对，照原来的继续：{str(exc)[:120]}"]
-    changes = accepted_conflicts(result, rows, settled)
-    fixed, told = _with_own(_with_changes(cards, changes), result.get("own"), str(cards[0]["name"]))
-    new = _new_cards(result.get("newcomers"), wanted)
-    notes = [f"{item['label']}和谜底相反，已改成：{item['after'][:60]}" for item in changes] + told
-    notes += [f"谜底带进来的{card['name']}（{card['role'][:20]}）有了人物卡" for card in new]
-    return ([*fixed, *new] if notes else []), ([f"人物卡已经和谜底对过：{'；'.join(notes[:6])}"] if notes else [])
+    for turn in range(1, ROUNDS + 1):
+        rows = card_rows(entries[:count], entries[count:])
+        lines = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
+        try:
+            result, _warnings = await completion(
+                project.get("settings", {}),
+                [
+                    {"role": "system", "content": DIRECTOR_CARD_ANSWERS_PROMPT},
+                    {"role": "user", "content": "\n\n".join(part for part in (
+                        settled, f"【人物卡和世界书】\n{lines}",
+                        "【还没有人物卡的人】\n" + "\n".join(f"- {name}：{identity}" for name, identity in wanted.items()) if wanted else "",
+                    ) if part)},
+                ],
+                temperature=0.2, max_tokens=2000 + 700 * len(wanted), timeout_seconds=240, workload="planning",
+                schema=CARD_ANSWERS_SCHEMA, validate=validate, think=CHECK,
+            )
+        except Exception as exc:  # noqa: BLE001 - the book can be planned on the first cards
+            notes.append(f"人物卡没有和谜底核对，照{'原来的' if turn == 1 else '改过一遍的'}继续：{str(exc)[:120]}")
+            break
+        changes = [
+            item for item in accepted_conflicts(result, rows, f"{settled}\n{lines}")
+            # A line is no proof against itself.
+            if not verify_quote(item["before"], item["fact"], 0.9)["verified"]
+        ]
+        fixed = _with_changes(entries, changes)
+        told_cards, told = _with_own(fixed[:count], result.get("own"), lead)
+        entries = [*told_cards, *fixed[count:]]
+        added = _new_cards(result.get("newcomers"), wanted)
+        new += added
+        # Whoever has a card now is not asked for again.
+        wanted = {name: identity for name, identity in wanted.items() if name not in {card["name"] for card in added}}
+        notes += [f"{item['label']}和谜底对不上，已改成：{item['after'][:60]}" for item in changes] + told
+        notes += [f"谜底带进来的{card['name']}（{card['role'][:20]}）有了人物卡" for card in added]
+        if not changes and not wanted:
+            break
+    people = [{**card, "secrets": _without_echoes(card["secrets"])} if card.get("secrets") else card for card in entries[:count]]
+    changed: dict[str, Any] = {}
+    if new or people != cards:
+        changed["characters"] = [*people, *new]
+    if entries[count:] != world:
+        rewritten = {id(old): entry for old, entry in zip(world, entries[count:])}
+        changed["world_entries"] = [rewritten.get(id(item), item) for item in project.get("world_entries", []) or []]
+    return changed, ([f"人物卡和世界书已经和谜底对过：{'；'.join(notes[:6])}"] if changed and notes else notes)

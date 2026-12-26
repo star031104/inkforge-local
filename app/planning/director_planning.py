@@ -76,7 +76,7 @@ from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
 from app.planning.reveals import move_reveals, schedule_text
 from app.planning.scales import settle_scales
-from app.planning.schedule import consequences, told_too_early
+from app.planning.schedule import consequences, span_days, told_too_early
 from app.planning.sides import names_of
 from app.planning.written import standing, volume_text
 from app.planning.volume_agree import agree_volumes
@@ -235,6 +235,12 @@ def create_director_planning_service(
         return "\n【高潮以后才发生的事（在那之前一件也不能先发生、先办完，只能铺垫）】\n" + "\n".join(
             f"- {line}" for line in lines
         ) if lines else ""
+
+
+    def volume_days(contract: dict[str, Any]) -> str:
+        """How many days the volume has, counted by the program."""
+        span = span_days(contract.get("time_span"))
+        return f"\n【本卷的日子（天天做的事、要攒的钱、要走的路都照这个天数算）】\n{span}" if span else ""
 
 
     def follow_early_answers(
@@ -413,7 +419,7 @@ def create_director_planning_service(
     【本次固定范围】
     {json.dumps(spec, ensure_ascii=False)}
     【本次必须扩写的契约】
-    {json.dumps(_compact_volume_contracts([contract], 0)[0], ensure_ascii=False)}
+    {json.dumps(_compact_volume_contracts([contract], 0)[0], ensure_ascii=False)}{volume_days(contract)}
     【前面各卷已经发生（只能承接后果，不得再写一遍）】
     {previous or '这是第一卷，前面没有内容。'}
     【下一卷边界；只能由 bridge_to_next 触发，不得在本卷实际展开】
@@ -534,7 +540,7 @@ def create_director_planning_service(
     {schedule_text(bible.get("mystery_answers"), specs[index]["chapter_start"], specs[index]["chapter_end"], total)}
     【本卷范围与契约{'（最后一卷，全部支线都要收）' if index == len(contracts) - 1 else ''}】
     {json.dumps(specs[index], ensure_ascii=False)}
-    {json.dumps(_compact_volume_contracts([contracts[index]], 0)[0], ensure_ascii=False)}
+    {json.dumps(_compact_volume_contracts([contracts[index]], 0)[0], ensure_ascii=False)}{volume_days(contracts[index])}
     【已经确定的本卷剧情核心，不得复述或改变】
     {json.dumps(core, ensure_ascii=False)}{after_climax(project, bible, index == len(contracts) - 1)}
     【作者硬规则】

@@ -53,6 +53,15 @@ def ending_chapters(start: int, end: int) -> int:
     return max(1, round(count * ENDING_SHARE)) if count >= MIN_CHAPTERS else 0
 
 
+def span_days(time_span: Any) -> str:
+    """``定波七年五月初三至六月三十，前后 57 天``; ``""`` when the two ends cannot be read."""
+    dates = parse_story_dates(time_span)
+    days = gap_days(dates[0], dates[-1]) if len(dates) > 1 else None
+    if not days or days < 0:
+        return ""
+    return f"{str(time_span).strip().rstrip('。；')}，前后{'' if dates[0].exact and dates[-1].exact else '约'} {days} 天"
+
+
 def plan_finale(fixed: list[dict[str, str]], time_span: Any, start: int, end: int) -> Finale | None:
     """Where the last fixed day of a closing volume belongs, or ``None`` when no day closes the book."""
     kept = ending_chapters(start, end)

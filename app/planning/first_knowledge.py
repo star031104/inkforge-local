@@ -10,7 +10,9 @@ leaves what a person can know at that moment, each thing with where he has it
 from; what it takes out is kept with the way he learns it.  Somebody who has
 just woken up in another man's life has nothing from hearsay: his debts, his
 office and the laws of the place come to him on the page, and until then he
-wants nothing that follows from them.
+wants nothing that follows from them.  Whose life it is he keeps to himself:
+a model asked what six other people learn later writes six times that they
+find him out.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ from app.planning.author_facts import drop_conflicts, person_for, person_lines
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_FIRST_KNOWLEDGE_PROMPT
 from app.planning.validation import _chinese_bigrams
+from app.story.core_facts import CHOICE
 from app.story.lead_names import taken_over
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -43,6 +46,9 @@ _NOT_SEEN = re.compile(
     r"[\d一二三四五六七八九十]月|[\d一二三四五六七八九十百千]+(?:贯|文|元|两银)|到期|欠|债|罪|[只不]许|不准|规矩|身份|差事|成了|成为|变成"
 )
 _SENTENCES = re.compile(r"[^。；！？\n]+[。；！？\n]*")
+_FOUND_OUT = re.compile(r"换了个?人|换成|顶替|冒[名充]|穿越|真[正实]的?身份|来历|另一个人|不是(?:原来|从前|本人|他本人|真)")
+# A line of what he learns later that shares this much with a question answers it already.
+ASKED = 0.5
 _TEXT = {"type": "string"}
 FIRST_KNOWLEDGE_SCHEMA = object_schema({
     "people": {"type": "array", "items": object_schema(
@@ -83,6 +89,11 @@ def _given(result: dict[str, Any], name: str) -> dict[str, Any]:
     return next((item for item in result.get("people") or [] if str(item.get("name", "")).strip() == name), {})
 
 
+def _shared(left: str, right: str) -> float:
+    first, second = _chinese_bigrams(left), _chinese_bigrams(right)
+    return len(first & second) / max(1, min(len(first), len(second)))
+
+
 class _Arrival:
     """A lead who has just woken up as somebody else, and what he can have brought with him."""
 
@@ -96,6 +107,20 @@ class _Arrival:
         self._others = _chinese_bigrams("".join(
             str(item.get("text", "")) for item in facts.get("units", []) if str(item.get("text", "")).strip() not in own
         )) - self._own
+
+    def finds_out(self, line: str) -> bool:
+        """Whether somebody else is to see through him by this line."""
+        return bool(self.former) and (self.name != self.former and self.name in line or self.former in line and bool(_FOUND_OUT.search(line)))
+
+    def questions(self, facts: dict[str, Any], later: list[str]) -> list[str]:
+        """What the whole book asks, for the man who has to find it out; nobody has told him that there is such a question."""
+        asked = [str(item.get("question", "") or "").strip(" ？?。") for item in facts.get("mysteries", [])] if self.former else []
+        return [
+            f"{question}：后来才一步步查明" for question in asked
+            # 他会说出那件事吗 is no matter of finding out.
+            if question and (self.name == self.former or self.name not in question) and not CHOICE.search(question)
+            and not any(_shared(line.split("：")[0], question) >= ASKED for line in later)
+        ]
 
     def unknown(self, knows: list[tuple[str, str]]) -> list[str]:
         """What nobody can know who opened his eyes in this life a moment ago."""
@@ -184,9 +209,13 @@ async def settle_first_knowledge(
         if arrived:
             goal, state, _wrong = arrival.first(_given(result, arrival.name))
             card = {**card, "first_goal": goal, "state": state or card.get("state", ""), "secrets": arrival.own_secrets(card.get("secrets"))}
+        public, hidden = person_lines(facts, person_for(facts, str(card.get("name", ""))))
+        if not arrived and not any(arrival.finds_out(line) for line in public + hidden):
+            later = [line for line in later if not arrival.finds_out(line)]
         later = later[:ARRIVED_LATER if arrived else MAX_LATER]
+        if arrived:
+            later += arrival.questions(facts, later)
         if knows := "；".join(fact for fact, _how in known) or (ONLY_HIMSELF if arrived else ""):
-            public, hidden = person_lines(facts, person_for(facts, str(card["name"])))
             knows = drop_conflicts(knows, "".join(public + hidden), str(config.get("seed", ""))) or knows
             card = {**card, "knowledge": knows, "learns_later": later}
             if later:

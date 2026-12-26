@@ -21,6 +21,7 @@ from app.story.clock import clock_orders
 from app.story.day_count import day_table, distance_label, read_number
 from app.story.memory import relevance
 from app.story.scales import scales_today
+from app.story.season import season_line
 from app.story.standing_errors import render_standing_errors
 
 STATUSES = {
@@ -289,6 +290,6 @@ def render_reckoning(project: dict[str, Any], index: int, *texts: str) -> str:
     moving = scales_today(project, today)
     return "\n".join(part for part in (
         f"前面几章里写错、还没有改的地方（不要跟着写，也不能拿来当依据）：\n{wrong}" if wrong else "",
-        table, f"照尺度表推到今天（程序已经算好，直接用；人物没有量过、问过的，不能张口就说）：{moving}" if moving else "",
+        season_line(project, today), table, f"照尺度表推到今天（程序已经算好，直接用；人物没有量过、问过的，不能张口就说）：{moving}" if moving else "",
         f"正文比较过的时刻：{'；'.join(orders)}" if orders else "", f"没办完的事：\n{matters}" if matters else "",
     ) if part)

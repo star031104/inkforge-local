@@ -15,6 +15,7 @@ from app.story.lead_names import naming_line, strangers_line
 from app.story.chapter_contract import contract_threads, plan_itself, render_contract
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
+    closing_note,
     last_lines,
     opening_note,
     previous_closing_state,
@@ -191,7 +192,7 @@ def _chapter_boundary_contract(project: dict[str, Any], current_index: int) -> s
     if endings := last_lines(project, current_index):
         ending_rule += (
             "前几章最后一句：" + "；".join(f"第{chapter}章「{line}」" for chapter, line in endings)
-            + "。这一章换一种停法，不再用同样的动作和东西。"
+            + "。这一章换一种停法，不再用同样的动作和东西。" + closing_note(project, current_index)
         )
     if final_chapter:
         ending_rule = (

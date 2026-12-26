@@ -25,7 +25,7 @@ from app.story.chapter_contract import unfinished_items
 from app.story.evidence import number_draft, split_draft_units
 from app.story.fact_slips import SLIPS
 from app.story.told_often import CIRCLING
-from app.writing.prose import _sanitize_generated_prose
+from app.writing.prose import _sanitize_generated_prose, quote_style, same_quotes
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -287,12 +287,13 @@ def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]]
         rows.append(row)
     replaced = {position for row in rows for position in range(row["first"], row["last"] + 1)}
     kept: list[dict[str, Any]] = []
+    marks = quote_style(draft)
     for row in rows:
         old = draft[row["start"]:row["end"]]
         if all(found.count("\n") > 1 for found in _BREAKS.findall(old)):
             # A new paragraph stands as far from its neighbours as the others do.
             row["text"] = _BREAKS.sub(gap, row["text"])
-        row["text"] = _without_echo(row["text"], draft[:row["start"]], draft[row["end"]:])
+        row["text"] = _without_echo(same_quotes(row["text"], marks), draft[:row["start"]], draft[row["end"]:])
         if kept and kept[-1]["last"] + 1 == row["first"]:
             row["text"] = _without_echo(row["text"], kept[-1]["text"], "")
         echoed = next((

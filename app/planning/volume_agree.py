@@ -19,6 +19,8 @@ from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
 from app.planning.reveals import reveal_chapter
+from app.planning.schedule import span_days
+from app.story.cast import names_of
 from app.story.evidence import verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -28,6 +30,9 @@ TEXTS = {
     "irreversible_change": "回不去的变化", "character_choice": "选择", "new_story_question": "新问题",
 }
 LISTS = {"turning_points": "转折", "character_arcs": "人物变化", "subplots": "支线", "must_keep": "必须守住"}
+# What a volume may not have a person do or know before it has happened.
+PERSON = {"state": "开书时", "knowledge": "知道", "hard_limits": "不会做", "secrets": "瞒着"}
+PERSON_CHARS, PEOPLE_CHARS = 110, 4000
 # Volumes read in one call; more of them would no longer be read line by line.
 AT_ONCE, ROUNDS = 4, 2
 
@@ -62,6 +67,16 @@ def _rewritten(volumes: list[dict[str, Any]], changes: list[dict[str, str]]) -> 
     return fixed
 
 
+def spans(volumes: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """``(first, last)`` chapter of every volume; before the plan is saved a volume knows only how many it has."""
+    found, end = [], 0
+    for volume in volumes:
+        start = int(volume.get("chapter_start", 0) or 0) or end + 1
+        end = int(volume.get("chapter_end", 0) or 0) or start - 1 + int(volume.get("chapter_count", 0) or 0)
+        found.append((start, end))
+    return found
+
+
 def _schedule(answers: Any, total: int) -> str:
     return "\n".join(
         f"- 第 {reveal_chapter(item, total)} 章才揭开：{item['question']}答案：{item['truth']}"
@@ -69,18 +84,40 @@ def _schedule(answers: Any, total: int) -> str:
     )
 
 
+def _people(project: dict[str, Any]) -> str:
+    """Everybody in one line: how he stands at the opening, what he knows, hides and never does."""
+    lines = []
+    for card in project.get("characters", []) or []:
+        said = "｜".join(
+            f"{label}：{str(card[key]).strip()[:PERSON_CHARS]}" for key, label in PERSON.items() if str(card.get(key, "") or "").strip()
+        ) if isinstance(card, dict) else ""
+        if said and names_of(card):
+            lines.append(f"- {card['name']}｜{said}")
+    return "\n".join(lines)[:PEOPLE_CHARS]
+
+
+def _places(volumes: list[dict[str, Any]], places: list[tuple[int, int]], shown: range) -> str:
+    """Which chapters every volume has, and how many days it takes."""
+    return "；".join(
+        f"第{index + 1}卷是第 {places[index][0]}-{places[index][1]} 章" + (f"，{days}" if (days := span_days(volumes[index].get("time_span"))) else "")
+        for index in shown
+    )
+
+
 async def agree_volumes(
     project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]], completion: Completion
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """``(volumes, notes)`` with the lines rewritten that give an answer away or contradict each other.  Never stops planning."""
-    total = max((int(volume.get("chapter_end", 0) or 0) for volume in volumes), default=0)
-    if not volumes or not total:
-        return volumes, []
-    schedule = _schedule(bible.get("mystery_answers"), total)
+    places = spans(volumes)
+    total = max((end for _start, end in places), default=0)
+    if not total:
+        return volumes, ["分卷规划没有连起来核对：不知道每一卷有几章"] if volumes else []
+    schedule, people = _schedule(bible.get("mystery_answers"), total), _people(project)
     settled = "\n\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
         f"【谜底，和各在第几章揭开】\n{schedule}" if schedule else "",
+        f"【人物卡】\n{people}" if people else "",
     ) if part)
     changed: list[dict[str, str]] = []
     notes: list[str] = []
@@ -89,14 +126,13 @@ async def agree_volumes(
             # The volume before the first one read is there to join on to.
             shown = range(max(0, start - 1), min(len(volumes), start + AT_ONCE))
             rows = volume_rows([volumes[index] for index in shown], shown[0] + 1)
-            spans = "、".join(f"第{index + 1}卷是第 {volumes[index].get('chapter_start')}-{volumes[index].get('chapter_end')} 章" for index in shown)
-            listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
+            listed = f"（{_places(volumes, places, shown)}）\n" + "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
             try:
                 result, _warnings = await completion(
                     project.get("settings", {}),
                     [
                         {"role": "system", "content": DIRECTOR_VOLUMES_CHECK_PROMPT},
-                        {"role": "user", "content": f"{settled}\n\n【分卷规划】（{spans}）\n{listed}"},
+                        {"role": "user", "content": f"{settled}\n\n【分卷规划】\n{listed}"},
                     ],
                     temperature=0.1, max_tokens=2400, timeout_seconds=240, workload="planning", schema=CONFLICT_SCHEMA, think=CHECK,
                 )

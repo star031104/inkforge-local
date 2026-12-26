@@ -13,6 +13,7 @@ from app.story.clock import clock_shifts
 from app.story.daily import against_author, daily_line
 from app.story.matters import render_reckoning
 from app.story.scales import SOURCE, render_scales
+from app.story.sums import work_sums
 
 SPEC = "计时靠铜漏和线香。官颁潮历写着八月十八大潮未时三刻到，真正的大潮会早来一个多时辰。宋九欠赌坊四十贯。"
 TABLE = {"scales": [
@@ -35,12 +36,13 @@ def _settle(project: dict, *answers: dict):
 
     async def completion(_settings, messages, *, validate, **_options):
         asked.append(messages[-1]["content"])
-        for number, answer in enumerate(answers):
+        # A model that has nothing better says the same thing again.
+        for number, answer in enumerate((*answers, answers[-1])):
             try:
                 validate(answer)
                 return answer, []
             except ValueError:
-                if number + 1 == len(answers):
+                if number == len(answers):
                     raise
         raise AssertionError("no answer left")
 
@@ -125,6 +127,56 @@ def test_a_moving_figure_is_held_against_the_author():
     assert "该在八刻到十四刻之间" in refused[2] and "写到几月几日" in refused[3]
     assert "大潮：每十五天一回，定波七年八月十八是其中一回" in entry["content"], "the author's day is one of its days"
     assert "申时初刻" not in entry["content"], "a line that contradicts the author is left out in the end"
+
+
+def test_an_empty_list_of_moving_figures_is_asked_for_once_more():
+    """Two clocks that do not agree and not a word about either: every chapter made its own hour of the tide."""
+    refused: list[str] = []
+    empty = {**TABLE, "daily": []}
+
+    async def completion(_settings, _messages, *, validate, **_options):
+        for _try in range(2):
+            try:
+                validate(empty)
+                return empty, []
+            except ValueError as exc:
+                refused.append(str(exc))
+        raise AssertionError("asked for twice")
+
+    entry, _notes = asyncio.run(settle_scales(_project(planning=FIXED), completion))
+    assert len(refused) == 1 and "未时三刻，和比它早一个多时辰的那一个" in refused[0] and "到八月十八怎么变" in refused[0]
+    assert "一炷线香：烧两刻" in entry["content"], "a book in which nothing moves may say so"
+    asyncio.run(settle_scales(_project(production_spec="宋九欠赌坊四十贯。"), completion))
+    assert len(refused) == 1, "no two clocks, no question"
+
+
+def test_a_day_has_as_many_quarters_as_its_hours():
+    entry, _notes, _asked = _settle(_project(), {"scales": [*TABLE["scales"], {"what": "一昼夜", "is": "一百刻"}]})
+    assert "一昼夜：九十六刻" in entry["content"]
+
+
+def test_a_debt_is_set_beside_what_a_days_work_brings():
+    """Forty strings of cash in fifty-seven days, out of wages of eighty coins, and no plan had asked where it came from."""
+    table = {"scales": [*TABLE["scales"][:2], {"what": "一贯", "is": "合一千文"}, {"what": "短工做工一天", "is": "八十文"}, {"what": "书手月钱", "is": "两贯"}]}
+    fixed = {"volumes": [], "fixed_dates": [{"date": "定波七年五月初三", "event": "故事开始"}, *FIXED["fixed_dates"]]}
+    entry, _notes, _asked = _settle(_project(planning=fixed), table)
+    project = {**_project(planning=fixed), "world_entries": [entry]}
+    line = "四十贯：照“短工做工一天：八十文”算，要做 500 天工；从定波七年五月初三到六月三十只有 57 天，光靠工钱凑不齐，钱从哪里来、拿什么换的要写明白"
+    assert work_sums(project, entry["content"]) == [line] and line in author_block(project, SPEC)
+    assert "天工" not in render_lore(project, "线香", 0, 2000), "only whoever plans has to find the money"
+
+
+@pytest.mark.parametrize(("table", "spec", "said"), [
+    ("短工一天：六十文；一贯：一千文；一两银子：两贯", "他欠了钱庄三百两银子。", "要做 10000 天工"),
+    ("店员月薪：四千五百元", "父亲留下三十万元的债。", "要做 2000 天工"),
+    ("短工一天：八十文；一贯：一千文", "他欠店家一百文。", ""),
+    ("短工一天：八十文", "他欠赌坊四十贯。", ""),
+    ("一炷香：两刻", "他欠赌坊四十贯。", ""),
+    ("短工一天：八十文；一贯：一千文", "他有四十贯家底。", ""),
+])
+def test_only_a_large_debt_whose_coins_are_known_is_counted(table, spec, said):
+    lines = work_sums({"production_spec": spec}, table)
+    assert said in lines[0] if said else lines == []
 
 
 def test_two_lines_of_the_table_must_agree_with_each_other():
