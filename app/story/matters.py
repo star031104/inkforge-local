@@ -38,6 +38,10 @@ _EACH = re.compile(r"每(?:天|日|夜|晚)|夜夜|天天|日日|逐[日夜]|一
 _TIMES = re.compile(
     r"(?<![第差剩要限够凑\d一二两三四五六七八九十百廿卅])(?P<number>\d{1,3}|[一二两三四五六七八九十百廿卅]{1,5})\s*个?(?:夜|晚|天|日)"
 )
+# 连测十五日, 一共抄满二十天: how many there are to be in the end.
+_IN_ALL = re.compile(
+    r"(?:连|共|满|足|够)[^，。；！？\d一二两三四五六七八九十百廿卅]{0,3}(?P<number>\d{1,3}|[一二两三四五六七八九十百廿卅]{1,5})\s*个?(?:夜|晚|天|日)"
+)
 # 五根竹片 on the ninth night: what grows with the work was copied from the chapter before.
 GROWS = "跟着这件事一天天多起来的数（几条、几根、几页）也照天数加上去，不照抄前面写过的"
 LINES = 12
@@ -171,6 +175,20 @@ def _untold(seen: str, due: str) -> bool:
     return left is not None and left >= 0
 
 
+def _day_of(item: dict[str, Any], today: str) -> tuple[int, int]:
+    """``(day, days in all)`` of a stretch with a number and an end: 连测十五日, set on the thirteenth, is in its tenth on the twenty-third.
+
+    Left to count for themselves, planner and critics made it 第十一回 with five
+    of fifteen to go, and three rounds of corrections were lost over it.
+    """
+    found, due = _IN_ALL.search(str(item.get("what", "") or "")), str(item.get("due", "") or "")
+    days = read_number(found["number"]) if found else 0
+    long, left = days_between(item.get("set_date"), due), days_between(today, due)
+    if not days or long not in {days - 1, days} or left is None or not 0 <= left < days:
+        return 0, 0
+    return days - left, days
+
+
 def _due_text(due: str, today: str, seen: str = "") -> str:
     """``seen`` is the day the matter was last on the page: a day nobody has written to its end needs a word."""
     gap = days_between(today, due) if due else None
@@ -204,8 +222,10 @@ def _daily_text(item: dict[str, Any], today: str) -> str:
     if passed < SKIPPED or not each or running_count(item):
         return ""
     unit = "夜" if re.search("[夜晚]", each[0]) else "天"
-    done = _TIMES.search(progress)
-    most = f"，最多做到第 {read_number(done['number']) + passed} {unit}" if done else ""
+    done, (day, _days) = _TIMES.search(progress), _day_of(item, today)
+    # 连测十五日的话没对谁说 repeats how many there are to be; nobody has done them.
+    known = bool(done) and done[0] not in str(item.get("what", "") or "")
+    most = f"，今天就是第 {day} {unit}" if day else f"，最多做到第 {read_number(done['number']) + passed} {unit}" if known else ""
     return (
         f"从{item['date']}到今天过了 {passed} 天，中间这几{unit}做没做，正文没有交代：本章要带一句，"
         f"是照做了{most}，还是断了、为什么；{GROWS}"
@@ -245,8 +265,10 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
             passed >= SKIPPED and (count or _EACH.search(what)) and not tired(what, seen)
             and any(name in str(item.get("who", "") or "") for name in who)
         ):
+            day, days = _day_of(item, today)
             lines.append(
-                f"{what}：上一次写到是{seen}" + (f"（第 {count}），照每天都做，今天是第 {count + passed}" if count else "")
+                f"{what}：上一次写到是{seen}"
+                + (f"（第 {count}），照每天都做，今天是第 {count + passed}" if count else f"，一共 {days} 天，今天是第 {day} 天" if day else "")
                 + "；中间几天照做了还是断了，今天做到哪一步，写明白"
             )
     return list(dict.fromkeys(lines))[:MAX_UNSAID]
@@ -261,7 +283,8 @@ def matter_line(item: dict[str, Any], today: str) -> str:
     people = "，".join(part for part in (f"{who}来办" if who else "", f"{to}在等" if to and to != who else "") if part)
     parts = [f"{item.get('what')}（{where}{'；' + people if people else ''}）"]
     if due := _due_text(str(item.get("due", "") or ""), today, str(item.get("date", "") or "")):
-        parts.append(due)
+        day, days = _day_of(item, today)
+        parts.append(due + (f"，一共 {days} 天，今天是第 {day} 天" if day else ""))
     if item.get("progress"):
         parts.append(f"到第{item.get('chapter_number')}章：{item['progress']}")
     if counted := _count_text(item, today) or _daily_text(item, today):

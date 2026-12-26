@@ -24,7 +24,10 @@ _AHEAD = re.compile(
     rf"(?P<count>{_NUMBER})(?P<more>多|来|余)?(?P<unit>天|日)"
     r"(?!的|内|之内|以内|后|之后|以后|前|之前|以前|里|限|期|为|一|没|不|未)"
 )
-_TOWARDS = re.compile(r"(?:离|距|距离|到|等到|距着|离着)$")
+_TOWARDS = re.compile(r"(?:离|距|距离|距着|离着)$")
+# 到八月十八只有十天了 looks ahead from today; 连测到五月廿八满十五日 counts from the day it began.
+_UP_TO = re.compile(r"到$")
+_LEFT = re.compile(r"还|只|仅|就")
 # 今日五月初三，还有五十七天: that day is where the count starts, not what it leads to.
 _NOW = re.compile(r"(?:今日|今天|今儿|今夜|今晚|这天|这日|眼下|如今|现在|已|已经|才|刚|刚刚)(?:便|就|也|都)?(?:是|到|到了|过)?[，,]?$")
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
@@ -68,7 +71,7 @@ def _stated(sentence: str, date_end: int, lead: str) -> re.Match[str] | None:
     match = _AHEAD.match(sentence[date_end:])
     if match is None or _NOW.search(lead):
         return None
-    towards = bool(_TOWARDS.search(lead))
+    towards = bool(_TOWARDS.search(lead)) or bool(_UP_TO.search(lead) and _LEFT.search(match["only"]))
     counted = match["verb"] in {"剩下", "剩", "差", "余"} or ("还" in match["only"] and match["verb"] == "有")
     return match if towards or counted else None
 
@@ -96,7 +99,7 @@ def day_slips(text: Any, today: Any) -> list[dict[str, str]]:
             gap = gap_days(now[-1], date) if stated else None
             if stated is None or gap is None or gap < 0 or (date.year is not None and now[-1].year is None):
                 continue
-            if gap == 0 and not _TOWARDS.search(sentence[:start]):
+            if gap == 0 and not re.search(r"[离距到]着?$", sentence[:start]):
                 continue  # the day of the chapter itself: the number leads to some other day
             if not read_number(stated["count"]) or fits(stated, gap):
                 continue

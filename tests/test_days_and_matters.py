@@ -12,7 +12,7 @@ from app.story.clock import clock_notes, clock_orders
 from app.story.day_count import correct_day_counts, day_slips, day_table, han_number, read_number
 from app.story.deadlines import countdown_doubts, deadlines_set
 from app.story.fact_slips import check_fact_slips
-from app.story.matters import apply_matter_updates, matter_states, open_matters, render_matters, render_reckoning
+from app.story.matters import apply_matter_updates, matter_states, open_matters, render_matters, render_reckoning, unsaid
 from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs, extract_staged_memory
 from app.story.recalls import recall_sentences, render_recalls
 
@@ -94,6 +94,15 @@ def test_a_distance_between_two_named_days_is_no_distance_from_today() -> None:
     assert correct_day_counts("六月三十收账，距五月初三三十天。", today) == "六月三十收账，距五月初三五十七天。"
     assert day_slips("六月三十收账，距五月初三五十七天。", "定波七年六月初八") == []
     assert day_slips("六月初一说定，六月三十只剩五十天。", "定波七年六月初八"), "true from neither day"
+
+
+def test_how_long_a_thing_lasts_is_no_distance_from_today() -> None:
+    """连测到五月廿八满十五日 is counted from the day it began; ten days in, the program made 满五日 of it."""
+    today = "定波七年五月廿三"
+    for line in ("连测到五月廿八满十五日。", "他要一直守到五月廿八，共十五天。", "这活做到五月廿八是十五天。"):
+        assert day_slips(line, today) == [] and correct_day_counts(line, today) == line
+    for wrong in ("到五月廿八还有十五天。", "到五月廿八只剩十五天了。", "离五月廿八十五天。"):
+        assert [item["right"] for item in day_slips(wrong, today)] == ["五天"], wrong
 
 
 def test_the_table_lists_named_days_from_today():
@@ -219,6 +228,28 @@ def test_work_of_every_night_asks_what_became_of_the_nights_nobody_wrote(what, p
     assert _settle(memory, chapter, 3, {"what": what, "progress": progress, "count": 0, "evidence": "两夜偷测，六组数"}) == []
     line = render_matters(_project([_chapter(1), _chapter(2), chapter, _chapter(4, today)], memory=memory), 3, today)
     assert said in line and ("正文没有交代" in line) == bool(said)
+
+
+@pytest.mark.parametrize(("what", "due", "today", "day", "told"), [
+    # 十三定下，十四动手，廿八满十五天。
+    ("每天下台看水，连测十五日", "定波七年五月廿八", "定波七年五月廿三", "一共 15 天，今天是第 10 天", "今天就是第 10 天"),
+    # 定下的当天就动手，廿七满十五天。
+    ("每天下台看水，一共十五天", "定波七年五月廿七", "定波七年五月廿三", "一共 15 天，今天是第 11 天", "今天就是第 11 天"),
+    # 日子和天数对不上：不替它数。
+    ("每天下台看水，连测十五日", "定波七年六月初八", "定波七年五月廿三", "", ""),
+])
+def test_a_stretch_with_a_number_and_an_end_says_which_day_of_it_this_is(what, due, today, day, told):
+    """Left to count by themselves, the plan had 连测十五日, 第十一回 and 还差五日 in one chapter."""
+    memory = {"matters": [{
+        "code": "K1", "what": what, "who": "宋九", "to": "", "due": due, "progress": "连测十五日的话没对谁说", "count": 0, "status": "open",
+        "set_chapter": 3, "set_date": "定波七年五月十三", "date": "定波七年五月十三", "chapter_number": 3, "source_chapter_id": "c3", "evidence": "原句",
+    }]}
+    project = _project([_chapter(1), _chapter(2), _chapter(3, "定波七年五月十三", "一"), _chapter(4, today)], memory=memory)
+    line = render_matters(project, 3, today)
+    asked = unsaid(project, 3, {"宋九"})
+    assert day in line and ("一共" in line.partition("）；")[2]) == bool(day)
+    assert told in line and "最多做到" not in line, "what there is to be in the end has not been done yet"
+    assert len(asked) == 1 and day in asked[0] and "中间几天照做了还是断了" in asked[0]
 
 
 def test_every_old_matter_is_answered_for_and_none_pushes_out_a_new_one():
