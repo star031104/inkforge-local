@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 
 from app.planning.affair import affair_text, design_affair, with_affair
-from app.planning.answers import settle_answers, two_doers
+from app.planning.answers import settle_answers, told_by_another, two_doers
 from app.planning.reveals import schedule_text
 
 SPEC = (
@@ -166,3 +166,56 @@ def test_one_deed_has_one_doer_in_all_answers():
     settled, _notes = asyncio.run(settle_answers(PROJECT, bible, judge, {"cleared": {"钟四娘": {"side": "受害", "quote": "被逼着按了手印"}}}))
     assert len(asked) == 2 and settled["mystery_answers"][1]["truth"] == he_tore["truth"], "asked once more, never refused"
     assert settled["signs"] == [], "thought out for another culprit"
+
+
+HOLDS = {
+    "number": 1, "people": [HAN], "truth": "另外半块潮牌一直在韩敬斋的图匣底层，约宋九上望潮台时用它对牌",
+    "reveal": "六月三十廖三上门，韩敬斋取出另半块牌", "chapter": 15,
+}
+PUSHED = {"number": 2, "people": [HAN], "truth": "韩敬斋约宋九上望潮台，把他推下，踩断两指", "reveal": "崔守拙当众说出来", "chapter": 27}
+ASKED = ["另外半块潮牌在谁手里？", "是谁把宋九推下望潮台？"]
+SIGNS = ["另外半块在谁手里，就是谁约他上的望潮台"]
+
+
+def test_an_answer_that_names_the_man_of_a_later_one():
+    """Who holds the tally came out in chapter 15, who pushed him in 27: for twelve chapters nobody may see what the reader knows."""
+    rows, chapters = {1: HOLDS, 2: PUSHED}, {1: 15, 2: 27}
+    assert told_by_another(rows, ASKED, chapters, []) == [(1, 2, "韩敬斋")], "it tells the very deed"
+    silent = {**HOLDS, "truth": "另外半块潮牌在韩敬斋的图匣底层，他怕销毁了反露痕迹"}
+    assert told_by_another({1: silent, 2: PUSHED}, ASKED, chapters, SIGNS) == [(1, 2, "韩敬斋")], "the author says what it means"
+    assert told_by_another({1: silent, 2: PUSHED}, ASKED, chapters, []) == []
+    for early, late in ((27, 27), (25, 27), (28, 27), (0, 27)):
+        assert told_by_another(rows, ASKED, {1: early, 2: late}, SIGNS) == []
+    tore = {**HOLDS, "truth": "韩敬斋撕了三页潮簿，锁在图匣里"}
+    both = {**PUSHED, "truth": "韩敬斋撕了三页潮簿，又约宋九上望潮台，把他推下"}
+    assert told_by_another({1: tore, 2: both}, ["缺的三页写了什么？", ASKED[1]], chapters, SIGNS) == [], "one man, another deed"
+    other = {**HOLDS, "people": [{**HAN, "name": "冯七"}], "truth": "另外半块潮牌在闸官冯七手里，是他捡去的"}
+    assert told_by_another({1: other, 2: PUSHED}, ASKED, chapters, SIGNS) == [], "another man"
+    assert told_by_another(rows, [ASKED[0], "望潮台上那天出了什么事？"], chapters, SIGNS) == [], "it asks for no name"
+
+
+def test_two_answers_that_are_one_come_out_together():
+    asked: list[str] = []
+
+    def settle(*verdicts):
+        async def judge(_settings, messages, *, validate, **_options):
+            asked.append(messages[1]["content"])
+            verdict = verdicts[min(len(asked), len(verdicts)) - 1]
+            validate(verdict)
+            return verdict, []
+
+        asked.clear()
+        bible: dict = {"ending_state": "大潮早到。韩敬斋辞了官。", "mystery_answers": [
+            {"question": question, "truth": row["truth"], "reveal_chapter": row["chapter"]} for question, row in zip(ASKED, (HOLDS, PUSHED), strict=True)
+        ]}
+        return asyncio.run(settle_answers(PROJECT, bible, judge, {"cleared": {"钟四娘": {"side": "受害", "quote": "被逼着按了手印"}}}))
+
+    mended = {**HOLDS, "chapter": 27, "reveal": "崔守拙说完，韩敬斋把另半块牌放在案上"}
+    settled, notes = settle({"answers": [HOLDS, PUSHED]}, {"answers": [mended, PUSHED]})
+    assert len(asked) == 2 and "第 1 条（第 15 章）一揭开，读者就知道第 2 条（第 27 章）问的是韩敬斋" in asked[1] and "说破了另一条" not in asked[0]
+    assert [item["reveal_chapter"] for item in settled["mystery_answers"]] == [27, 27] and settled["mystery_answers"][0]["reveal"] == mended["reveal"]
+    assert not any("挪到第" in note for note in notes)
+    settled, notes = settle({"answers": [HOLDS, PUSHED]})
+    first = settled["mystery_answers"][0]
+    assert first["reveal_chapter"] == 27 and first["reveal"] == f"和“{ASKED[1]}”在同一章揭开", "asked twice, the program moves it"
+    assert any(f"谜底“{ASKED[0]}”挪到第 27 章" in note for note in notes)

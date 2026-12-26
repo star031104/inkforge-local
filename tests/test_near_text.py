@@ -4,9 +4,12 @@ from __future__ import annotations
 import asyncio
 
 from app.planning.service import build_planning_handlers
+from app.review.audit_service import _near_block
+from app.review.focused_critics import BLOCK_LABELS, run_focused_critics
+from app.review.second_look import second_look
 from app.storage.schema.project import default_project
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE
-from app.story.near_text import NEAR_CHARS, NEAR_TITLE, near_chapters, render_near
+from app.story.near_text import NEAR_CHARS, NEAR_TITLE, copied_from, near_chapters, render_near
 from app.writing.context_builder import build_prompt
 from app.writing.prompts import NEAR_TEXT_RULE
 from app.writing.requests import ChapterActionRequest
@@ -96,3 +99,72 @@ def test_the_planner_goes_on_from_them_too():
     assert f"【{NEAR_TITLE}】" in with_pages and SAID[2] in with_pages and SAID[3] in with_pages and with_pages.count("摘要里说第3天有雨") == 0
     assert with_pages.index(NEAR_TITLE) < with_pages.index(PREVIOUS_ENDING_TITLE)
     assert NEAR_TITLE not in without and SAID[2] not in without and "摘要里说第3天有雨" in without
+
+
+def test_the_sentences_a_draft_has_from_the_chapter_before():
+    near = "他摸到灯架东头，把红灯挂上去。灯晃了两晃，稳了。崔叔没有回头。"
+    draft = "豆子一路数到顶，摸到灯架东头，把红灯挂上去，灯晃了两晃，稳了。崔叔没说话。灯架东头空着。"
+    assert copied_from(near, draft) == ["摸到灯架东头把红灯挂上去灯晃了两晃稳了崔叔没"], "marks do not hide it"
+    assert copied_from(near, "他把灯挂在东头，稳了。") == [] == copied_from("", draft) == copied_from(near, "")
+    project = _book()
+    block = _near_block(project, 3, f"新的一天。{SAID[3]}老周出门去了。")
+    assert block.startswith("【草稿里和原文一字不差的几处") and "老周没有应声只把门闩轻轻插上" in block.split("\n")[1] and SAID[2] in block
+    assert _near_block(project, 3, "他带上三吊钱出门去了。") == render_near(project, 3) and _near_block(project, 0, "开头。") == ""
+
+
+READER = "你是记性最好的那种读者"
+BLOCKS = {**{key: "权威上下文" for key in BLOCK_LABELS}, "near": f"第3章《第三天》\n{SAID[3]}"}
+AGAIN = {
+    "severity": "medium", "category": "又来一遍", "confidence": 0.9, "evidence_ids": ["P1-S1"], "evidence": "老周没有应声，只把门闩轻轻插上。",
+    "message": "又来一遍：老周插门闩在上一章刚写过", "authority_evidence": SAID[3], "suggestion": "删掉这一句",
+}
+
+
+def _critics(near_answer, asked: list):
+    async def completion(_settings, messages, **_options):
+        asked.append(messages)
+        if READER not in messages[-1]["content"]:
+            return {"issues": []}, []
+        if isinstance(near_answer, Exception):
+            raise near_answer
+        return near_answer, []
+    return completion
+
+
+def _audit(near_answer, blocks=None, **options):
+    asked: list = []
+    draft = f"{SAID[3]}他等了一阵，转身去还那三吊钱。"
+    result, warnings = asyncio.run(run_focused_critics(
+        {}, blocks or BLOCKS, f"[P1-S1]{SAID[3]}[P1-S2]他等了一阵，转身去还那三吊钱。", completion=_critics(near_answer, asked), draft=draft, **options,
+    ))
+    return result, warnings, asked
+
+
+def test_a_reader_with_the_last_chapters_in_mind_reads_beside_the_others():
+    result, _warnings, asked = _audit({"issues": [AGAIN]}, budget="merged")
+    near = [messages for messages in asked if READER in messages[-1]["content"]]
+    assert len(near) == 1 and len(asked) == 2 and SAID[3] in near[0][-1]["content"] and result["critic_calls"] == 2
+    [issue] = result["issues"]
+    assert issue["checker"] == "near" and issue["authority_evidence"] == SAID[3]
+    assert {"checker": "near", "status": "completed", "issues": 1} in result["checkers"]
+    _result, _warnings, asked = _audit({"issues": []}, blocks={**BLOCKS, "near": ""}, budget="merged")
+    assert len(asked) == 1, "the first chapter has nothing before it"
+
+
+def test_when_he_fails_the_audit_still_counts():
+    result, warnings, _asked = _audit(ValueError("没有写完"), budget="merged")
+    assert result["issues"] == [] and result["verdict"] == "pass" and any("和前两章接不接" in text for text in warnings)
+    assert {"checker": "near", "status": "failed"} in result["checkers"]
+
+
+def test_what_is_told_again_is_judged_by_what_the_reader_gets_out_of_it():
+    asked = []
+
+    async def judge(_settings, messages, **_options):
+        asked.append(messages)
+        return {"results": []}, []
+
+    asyncio.run(second_look(
+        {}, [{**AGAIN, "checker": "near", "issue_id": "I1"}], BLOCKS, f"[P1-S1]{SAID[3]}", draft=SAID[3], system="", completion=judge, prepare=None,
+    ))
+    assert asked and "又来一遍" in str(asked) and SAID[3] in str(asked), "the second reader has the same two chapters"

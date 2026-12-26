@@ -38,6 +38,7 @@ from app.story.calendar import countdown_lines
 from app.story.fact_slips import check_fact_slips
 from app.story.matters import render_reckoning
 from app.story.minor_people import minor_named
+from app.story.near_text import copied_from, render_near
 from app.story.recalls import render_recalls
 from app.story.history import apply_history_issues, character_names, check_history, render_story_date
 from app.story.power_system import check_power_system, payoff_gap_issue
@@ -64,6 +65,14 @@ def _cast_names(project: dict[str, Any]) -> list[str]:
     return [
         name for item in project.get("characters", []) if isinstance(item, dict) for name in character_names(item)
     ]
+
+
+def _near_block(project: dict[str, Any], index: int, draft: str) -> str:
+    """The last two chapters for the critic who has them in mind, and where the draft has their very words."""
+    near = render_near(project, index)
+    same = copied_from(near, draft)
+    hint = f"【草稿里和原文一字不差的几处，逐处看是不是又来一遍；照抄的文书、告示、约定好的话不算】\n{'；'.join(same)}\n\n" if same else ""
+    return hint + near
 
 
 def install_audit_routes(ctx: Any) -> None:
@@ -438,6 +447,7 @@ def install_audit_routes(ctx: Any) -> None:
                         part for part in (str(project.get("book_rules", "")), render_world_rules(project, draft)) if part
                     ),
                     "world": render_lore(project, draft, index, block_cap("world", roomy=roomy)),
+                    "near": _near_block(project, index, draft) if roomy and craft_setting(project, "near_text", body.config) else "",
                 }
                 debate_context = render_debate_for_audit(chapter)
                 if debate_context:  # debate checker runs only for debate scenes

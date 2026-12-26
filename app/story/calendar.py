@@ -165,7 +165,7 @@ def exact_day(text: Any, day: int) -> str:
 
 
 # 初 is for the first ten days; 初十二更 is the second watch of the tenth and stays.
-_FIRST_TEN = re.compile(r"(?<=月)初(?=十[一二三四五六七八九](?:[日，。、；：（）\s]|[子丑寅卯辰巳午未申酉戌亥][时初正]|$))")
+_FIRST_TEN = re.compile(r"(?<=月)初(?=十[一二三四五六七八九](?:[日以，。、；：（）\s]|[子丑寅卯辰巳午未申酉戌亥][时初正]|$))")
 
 
 def proper_days(text: str) -> str:

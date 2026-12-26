@@ -32,6 +32,7 @@ from app.planning.beat_review import (
 from app.planning.incidents import imagine_incidents
 from app.planning.danger import danger_duty, tell_danger
 from app.planning.doubts import beat_rows
+from app.planning.ending import settle_ending
 from app.planning.long_work import work_duties, work_step
 from app.planning.milestones import GOAL_DUTY, unplaced_goals
 from app.planning.opening import author_block
@@ -47,6 +48,7 @@ from app.planning.reveals import (
     reveal_duty,
     split_answers,
     still_secret,
+    with_reveals,
 )
 from app.planning.route_validation import volume_beat
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
@@ -521,8 +523,10 @@ async def plan_volume_beats(
     size = LOCAL_BATCH if is_local_endpoint(settings) else CLOUD_BATCH
     chapters = list(range(start, end + 1))
     groups = [chapters[offset: offset + size] for offset in range(0, len(chapters), size)]
-    duties = volume_duties(project, volume)
     finale = volume_finale(project, volume)
+    if final:
+        settle_ending(project, volume, finale.after[0] if finale else end)
+    duties = volume_duties(project, volume)
     names, known = character_name_bigrams(project), known_words(project)
     others = [name for item in project.get("characters", [])[1:] if isinstance(item, dict) for name in _names(item)]
     earlier = [
@@ -588,7 +592,8 @@ async def plan_volume_beats(
         duty["question"]: max(numbers) for duty in duties if duty["kind"] == "M" and duty["revealed"]
         if (numbers := [item["number"] for item in done if duty["code"] in item["covers"]])
     }
-    done, notes = await read_through(project, done, Reading(
+    sheet = with_reveals(project, placed)
+    done, notes = await read_through(sheet, done, Reading(
         what=f"第 {index + 1} 卷的节拍表",
         rows=lambda rows: beat_rows(rows, {item["code"]: item.get("short") or item["text"] for item in duties if item["kind"] in "TEGW"}),
         faults=lambda rows: len(review_beats(
@@ -600,7 +605,7 @@ async def plan_volume_beats(
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),
         ) if part),
         earlier=tuple(scenes), kept=bound, past=dated_before(project, volume), aims=volume_aims(volume),
-        secrets=still_secret(project, start, end, placed),
+        secrets=still_secret(sheet, start, end),
     ), completion)
     warnings += notes
     tell_danger(done, duties)

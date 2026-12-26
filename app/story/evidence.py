@@ -59,7 +59,7 @@ def downgrade_self_cleared(issue: dict[str, Any]) -> dict[str, Any]:
     return issue
 
 
-CONTRADICTION_CHECKERS = frozenset({"character", "facts", "timeline", "world"})
+CONTRADICTION_CHECKERS = frozenset({"character", "facts", "timeline", "world", "near"})
 _NO_TRANSITION = {"", "无", "没有", "无过渡", "未交代", "none", "no", "n/a"}
 
 

@@ -65,19 +65,32 @@ def last_chapter(project: dict[str, Any], end: int) -> int:
     return max([end, *(int(item.get("chapter_end", 0) or 0) for item in project.get("planning", {}).get("volumes", []))])
 
 
-def still_secret(project: dict[str, Any], start: int, end: int, told: dict[str, int] | None = None) -> tuple[dict[str, Any], ...]:
+def still_secret(project: dict[str, Any], start: int, end: int) -> tuple[dict[str, Any], ...]:
     """The answers nobody may know when chapter ``start`` opens, each with the chapter that brings it.
 
-    ``told`` are chapters a sheet has given some of the questions.  A figure
-    both sides say aloud is no secret, only the proof of it is; and what the
-    lead will choose is the story itself.
+    A figure both sides say aloud is no secret, only the proof of it is; and
+    what the lead will choose is the story itself.
     """
     answers = project.get("planning", {}).get("master", {}).get("mystery_answers", [])
     due, kept, _told = split_answers(answers, start, end, last_chapter(project, end))
     return tuple(
-        {**item, "reveal_chapter": (told or {}).get(item["question"], item["reveal_chapter"])}
-        for item in [*due, *kept] if not CHOICE.search(item["question"]) and not both_claimed(authors_words(project), item["truth"])
+        item for item in [*due, *kept] if not CHOICE.search(item["question"]) and not both_claimed(authors_words(project), item["truth"])
     )
+
+
+def with_reveals(project: dict[str, Any], told: dict[str, int]) -> dict[str, Any]:
+    """The project as it stands once a sheet is kept: every answer in the chapter that sheet has given it.
+
+    A reader who is told that an answer comes out in chapter 26 takes it out of
+    chapter 24, where the sheet has put it, and then nobody tells it at all.
+    """
+    planning = project.get("planning", {})
+    master = planning.get("master", {})
+    answers = [
+        {**item, "reveal_chapter": told.get(str(item.get("question", "")), item.get("reveal_chapter"))}
+        for item in master.get("mystery_answers", []) if isinstance(item, dict)
+    ]
+    return {**project, "planning": {**planning, "master": {**master, "mystery_answers": answers}}}
 
 
 def secrets_text(secrets: Iterable[dict[str, Any]]) -> str:

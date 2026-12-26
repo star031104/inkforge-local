@@ -81,7 +81,11 @@ def _scheduled(project: dict[str, Any], bible: dict[str, Any]) -> str:
             day = day_of_chapter(fixed, total, chapter) if chapter else ""
             when = f"（第 {chapter} 章{f'，大约{day}，' if day else ''}才揭开）" if chapter else ""
             fates = "；".join(str(text).rstrip("。") for text in item.get("fates") or [])
-            lines.append(f"- {item.get('question', '')}{item.get('truth', '')}{when}" + (f"结局里：{fates}。" if fates else ""))
+            scene = str(item.get("reveal", "") or "").strip().rstrip("。")
+            lines.append(
+                f"- {item.get('question', '')}{item.get('truth', '')}{when}"
+                + (f"揭开的场面：{scene}。" if scene else "") + (f"结局里：{fates}。" if fates else "")
+            )
     return "\n".join([*lines, *(f"- 做这件事的人的缘故：{line}" for line in bible.get("reasons") or [])])
 
 

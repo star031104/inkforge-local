@@ -23,7 +23,9 @@ SPOKEN_FOR = 0.4
 # An event tells of a goal when it holds this much of one of its clauses.
 TOLD = 0.3
 _SENTENCE = re.compile(r"[^。；！？\n]+")
+_PART = re.compile(r"[^，。；：！？\n]+")
 _CLAUSE = re.compile(r"[^，、。；：！？\n]+")
+_JOINT = re.compile(r"^(?:并且?|而且|再|又|然后|最终|最后|从而|以及)(?=[\u4e00-\u9fff]{4})")
 # 右手仍未痊愈 is how things stay, not something somebody brings about.
 _STAYS = re.compile(r"仍|尚未|还没|还未|没有|依旧|照旧|不再|未愈|未能|继续|无法|不得|不许|不能|不敢|否则|只[在有剩]")
 # 满十五天 can be looked for in an event; 让一个人相信他 is told in words of its own.
@@ -40,15 +42,33 @@ def _share(words: set[str], text: set[str]) -> float:
 
 
 def unplaced_goals(volume: dict[str, Any], placed: Iterable[Any], names: set[str], limit: int = MAX_GOALS) -> list[str]:
-    """Sentences of the goal, then of the last state, with something in them no placed text speaks for."""
+    """What no placed text speaks for in the goal, then in the last state, a line for each sentence.
+
+    Only the open part of a sentence is handed out.  A goal that also named
+    the climax and the sentence behind it went to the last chapter as a whole,
+    which then told the volume over again.
+    """
     told = [_chinese_bigrams(str(text)) for text in placed]
     found: list[str] = []
     for key in ("goal", "ending_state"):
         for sentence in _SENTENCE.findall(str(volume.get(key, "") or "")):
-            if any(all(_share(clause, text) < SPOKEN_FOR for text in told) for clause in _clauses(sentence, names)):
-                found.append(sentence.strip())
+            open_parts = _open_parts(sentence, told, names)
+            if open_parts:
+                found.append(_JOINT.sub("", "，".join(open_parts)))
                 told.append(_chinese_bigrams(sentence))
     return found[:limit]
+
+
+def _open_parts(sentence: str, told: list[set[str]], names: set[str]) -> list[str]:
+    """The parts of a sentence no text speaks for, with those too short to be judged; nothing when all is told."""
+    parts, untold = [], False
+    for part in _PART.findall(sentence):
+        clauses = _clauses(part, names)
+        missing = any(all(_share(clause, text) < SPOKEN_FOR for text in told) for clause in clauses)
+        untold = untold or missing
+        if missing or not clauses:
+            parts.append(part.strip())
+    return parts if untold else []
 
 
 def tells_goal(text: str, goal: str, names: set[str]) -> bool:

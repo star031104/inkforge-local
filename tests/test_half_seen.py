@@ -7,7 +7,7 @@ from app.planning.beat_review import review_beats
 from app.planning.beats import saved_beats, volume_duties
 from app.planning.doubts import beat_rows, told_early
 from app.planning.read_through import Reading, read_through
-from app.planning.reveals import known_words, schedule_text, seen_too_soon, still_secret
+from app.planning.reveals import known_words, schedule_text, seen_too_soon, still_secret, with_reveals
 from app.planning.volume_checks import volume_scope
 from app.storage.schema.project import ensure_project_defaults
 from app.story.core_facts import both_claimed, render_core_facts
@@ -121,7 +121,7 @@ def test_only_the_proof_of_it_is_kept_back():
     """钟四娘 was forbidden to say in twenty chapters what every household of hers knows."""
     project = _project()
     assert [item["question"] for item in still_secret(project, 1, 5)] == [PAGES["question"]]
-    assert [item["reveal_chapter"] for item in still_secret(project, 6, 10, {PAGES["question"]: 7})] == [7]
+    assert [item["reveal_chapter"] for item in still_secret(with_reveals(project, {PAGES["question"]: 7}), 6, 10)] == [7]
     answers = project["planning"]["master"]["mystery_answers"]
     pages, dead = sorted(schedule_text(answers, 1, 5, 10, author=AUTHOR).splitlines(), key=lambda line: "死亡人数" in line)
     assert "不得揭开" in pages and "不得揭开" not in dead and "当面说、当面争都可以" in dead

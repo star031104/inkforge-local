@@ -8,7 +8,9 @@ how and in which chapter it comes out.  The program knows which office belongs
 to whom and refuses an answer that names only the office, and it refuses one
 that makes a culprit of somebody the author clears.  One deed has one doer:
 where the pages are torn out by 陆五 in one answer and by 韩敬斋 in the next, the
-judge is asked once more.  Why he did it stays with the answer, or the man
+judge is asked once more.  So it is where one answer names the man another
+answer keeps back for ten chapters more: both come out together.  Why he did
+it stays with the answer, or the man
 who had tried everything else first is left with 怕旧事翻出来.  A culprit the
 ending says nothing about gets a sentence in it, or nobody ever hears of him
 again.
@@ -25,6 +27,7 @@ from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_ANSWERS_PROMPT
 from app.planning.schedule import chapter_days, climax_chapter
 from app.planning.sides import cast_lines, cleared_lines, cleared_people, names_of
+from app.planning.validation import _chinese_bigrams
 from app.story.core_facts import CHOICE
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -52,6 +55,14 @@ _DONE_BY = r"[^，,。；;]{0,16}?的(?:人)?就?是"
 # 钟四娘与冯七合谋 accuses her; 钟四娘发现冯七与人合谋 does not.
 _PLOT = r"[^，,。；;]{0,12}?(?:合谋|同谋|串通|联手|指使|主使|授意)"
 _ONLOOKER = re.compile(r"发现|看见|撞见|知道|识破|揭|指认|怀疑|听|被|遭|逼")
+_WHO = re.compile(r"谁|什么人|哪个人|何人")
+_HOLDER = re.compile(r"在谁(?:的?手[里上]|身上|那里|家里?)|谁拿着")
+# One answer may follow from the other for a chapter or two; for longer the people in the book look like fools.
+SOON_AFTER = 2
+# So much of the author's sign makes a question the one it speaks of.
+OF_THE_SIGN = 2
+# 六月三十上门那天 in the scene of an answer is wrong as soon as the answer moves to another chapter.
+_DAY = re.compile(r"[正一二三四五六七八九十冬腊]月[初十廿卅一二三四五六七八九]")
 
 _TEXT = {"type": "string"}
 ANSWERS_SCHEMA = object_schema({
@@ -185,6 +196,38 @@ def two_doers(rows: dict[int, dict[str, Any]]) -> list[str]:
     return lines
 
 
+def told_by_another(
+    rows: dict[int, dict[str, Any]], questions: list[str], chapters: dict[int, int], signs: list[str]
+) -> list[tuple[int, int, str]]:
+    """``(earlier, later, name)`` for every answer that names whom a later question asks for.
+
+    Who holds the other half of the tally came out in chapter 15 and who pushed
+    him in chapter 27, and the author had written that they are one man: for
+    twelve chapters nobody in the book may see what every reader knows.
+    """
+    truths = {number: str(rows.get(number, {}).get("truth", "") or "") for number in chapters}
+    guilty = {number: [name for name, _item in _guilty(rows.get(number, {}).get("people"), truth)] for number, truth in truths.items()}
+    found = []
+    for later, earlier in ((later, earlier) for later in chapters for earlier in chapters if 0 < chapters[earlier] < chapters[later] - SOON_AFTER):
+        if not _WHO.search(questions[later - 1]):
+            continue
+        asked, told = questions[later - 1] + truths[later], questions[earlier - 1]
+        by_sign = _HOLDER.search(told) and any(
+            all(len(_chinese_bigrams(sign) & _chinese_bigrams(part)) >= OF_THE_SIGN for part in (told, asked)) for sign in signs
+        )
+        # 是谁推的 is not answered by who tore out the pages, though one man did both; whoever called him up there is another matter.
+        deeds = [deed for deed, pattern in _DEEDS.items() if pattern.search(questions[later - 1])] or list(_DEEDS)
+        deeds += ["约人"] if "推人" in deeds else []
+        for name in guilty[later]:
+            same_deed = any(
+                name == _doer(truths[later], _DEEDS[deed], guilty[later]) == _doer(truths[earlier], _DEEDS[deed], guilty[earlier]) for deed in deeds
+            )
+            if name in guilty[earlier] and (by_sign or same_deed):
+                found.append((earlier, later, name))
+                break
+    return found
+
+
 def fates_of(people: Any, truth: str, aliases: dict[str, list[str]]) -> list[tuple[list[str], str]]:
     """``(names of one person, what becomes of them)`` for everybody who does harm in this answer."""
     rows = []
@@ -296,15 +339,23 @@ def _nothing_early(chapters: Iterable[int], total: int) -> str:
     )
 
 
-def _still_open(rows: dict[int, dict[str, Any]], answers: list[dict[str, Any]], total: int) -> str:
+def _still_open(rows: dict[int, dict[str, Any]], answers: list[dict[str, Any]], total: int, signs: list[str]) -> str:
     """What the judge has to look at once more; ``""`` when his answers can stand."""
-    parts = []
+    parts, chapters = [], _chapters_of(rows, answers, total)
     if split := two_doers(rows):
         parts.append(
             "\n【上一次的结论里，同一件事写成了两个人做的】\n" + "\n".join(f"- {line}" for line in split)
             + "\n是同一件事，就定下一个人，每一条里都改成他；真是两件事，就各自写清楚是哪一件。"
         )
-    if late := _nothing_early((_chapter(rows.get(number, {}), total, item.get("reveal_chapter")) for number, item in enumerate(answers, start=1)), total):
+    if early := told_by_another(rows, [str(item["question"]) for item in answers], chapters, signs):
+        parts.append(
+            "\n【上一次的结论里，一条先说破了另一条】\n" + "\n".join(
+                f"- 第 {one} 条（第 {chapters[one]} 章）一揭开，读者就知道第 {other} 条（第 {chapters[other]} 章）问的是{name}，"
+                "后面的人物却还得装作不知道" for one, other, name in early
+            )
+            + "\n两条放到同一章揭开；要早一点给读者东西，前面就只写到有人起疑，不写明是谁。reveal 也照新的那一章写。"
+        )
+    if late := _nothing_early(chapters.values(), total):
         parts.append(f"\n【上一次的结论里，揭开的时候排得不匀】\n- {late}")
     return "".join(parts)
 
@@ -332,6 +383,10 @@ def _chapter(row: dict[str, Any], total: int, before: Any) -> int:
     return named if isinstance(named, int) and not isinstance(named, bool) and 1 <= named <= total else int(before or 0)
 
 
+def _chapters_of(rows: dict[int, dict[str, Any]], answers: list[dict[str, Any]], total: int) -> dict[int, int]:
+    return {number: _chapter(rows.get(number, {}), total, item.get("reveal_chapter")) for number, item in enumerate(answers, start=1)}
+
+
 async def settle_answers(
     project: dict[str, Any], bible: dict[str, Any], completion: Completion, affair: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], list[str]]:
@@ -357,6 +412,7 @@ async def settle_answers(
         + (f"\n   初定在第 {item['reveal_chapter']} 章揭开" if item.get("reveal_chapter") else "")
         for number, item in enumerate(answers, start=1)
     )
+    signs = telltales(project.get("production_spec", "") or project.get("premise", ""))
     doubts, frame = _doubts(project, answers, cleared), _frame(project, bible)
     context = "\n".join(part for part in (
         author,
@@ -377,7 +433,7 @@ async def settle_answers(
                 temperature=0.2, max_tokens=800 + 440 * len(answers), timeout_seconds=240, workload="planning",
                 schema=ANSWERS_SCHEMA, validate=check_answers(project, answers, cleared), think=CHECK,
             )
-            if attempt == TRIES or not (still_open := _still_open(by_number(result), answers, _chapters(project))):
+            if attempt == TRIES or not (still_open := _still_open(by_number(result), answers, _chapters(project), signs)):
                 break
             context += still_open
         except Exception as exc:  # noqa: BLE001 - the book can be planned on the first answers
@@ -392,13 +448,19 @@ async def settle_answers(
     reasons: dict[str, str] = {}
     aliases = names_by_card(project)
     lead = next(iter(aliases), "")
+    chapters = _chapters_of(judged, answers, _chapters(project))
+    for one, other, name in told_by_another(judged, [str(item["question"]) for item in answers], chapters, signs):
+        chapters[one], held = max(chapters[one], chapters[other]), answers[other - 1]["question"]
+        if _DAY.search(str(judged[one].get("reveal", "") or "")):
+            judged[one] = {**judged[one], "reveal": f"和“{held}”在同一章揭开"}
+        notes.append(f"谜底“{answers[one - 1]['question']}”挪到第 {chapters[one]} 章，和“{held}”一起揭开：说破了它，读者就知道后一条问的是{name}")
     for number, item in enumerate(answers, start=1):
         row = judged[number]
         truth = str(row["truth"]).strip()
         ends = fates_of(row.get("people"), truth, aliases)
         settled.append({
             **item, "truth": truth, "reveal": str(row.get("reveal", "") or "").strip() or item.get("reveal", ""),
-            "reveal_chapter": _chapter(row, _chapters(project), item.get("reveal_chapter")),
+            "reveal_chapter": chapters[number],
             "newcomers": _newcomers(project, row.get("people"), truth), "fates": [text for _names, text in ends if text],
         })
         fates += ends

@@ -31,6 +31,7 @@ from app.planning.validation import _chinese_bigrams
 from app.story.calendar import days_outside, parse_story_dates, runs_backwards
 from app.story.chapter_moves import SEATED_KINDS, about_records
 from app.story.clock import clock_problems
+from app.story.core_facts import CHOICE
 from app.story.memory import lexical_similarity
 
 SAME_IN_VOLUME = 0.55
@@ -40,6 +41,14 @@ CLIMAX_FROM, CLIMAX_TO = 0.6, 0.88
 # A correction may drop this much of what a chapter owes, no more, or it counts as many faults.
 OWED_KEPT = 0.75
 CUT = 100
+# A clause of what a chapter owes was told when so much of it stood there, and is gone when so little does.
+CLAUSE_TOLD, CLAUSE_GONE, MIN_CLAUSE = 0.6, 0.3, 5
+_CLAUSE = re.compile(r"[^，、。；：！？\n]+")
+# 只说到这里便住口，没有说出是谁, in the chapter that is there to say it.
+_WITHHELD = re.compile(
+    r"(?:没有?|未|不肯|不敢|不愿|拒绝)(?:当场|当众|再)?(?:说出|说破|说明|点明|点名|讲明|指明|道出|透露|认下|指认)|只说到|话到嘴边|欲言又止|住口|闭口"
+)
+_SAID = re.compile(r"说出|说破|说明|点明|点名|讲明|指明|道出|承认|认下|指认|供出|揭开|对上|坐实|念出")
 # Chapters an answer may move away from the one the bible keeps for it.
 REVEAL_SLACK = 3
 # What a chapter shows the reader.
@@ -150,7 +159,26 @@ def _moved_reveals(beats: list[dict[str, Any]], duties: list[dict[str, str]]) ->
     return problems
 
 
-def _hollow_duties(beats: list[dict[str, Any]], duties: list[dict[str, str]], names: set[str]) -> list[str]:
+def _withheld_answers(beats: list[dict[str, Any]], duties: list[dict[str, str]]) -> list[str]:
+    """Chapters that are there to bring an answer out, and stop right before it."""
+    problems = []
+    for duty in duties:
+        placed = [item for item in beats if duty.get("revealed") and duty["code"] in item["covers"]]
+        if not placed or CHOICE.search(duty["question"]):
+            continue
+        told = str(placed[-1]["event"])
+        stops = list(_WITHHELD.finditer(told))
+        if stops and not _SAID.search(told, stops[-1].end()):
+            problems.append(
+                f"第 {placed[-1]['number']} 章该揭开谜团“{duty['question']}”，event 却写成没有说出来（{stops[0].group()}）："
+                "当场说破；后面还有一章在说同一件事，就把后面那一处删掉"
+            )
+    return problems
+
+
+def _hollow_duties(
+    beats: list[dict[str, Any]], duties: list[dict[str, str]], names: set[str], finale: Finale | None = None
+) -> list[str]:
     """What the reader has to know at the start placed too late, and goals a chapter has taken on without telling them."""
     problems = []
     for duty in duties:
@@ -166,6 +194,11 @@ def _hollow_duties(beats: list[dict[str, Any]], duties: list[dict[str, str]], na
         if duty["kind"] == "G" and placed and not tells_goal(told, duty["part"], names):
             problems.append(
                 f"第 {'、'.join(str(item['number']) for item in placed)} 章的 covers 写了 {duty['code']}，event 里却没有写到它：{duty['part'][:60]}"
+            )
+        elif duty["kind"] == "G" and finale and placed and placed[0]["number"] > finale.climax:
+            problems.append(
+                f"{duty['code']} 排到了第 {placed[0]['number']} 章，已经是高潮以后：它要在第 {finale.climax} 章以前做成，"
+                "挪过去；高潮后面的章只写后果，不把前面做成的事再列一遍"
             )
     return problems
 
@@ -267,7 +300,8 @@ def review_beats(
             problems.append(f"“{name}”在第 {'、'.join(used)} 章反复使用，最多保留两次，其余换一种推进")
     problems += _staging_problems(beats) + _losing_streaks(beats)
     problems += _early_answers(beats, duties, known or set(), list(people)) + _moved_reveals(beats, duties)
-    problems += _hollow_duties(beats, duties, set(names)) + thin_work(beats, duties) + early_money(beats, duties)
+    problems += _withheld_answers(beats, duties)
+    problems += _hollow_duties(beats, duties, set(names), finale) + thin_work(beats, duties) + early_money(beats, duties)
     problems += stalemates(beats, people) + split_events(beats, duties, set(names))
     problems += clock_problems(item["event"] for item in beats)
     start, end = span
@@ -290,23 +324,30 @@ def badness(problems: list[str]) -> tuple[int, int]:
     return len(problems), sum(len(re.findall(r"\d+", text)) for text in problems)
 
 
-def _robbed(now: str, then: str, owed: set[str] | None) -> bool:
-    """Whether the new wording lost too much of the old one, or of what the old one had of ``owed``."""
-    words = _chinese_bigrams(then) if owed is None else _chinese_bigrams(then) & owed
-    return len(words & _chinese_bigrams(now)) < OWED_KEPT * len(words)
+def _robbed(now: str, then: str, owed: list[str] | None) -> bool:
+    """Whether the new wording lost too much of the old one, or of what the old one had of the ``owed`` texts.
+
+    One clause gone is too much: 把余债的账页撕了 is a small part of an ending, and all of one man's.
+    """
+    old, new = _chinese_bigrams(then), _chinese_bigrams(now)
+    words = old if owed is None else old & set().union(*map(_chinese_bigrams, owed))
+    clauses = [pairs for text in owed or [] for part in _CLAUSE.findall(text) if len(pairs := _chinese_bigrams(part)) >= MIN_CLAUSE]
+    return len(words & new) < OWED_KEPT * len(words) or any(
+        len(pairs & old) >= CLAUSE_TOLD * len(pairs) and len(pairs & new) < CLAUSE_GONE * len(pairs) for pairs in clauses
+    )
 
 
 def owed_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], duties: list[dict[str, str]], peak: int) -> int:
     """Chapters a correction robbed of what they are there for: the climax, a turn, a goal, long work, an answer, a part of the ending."""
     owed = {
-        duty["code"]: _chinese_bigrams(duty["truth"] if duty["kind"] == "M" else duty.get("part") or duty["text"])
+        duty["code"]: str(duty["truth"] if duty["kind"] == "M" else duty.get("part") or duty["text"])
         for duty in duties if duty["kind"] in "TEGW" or duty.get("revealed")
     }
     before = {item["number"]: item["event"] for item in laid}
     return CUT * sum(
         _robbed(
             item["event"], before.get(item["number"], ""),
-            None if item["number"] == peak else set().union(*(owed.get(code, set()) for code in item["covers"])),
+            None if item["number"] == peak else [owed[code] for code in item["covers"] if code in owed],
         )
         for item in beats
     )
@@ -333,9 +374,8 @@ def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], vol
         bound = [*beat.get("turns", []), *(str(text) for text in beat.get("duties", []) if str(text).startswith(("揭开谜团", GOAL_DUTY)))]
         if beat.get("climax"):
             bound.append(event)
-        owed = _chinese_bigrams("；".join(bound))
         cut += bool(bound) and (
-            _robbed(told(route), before.get(number, ""), owed) or _robbed(str(route.get("event", event)), event, owed)
+            _robbed(told(route), before.get(number, ""), bound) or _robbed(str(route.get("event", event)), event, bound)
         )
     return CUT * cut
 

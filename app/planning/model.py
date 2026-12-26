@@ -10,6 +10,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.planning.reveals import settle_reveals
+from app.story.calendar import proper_days
 from app.story.debate import plan_debate_entry
 from app.storage.schema.planning import (
     _strings,
@@ -57,10 +58,19 @@ def _allocate_counts(raw_volumes: list[dict[str, Any]], total: int) -> list[int]
     return [1 + value for value in extras]
 
 
+def _with_proper_days(volume: dict[str, Any]) -> dict[str, Any]:
+    """七月初十一 is no day, and whoever places a turn by its date reads the tenth."""
+    return {
+        key: proper_days(value) if isinstance(value, str)
+        else [proper_days(item) if isinstance(item, str) else item for item in value] if isinstance(value, list) else value
+        for key, value in volume.items()
+    }
+
+
 def normalize_master_plan(raw: dict[str, Any], target_chapters: int) -> dict[str, Any]:
     target = min(2000, max(1, int(target_chapters or 1)))
     raw_volumes = [
-        item for item in raw.get("volumes", []) if isinstance(item, dict)
+        _with_proper_days(item) for item in raw.get("volumes", []) if isinstance(item, dict)
     ][:20]
     if not raw_volumes:
         raise ValueError("模型没有返回可用的分卷规划")

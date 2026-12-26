@@ -108,6 +108,22 @@ DEBATE_CHECKER = Checker(
 )
 ALL_CHECKERS: tuple[Checker, ...] = (*CHECKERS, DEBATE_CHECKER)
 
+# Needs the whole text of the last chapters and nothing else, so it is always
+# asked on its own, beside the others: ledgers hold what somebody thought worth
+# writing down, the reader remembers the page.
+NEAR_CHECKER = Checker(
+    "near", "和前两章接不接",
+    "下面是读者刚读完的原文，接着就读这一份草稿。你是记性最好的那种读者，只找两类问题，先报要紧的。\n"
+    "一类是接不上：东西在谁手里、放在哪里、坏没坏、有几件；人在哪里、谁在场、谁已经走了；哪只手伤了、好到哪一步；"
+    "哪句话是谁说的、哪件事是谁做的；说定的话、约好的日子、欠的数目；谁已经知道、谁还不知道；彼此怎么称呼。"
+    "原文写得清清楚楚，草稿写成另一样，中间又没有交代怎么变的，报 medium，authority_evidence 抄原文里的那一句。\n"
+    "一类是又来一遍：原文里演过、讲过、算过的事，草稿又从头来一遍（回忆、解释、算账、盘问、劝说），读者没有得到一点新东西，"
+    "报 medium，message 以“又来一遍”开头；同一个比喻、同一句话、同一个手势又拿来写同样的意思，报 low。"
+    "authority_evidence 抄原文里的那一句，evidence_ids 列出草稿里重复的几句，suggestion 写删成半句，或者换成什么。\n"
+    "只提到一句、接着用它往前走一步，不算又来一遍；一个人的口头禅、手艺上的动作、天天要做的活，不算重复。",
+    ("near",),
+)
+
 
 def active_checkers(blocks: dict[str, str]) -> tuple[Checker, ...]:
     """The five consistency checkers, plus the debate checker when it has context."""
@@ -151,7 +167,7 @@ BLOCK_LABELS = {
 }
 # Optional blocks kept out of BLOCK_LABELS so callers that fill every label do
 # not switch on conditional checkers by accident.
-OPTIONAL_BLOCK_LABELS = {"debate": "本章交锋结构"}
+OPTIONAL_BLOCK_LABELS = {"debate": "本章交锋结构", "near": "前两章原文"}
 
 
 def _block_label(key: str) -> str:
@@ -163,7 +179,7 @@ BLOCK_CAPS = {
     "characters": 2600, "epistemic": 2400, "relationships": 1200,
     "facts": 2400, "continuity_state": 1000, "matters": 1000, "recalls": 1200, "description_ledger": 1000,
     "narrative": 900, "existing_tail": 900, "route": 2600, "threads": 2200,
-    "rules": 2200, "world": 1800, "hooks": 900, "debate": 1800,
+    "rules": 2200, "world": 1800, "hooks": 900, "debate": 1800, "near": 4000,
 }
 # The merged low-risk checker sees every block at roughly half size.
 MERGED_CAP_SHARE = 0.5
@@ -984,7 +1000,7 @@ async def _run_checkers(
 ) -> dict[str, Any]:
     jobs: list[tuple[Checker, list[dict[str, str]]]] = []
     states: dict[str, dict[str, Any]] = {}
-    for checker in active_checkers(blocks):
+    for checker in (NEAR_CHECKER,) if only == {NEAR_CHECKER.key} else active_checkers(blocks):
         states[checker.key] = {"checker": checker.key, "status": "skipped"}
         if only is not None and checker.key not in only:
             states[checker.key] = {"checker": checker.key, "status": "carried", "issues": 0}
@@ -1145,6 +1161,37 @@ Prepare = Callable[[list[dict[str, str]]], list[dict[str, str]]] | None
 
 
 async def _full_audit(
+    settings: dict[str, Any],
+    blocks: dict[str, str],
+    numbered_draft: str,
+    *,
+    completion: Completion,
+    prepare: Prepare,
+    draft: str,
+    budget: str,
+    escalate_on: tuple[str, ...],
+) -> dict[str, Any]:
+    """The checkers over the whole draft and, beside them, the reader who has the last chapters in mind."""
+    jobs = [partial(
+        _check_families, settings, blocks, numbered_draft, completion=completion, prepare=prepare, draft=draft,
+        budget=budget, escalate_on=escalate_on,
+    )]
+    if str(blocks.get(NEAR_CHECKER.key, "") or "").strip():
+        jobs.append(partial(
+            _run_checkers, {**settings, "_critic_budget": "near"}, blocks, numbered_draft, completion=completion, prepare=prepare,
+            only={NEAR_CHECKER.key},
+        ))
+    full, *beside = await _all_answers(settings, jobs)
+    for near in beside:
+        # The run is whole without this reading, so a failed one is told and no reason to audit all over again.
+        full = {
+            **full, "calls": full["calls"] + near["ran"], "issues": [*full["issues"], *near["issues"]],
+            "warnings": [*full["warnings"], *near["warnings"]], "report": [*full["report"], *near["report"]],
+        }
+    return full
+
+
+async def _check_families(
     settings: dict[str, Any],
     blocks: dict[str, str],
     numbered_draft: str,
