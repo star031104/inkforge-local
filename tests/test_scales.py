@@ -11,7 +11,7 @@ from app.planning.opening import author_block
 from app.planning.scales import _said, settle_scales
 from app.story.authority_text import render_lore
 from app.story.clock import clock_shifts
-from app.story.daily import against_author, daily_line
+from app.story.daily import against_author, daily_line, meet_author
 from app.story.matters import render_reckoning
 from app.story.scales import SOURCE, render_scales
 from app.story.sums import work_sums
@@ -93,7 +93,7 @@ def test_what_moves_with_the_days_is_counted_by_the_program():
 
 
 def test_a_moving_figure_is_held_against_the_author():
-    # Three quarters a day among the fixed measures; a tide on the author's day at an hour he rules out; a round that misses it.
+    # Three quarters a day among the fixed measures; one hour where the author names two; a distance he rules out; a round that misses his day.
     daily_among_fixed = {"scales": [*TABLE["scales"], {"what": "潮每天往后推", "is": "三刻"}]}
     late, small = {**TIDE, "value": "申时初刻"}, {**GAP, "value2": "4刻"}
     missed = {**ROUND, "day": "五月初五"}
@@ -124,10 +124,31 @@ def test_a_moving_figure_is_held_against_the_author():
 
     entry, _notes = asyncio.run(settle_scales(_project(planning=FIXED), twice))
     assert "潮每天往后推 天天在变" in refused[0]
-    assert "不是未时三刻，就该在午时三刻到巳时三刻之间" in refused[1]
+    assert "表里只有一套" in refused[1] and "官颁潮历比实际晚：六月三十是五刻，一天天变到八月十八的十一刻" in refused[1]
     assert "该在八刻到十四刻之间" in refused[2] and "写到几月几日" in refused[3]
     assert "大潮：每十五天一回，定波七年八月十八是其中一回" in entry["content"], "the author's day is one of its days"
-    assert "申时初刻" not in entry["content"], "a line that contradicts the author is left out in the end"
+    assert "申时初刻" not in entry["content"] and "大潮潮头：八月十八在午时初刻" in entry["content"], "the hour is worked out from the author's own"
+
+
+def test_an_hour_begun_in_may_meets_the_authors_day_in_august():
+    """辰时六刻 on the first day and three quarters a day: the tide the book is about came after the official hour instead of before it."""
+    flood = {"kind": "时刻", "what": "涨潮时刻", "day": "五月初三", "value": "辰时六刻", "step": "3", "times": "2"}
+    ebb = {**flood, "what": "落潮时刻", "value": "未时六刻"}
+    entry, notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [flood, ebb]})
+    assert "涨潮时刻：五月初三在寅时五刻" in entry["content"] and "落潮时刻：五月初三在巳时五刻" in entry["content"], "one is moved with the other"
+    assert "官颁潮历比实际晚：五月初三是五刻，一天天变到八月十八的十一刻" in entry["content"], "nobody has to make up the other table"
+    assert any("从八月十八倒推，五月初三改成寅时五刻" in note for note in notes)
+    assert "涨潮时刻：午时初刻、子时初刻；落潮时刻：卯时初刻、酉时初刻；官颁潮历比实际晚：十一刻" in notes[-1]
+
+
+@pytest.mark.parametrize(("row", "line"), [
+    ({"what": "官历涨潮", "day": "五月初三", "value": "辰时六刻"}, "官历涨潮：五月初三在辰时初刻"),  # the table itself meets the hour written in it
+    ({"what": "大潮潮头", "day": "八月十八", "value": "巳时正刻"}, "大潮潮头：八月十八在巳时正刻"),  # early enough as it is
+    ({"what": "渡船开船", "day": "五月初三", "value": "辰时六刻"}, "渡船开船：五月初三在辰时六刻"),  # not what the author's hour is about
+])
+def test_only_what_misses_the_authors_day_is_begun_anew(row, line):
+    given = daily_line({"kind": "时刻", "step": "3", "times": "2", **row})[0]
+    assert meet_author([given], clock_shifts(SPEC))[0][0].startswith(line)
 
 
 def test_an_empty_list_of_moving_figures_is_asked_for_once_more():

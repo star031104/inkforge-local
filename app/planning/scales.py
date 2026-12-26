@@ -21,7 +21,7 @@ from app.llm.structured_output import PLAN
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_SCALES_PROMPT
 from app.story.clock import clock_shifts
-from app.story.daily import against_author, correct_spans, daily_line, on_the_day
+from app.story.daily import against_author, correct_spans, daily_line, gap_line, meet_author, on_the_day
 from app.story.scales import SOURCE, TITLE, UNKNOWN, scales_entry
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -46,6 +46,8 @@ _OPEN = re.compile(
 _MOVES = re.compile(r"(?:每[天日夜]|逐[日天]|一天天|往后每)[^，。；]{0,6}(?:推|迟|晚|早|提前|[加减增多少差])")
 # An old count of the day; the clock of the book reckons with eight quarters to the 时辰.
 _HUNDRED = re.compile(r"(?:一百|百|100)刻")
+# 官颁潮历写着八月十八大潮未时三刻到: whose hour it is.
+_WHOSE = re.compile(r"(?P<whose>[\u3400-\u9fff]{2,8}?)(?:上面?|里面?)?(?:写着|写的|写明|写了|载着|载明|标着|标的|印着|注着|定的)")
 _TEXT = {"type": "string"}
 _DAILY_KEYS = ("kind", "what", "day", "value", "step", "times", "day2", "value2")
 SCALES_SCHEMA = object_schema({
@@ -65,12 +67,22 @@ def _rows(result: dict[str, Any]) -> list[tuple[str, str]]:
     return rows[:MOST]
 
 
-def _daily(result: dict[str, Any], fixed: list[tuple[str, str]], author: str) -> tuple[list[str], list[str]]:
-    """``(lines, what is wrong)`` of what moves with the days; a line that contradicts the author is left out."""
-    given = [daily_line(item, fixed) for item in result.get("daily") or [] if isinstance(item, dict)]
-    lines = list(dict.fromkeys(line for line, _wrong in given if line))[:MOST_DAILY]
-    against = against_author(lines, clock_shifts(author))
-    return [line for line in lines if line not in against], [*(wrong for _line, wrong in given if wrong), *against.values()]
+def _daily(result: dict[str, Any], fixed: list[tuple[str, str]], author: str) -> tuple[list[str], list[str], list[str]]:
+    """``(lines, what is wrong, what was set right)`` of what moves with the days; what contradicts the author is left out."""
+    given, shifts = [daily_line(item, fixed) for item in result.get("daily") or [] if isinstance(item, dict)], clock_shifts(author)
+    lines, changed = meet_author(list(dict.fromkeys(line for line, _wrong in given if line))[:MOST_DAILY], shifts)
+    against = against_author(lines, shifts)
+    return [line for line in lines if line not in against], [*(wrong for _line, wrong in given if wrong), *against.values()], changed
+
+
+def _gap(daily: list[str], rows: list[tuple[str, str]], fixed: list[tuple[str, str]], author: str) -> str:
+    """The line that says how far the author's two hours lie apart, when the table has only one of the two."""
+    if any(re.search(r"比.{1,12}[早晚迟]", f"{what}{comes_to}") for what, comes_to in rows):
+        return ""  # the same distance every day stands among the fixed measures
+    shifts = clock_shifts(author)
+    line = next((line for line in _SENTENCE.findall(author) if any(shift.time.text in line for shift in shifts)), "")
+    whose = _WHOSE.search(line)
+    return gap_line(daily, shifts, fixed[0][0] if fixed else "", whose["whose"] if whose else "写着的时刻")
 
 
 def _texts(project: dict[str, Any]) -> Iterator[tuple[int, str]]:
@@ -134,7 +146,12 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
         if tries > 1:
             return
         # Asked for once more; a table with one open line is still better than none.
-        daily, wrong = _daily(result, fixed, author)
+        daily, wrong, _changed = _daily(result, fixed, author)
+        if gap := _gap(daily, rows, fixed, author):
+            wrong.append(
+                f"作者写了两套对不上的时刻，表里只有一套：天天差得一样多，就在 scales 里写一条“甲比乙晚：几刻”；"
+                f"越差越大，就在 daily 里写一条“数目”，照这个样子：{gap}"
+            )
         if not daily and not wrong and shifts:
             wrong.append(
                 f"daily 是空的，可作者写了两套对不上的时刻：{shifts[0].time.text}，和比它{'早' if shifts[0].early else '晚'}"
@@ -165,7 +182,10 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
         )
     except Exception as exc:  # noqa: BLE001 - every chapter can still be planned
         return None, [f"全书的尺度没有定下来，照原来的设定继续：{str(exc)[:120]}"]
-    daily, _wrong = _daily(result, fixed, author)
+    daily, _wrong, changed = _daily(result, fixed, author)
+    if gap := _gap(daily, _rows(result), fixed, author):
+        daily.append(gap)
+        changed.append(f"表里没有写两套时刻差多少，先照这个算：{gap}")
     # What the program counts from now on must not stand there a second time in words.
     rows = [(what, comes_to) for what, comes_to in _rows(result) if not (daily and _MOVES.search(f"{what}{comes_to}"))]
     if not rows and not daily:
@@ -177,7 +197,7 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
         "id": str(uuid.uuid4()), "title": TITLE, "category": "度量换算", "keys": [], "content": f"{'；'.join(lines)}。{UNKNOWN}",
         "canon": "hard", "constant": True, "enabled": True, "order": 5, "source": SOURCE,
     }
-    notes = [f"全书的尺度已经定下，写进世界书，以后每一章照它算：{'；'.join(lines[:4])}"]
+    notes = [f"全书的尺度已经定下，写进世界书，以后每一章照它算：{'；'.join(lines[:4])}", *changed]
     if daily and fixed and (then := on_the_day("；".join(daily), fixed[-1][0])):
         notes.append(f"天天在变的数由程序按日期算，{fixed[-1][0]}是：{then}")
     return entry, notes

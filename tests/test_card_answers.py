@@ -21,14 +21,15 @@ CAST = [
 ANSWERS = [
     {"question": "是谁把宋九推下望潮台？", "truth": "周怀安三年前撕下潮簿三页，怕宋九揭出，趁韩敬斋约宋九问话时把他推下。", "reveal_chapter": 18,
      "newcomers": [{"name": "周怀安", "identity": "潮房书手"}]},
-    {"question": "另外半块潮牌在谁手里？", "truth": "在韩敬斋手里，他用这块潮牌约宋九上望潮台问旧簿缺页的事。", "reveal_chapter": 17},
+    {"question": "另外半块潮牌在谁手里？", "truth": "在韩敬斋手里，他用这块潮牌约宋九上望潮台问旧簿缺页的事。", "reveal_chapter": 17,
+     "reveal": "宋九在他案头的牌匣里看见，两半对上"},
     {"question": "裴让之是来查错还是毁证据？", "truth": "来查错，奉司潮监密令。", "reveal_chapter": 14},
 ]
 PROJECT = {"settings": {}, "production_spec": SPEC, "characters": CAST, "world_entries": [], "planning": {}, "chapters": []}
 NEW = {
     "name": "周怀安", "role": "潮房书手，宋九的同僚", "description": "四十来岁，在潮房抄了十几年官历。", "appearance": "袖口总有墨，走路贴着墙",
     "personality": "见人先笑", "voice": "句尾爱带个“罢了”", "goal": "保住差事", "hard_limits": "不当面顶撞上官", "relationships": "和宋九同屋抄历",
-    "secrets": "撕过三页旧潮簿，推过宋九",
+    "secrets": "撕过三页旧潮簿，推过宋九", "knowledge": "旧潮簿归他收着；宋九翻过那一本",
 }
 
 
@@ -77,7 +78,20 @@ def test_the_cards_follow_the_answers():
     assert envoy["secrets"] == "自己奉密令来查错"
     assert lead == CAST[0], "the lead has everything still to find out"
     assert (culprit["name"], culprit["importance"], culprit["active"], culprit["secrets"]) == ("周怀安", "supporting", True, NEW["secrets"])
+    assert culprit["knowledge"] == NEW["knowledge"], "he knows from the first day what he has handled himself"
     assert "周怀安（潮房书手，宋九的同僚）有了人物卡" in notes[0]
+
+
+def test_a_card_holds_on_the_first_morning():
+    """What he will hide a month later, and what he was to learn from others though he had written it down himself."""
+    judge = {
+        **CAST[1], "secrets": "后来应下替宋九瞒着，没告诉旁人；签字把一百一十八人改成了三十一人", "knowledge": "管六十二户盐户；宇字塘官报死三十一人",
+        "learns_later": ["盐户说宇字塘死了一百一十八人：后来听盐户说", "六十二户里有两户被闸上借走：后来问出来"],
+    }
+    changed, _notes, _asked = _agree({**BARE, "newcomers": [NEW]}, project={**PROJECT, "characters": [CAST[0], judge]})
+    fixed = changed["characters"][1]
+    assert fixed["secrets"] == "签字把一百一十八人改成了三十一人"
+    assert fixed["learns_later"] == ["六十二户里有两户被闸上借走：后来问出来"], "the same figure in another matter is news to him"
 
 
 def test_a_missing_card_is_asked_for_once_more_and_nothing_stops_the_book():
@@ -136,6 +150,7 @@ def test_volumes_are_read_together_before_the_first_beat():
         return next(answers), []
 
     volumes, notes = asyncio.run(agree_volumes(PROJECT, {"mystery_answers": ANSWERS}, VOLUMES, completion))
+    assert "怎样揭开：宋九在他案头的牌匣里看见，两半对上" in asked[0], "where and how it comes out is part of the plan"
     assert "第 17 章才揭开：另外半块潮牌在谁手里？答案：在韩敬斋手里" in asked[0] and "第1卷是第 1-15 章；第2卷是第 16-30 章" in asked[0]
     assert "- 韩敬斋｜瞒着：签字改过死亡人数" in asked[0]
     assert "不得提前揭开" not in asked[0], "what a volume forbids is no statement"

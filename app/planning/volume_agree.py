@@ -80,6 +80,7 @@ def spans(volumes: list[dict[str, Any]]) -> list[tuple[int, int]]:
 def _schedule(answers: Any, total: int) -> str:
     return "\n".join(
         f"- 第 {reveal_chapter(item, total)} 章才揭开：{item['question']}答案：{item['truth']}"
+        + (f"怎样揭开：{item['reveal']}" if item.get("reveal") else "")
         for item in answers or [] if isinstance(item, dict) and item.get("question") and item.get("truth")
     )
 

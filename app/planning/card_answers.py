@@ -36,15 +36,20 @@ FIELDS = {
     "description": "来历", "relationships": "和别人", "goal": "想要", "state": "现状", "knowledge": "开篇所知", "secrets": "瞒着",
     "contradictions": "矛盾", "arc": "人物弧", "hard_limits": "底线",
 }
-CARD_FIELDS = ("role", "description", "appearance", "personality", "voice", "goal", "hard_limits", "relationships", "secrets")
+CARD_FIELDS = ("role", "description", "appearance", "personality", "voice", "goal", "knowledge", "hard_limits", "relationships", "secrets")
 NEEDED = ("role", "appearance", "voice", "secrets")
 KNOWS_LENGTH = (6, 60)
 ROUNDS = 2
 # A line about the same thing shares this much of its shorter side.
 SAME = 0.6
+# With the same figure in it, this much of a line may be spread over all he knows.
+MOST_WORDS = 0.45
 # 谜底未载其相貌: a card speaks about the man, not about the papers it was made from.
 _ABOUT_THE_PAPERS = re.compile(r"谜底|书中|原文|作者|人物[表卡]|输入|[未没]有?(?:载|写|提|说明|交代|详)|不详")
 _CLAUSE = re.compile(r"[^，；。！？]+[，；。！？]*")
+# 后来应下帮他记时辰: on the first morning nobody hides what he will do in a month.
+_LATER_ON = re.compile(r"^\W*(?:后来|日后|往后|将来|此后)")
+_FIGURE = re.compile(r"[零〇一二两三四五六七八九十百千万\d]{3,}")
 _TEXT = {"type": "string"}
 CARD_ANSWERS_SCHEMA = object_schema({
     "conflicts": CONFLICT_SCHEMA["properties"]["conflicts"],
@@ -110,6 +115,31 @@ def _without_echoes(text: Any) -> str:
     return "".join(kept)
 
 
+def _as_he_stands(card: dict[str, Any], lead: str) -> dict[str, Any]:
+    """A card as it holds on the first morning: nothing hidden that is still to come, nothing to be learned that he hides already.
+
+    He pressed a hundred and eighteen dead down to thirty-one with his own
+    hand, and two lines below he was to hear of the hundred and eighteen from others.
+    """
+    fixed = {**card}
+    if card.get("secrets"):
+        kept = [part for part in SENTENCES.findall(str(card["secrets"])) if not _LATER_ON.match(part)]
+        fixed["secrets"] = _without_echoes("".join(kept))
+    if card["name"] != lead and (later := [str(item) for item in card.get("learns_later") or []]):
+        held = "；".join(str(card.get(key, "") or "").rstrip("。；") for key in ("secrets", "knowledge"))
+        fixed["learns_later"] = [item for item in later if not _held(item.split("：")[0], held)]
+    return fixed
+
+
+def _held(topic: str, held: str) -> bool:
+    """Whether he has it already: a line that says the same, or its figure with most of its words."""
+    words = _chinese_bigrams(topic)
+    figure = set(_FIGURE.findall(topic)) & set(_FIGURE.findall(held))
+    return any(_same(part, topic) for part in SENTENCES.findall(held)) or bool(
+        figure and len(words & _chinese_bigrams(held)) >= MOST_WORDS * len(words)
+    )
+
+
 def _with_own(cards: list[dict[str, Any]], own: Any, lead: str) -> tuple[list[dict[str, Any]], list[str]]:
     """What everybody but the lead has done, seen or holds himself stands among his secrets, not among what he learns."""
     fixed, told = [{**card} for card in cards], []
@@ -151,7 +181,7 @@ def _new_cards(raw: Any, wanted: dict[str, str]) -> list[dict[str, Any]]:
             continue
         cards.append({
             "id": str(uuid.uuid4()), "name": name, "aliases": [], "importance": "supporting", "active": True, **given,
-            "values": "", "fears": "", "contradictions": "", "mannerisms": "", "arc": "", "state": "", "knowledge": "",
+            "values": "", "fears": "", "contradictions": "", "mannerisms": "", "arc": "", "state": "",
             "learns_later": [], "dialogue_examples": [], "location": "", "items": "", "emotion": "",
         })
     return cards
@@ -220,7 +250,7 @@ async def settle_card_answers(
         notes += [f"谜底带进来的{card['name']}（{card['role'][:20]}）有了人物卡" for card in added]
         if not changes and not wanted:
             break
-    people = [{**card, "secrets": _without_echoes(card["secrets"])} if card.get("secrets") else card for card in entries[:count]]
+    people = [_as_he_stands(card, lead) for card in entries[:count]]
     changed: dict[str, Any] = {}
     if new or people != cards:
         changed["characters"] = [*people, *new]
