@@ -9,8 +9,7 @@ import pytest
 from app.api import container
 from app.director.arc_upkeep import run_arc_upkeep
 from app.director.draft_choice import keep_first_draft
-from app.director.prose import _by_scene, scene_instruction
-from app.llm.structured_output import THINKING_TOKENS
+from app.director.prose import PROSE_THINKING_TOKENS, _by_scene, scene_instruction
 import app.director.service as director_runtime
 from app.planning.plan_review import improve_plan, review_plan, scene_beat
 from app.review.literary_review import literary_advice, review_chapter
@@ -345,7 +344,7 @@ def test_the_writer_reasons_first_only_when_switched_on_and_possible(monkeypatch
     monkeypatch.setattr(director_runtime, "chat_stream", stream)
     asyncio.run(container._run_auto_director(_start(store, project)))
     assert asked and all(bool(item.get("enable_thinking")) is thinks for item in asked)
-    assert all((item["max_tokens"] > THINKING_TOKENS) is thinks for item in asked)
+    assert all((item["max_tokens"] > PROSE_THINKING_TOKENS) is thinks for item in asked)
 
 
 def test_a_scene_goes_on_from_the_last_line_and_leaves_the_next_scene_alone():

@@ -183,7 +183,7 @@ async def rewrite_slop(
     for item in items:
         candidate = _REWRITE_LABEL_RE.sub("", by_id.get(item["id"], "").strip()).strip()
         original = item["target"]
-        if candidate[:1] in "\"“" and original[:1] not in "\"“" and candidate.count(candidate[0]) == 1:
+        if candidate.startswith(("\"", "“")) and not original.startswith(("\"", "“")) and candidate.count(candidate[0]) == 1:
             # A model that wraps the whole sentence in quotes; dialogue keeps its own.
             candidate = candidate[1:].rstrip("\"”")
         reason = ""

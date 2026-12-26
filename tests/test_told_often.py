@@ -9,7 +9,7 @@ from app.director.final_fixes import correct_passed_draft, correction_event
 from app.director.prose import already_told, scene_instruction
 from app.review.chapter_edits import ChapterEdit, findings_to_mend, needs_new_text
 from app.review.local_quality import local_quality_check
-from app.story.told_often import CIRCLING, IN_CIRCLES, sentences_with, told_often
+from app.story.told_often import CIRCLING, IN_CIRCLES, clauses_with, sentences_with, told_often
 
 ROUND = """孟川翻开册子，八月十七到十八，缺三页，断口齐整。簿子早随裴大人的箱子走了。
 
@@ -46,8 +46,15 @@ def test_a_thing_named_often_and_another_script_are_no_circles(text):
 def test_the_next_scene_hears_what_the_reader_already_knows():
     scenes = [{"place": "潮房", "event": "翻簿"}, {"place": "廊下", "event": "问老周"}]
     note = scene_instruction("写", scenes, 2, ROUND)
-    assert "读者都记得的" in note and "“一百七十七”" in note
+    assert "读者都记得的" in note and "“写下一百七十七”" in note
     assert "读者都记得的" not in scene_instruction("写", scenes, 1) + scene_instruction("写", scenes, 2, PLAIN)
+
+
+def test_a_run_is_shown_as_a_whole_clause_and_a_day_is_none():
+    text = "他保住了值夜的名分，也保住了差事。\n定波四年八月十八那夜，值夜的名分也还在。\n定波七年八月十八大潮，值夜的名分也跟着没了。\n五年八月十八也写着。"
+    assert not any("八月" in run for run in told_often(text))
+    assert clauses_with(text, ["值夜的名分也"]) == ["值夜的名分也还在"]
+    assert "“值夜的名分也还在”" in already_told(text) or "“他保住了值夜的名分”" in already_told(text)
 
 
 def test_the_finding_hardly_counts_but_is_mended():

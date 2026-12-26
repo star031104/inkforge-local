@@ -14,8 +14,14 @@ import httpx
 
 from app.llm.budget import fit_output_tokens
 from app.llm.completion import ModelOutputTruncatedError, StreamOutcome
-from app.writing.prose import _clean_repair_continuation, _prose_looks_truncated
+from app.writing.prose import _clean_repair_continuation, _prose_looks_truncated, _trim_incomplete_prose_tail, close_quotes
 from app.llm.client import ModelContentFilteredError
+
+
+START_WRITING = (
+    "上一次你一直在想，没有写出正文。这一次只先定下三件事：谁想要什么、被什么挡住、怎么选；"
+    "资料里写明的数目照着用，不要反复验算。定下就动笔，直接写出正文。"
+)
 
 
 def _join_prose(previous: str, incoming: str) -> str:
@@ -26,6 +32,12 @@ def _join_prose(previous: str, incoming: str) -> str:
         if continuation
         else previous
     )
+
+
+def _with_an_ending(text: str) -> str:
+    """The text of a model that says it has finished, although its last mark says it has not."""
+    kept, _note = _trim_incomplete_prose_tail(text)
+    return f"{kept.rstrip('，、；：—（【“‘ ' + chr(10))}。" if _prose_looks_truncated(kept) else kept
 
 
 async def receive_prose(
@@ -99,6 +111,9 @@ async def receive_prose(
         if not is_running():
             raise asyncio.CancelledError()
         active_messages = [dict(item) for item in messages]
+        carried = bool(combined)
+        if attempt and not combined:
+            active_messages.append({"role": "user", "content": START_WRITING})
         if combined:
             anchor = re.sub(r"\s+", " ", combined[-220:]).strip()
             active_messages += [
@@ -114,6 +129,9 @@ async def receive_prose(
                 },
             ]
         routed = dict(settings)
+        if attempt and attempt + 1 >= attempts and not combined:
+            # Reminded and still nothing on the page: this time without thinking first.
+            routed["enable_thinking"] = False
         routed["max_tokens"] = fit_output_tokens(
             routed, active_messages, int(routed.get("max_tokens", 3500))
         )
@@ -158,9 +176,25 @@ async def receive_prose(
         except Exception:
             persist(_join_prose(combined, "".join(pieces)), reason="failed")
             raise
+        if not combined and attempt + 1 < attempts:
+            # All the room went into the reasoning.  One such scene stopped a whole book.
+            persist("", reason=outcome.finish_reason)
+            notify(
+                f"{'想到长度上限还没有写出正文' if outcome.truncated else '模型没有写出正文'}，已提醒后重写一次",
+                "warning",
+            )
+            continue
+        if not outcome.truncated:
+            combined = close_quotes(combined)
         if combined and (outcome.truncated or _prose_looks_truncated(combined)):
             reason = outcome.finish_reason if outcome.truncated else "incomplete_sentence"
             persist(combined, reason=reason)
+            if attempt + 1 >= attempts and not outcome.truncated:
+                # Asked again and still "finished": a missing mark is no reason to stop the whole book.
+                combined = _with_an_ending(combined)
+                persist(combined, complete=True, reason=outcome.finish_reason)
+                notify("模型说已经写完，收尾的标点仍不完整；已补齐并保留正文，交给审校", "warning")
+                return combined
             if attempt + 1 >= attempts:
                 raise ModelOutputTruncatedError(
                     "模型在有界续补后仍未确认完整收束；候选已保存到检查点，请缩小本章任务后继续。"
@@ -171,7 +205,7 @@ async def receive_prose(
             notify(f"{message}；已保留 {len(combined)} 字候选，正在续接剩余内容", "warning")
             continue
         persist(combined, complete=True, reason=outcome.finish_reason)
-        if attempt or prior:
+        if carried:
             notify(f"已保留并续接候选正文，共 {len(combined)} 字，等待审校与记忆结算", "success")
         return combined
     raise RuntimeError("正文恢复状态异常")

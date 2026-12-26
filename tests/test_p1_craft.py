@@ -105,6 +105,16 @@ def test_rewrite_slop_only_touches_offending_sentences():
     assert seen["schema"]["required"] == ["rewrites"]
 
 
+def test_a_sentence_the_model_left_out_does_not_lose_the_others():
+    phrases = [BannedPhrase("嘴角勾起", 0, "author")]
+
+    async def completion(settings, messages, **kwargs):
+        return {"rewrites": [{"id": "S2", "text": "林晚抿了抿唇。"}]}, []
+
+    revised, report = run(rewrite_slop("顾川嘴角勾起。门开了。林晚嘴角勾起。", phrases, settings={}, completion=completion))
+    assert revised == "顾川嘴角勾起。门开了。林晚抿了抿唇。" and [item["reason"] for item in report["skipped"]] == ["未返回改写"]
+
+
 def test_rewrite_slop_rejects_label_echo_and_broken_quotes():
     phrases = [BannedPhrase("嘴角勾起", 0, "author")]
     text = "门开了。顾川嘴角勾起，却没有笑意：“你要去？”她没回答。林晚嘴角勾起。"

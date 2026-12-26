@@ -41,13 +41,26 @@ def _effective_prose_settings(
 
 def _prose_looks_truncated(text: str) -> bool:
     stripped = str(text or "").rstrip()
-    if not stripped:
+    if not stripped or stripped[-1] not in "。！？!?……”’）】":
         return True
-    if stripped[-1] in "，、；：—（【“‘":
-        return True
-    if stripped[-1] not in "。！？!?……”’）】":
-        return True
-    return any(stripped.count(left) != stripped.count(right) for left, right in (("“", "”"), ("‘", "’"), ("（", "）"), ("【", "】")))
+    # Only the last paragraph can have been cut off.  A mark left open further up
+    # is a slip of the pen or a speech of several paragraphs, and writing on would
+    # hang a second ending on a finished scene.
+    last = stripped.rsplit("\n", 1)[-1]
+    return any(last.count(left) > last.count(right) for left, right in (("“", "”"), ("‘", "’"), ("（", "）"), ("【", "】")))
+
+
+def close_quotes(text: str) -> str:
+    """Put back the closing mark a finished speech has lost: “你去。“我不去。” is two speeches."""
+    lines = re.sub(r"(“[^“”\n]*[。！？!?…—，])(?=“)", r"\1”", str(text or "")).split("\n")
+    for place, line in enumerate(lines):
+        if line.count("“") != line.count("”") + 1 or line.rstrip()[-1:] not in tuple("。！？!?…"):
+            continue
+        # A speech of several paragraphs is closed in a later one.
+        later = next((item for item in lines[place + 1:] if item.strip()), "")
+        if later.count("”") <= later.count("“"):
+            lines[place] = line.rstrip() + "”"
+    return "\n".join(lines)
 
 
 def _trim_incomplete_prose_tail(text: str) -> tuple[str, str]:

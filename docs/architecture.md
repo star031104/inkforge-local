@@ -294,3 +294,6 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 115. 只管前几章的“近期焦点”到期整段作废（`app/story/focus.py::active_guidance`）：“前三章只推进三件事：甲；乙；丙。暂不揭示丁。”是一条规矩，过了第三章，后面那几截和“暂不……”也一起不再交给规划和写手；写明了后面章号的、说“之后怎样”的照旧保留，存着的原文不动。开书时模型写的焦点没有注明管哪几章的，自动标上“前三章”（`opening_focus`）。
 116. 主角那件旧事请过一次以后隔两章再请（`app/story/anchors.py::past_due`）：正文换了说法讲过、程序认不出来时，不会一章接一章地催，也不会把别的“读者快忘了”一直挡在后面。
 117. 动笔前回查到的同一段原文只放一次（`app/writing/lookback.py::_material`）。
+118. 一场戏想到长度上限、一个字没写出来，不再让整本书停下（`app/writing/prose_recovery.py::receive_prose`）：先提醒“定下三件事就动笔”再写一次，仍然没有，就关掉思考直接写。写正文时思考的上限降到 12000（`app/director/prose.py::PROSE_THINKING_TOKENS`），走丢了一分钟左右就能发现。
+119. 漏一个引号不算没写完（`app/writing/prose.py::_prose_looks_truncated`、`close_quotes`）：只看最后一段有没有没合上的；说完的话漏了右引号，由程序补上。模型两次都说写完、收尾标点仍不完整的，补齐后交给审校，不暂停。
+120. “没动、没接话、没抬头”这一类用“没做什么”代替反应的写法，最近三章写得太密就提醒写手（`app/writing/worn_words.py`）。提醒写手“读者都记得的”那几句，给完整的分句，不给截断的碎片；单单一个日期不算重复（`app/story/told_often.py::clauses_with`）。

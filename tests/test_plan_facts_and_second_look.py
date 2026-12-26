@@ -434,6 +434,10 @@ def test_worn_gestures_and_silences_are_named_with_their_counts():
     note = worn_words_note(project, 3)
     assert "“左手”36次" in note and "36 次" in note
     assert worn_words_note(_project(3), 3) == ""
+    # What somebody does not do is counted however it is put; 没动静 is something else.
+    for chapter in project["chapters"][:3]:
+        chapter["content"] = "他把灯放下。她没动。台上没动静，他没回头，也没搭话，风把灯吹得一晃一晃，天慢慢黑了下来。" * 12
+    assert worn_words(project, 3) == ([], 108)
 
 
 def test_movements_that_only_fill_a_pause_are_counted_outside_speech():

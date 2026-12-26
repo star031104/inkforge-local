@@ -43,12 +43,12 @@ from app.story.retrieval import render_memories, retrieve_memories
 from app.story.lead_names import keep_name
 from app.story.names_apart import keep_apart
 from app.story.echoes import TWICE, echo_note, echoes_of
-from app.story.told_often import told_often
+from app.story.told_often import clauses_with, told_often
 from app.writing.context_builder import build_prompt
 from app.llm.budget import estimate_tokens
 from app.story.epistemics import render_epistemic_context
 from app.llm.providers import is_local_endpoint, settings_for_workload
-from app.llm.structured_output import THINKING_TOKENS, thinking_room, with_space_to_think
+from app.llm.structured_output import thinking_room, with_space_to_think
 from app.writing.antislop import apply_antislop, prose_stream_options
 from app.writing.candidate_selection import candidate_count_for, select_best_candidate
 from app.writing.craft_settings import craft_setting
@@ -62,6 +62,9 @@ from app.review.memory_settlement import _chapter_number
 from app.llm.errors import bounded_excerpt, planning_exception_detail
 from app.writing.prose_recovery import receive_prose
 from app.director.context import DirectorContext
+
+# No scene of a hundred reasoned for more than 6000; one that has lost itself is noticed after a minute, not after three.
+PROSE_THINKING_TOKENS = 12000
 
 
 def _planned_scenes(chapter: dict[str, Any]) -> list[dict[str, str]]:
@@ -88,9 +91,9 @@ def time_passed(scenes: list[dict[str, str]], number: int) -> str:
 
 def already_told(written: str) -> str:
     """A word on what the scenes before this one have said more than once."""
-    runs = told_often(written)[:6]
+    runs = clauses_with(written, told_often(written))[:6]
     return (
-        f"上文已经说过不止一遍、读者都记得的：{'、'.join(f'“{run[:20]}”' for run in runs)}。"
+        f"上文已经说过不止一遍、读者都记得的：{'、'.join(f'“{run[:24]}”' for run in runs)}。"
         "这一场不再报一遍，也不让谁在心里再过一遍；用得上，就直接拿它去做事。"
     ) if runs else ""
 
@@ -219,9 +222,9 @@ def install(ctx: DirectorContext) -> None:
             prose_settings = settings_for_workload(settings, "prose")
             if craft_setting(project, "think_prose", config):
                 answer = int(prose_settings["max_tokens"])
-                if room := thinking_room(prose_settings, messages, answer, "think_prose", THINKING_TOKENS):
+                if room := thinking_room(prose_settings, messages, answer, "think_prose", PROSE_THINKING_TOKENS):
                     prose_settings = {
-                        **with_space_to_think(prose_settings, THINKING_TOKENS), "enable_thinking": True, "max_tokens": answer + room,
+                        **with_space_to_think(prose_settings, PROSE_THINKING_TOKENS), "enable_thinking": True, "max_tokens": answer + room,
                     }
             # llama.cpp: bias distinctive cliché tokens down while generating.
             stream_options = await prose_stream_options(project, prose_settings, config)

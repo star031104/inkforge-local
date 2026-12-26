@@ -19,8 +19,8 @@ from app.storage.project_store import ProjectStore
 from app.llm.client import ModelContentFilteredError
 from app.writing.context_builder import PromptSection, _fit_sections, build_prompt
 from app.llm import structured_output
-from app.writing.prose_recovery import receive_prose
-from app.writing.prose import _clean_repair_continuation
+from app.writing.prose_recovery import START_WRITING, receive_prose
+from app.writing.prose import _clean_repair_continuation, close_quotes
 from app.writing.skills import WRITING_SKILL_BOUNDARY, writing_skill_blocks
 
 
@@ -124,6 +124,63 @@ def test_stop_receipt_with_unfinished_sentence_continues_without_splitting_it():
     )
     assert result == "她终于看见码头编号。"
     assert any(item["finish_reason"] == "incomplete_sentence" for item in saved)
+
+
+@pytest.mark.parametrize(("text", "mended"), [
+    ("“你去。“我不去。”宋九说。", "“你去。”“我不去。”宋九说。"),
+    ("他把灯放下。\n“明天再说。\n", "他把灯放下。\n“明天再说。”\n"),
+    ("“头一件，换灯。\n“第二件，数台阶。”", "“头一件，换灯。”\n“第二件，数台阶。”"),
+    # A speech of two paragraphs, a quotation inside a speech, and a line that was cut off stay as they are.
+    ("“头一件，换灯。\n第二件，数台阶。”", "“头一件，换灯。\n第二件，数台阶。”"),
+    ("“他说“不去”，我就走了。”", "“他说“不去”，我就走了。”"),
+    ("“明天再", "“明天再"),
+])
+def test_a_lost_closing_mark_is_put_back(text, mended):
+    assert close_quotes(text) == mended
+
+
+def test_a_lost_quotation_mark_neither_continues_nor_stops_a_finished_scene():
+    calls, saved = [], []
+
+    async def stream(_settings, _messages, *, outcome):
+        calls.append(1)
+        yield "“六十二户，另记在册。“那两户呢？”宋九问。\n“你问得多了。"
+        finish(outcome)
+
+    result = run_receiver(stream, saved, settings={**SETTINGS, "director_stream_recovery_attempts": 3})
+    assert len(calls) == 1 and saved[-1]["complete"]
+    assert result == "“六十二户，另记在册。”“那两户呢？”宋九问。\n“你问得多了。”"
+
+
+def test_a_scene_that_was_only_thought_about_is_asked_for_again():
+    asked, saved, said = [], [], []
+
+    async def stream(settings, messages, *, outcome):
+        asked.append((settings.get("enable_thinking"), messages[-1]["content"]))
+        if len(asked) == 3:
+            yield FIRST
+        finish(outcome, "stop" if len(asked) == 3 else "length")
+
+    result = asyncio.run(receive_prose(
+        {**SETTINGS, "enable_thinking": True, "director_stream_recovery_attempts": 3}, MESSAGES, stream=stream,
+        save_checkpoint=lambda item: saved.append(deepcopy(item)), is_running=lambda: True, notify=lambda text, _level: said.append(text),
+    ))
+    assert result == FIRST and saved[-1]["complete"]
+    # Reminded first, and only the last time without thinking.
+    assert asked == [(True, MESSAGES[0]["content"]), (True, START_WRITING), (False, START_WRITING)]
+    assert said == ["想到长度上限还没有写出正文，已提醒后重写一次"] * 2
+
+
+def test_a_model_that_insists_it_is_done_does_not_stop_the_book():
+    calls, saved = [], []
+
+    async def stream(_settings, _messages, *, outcome):
+        calls.append(1)
+        yield FIRST + "她在纸上写下两个字：" if len(calls) == 1 else ""
+        finish(outcome)
+
+    result = run_receiver(stream, saved, settings={**SETTINGS, "director_stream_recovery_attempts": 2})
+    assert len(calls) == 2 and result == FIRST + "她在纸上写下两个字。" and saved[-1]["complete"]
 
 
 def test_pause_after_last_piece_does_not_commit_completion():

@@ -17,15 +17,16 @@ GESTURES = (
     "袖口", "袖子", "衣襟", "衣角", "喉结", "喉咙", "眉头", "眉毛", "目光", "眼皮", "嘴角", "嘴唇",
     "下巴", "后颈", "肩膀", "脊背", "胸口", "呼吸", "牙关", "额头",
 )
-SILENCES = (
-    "没答", "没接", "没说话", "没作声", "没吭声", "没应", "没再说", "没再问", "没开口", "没抬头",
-    "没有回答", "没有说话", "没看他", "没看她", "沉默",
+# A reaction told by what somebody does not do.
+_SILENCE = re.compile(
+    r"没(?:答|接|说话|作声|吭声|出声|应|搭[话腔]|再说|再问|开口|抬头|回头|看[他她]|动(?![静过用手笔筷]))"
+    r"|没有(?:回答|说话)|不(?:说话|作声|吭声)|沉默"
 )
 # 顿了一下, 看了一眼, 应了一声: nothing happens, and it stands between any two lines of speech.
 _LIGHT = re.compile(r"[\u4e00-\u9fff]了(?:一下|两下|一眼|一声|一会儿|一息|片刻|一阵)")
 _SPOKEN = re.compile(r"“[^”]*”|「[^」]*」")
 GESTURE_DENSITY = 1.0
-SILENCE_DENSITY = 1.4
+SILENCE_DENSITY = 1.6
 LIGHT_DENSITY = 3.0
 MIN_COUNT = 8
 MAX_WORDS = 4
@@ -43,7 +44,7 @@ def worn_words(project: dict[str, Any], index: int) -> tuple[list[tuple[str, int
         return [], 0
     counts = sorted(((text.count(word), word) for word in GESTURES), reverse=True)
     worn = [(word, count) for count, word in counts if count >= MIN_COUNT and count / thousands >= GESTURE_DENSITY]
-    silences = sum(text.count(word) for word in SILENCES)
+    silences = len(_SILENCE.findall(text))
     return worn[:MAX_WORDS], silences if silences >= MIN_COUNT and silences / thousands >= SILENCE_DENSITY else 0
 
 
@@ -70,8 +71,8 @@ def worn_words_note(project: dict[str, Any], index: int) -> str:
         )
     if silences:
         lines.append(
-            f"最近几章用“没答话、没抬头、沉默”之类收住对话 {silences} 次。本章让人物把话说出来："
-            "答偏、反问、岔开、讨价还价都行，只在真正要紧的一处留白。"
+            f"最近几章用“没接话、没动、没抬头、沉默”之类代替反应 {silences} 次。本章让人物把话说出来，把事做出来："
+            "答偏、反问、岔开、讨价还价、伸手去拿都行，只在真正要紧的一处留白。"
         )
     count, common = light_touches(project, index)
     if count:

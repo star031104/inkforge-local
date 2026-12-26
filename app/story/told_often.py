@@ -19,6 +19,9 @@ IN_CIRCLES = 6
 CIRCLING = "原地打转"
 _SENTENCES = re.compile(r"[。！？!?\n]+")
 _WORDS = re.compile(r"[^\u3400-\u9fff0-9]+")
+_CLAUSES = re.compile(r"[，。！？!?；：、…—“”‘’\n]+")
+# 八月十八 or 定波四年八月十七: a day has to be named each time.
+_ONE_DAY = re.compile(r"(?:.{0,4}年)?[正冬腊〇一二三四五六七八九十0-9]{0,3}月(?:初|廿)?[〇一二三四五六七八九十0-9]{0,3}[日夜]?")
 
 
 def _pairs(text: str) -> set[str]:
@@ -44,10 +47,21 @@ def told_often(text: str) -> list[str]:
                 place = end - SHORT + 1
             place += 1
     found: list[str] = []
-    for run in sorted(runs, key=lambda item: (-runs[item], -len(item))):
+    for run in sorted((run for run in runs if not _ONE_DAY.fullmatch(run)), key=lambda item: (-runs[item], -len(item))):
         # A piece of a run that is listed already, or the same run with another end.
         if not any(run in other or len(_pairs(run) & _pairs(other)) >= 0.6 * len(_pairs(run)) for other in found):
             found.append(run)
+    return found
+
+
+def clauses_with(text: str, runs: list[str]) -> list[str]:
+    """Each run as the shortest clause it stands in, because a run may begin and end in the middle of a phrase."""
+    clauses = [(_WORDS.sub("", clause), clause.strip()) for clause in _CLAUSES.split(text)]
+    found: list[str] = []
+    for run in runs:
+        whole = min((clause for words, clause in clauses if run in words), key=len, default=run)
+        if not any(whole in other or other in whole for other in found):
+            found.append(whole)
     return found
 
 
