@@ -20,6 +20,7 @@ from app.llm.errors import planning_exception_detail
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
+from app.planning.amounts import unearned
 from app.planning.answers import unnamed_people
 from app.planning.beat_review import owed_route_cut
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
@@ -151,7 +152,7 @@ def program_doubts(
         f"第{number}章：{date}到{item['day']}还有{item['right']}，不是{item['said']}"
         for number, date, text in dated for item in day_slips(text, date)
     ]
-    doubts += countdown_doubts(dated, fixed) + _firsts(chapters, names) + _handed_around(chapters, names)
+    doubts += countdown_doubts(dated, fixed) + unearned(chapters) + _firsts(chapters, names) + _handed_around(chapters, names)
     doubts += [
         f"第 {number} 章里{'、'.join(found)}，说的是不是这个人" for number, text in chapters.items()
         if project and (found := unnamed_people(project, text))

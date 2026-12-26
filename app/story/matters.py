@@ -127,13 +127,17 @@ def apply_matter_updates(
     return warnings
 
 
-def _due_text(due: str, today: str) -> str:
+def _due_text(due: str, today: str, seen: str = "") -> str:
+    """``seen`` is the day the matter was last on the page: a day nobody has written about needs a word."""
     gap = days_between(today, due) if due else None
     if not due:
         return ""
     if gap is None:
         return f"{due}到期"
-    return f"{due}到期，" + (f"已经过期 {-gap} 天" if gap < 0 else distance_label(gap))
+    if gap >= 0:
+        return f"{due}到期，{distance_label(gap)}"
+    unwritten = (days_between(seen, due) or 0) > 0
+    return f"{due}到期，已经过期 {-gap} 天" + ("；那天的结果正文还没有交代，本章要带一句：办成了、宽限了，还是误了" if unwritten else "")
 
 
 def _count_text(item: dict[str, Any], today: str) -> str:
@@ -154,7 +158,7 @@ def matter_line(item: dict[str, Any], today: str) -> str:
         f"{item['who']}来办" if item.get("who") else "", f"{item['to']}在等" if item.get("to") else ""
     ) if part)
     parts = [f"{item.get('what')}（{where}{'；' + people if people else ''}）"]
-    if due := _due_text(str(item.get("due", "") or ""), today):
+    if due := _due_text(str(item.get("due", "") or ""), today, str(item.get("date", "") or "")):
         parts.append(due)
     if item.get("progress"):
         parts.append(f"到第{item.get('chapter_number')}章：{item['progress']}")
