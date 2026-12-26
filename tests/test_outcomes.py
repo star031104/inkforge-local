@@ -88,6 +88,7 @@ def _hear(*turns):
 
     reading = Reading(what="第 1 卷的节拍表", rows=_rows, faults=lambda _rows: 0)
     items, notes = asyncio.run(question_chapters(_project(), [dict(item) for item in SHEET], reading, completion))
+    assert len(reading.answered) == len([note for note in notes if note.startswith("听众追问")]), "whoever cuts the lines back is told"
     return items, notes, asked
 
 

@@ -90,6 +90,17 @@ def test_what_a_person_did_comes_back_and_the_lines_of_a_chapter_agree():
     assert items[0]["event"] == SHORT and items[2] == SHEET[2], "what comes back is a clause and not the old line"
 
 
+def test_whoever_cuts_is_told_what_somebody_had_missed():
+    """Of nine reasons in a line the ones a listener has asked for are the ones he would ask for again."""
+    answered = ["问：书手们凭什么替宋九凑四贯铺保？答：宋九替他们抄完了头批官历。"]
+    _items, _notes, asked = _cut(_lines(("9.event", SHORT)), answered=answered)
+    for _rules, told in asked:
+        assert "【听众追问过的，和写进行里的答复】\n- 问：书手们凭什么替宋九凑四贯铺保？" in told
+    assert "【听众追问过的" not in _cut(_lines(("9.event", SHORT)))[2][0][1]
+    for prompt in (prompts.DIRECTOR_CUT_BACK_PROMPT, prompts.DIRECTOR_CUT_CHECK_PROMPT):
+        assert "输入列出“听众追问过的”时" in prompt
+
+
 def test_what_would_lose_or_add_something_is_refused_and_asked_for_again():
     def faults(rows):
         return 0 if "三十六贯" in rows[0]["event"] else 100

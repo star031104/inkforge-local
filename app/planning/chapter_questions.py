@@ -52,6 +52,8 @@ QUESTIONS, ROUNDS = 8, 2
 UNANSWERED = 6
 # Questions of the program on top of his.
 MORE = 3
+# How much of a question and its answer goes on to whoever cuts the lines back.
+ASKED, ANSWERED = 80, 100
 _QUESTION, _ANSWER = QUESTIONS_SCHEMA["properties"]["questions"]["items"], ANSWERS_SCHEMA["properties"]["answers"]["items"]
 HEARD_SCHEMA = object_schema({"waits": WAITS_SCHEMA, "questions": {"type": "array", "maxItems": QUESTIONS, "items": _QUESTION}})
 TOLD_SCHEMA = object_schema({"answers": {"type": "array", "maxItems": QUESTIONS + UNANSWERED + MORE + MOST, "items": _ANSWER}})
@@ -192,6 +194,7 @@ async def question_chapters(
             before.append(f"问：{question['ask']}" + ("（答复还没有写进去，先不用再问）" if why else f"答：{said}"))
             if taken:
                 changed += 1
+                reading.answered.append(f"问：{question['ask'][:ASKED]}答：{reply[:ANSWERED]}")
                 notes.append(f"听众追问“{question['ask'][:60]}”，写进{reading.what} {len(taken)} 处：{reply[:90]}")
         again = again[:UNANSWERED]
         if not changed and not again:

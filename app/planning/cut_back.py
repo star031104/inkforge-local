@@ -13,7 +13,9 @@ What he takes away first is not always the reckoning: the first time he did
 it, the account stayed and what the man under the yoke had made up his mind to
 was gone.  Therefore he looks at both wordings afterwards, puts back what a
 person did, decided or said for himself, and holds the four lines of every
-chapter against each other.  They had been corrected one at a time: he hands
+chapter against each other.  He is also told what the listener could not get
+over and how it was answered: of all the reasons in a line those are the ones
+somebody has missed, and without them he would ask again.  They had been corrected one at a time: he hands
 over nothing but the copy in one line and the private notes in the next.
 """
 from __future__ import annotations
@@ -109,9 +111,10 @@ async def cut_back(
     if is_local_endpoint(settings):
         return items, []  # the whole volume next to the author's text does not fit a small context
     context = reading_context(project, reading.before, reading.secrets)
+    missed = "\n\n【听众追问过的，和写进行里的答复】\n" + "\n".join(f"- {line}" for line in reading.answered) if reading.answered else ""
 
     async def ask(prompt: str, rows: list[Row], asked: str) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
-        told = f"{context}\n\n【这一卷的逐章安排】\n{listed_rows(rows)}"
+        told = f"{context}\n\n【这一卷的逐章安排】\n{listed_rows(rows)}{missed}"
         raw, _warnings = await completion(
             settings, [{"role": "system", "content": prompt}, {"role": "user", "content": told + asked}],
             temperature=0.2, max_tokens=7000, timeout_seconds=300, workload="planning", schema=LINES_SCHEMA,

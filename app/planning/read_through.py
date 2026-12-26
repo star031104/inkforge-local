@@ -93,6 +93,8 @@ class Reading:
     renamed: dict[str, str] = field(default_factory=dict)
     # Filled while reading: how often one check has refused to have one line changed.
     refused: dict[tuple[str, str], int] = field(default_factory=dict)
+    # Filled while reading: what a listener has asked, with the answer that stands in the lines now.
+    answered: list[str] = field(default_factory=list)
 
 
 def with_line(items: list[dict[str, Any]], code: str, text: str) -> list[dict[str, Any]]:
