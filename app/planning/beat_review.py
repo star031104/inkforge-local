@@ -255,9 +255,13 @@ def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], vol
     """The same for finished routes: what the beat sheet binds a chapter to has to survive a correction.
 
     A route read together with its beat carries the ``event``, which is held to the same.
+    What stands in ``must_keep`` is told as well: the writer is bound to it, so a
+    corrected goal need not say it a second time.
     """
     def told(route: dict[str, Any]) -> str:
-        return "；".join(str(route.get(key, "")) for key in ("goal", "conflict", "turning_point", "ending_hook"))
+        return "；".join(str(text) for text in (
+            *(route.get(key, "") for key in ("goal", "conflict", "turning_point", "ending_hook")), *(route.get("must_keep") or []),
+        ))
 
     before = {int(item["number"]): told(item) for item in laid}
     cut = 0

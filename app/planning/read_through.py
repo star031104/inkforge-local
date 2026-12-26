@@ -24,6 +24,7 @@ from app.planning.amounts import unearned
 from app.planning.answers import unnamed_people
 from app.planning.beat_review import owed_route_cut
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.custody import out_of_custody
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_READ_THROUGH_PROMPT
 from app.planning.repeats import Pair, Verdict, alike, judge_pairs, likeness
@@ -31,9 +32,11 @@ from app.planning.rolling_replan import route_is_locked
 from app.planning.route_validation import _audit_route_checkpoint_prefix, _director_routes_before_volume
 from app.planning.validation import _chinese_bigrams, character_name_bigrams
 from app.planning.written import standing, volume_text, written_events
+from app.story.cast import names_of
 from app.story.clock import clock_problems
 from app.story.day_count import day_slips
 from app.story.deadlines import countdown_doubts
+from app.story.names_apart import later_people
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 Row = tuple[str, str, str]
@@ -141,6 +144,13 @@ def _firsts(chapters: dict[int, str], names: set[str]) -> list[str]:
     ][:3]
 
 
+def _people(project: dict[str, Any]) -> list[list[str]]:
+    """The names of everybody with a card, and of the culprits the answers bring in."""
+    return [
+        names for item in project.get("characters", []) if isinstance(item, dict) and (names := names_of(item))
+    ] + [[name] for name in later_people(project, 0)]
+
+
 def program_doubts(
     rows: list[Row], dates: dict[int, str], fixed: list[tuple[str, str]], names: set[str], project: dict[str, Any] | None = None,
 ) -> list[str]:
@@ -152,7 +162,8 @@ def program_doubts(
         f"第{number}章：{date}到{item['day']}还有{item['right']}，不是{item['said']}"
         for number, date, text in dated for item in day_slips(text, date)
     ]
-    doubts += countdown_doubts(dated, fixed) + unearned(chapters) + _firsts(chapters, names) + _handed_around(chapters, names)
+    doubts += countdown_doubts(dated, fixed) + unearned(chapters) + out_of_custody(chapters, _people(project or {}))
+    doubts += _firsts(chapters, names) + _handed_around(chapters, names)
     doubts += [
         f"第 {number} 章里{'、'.join(found)}，说的是不是这个人" for number, text in chapters.items()
         if project and (found := unnamed_people(project, text))
@@ -294,10 +305,35 @@ def _tell_apart(
     return items, taken, refused
 
 
+def _correct(
+    items: list[dict[str, Any]], reading: Reading, clashes: list[dict[str, str]]
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
+    """``(items, taken, open)``: ``open`` are the clashes whose rewrite cost the chapter what it is there for."""
+    taken: list[dict[str, str]] = []
+    left: list[str] = []
+    for change in clashes:
+        number, key = change["code"].split(".")
+        if _lines(reading.rows(items)).get(int(number), {}).get(key) != change["before"]:
+            continue  # rewritten a moment ago
+        trial = with_line(items, change["code"], change["after"])
+        if reading.faults(trial) > reading.faults(items):
+            left.append(
+                f"[{change['code']}] 和“{change['fact'][:60]}”打架，上一次改成“{change['after'][:60]}”，"
+                "丢了这一章必须写到的事，没有采用。留着那件事，只改打架的地方，再改一次"
+            )
+            continue
+        items = trial
+        taken.append(change)
+    return items, taken, left
+
+
 async def read_through(
     project: dict[str, Any], items: list[dict[str, Any]], reading: Reading, completion: Completion
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """``(items, notes)`` after up to two readings; a failed call leaves the plan as it is."""
+    """``(items, notes)`` after up to two readings; a failed call leaves the plan as it is.
+
+    A clash that was found and proven but badly rewritten is worth a third one.
+    """
     if is_local_endpoint(project.get("settings", {})):
         return items, []  # the whole volume next to the author's text does not fit a small context
     names = character_name_bigrams(project)
@@ -308,7 +344,10 @@ async def read_through(
     notes: list[str] = []
     judged: set[Pair] = set()
     again: set[Pair] = set()
-    for _round in range(ROUNDS):
+    left: list[str] = []
+    for turn in range(ROUNDS + 1):
+        if turn == ROUNDS and not left:
+            break
         every = reading.rows(items)
         rows = [row for row in every if _chapter(row[0]) not in reading.kept]
         if not rows:
@@ -317,8 +356,8 @@ async def read_through(
         twins, clashes = await asyncio.gather(
             find_repeats(project, every, reading, judged, again, completion),
             find_clashes(
-                project, rows, before=reading.before, doubts=program_doubts(rows, dates, fixed, names, project),
-                completion=completion,
+                project, rows, before=reading.before, completion=completion,
+                doubts=program_doubts(rows, dates, fixed, names, project) + left,
             ),
             return_exceptions=True,
         )
@@ -328,16 +367,10 @@ async def read_through(
             if isinstance(failed, BaseException):
                 notes.append(f"{reading.what}没有通读完，照原计划继续：{planning_exception_detail(failed)[:120]}")
         items, taken, again = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
-        for change in clashes if isinstance(clashes, list) else []:
-            number, key = change["code"].split(".")
-            if _lines(reading.rows(items)).get(int(number), {}).get(key) != change["before"]:
-                continue  # rewritten a moment ago
-            trial = with_line(items, change["code"], change["after"])
-            if reading.faults(trial) <= reading.faults(items):
-                items = trial
-                taken.append(change)
+        items, corrected, left = _correct(items, reading, clashes if isinstance(clashes, list) else [])
+        taken += corrected
         changes += taken
-        if not taken and not again:
+        if not taken and not again and not left:
             break
     if changes:
         notes.insert(0, f"通读{reading.what}，改正 {len(changes)} 处前后打架或重复：" + "；".join(

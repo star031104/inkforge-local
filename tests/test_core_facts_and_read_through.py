@@ -354,8 +354,27 @@ def test_a_reading_changes_only_proven_lines_that_do_no_harm():
     ]
     assert beats[2]["event"] == "宋九又把抄本交给韩敬斋", "the plan handed in is not touched"
     assert len(asked) == ROUNDS and "改正 1 处前后打架或重复" in notes[0]
+    assert "[4.event] 和“豆子落水，宋九跳下去”打架，上一次改成“坏的改写会添出毛病”" in asked[1] and "打架，上一次改成" not in asked[0]
     assert "[2.event] 第2章事件（五月初五；这一章必须写成：豆子落水）" in asked[0]
     assert "【前面已经定下，不能改】\n第0章：前情" in asked[0] and "【不能写反的底】" in asked[0] and "数字前后一致。" in asked[0]
+
+
+def test_a_proven_clash_that_was_badly_rewritten_gets_one_more_reading():
+    asked = []
+
+    async def model(_settings, messages, **options):
+        if "pairs" in options["schema"]["properties"]:
+            return {"pairs": []}, []
+        asked.append(messages[1]["content"])
+        rewrite = "绳结记着三年前的死者，摊给韩敬斋看" if len(asked) > ROUNDS else f"第{len(asked)}次没改好"
+        clash = {"code": "2.event", "quote": "绳结和今天的尸首对上了数", "fact": "三年前决口，死了一百一十八人", "rewrite": rewrite}
+        return {"checked": [{"number": 1, "real": True}], "conflicts": [clash]}, []
+
+    beats = [_beat(1, "三年前决口，死了一百一十八人"), _beat(2, "绳结和今天的尸首对上了数")]
+    reading = _reading(faults=lambda rows: sum("没改好" in item["event"] for item in rows))
+    fixed, notes = asyncio.run(read_through(_project(), beats, reading, model))
+    assert fixed[1]["event"] == "绳结记着三年前的死者，摊给韩敬斋看" and len(asked) == ROUNDS + 1 and "改正 1 处" in notes[0]
+    assert "上一次改成“第2次没改好”" in asked[ROUNDS]
 
 
 def test_a_reading_that_fails_or_has_no_room_leaves_the_plan_alone():
@@ -431,6 +450,9 @@ def test_no_correction_takes_away_what_a_chapter_is_there_for():
     assert owed_route_cut([routes[0], _route(26, "宋九只说心里压着一件旧事"), routes[2]], routes, volume)
     assert owed_route_cut([*routes[:2], _route(27, "豆子点灯")], routes, volume)
     assert not owed_route_cut([_route(25, "豆子点灯"), *routes[1:]], routes, volume) and not owed_route_cut(routes, routes, {})
+    kept = [{**route, "must_keep": [duties[0]["text"]]} for route in routes]
+    assert not owed_route_cut([kept[0], {**kept[1], "goal": "宋九把藏了六年的那件事说给钟四娘听"}, kept[2]], kept, volume), \
+        "what the writer must keep need not stand in the goal as well"
 
 
 def test_a_culprit_has_an_end_and_an_answer_the_chapter_that_fits_it():
