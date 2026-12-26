@@ -6,6 +6,11 @@ so a line is never changed on the strength of a guess.  Small slips of form
 are forgiven: a code cut down to its chapter number is found by the quote, the
 label a line was shown with is taken off its rewrite, and a rewrite of the
 quoted half goes back into the line it came from.
+
+A line is shown with what its chapter is bound to in brackets, and that is
+what readers most often quote and copy.  Every fifth rewrite of one plan came
+back with the brackets in front, and a line nobody could make sense of was
+complained of five times, each time by its bracket, and each time in vain.
 """
 from __future__ import annotations
 
@@ -28,9 +33,12 @@ MIN_REST = 8
 # A missing step or the outcome of a deadline is a sentence more, but a line stays a line.
 SENTENCE, LONGEST_LINE = 120, 320
 # 第12章事件（定波七年六月初五）：… is how a line was shown, not part of its text.
-_LABEL = re.compile(r"^第\s*\d+\s*(?:章|场)[^，。；！？：:（(]{0,6}(?:[（(][^）)]*[）)])?\s*[：:]\s*")
+_LABEL = re.compile(r"^第\s*\d+\s*(?:章|场)[^，。；！？：:（(]{0,6}")
 _CODE = re.compile(r"^\[[A-Za-z0-9_.]+\]\s*")
 _NOTE = re.compile(r"[（(]([^；;）)]+)")
+_YEAR = re.compile(r"^[^\d，。；]{0,4}?[元一二三四五六七八九十\d]+年(?=[正一二三四五六七八九十冬腊])")
+# How much of a bracket in front of a rewrite stands in the label when it was copied from there.
+COPIED = 0.6
 
 _TEXT = {"type": "string"}
 CONFLICT_SCHEMA = object_schema({
@@ -41,26 +49,67 @@ CONFLICT_SCHEMA = object_schema({
 })
 
 
+def _behind_note(line: str) -> tuple[str, str]:
+    """``(note, rest)`` of a line that begins with a bracket and a colon; brackets inside the note are part of it."""
+    depth = 0
+    for place, sign in enumerate(line):
+        depth += (sign in "（(") - (sign in "）)")
+        if not depth:
+            rest = line[place + 1:].lstrip()
+            return (line[1:place], rest[1:].lstrip()) if place and rest[:1] in tuple("：:") else ("", line)
+    return "", line
+
+
+def _unlabelled(line: str) -> str:
+    """The line without 第12章事件（…）： in front, however often it is there."""
+    while head := _LABEL.match(line):
+        rest = line[head.end():].lstrip()
+        bare = rest[1:].lstrip() if rest[:1] in tuple("：:") else _behind_note(rest)[1]
+        if bare == rest or bare == line:
+            break
+        line = bare
+    return line
+
+
 def bare_line(text: Any, label: str = "") -> str:
     """A rewritten line without the code and label it was shown with."""
-    line = _LABEL.sub("", _CODE.sub("", str(text or "").strip()))
+    line = _unlabelled(_CODE.sub("", str(text or "").strip()))
     for mark in ("：", ":"):
         if label and line.startswith(label + mark):
             line = line[len(label) + 1:]
+    note, rest = _behind_note(line)
+    if len(words := _chinese_bigrams(note)) >= 4 and len(words & _chinese_bigrams(label)) >= COPIED * len(words):
+        line = rest
     if noted := _NOTE.search(label):  # the date the line was shown with
         line = re.sub(rf"^[（(]?{re.escape(noted[1])}[）)：:]+\s*", "", line)
     return proper_days(line.strip())
 
 
-def _line_with(quote: str, code: str, by_code: dict[str, tuple[str, str]]) -> str:
-    """The named line when it holds the quote, else the closest line of the same chapter; ``""`` for none."""
+def _undated(rewrite: str, text: str, label: str) -> str:
+    """A rewrite without the day of its label in front, unless the line itself began with it."""
+    noted = _NOTE.search(label)
+    day = noted[1].strip() if noted else ""
+    for shown in (day, _YEAR.sub("", day)):
+        if len(shown) >= 3 and rewrite.startswith(f"{shown}，") and not text.startswith(_YEAR.sub("", shown)) and not text.startswith(day):
+            return rewrite[len(shown) + 1:]
+    return rewrite
+
+
+def line_with(quote: str, code: str, by_code: dict[str, tuple[str, str]]) -> str:
+    """The named line when it holds the quote, else the closest line of the same chapter; ``""`` for none.
+
+    What stands in the label of a line is said of that line too, and what
+    stands in the label of any other is said of the whole chapter.
+    """
     chapter = re.match(r"\D*(\d+)", code)
-    match = {
-        other: verify_quote(text, quote, QUOTE_MATCH) for other, (_label, text) in by_code.items()
-        if other == code or (chapter and other.startswith(f"{chapter[1]}."))
-    }
+    lines = {other: line for other, line in by_code.items() if other == code or (chapter and other.startswith(f"{chapter[1]}."))}
+    match = {other: verify_quote(text, quote, QUOTE_MATCH) for other, (_label, text) in lines.items()}
     found = [other for other, result in match.items() if result["verified"]]
-    return code if code in found else max(found, key=lambda other: match[other]["ratio"], default="")
+    if code in found or code in lines and verify_quote(lines[code][0], quote, QUOTE_MATCH)["verified"]:
+        return code
+    if not found and code in lines and any(verify_quote(label, quote, QUOTE_MATCH)["verified"] for label, _text in lines.values()):
+        return code
+    return max(found, key=lambda other: match[other]["ratio"], default="")
 
 
 def _whole_line(text: str, quote: str, rewrite: str) -> str:
@@ -86,13 +135,15 @@ def accepted_conflicts(
         if not isinstance(item, dict):
             continue
         quote = bare_line(item.get("quote"))
-        code = _line_with(quote, str(item.get("code", "")).strip().strip("[]"), by_code)
+        code = line_with(quote, str(item.get("code", "")).strip().strip("[]"), by_code)
         if not code or any(code == other["code"] for other in accepted):
             continue
         label, text = by_code[code]
-        rewrite = bare_line(item.get("rewrite"), label)
-        if rewrite:
-            rewrite = _whole_line(text, verify_quote(text, quote, QUOTE_MATCH)["quote"], rewrite)
+        rewrite, piece = _undated(bare_line(item.get("rewrite"), label), text, label), verify_quote(text, quote, QUOTE_MATCH)
+        if rewrite and piece["verified"]:
+            rewrite = _whole_line(text, piece["quote"], rewrite)
+        elif len(_chinese_bigrams(text) & _chinese_bigrams(rewrite)) < KEEPS_REST * len(_chinese_bigrams(text)):
+            continue  # the bracket was rewritten, not the line behind it
         fact = str(item.get("fact", "") or "").strip().lstrip("- ")
         longest = max(60, int(len(text) * 1.8), min(len(text) + room, LONGEST_LINE))
         if not 4 <= len(rewrite) <= longest or rewrite == text or loses_shift(text, rewrite, shifts):

@@ -120,6 +120,29 @@ def test_an_answer_that_does_harm_is_asked_for_once_more_with_the_reason():
     assert notes == ["第 1 卷的节拍表还有 1 处问出来了、没有写进去：" + WHAT_CAME["ask"]]
 
 
+def test_half_an_answer_is_asked_for_again_and_a_last_time_when_the_listener_has_gone():
+    """The line he was sent to is not in this volume: the first chapter that needs it has to say so itself."""
+    first = _answer(1, "早了两刻。", ("3.event", "她当场照做", "宋九劝钟四娘让六十二户停工避小潮，潮头早了两刻"), ("7.event", "", "钟四娘说起那天避开的小潮"))
+    late = _answer(1, "早了两刻，头一回也准。", ("4.event", "封存缺页", "裴让之封存缺页，宋九交出私记抄本，说起那天避开的小潮"))
+    items, notes, asked = _hear({"questions": [WHAT_CAME]}, {"answers": [first]}, {"questions": []}, {"answers": []}, {"answers": [late]})
+    assert "上一次的答复只写进去一半：[7.event] 不在这一卷里，改不了" in asked[3][1] and items[2]["event"].endswith("早了两刻")
+    assert len(asked) == 5 and asked[4][0] == prompts.DIRECTOR_CHAPTER_ANSWERS_PROMPT and items[3]["event"].endswith("避开的小潮") and len(notes) == 2
+    long = _answer(1, "早了两刻。", ("3.event", "她当场照做", "宋九劝钟四娘停工" * 40))
+    _items, _notes, asked = _hear({"questions": [WHAT_CAME]}, {"answers": [long]})
+    assert "上一次的答复没有写进去：[3.event] 的改法没有用上" in asked[3][1]
+
+
+def test_what_the_program_asks_is_answered_without_a_listener():
+    own = {"key": "k", **WHAT_CAME, "within": "3.event"}
+    told = _answer(1, "早了两刻。", ("3.event", "她当场照做", "宋九劝钟四娘让六十二户停工避小潮，潮头早了两刻"))
+    items, notes, asked = _hear(ValueError("超时"), {"answers": [told]}, asks=lambda _rows: [own])
+    assert items[2]["event"].endswith("早了两刻") and len(asked) == 2 and notes[0].startswith("没有人把") and len(notes) == 2
+    items, notes, asked = _hear({"questions": [WHAT_CAME]}, ValueError("超时"))
+    assert items == SHEET and len(asked) == 2 and notes == [
+        "第 1 卷的节拍表的追问没有人答：超时", "第 1 卷的节拍表还有 1 处问出来了、没有写进去：" + WHAT_CAME["ask"],
+    ]
+
+
 def test_two_chapters_change_places_in_one_go():
     """One line at a time the first of them would stand in both."""
     def faults(rows):

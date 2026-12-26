@@ -11,16 +11,24 @@ listener as well: he plays each chapter through and asks what became of it,
 and a second call, in the author's place, writes the answer into the chapter
 where it happens.  What the program itself asks (``own_questions``) is put to
 the author along with it.
+
+An answer that is lost on its way into the plan is worse than none, because
+the listener has been told that it was given.  So whatever could not be
+written in is put to the author again, with the reason, and a last time after
+the listener has gone.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
+from app.planning.conflicts import bare_line
 from app.planning.doubts import Row, chapter_of
+from app.planning.own_questions import CROWDED
 from app.planning.plan_questions import (
     ANSWERS_SCHEMA,
     QUESTIONS_SCHEMA,
@@ -39,10 +47,10 @@ from app.story.evidence import verify_quote
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 QUESTIONS, ROUNDS = 8, 2
-# Answers the program could not write in are asked for once more, next to what the listener finds the second time.
-UNANSWERED = 4
+# What could not be written in is asked for again, in the end without the listener.
+UNANSWERED = 6
 # Questions of the program on top of his.
-MORE = 3
+MORE = 5
 _QUESTION, _ANSWER = QUESTIONS_SCHEMA["properties"]["questions"]["items"], ANSWERS_SCHEMA["properties"]["answers"]["items"]
 HEARD_SCHEMA = object_schema({"questions": {"type": "array", "maxItems": QUESTIONS, "items": _QUESTION}})
 TOLD_SCHEMA = object_schema({"answers": {"type": "array", "maxItems": QUESTIONS + UNANSWERED + MORE, "items": _ANSWER}})
@@ -79,17 +87,36 @@ def write_in(
     return correct_lines(items, reading, edits)
 
 
-def _open_still(
-    question: dict[str, str], answer: dict[str, Any], rows: list[Row], taken: list[dict[str, str]], left: list[str]
-) -> str:
+def _lost(answer: dict[str, Any], usable: list[dict[str, str]], rows: list[Row]) -> list[str]:
+    """What of an answer never became a line of the plan, said to whoever answers again."""
+    by_code, chapters, found = {code: (label, text) for code, label, text in rows}, {chapter_of(code) for code, _label, _text in rows}, []
+    for item in answer.get("edits") or []:
+        if not isinstance(item, dict) or not (match := re.match(r"\[?(\d+)(\.\w+)?", str(item.get("code", "") or "").strip())):
+            continue
+        code, rewrite = f"{match[1]}{match[2] or ''}", item.get("rewrite")
+        if any(edit["code"] == code or edit["after"] == bare_line(rewrite, edit["label"]) for edit in usable):
+            continue
+        label, text = by_code.get(code, ("", ""))
+        if int(match[1]) not in chapters:
+            found.append(f"[{code}] 不在这一卷里，改不了：把这层意思写进这一卷头一回用到它的那一章")
+        elif text and bare_line(rewrite, label) not in ("", text):
+            found.append(f"[{code}] 的改法没有用上：quote 照抄这一行冒号后面的原话，rewrite 写改好的整行，不带编号、行名和括号里的话，最多比原来多六十个字")
+    return found
+
+
+def _open_still(question: dict[str, str], answer: dict[str, Any], rows: list[Row], taken: list[dict[str, str]], lost: list[str]) -> str:
     """Why a question has to be put again; ``""`` when the plan answers it now.
 
-    One of the program's own is answered in the line it is about and nowhere
-    else.  The aim of the volume says that the tide comes at noon, and that is
-    no chapter: the reader never sees it.
+    Half an answer is worse than none: the reader was to learn that the prefect
+    gave in to the measured tides, and the event went on proving them with a
+    page four years old.  One of the program's own questions is answered in the
+    line it is about and nowhere else.  The aim of the volume says that the
+    tide comes at noon, and that is no chapter: the reader never sees it.
     """
-    if left and not taken:
-        return f"上一次的答复没有写进去：{'；'.join(left[:2])}"
+    if lost:
+        return f"上一次的答复{'只写进去一半' if taken else '没有写进去'}：{'；'.join(lost[:3])}"
+    if any(edit["code"] == question.get("anew") and len(edit["after"]) > CROWDED for edit in taken):
+        return "上一次改过以后，这一行还是一长串：再拿掉几件，只留当场要演的"
     where, said = question.get("within"), str(answer.get("settled", "") or "").strip()
     if not where or any(edit["code"] == where for edit in taken):
         return ""
@@ -108,43 +135,56 @@ async def question_chapters(
     aims = f"\n\n【这一卷要达到的目标】\n{reading.aims}" if reading.aims else ""
     notes: list[str] = []
     before: list[str] = []
-    # The program's own questions are open from the beginning.
-    again = [item for item in (reading.asks(items) if reading.asks else []) if chapter_of(item["code"]) not in reading.kept]
-    for _round in range(ROUNDS):
+    again: list[dict[str, str]] = []
+    put: set[str] = set()
+    listens = ROUNDS
+    for hearing in range(ROUNDS + 1):
         rows = [row for row in reading.rows(items) if chapter_of(row[0]) not in reading.kept]
-        if not rows:
+        own = [
+            item for item in (reading.asks(items) if reading.asks else [])
+            if item["key"] not in put and chapter_of(item["code"]) not in reading.kept
+        ]
+        put |= {item["key"] for item in own}
+        questions = [*again, *own]
+        if not rows or not questions and hearing >= listens:
             break
         told = f"{settled}{aims}\n\n【这一卷，一章一章讲】\n{listed_rows(rows)}"
         heard = "\n\n【上一遍问过的，和写进安排的答复】\n" + "\n".join(f"- {line}" for line in before) if before else ""
+        if hearing < listens:
+            try:
+                raw, _warnings = await completion(
+                    settings,
+                    [{"role": "system", "content": DIRECTOR_CHAPTER_QUESTIONS_PROMPT}, {"role": "user", "content": f"{told}{heard}"}],
+                    temperature=0.4, max_tokens=2200, timeout_seconds=240, workload="planning", schema=HEARD_SCHEMA,
+                    think=CHECK, think_tokens=LONG_READ_TOKENS,
+                )
+                questions += usable_questions(raw, rows, QUESTIONS)
+            except Exception as exc:  # noqa: BLE001 - a volume nobody has asked about is still a volume
+                notes.append(f"没有人把{reading.what}从头听一遍：{str(exc)[:120]}")
+                listens = hearing
+        if not questions:
+            break
         try:
-            raw, _warnings = await completion(
-                settings,
-                [{"role": "system", "content": DIRECTOR_CHAPTER_QUESTIONS_PROMPT}, {"role": "user", "content": f"{told}{heard}"}],
-                temperature=0.4, max_tokens=2200, timeout_seconds=240, workload="planning", schema=HEARD_SCHEMA,
-                think=CHECK, think_tokens=LONG_READ_TOKENS,
-            )
-            questions = [*again, *usable_questions(raw, rows, QUESTIONS)]
-            if not questions:
-                break
             raw, _warnings = await completion(
                 settings,
                 [
                     {"role": "system", "content": DIRECTOR_CHAPTER_ANSWERS_PROMPT},
                     {"role": "user", "content": f"{told}\n\n【听众的追问】\n{listed_questions(questions)}"},
                 ],
-                temperature=0.4, max_tokens=7000, timeout_seconds=300, workload="planning", schema=TOLD_SCHEMA,
+                temperature=0.4, max_tokens=9000, timeout_seconds=300, workload="planning", schema=TOLD_SCHEMA,
                 think=CHECK, think_tokens=LONG_READ_TOKENS,
             )
-        except Exception as exc:  # noqa: BLE001 - a volume nobody has asked about is still a volume
-            notes.append(f"没有人把{reading.what}从头听一遍：{str(exc)[:120]}")
+        except Exception as exc:  # noqa: BLE001 - the plan stays as it is
+            notes.append(f"{reading.what}的追问没有人答：{str(exc)[:120]}")
+            again = questions
             break
         answers, changed = numbered_answers(raw, questions), 0
-        again = [question for question in again if all(question is not asked for asked, _answer in answers)]
+        again = [item for item in [*again, *own] if all(item is not question for question, _answer in answers)]
         for question, answer in answers:
             reply = str(answer.get("answer", "") or "").strip()
-            edits = told_once(answering_edits(answer, question, rows, told, author))
-            items, taken, left = write_in(items, reading, edits)
-            why = _open_still(question, answer, rows, taken, left)
+            usable = answering_edits(answer, question, rows, told, author)
+            items, taken, left = write_in(items, reading, told_once(usable))
+            why = _open_still(question, answer, rows, taken, [*left, *_lost(answer, usable, rows)])
             again += [{**question, "why": why}] if why else []
             said = reply or str(answer.get("settled", "") or "").strip()
             before.append(f"问：{question['ask']}" + ("（答复还没有写进去，先不用再问）" if why else f"答：{said}"))

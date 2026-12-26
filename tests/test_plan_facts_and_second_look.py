@@ -182,6 +182,28 @@ def test_small_slips_of_form_do_not_lose_a_correction():
     assert accepted_conflicts({"conflicts": [dated]}, rows, settled)[0]["after"] == dated["rewrite"]
 
 
+def test_the_bracket_a_line_is_shown_with_does_not_lose_its_correction():
+    """Every fifth rewrite of one plan began with it, and seven complaints were made of nothing else."""
+    bound = "七月初八，宋九从纸茬（装订线上的）认出三页，韩敬斋来查历"
+    label = f"第12章事件（定波七年七月初八；这一章必须写成：{bound}）"
+    line, better = "宋九对着纸茬认出三页，韩敬斋来查历，翻了翻就走", "宋九对着纸茬认出三页，韩敬斋来查历，翻到那一叠废纸，问是谁写的"
+    rows, settled = [("12.scene", "第12章现场", "潮房"), ("12.event", label, line)], "韩敬斋做事仔细，见纸必问是谁写的"
+    good = {"code": "12.event", "quote": "翻了翻就走", "fact": "见纸必问是谁写的", "rewrite": better}
+    shown = (f"{label}：", f"（定波七年七月初八；这一章必须写成：{bound}）：", f"（{bound}）：", f"第12章要发生的事（定波七年七月初八）：{label}：", "定波七年七月初八，", "七月初八，", "")
+    for front in shown:
+        accepted, = accepted_conflicts({"conflicts": [{**good, "rewrite": front + better}]}, rows, settled)
+        assert accepted["after"] == better, front
+    aside = f"（{'他心里明白这话不能说'}）：{better}"
+    assert accepted_conflicts({"conflicts": [{**good, "rewrite": aside}]}, rows, settled)[0]["after"] == aside, "a bracket of his own is his"
+    dated = [("12.event", label, f"七月初八，{line}")]
+    assert accepted_conflicts({"conflicts": [{**good, "rewrite": f"七月初八，{better}"}]}, dated, settled)[0]["after"] == f"七月初八，{better}"
+    # What he quotes stands in the bracket: the whole line was written anew, or nothing was.
+    quoted = {**good, "quote": "宋九从纸茬（装订线上的）认出三页"}
+    accepted, = accepted_conflicts({"conflicts": [quoted]}, rows, settled)
+    assert (accepted["code"], accepted["before"], accepted["after"]) == ("12.event", line, better)
+    assert accepted_conflicts({"conflicts": [{**quoted, "rewrite": "崔守拙敲过鼓，下了望潮台"}]}, rows, settled) == []
+
+
 def test_contradicting_lines_are_corrected_and_the_rest_stays():
     project, sent = _facts_project(), []
 

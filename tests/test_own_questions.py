@@ -7,7 +7,7 @@ import re
 from app.planning.beats import sheet_reading, volume_duties
 from app.planning.chapter_questions import question_chapters
 from app.planning.doubts import beat_rows
-from app.planning.own_questions import awaited, exposed, left_out, own_questions
+from app.planning.own_questions import CROWDED, awaited, crowded, exposed, left_out, own_questions
 from app.planning.read_through import Reading
 from app.planning.schedule import Finale
 from app.storage.schema.project import ensure_project_defaults
@@ -119,10 +119,10 @@ def test_an_answer_beside_the_chapter_or_none_at_all_leaves_it_open():
     items, notes, asked = _hear(
         {"questions": []}, {"answers": [beside]}, {"questions": []}, {"answers": []}, asks=own_questions({"characters": []}, [], FINALE, 0),
     )
-    assert items[1]["reader_learns"].endswith("没有一个人") and len(asked) == 4
+    assert items[1]["reader_learns"].endswith("没有一个人") and len(asked) == 5, "put a last time when the listener has gone"
     assert notes[-1].startswith("第 2 卷的节拍表还有 1 处问出来了、没有写进去：八月十八（大潮与祭潮大典）")
     _items, _notes, asked = _hear({"questions": []}, {"answers": []}, asks=own_questions({"characters": []}, [], FINALE, 0))
-    assert "是全书一直在等的那一天" in asked[1] and len(asked) == 4, "a question nobody answered is put again"
+    assert "是全书一直在等的那一天" in asked[1] and len(asked) == 5, "a question nobody answered is put again"
 
 
 def test_what_is_told_already_is_left_alone():
@@ -135,11 +135,52 @@ def test_what_is_told_already_is_left_alone():
     assert len(asked) == 1, "a chapter that is written already is not asked about"
 
 
+LONG = "；".join([
+    "六月十六，宋九借了钟四娘的沙漏在旧闸口的石阶上一刻一刻划记水痕，记到第十五天，算出误差半个时辰",
+    "豆子在台阶上替他望风，听见有人来就吹一声短哨，他把纸塞进衣里贴着那半块牌",
+    "韩敬斋来查灯油的账目，问他夜里在外面做什么，他说右手疼得睡不着，到水边冷一冷",
+    "崔守拙敲过鼓下来，看见石阶上的划痕，什么也没有说，用鞋底把它们一道一道蹭掉",
+    "廖三的人在闸口外面等着，要他月底先还六贯，他答应替人抄三天书，拿工钱来抵这一笔",
+    "钟四娘来讨沙漏，看见纸上的刻数，问他替谁算这个，他没有答，只说大潮那天别让人上塘",
+])
+
+
+def test_a_chapter_with_six_errands_keeps_what_it_can_play_out():
+    """Every reading ties one more thread to the chapter where it fits, and none of them takes one off."""
+    full = [*SHEET[:2], _beat(9, "八月二十", LONG), SHEET[3]]
+    question, = crowded(full)
+    assert len(LONG) > CROWDED and question["code"] == question["within"] == question["anew"] == "9.event" and crowded(SHEET) == []
+    short = "宋九在旧闸口的石阶上记满十五天，误差半个时辰；崔守拙看见划痕，用鞋底一道一道蹭掉"
+    moved = "廖三见宋九已判刺配，把欠据挂账，不替宋九垫；崔守拙照旧敲鼓；钟四娘来讨沙漏"
+    items, notes, asked = _hear(
+        {"questions": []}, {"answers": [_answer(1, ("9.event", "崔守拙敲过鼓下来", short), ("10.event", "崔守拙照旧敲鼓", moved))]},
+        asks=crowded, items=full,
+    )
+    assert (items[2]["event"], items[3]["event"]) == (short, moved), "what comes back is the whole line and no piece of it"
+    assert "这一条不受" in asked[1] and len(asked) == 3 and len(notes) == 1
+    still = LONG.replace("宋九", "他")
+    items, _notes, asked = _hear(
+        {"questions": []}, {"answers": [_answer(1, ("9.event", "崔守拙敲过鼓下来", still))]}, {"questions": []},
+        {"answers": [_answer(1, ("9.event", "崔守拙敲过鼓下来", short))]}, asks=crowded, items=full,
+    )
+    assert "这一行还是一长串" in asked[3] and items[2]["event"] == short and len(asked) == 4
+
+
+def test_a_chapter_the_answers_have_filled_is_asked_about_as_well():
+    full = [*SHEET[:2], _beat(9, "八月二十", LONG[:150]), SHEET[3]]
+    who = {"code": "9.event", "quote": "记到第十五天", "ask": "他记了十五天，头几天准不准，是拿什么对出来的？", "why": "没有讲。"}
+    _items, _notes, asked = _hear(
+        {"questions": [who]}, {"answers": [_answer(1, ("9.event", "记到第十五天", LONG[:CROWDED + 20]))]}, {"questions": []}, asks=crowded, items=full,
+    )
+    assert "排了一长串事" not in asked[1] and "第9章这一行排了一长串事" in asked[3]
+
+
 def test_the_questions_name_no_book():
     texts = "".join(
         text for question in (
             awaited([_beat(8, "", "甲")], Finale("", "", 8, ())), left_out([_beat(10, "", "乙")], 10, ["丙"]),
             exposed([_beat(7, "", "丁", covers=["M1"]), _beat(9, "", "戊己")], [{**WHO, "question": "是谁？", "truth": "戊己"}], ["戊己"]),
+            *crowded([_beat(7, "", "丁" * (CROWDED + 1))]),
         ) for text in question.values()
     )
     assert not re.search("潮|塘|鼓|知府|书手|账|调查|证据|证物", texts)

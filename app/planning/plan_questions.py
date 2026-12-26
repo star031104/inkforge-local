@@ -18,7 +18,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.answers import figures_told_early
-from app.planning.conflicts import accepted_conflicts
+from app.planning.conflicts import accepted_conflicts, bare_line, line_with
 from app.planning.core_facts import bible_rows, rewrite_bible
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_PLAN_ANSWERS_PROMPT, DIRECTOR_PLAN_QUESTIONS_PROMPT
@@ -117,14 +117,22 @@ def early_figures(bible: dict[str, Any], volumes: list[dict[str, Any]]) -> list[
 
 
 def usable_questions(raw: Any, rows: list[tuple[str, str, str]], most: int = QUESTIONS) -> list[dict[str, str]]:
-    """Questions that point at a line of the plan and say what is wrong with it."""
-    by_code, asked = {code: text for code, _label, text in rows}, []
+    """Questions that point at a line of the plan, or at what its label says of it, and tell what is wrong there.
+
+    钟四娘拿前两回小潮水痕验过他 stood in what the tenth chapter was bound to,
+    and no chapter told of those two tides.  The listener asked for them twice,
+    quoted the label, and was not heard.
+    """
+    by_code, asked = {code: (label, text) for code, label, text in rows}, []
     for item in raw.get("questions", []) if isinstance(raw, dict) and isinstance(raw.get("questions"), list) else []:
         if not isinstance(item, dict):
             continue
         ask, why, quote = (str(item.get(key, "") or "").strip() for key in ("ask", "why", "quote"))
-        code = str(item.get("code", "") or "").strip().strip("[]")
-        if len(ask) >= 8 and any(verify_quote(text, quote, 0.75)["verified"] for other, text in by_code.items() if other == code or code not in by_code):
+        named = str(item.get("code", "") or "").strip().strip("[]")
+        code = line_with(quote, named, by_code)
+        if not code and named not in by_code:
+            code = next((other for other, (_label, text) in by_code.items() if verify_quote(text, quote, 0.75)["verified"]), "")
+        if len(ask) >= 8 and code:
             asked.append({"code": code, "quote": quote, "ask": ask, "why": why})
     return asked[:most]
 
@@ -145,11 +153,17 @@ def numbered_answers(raw: Any, questions: list[dict[str, str]]) -> list[tuple[di
     ]
 
 
-def _whole(edit: dict[str, Any], by_code: dict[str, str]) -> dict[str, Any]:
-    """The edit with the whole line for its quote when the whole line was written anew: an answer changes more of it than one phrase."""
-    text = by_code.get(str(edit.get("code", "") or "").strip().strip("[]"), "")
-    rewrite, quote = (str(edit.get(key, "") or "").strip() for key in ("rewrite", "quote"))
-    if not text or not verify_quote(text, quote, 0.75)["verified"]:
+def _whole(edit: dict[str, Any], by_code: dict[str, tuple[str, str]], anew: str = "") -> dict[str, Any]:
+    """The edit with the whole line for its quote when the whole line was written anew: an answer changes more of it than one phrase.
+
+    The line ``anew`` is one that had to be shortened, so whatever comes back is all of it.
+    """
+    code = str(edit.get("code", "") or "").strip().strip("[]")
+    label, text = by_code.get(code, ("", ""))
+    rewrite, quote = bare_line(edit.get("rewrite"), label), str(edit.get("quote", "") or "").strip()
+    if text and code == anew:
+        return {**edit, "quote": text}
+    if not text or not verify_quote(f"{label}：{text}", quote, 0.75)["verified"]:
         return edit
     # 换来缺页登记 with a reason behind it is the end of the line still, however long the reason is.
     piece = rewrite[:SAME_START] == quote[:SAME_START] != text[:SAME_START]
@@ -193,10 +207,10 @@ def said_once(edits: list[dict[str, str]]) -> list[dict[str, str]]:
 
 def answering_edits(answer: Any, question: dict[str, str], rows: list[tuple[str, str, str]], settled: str, author: str) -> list[dict[str, str]]:
     """The rewritten lines of one answer, each with a line that exists and a quote from it."""
-    edits, by_code = answer.get("edits") if isinstance(answer, dict) else None, {code: text for code, _label, text in rows}
+    edits, by_code = answer.get("edits") if isinstance(answer, dict) else None, {code: (label, text) for code, label, text in rows}
     # What made him ask is proof enough, and the line it stands in is never too short to be one.
-    fact = by_code.get(question["code"], question["quote"])
-    raw = {"conflicts": [{**_whole(item, by_code), "fact": fact} for item in edits or [] if isinstance(item, dict)]}
+    fact, anew = by_code.get(question["code"], ("", question["quote"]))[1], question.get("anew", "")
+    raw = {"conflicts": [{**_whole(item, by_code, anew), "fact": fact} for item in edits or [] if isinstance(item, dict)]}
     return accepted_conflicts(raw, rows, settled, room=ROOM, author=author)
 
 

@@ -160,6 +160,15 @@ def test_he_has_to_point_at_the_line_that_made_him_ask():
     assert any(code.startswith("ending_state") for code, _label, _text in alone) and not any(code.startswith("ending_state") for code, _label, _text in rows)
 
 
+def test_what_the_bracket_says_of_a_chapter_can_be_asked_about():
+    bound = "第10章事件（定波七年七月初十；这一章必须写成：钟四娘拿前两回小潮（六月里的两次）水痕验过他报得早）"
+    rows = [("10.scene", "第10章现场", "旧闸口的石阶"), ("10.event", bound, "宋九劝钟四娘停工，她当场照做"), ("11.event", "第11章事件", "廖三来收账")]
+    small = {"code": "10.event", "quote": "钟四娘拿前两回小潮（六月里的两次）水痕验过他", "ask": "前两回小潮是哪天的事，前面哪一章讲过？", "why": "没有讲过。"}
+    steps = {"code": "[10.event]", "quote": "旧闸口的石阶", "ask": "石阶在水底下，他站在哪里记？", "why": "潮水没过它。"}
+    asked = usable_questions({"questions": [small, steps, {**steps, "code": "11.event"}, {**steps, "code": "第三场"}]}, rows)
+    assert [item["code"] for item in asked] == ["10.event", "10.scene", "10.scene"], "and a line next to the named one is found by its words"
+
+
 def test_a_plan_nobody_could_listen_to_stays_as_it_was():
     bible, volumes, notes, asked = _hear(ValueError("断了"))
     assert bible == BIBLE and volumes == VOLUMES and len(asked) == 1 and "没有人把大纲从头听一遍" in notes[0]
