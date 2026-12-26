@@ -33,7 +33,7 @@ from app.story.continuity_state import (
 )
 from app.story.evidence import number_draft
 from app.story.memory_extraction import MEMORY_STAGES
-from app.writing.worn_words import worn_words, worn_words_note
+from app.writing.worn_words import light_touches, worn_words, worn_words_note
 
 DRAFT = (
     "天刚亮，宋九走进潮房。\n他把铜钥匙交给陈书手。\n陈书手当面写了收据，两人各按了手印。\n"
@@ -434,3 +434,13 @@ def test_worn_gestures_and_silences_are_named_with_their_counts():
     note = worn_words_note(project, 3)
     assert "“左手”36次" in note and "36 次" in note
     assert worn_words_note(_project(3), 3) == ""
+
+
+def test_movements_that_only_fill_a_pause_are_counted_outside_speech():
+    project = _project(3)
+    for chapter in project["chapters"][:3]:
+        chapter["content"] = "他顿了一下，把门推开，外面的雨已经停了，巷子里没有人走动。“你看了一眼就知道？”她应了一声，转身去取灯。" * 6
+    assert light_touches(project, 3) == (36, ["顿了一下", "应了一声"])
+    assert "垫场的小动作写了 36 次，比如“顿了一下”“应了一声”" in worn_words_note(project, 3)
+    project["chapters"][0]["content"] = project["chapters"][1]["content"] = "他把门推开，外面的雨已经停了，巷子里没有人走动。" * 120
+    assert light_touches(project, 3) == (0, [])

@@ -8,6 +8,7 @@ with the counts, and nothing here lowers a score.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any
 
 WINDOW = 3
@@ -20,8 +21,12 @@ SILENCES = (
     "没答", "没接", "没说话", "没作声", "没吭声", "没应", "没再说", "没再问", "没开口", "没抬头",
     "没有回答", "没有说话", "没看他", "没看她", "沉默",
 )
+# 顿了一下, 看了一眼, 应了一声: nothing happens, and it stands between any two lines of speech.
+_LIGHT = re.compile(r"[\u4e00-\u9fff]了(?:一下|两下|一眼|一声|一会儿|一息|片刻|一阵)")
+_SPOKEN = re.compile(r"“[^”]*”|「[^」]*」")
 GESTURE_DENSITY = 1.0
 SILENCE_DENSITY = 1.4
+LIGHT_DENSITY = 3.0
 MIN_COUNT = 8
 MAX_WORDS = 4
 
@@ -42,6 +47,18 @@ def worn_words(project: dict[str, Any], index: int) -> tuple[list[tuple[str, int
     return worn[:MAX_WORDS], silences if silences >= MIN_COUNT and silences / thousands >= SILENCE_DENSITY else 0
 
 
+def light_touches(project: dict[str, Any], index: int) -> tuple[int, list[str]]:
+    """``(count, the commonest ones)`` of the movements that only fill a pause; ``(0, [])`` when in measure."""
+    text = "".join(
+        _SPOKEN.sub("", str(item.get("content", ""))) for item in project.get("chapters", [])[max(0, index - WINDOW):index]
+        if isinstance(item, dict)
+    )
+    found = _LIGHT.findall(text)
+    if len(found) < MIN_COUNT or len(found) < LIGHT_DENSITY * len(re.sub(r"\s", "", text)) / 1000:
+        return 0, []
+    return len(found), [word for word, _count in Counter(found).most_common(3)]
+
+
 def worn_words_note(project: dict[str, Any], index: int) -> str:
     worn, silences = worn_words(project, index)
     lines = []
@@ -55,5 +72,11 @@ def worn_words_note(project: dict[str, Any], index: int) -> str:
         lines.append(
             f"最近几章用“没答话、没抬头、沉默”之类收住对话 {silences} 次。本章让人物把话说出来："
             "答偏、反问、岔开、讨价还价都行，只在真正要紧的一处留白。"
+        )
+    count, common = light_touches(project, index)
+    if count:
+        lines.append(
+            f"最近几章垫场的小动作写了 {count} 次，比如“{'”“'.join(common)}”。对话中间、段落收尾处的这类动作，本章能删就删；"
+            "留下来的要让事情变样：东西换了地方、话被打断、别人看出了什么。"
         )
     return "\n".join(lines)
