@@ -13,6 +13,7 @@ from app.llm.providers import settings_for_workload
 from app.writing.craft_settings import craft_setting
 from app.review.experience_bank import experience_hints, experience_summary, record_audit_issues
 from app.story.hook_ledger import outstanding_debts, record_chapter_hook, settle_hooks
+from app.story.memory_check import check_summary
 from app.story.memory_extraction import memory_time_budget as _memory_time_budget
 from app.llm.errors import planning_exception_detail
 from app.planning.rolling_replan import apply_replan_changes, rolling_replan
@@ -226,14 +227,14 @@ def install(ctx: DirectorContext) -> None:
         return project
 
     async def _director_chapter_memory(
-        project: dict[str, Any], chapter: dict[str, Any], draft: str
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], draft: str
     ) -> dict[str, Any]:
         timeout = _director_memory_timeout()
         try:
             # The inner staged extractor gets a slightly shorter budget so it
             # returns finished stages instead of being cancelled by wait_for.
             with _memory_time_budget(max(30.0, timeout - 15.0)):
-                return await asyncio.wait_for(
+                memory = await asyncio.wait_for(
                     chapter_memory(
                         ChapterActionRequest(
                             project=project, chapter_id=chapter["id"], draft=draft,
@@ -247,6 +248,9 @@ def install(ctx: DirectorContext) -> None:
                 project, chapter, draft,
                 f"完整记忆提取超过 {int(timeout)} 秒；已保留正文并使用本地基础摘要",
             )
+        if corrected := check_summary(memory):
+            _director_event(task, f"《{chapter.get('title', '')}》的记忆对着正文核对过一遍：{corrected}")
+        return memory
 
     ctx.register(
         _writer_model,

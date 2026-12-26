@@ -126,6 +126,14 @@ def test_a_removed_paragraph_leaves_no_hole():
     assert "\n\n" not in text
 
 
+def test_new_paragraphs_stand_as_far_apart_as_the_old_ones():
+    edit = _edit("P5-S2", "远处有人喊了一声。\n“谁在台上？”\n　　没有人应。")
+    text, _applied, _problems = apply_edits(DRAFT, [edit])
+    assert text.endswith("远处有人喊了一声。\n\n“谁在台上？”\n\n　　没有人应。")
+    single = DRAFT.replace("\n\n", "\n")
+    assert "\n\n" not in apply_edits(single, [edit])[0]
+
+
 # --- what is asked ----------------------------------------------------------------
 
 def test_findings_carry_their_places_and_what_is_right():

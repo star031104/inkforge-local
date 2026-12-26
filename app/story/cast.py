@@ -20,6 +20,8 @@ _STAGE = (
 )
 # A scar does not move to the other hand; clothes, bandages and tiredness do change.
 _MARK = re.compile(r"疤|痣|胎记|刺字|烙印|茧|盲|瞎|独眼|缺|断|瘸|跛|驼|六指|哑|聋|左撇子")
+# What a page writes behind a surname instead of the name: 裴大人, 崔伯, 周婶.
+_ADDRESS = "大人|老爷|[大二三四五六七八九][爷娘哥嫂姐叔]|先生|姑娘|娘子|夫人|小姐|太太|公子|师[傅父]|掌柜|东家|大夫|[爷公伯叔婶嫂娘姑哥姐兄弟妹婆妈头老]"
 # Where an extraction names people: part of the result, fields with one name, fields with a list.
 _PEOPLE = (
     ("character_updates", ("name",), ()),
@@ -43,6 +45,21 @@ def names_of(character: Any) -> list[str]:
     return [name for name in dict.fromkeys(
         str(value or "").strip() for value in (character.get("name"), *(aliases if isinstance(aliases, list) else []))
     ) if name]
+
+
+def named_in(character: dict[str, Any], text: str) -> bool:
+    """Whether a page names this person, by a name, by half of one, or by surname and title."""
+    office = str(character.get("role", "") or "")
+    for name in names_of(character):
+        if name in text or any(len(part) > 1 and part in text for part in re.split(r"[\s·・•]+", name)):
+            return True
+        for cut in range(1, min(3, len(name))):
+            surname, given = re.escape(name[:cut]), name[cut:]
+            if (len(given) > 1 and given in text) or re.search(f"[老小阿]{surname}|{surname}(?:{_ADDRESS})", text):
+                return True
+            if any(match[1] in office for match in re.finditer(f"{surname}(..)", text)):
+                return True
+    return False
 
 
 def on_stage(project: dict[str, Any], chapter: dict[str, Any]) -> set[str]:

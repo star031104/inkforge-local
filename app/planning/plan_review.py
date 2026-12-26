@@ -20,7 +20,7 @@ from app.story.memory import lexical_similarity
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
-SCENE_KEYS = ("place", "want", "obstacle", "choice", "outcome")
+SCENE_KEYS = ("when", "place", "want", "obstacle", "choice", "outcome")
 MAX_SCENES = 6
 CHARS_PER_SCENE = 450
 MAX_THREAD_ACTIONS = 2
@@ -43,11 +43,11 @@ REVIEW_SCHEMA = object_schema(
 
 REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计划还没有动笔，检查出了几处问题。只调整场景安排来解决它们。
 目标、阻力、转折、章末结果和各项禁令已经定稿，不能改，也不能用新的安排绕开。
-每场戏写清：在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
+每场戏写清：什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么。when 照原来的计划写，不改日子。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
 装不下的内容放进 may_defer，不要硬塞。只使用计划里已经出现的人物、地点和物品。每个字段不超过60字。
 means_kind 写调整后本章主要靠什么推进，从这些里选一个：""" + "、".join(MOVE_KINDS) + """。
-只输出 JSON：{"scenes":[{"place":"","want":"","obstacle":"","choice":"","outcome":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
+只输出 JSON：{"scenes":[{"when":"","place":"","want":"","obstacle":"","choice":"","outcome":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
 
 
 def normalize_scenes(value: Any) -> list[dict[str, str]]:
@@ -70,7 +70,8 @@ def scene_beat(scene: dict[str, str]) -> str:
         f"结果：{scene.get('outcome', '')}",
     ]
     text = "；".join(part for part in parts if part)
-    return f"{scene['place']}——{text}" if scene.get("place") else text
+    where = "，".join(part for part in (scene.get("when"), scene.get("place")) if part)
+    return f"{where}——{text}" if where else text
 
 
 def scene_capacity(target_words: int) -> int:

@@ -31,6 +31,11 @@ CODE = re.compile(r"^\W*K?(\d{1,3})\W*$", re.IGNORECASE)
 UNCHANGED = "same"
 # 第三夜 goes on by itself; seventeen registers and three missing pages do not.
 _DAILY = re.compile(r"第\s*(?P<number>\d{1,3}|[一二两三四五六七八九十百廿卅]{1,5})\s*个?(?:夜|晚|天|日|宿)")
+# Work done anew every night or day, and how often so far: 每夜测三组，已测两夜.
+_EACH = re.compile(r"每(?:天|日|夜|晚)|夜夜|天天|日日|逐[日夜]|一[天日夜晚]都?不(?:能|可|许|得|准)?(?:断|停|落|缺|少|误)")
+_TIMES = re.compile(
+    r"(?<![第差剩要限够凑\d一二两三四五六七八九十百廿卅])(?P<number>\d{1,3}|[一二两三四五六七八九十百廿卅]{1,5})\s*个?(?:夜|晚|天|日)"
+)
 LINES = 12
 # Without a deadline, a matter nobody has touched for this many chapters is no longer pressing.
 QUIET_CHAPTERS = 10
@@ -150,6 +155,22 @@ def _count_text(item: dict[str, Any], today: str) -> str:
     return f"{item.get('date')}数到第 {count}，照每天都算，今天是第 {count + passed}"
 
 
+def _daily_text(item: dict[str, Any], today: str) -> str:
+    """Work for every night that the pages have passed over for some days."""
+    passed = days_between(item.get("date"), today) or 0
+    progress = str(item.get("progress", "") or "")
+    each = _EACH.search(f"{item.get('what')} {progress}")
+    if passed < 2 or not each or running_count(item):
+        return ""
+    unit = "夜" if re.search("[夜晚]", each[0]) else "天"
+    done = _TIMES.search(progress)
+    most = f"，最多做到第 {read_number(done['number']) + passed} {unit}" if done else ""
+    return (
+        f"从{item['date']}到今天过了 {passed} 天，中间这几{unit}做没做，正文没有交代：本章要带一句，"
+        f"是照做了{most}，还是断了、为什么"
+    )
+
+
 def matter_line(item: dict[str, Any], today: str) -> str:
     where = f"第{item.get('set_chapter') or item.get('chapter_number')}章"
     if item.get("set_date"):
@@ -162,7 +183,7 @@ def matter_line(item: dict[str, Any], today: str) -> str:
         parts.append(due)
     if item.get("progress"):
         parts.append(f"到第{item.get('chapter_number')}章：{item['progress']}")
-    if counted := _count_text(item, today):
+    if counted := _count_text(item, today) or _daily_text(item, today):
         parts.append(counted)
     return "；".join(parts)
 

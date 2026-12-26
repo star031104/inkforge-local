@@ -193,10 +193,12 @@ def test_only_a_check_that_asks_for_it_reasons_first():
 
 def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     calls: list[tuple[bool, int, float]] = []
+    asked: list[list[dict]] = []
     replies: list = []
 
-    async def fake(_settings, _messages, *, options=None, max_tokens, timeout_seconds, **_kwargs):
+    async def fake(_settings, messages, *, options=None, max_tokens, timeout_seconds, **_kwargs):
         calls.append((bool(options and options.think), max_tokens, timeout_seconds))
+        asked.append(messages)
         reply = replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -204,6 +206,7 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
 
     def ask(settings: dict = DEEPSEEK, think: str = structured_output.CHECK, **extra):
         calls.clear()
+        asked.clear()
         return asyncio.run(structured_output.structured_completion(
             settings, [{"role": "user", "content": "核对"}], max_tokens=1000, timeout_seconds=60, temperature=0.1, think=think, **extra,
         ))
@@ -214,7 +217,11 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     replies[:] = ['{"ok": 1}']
     assert ask(think_tokens=structured_output.LONG_READ_TOKENS)[0] and calls[0][1] == 1000 + structured_output.LONG_READ_TOKENS
     replies[:] = [ModelOutputTruncatedError("到上限"), '{"ok": 2}']
-    assert ask()[0] == {"ok": 2} and [call[0] for call in calls] == [True, False] and calls[1][1] < 2000
+    result, warnings = ask()
+    assert result == {"ok": 2} and [call[0] for call in calls] == [True, True] and calls[0] == calls[1]
+    assert asked[0] == asked[1][:-1] and asked[1][-1]["content"] == structured_output.COME_TO_AN_ANSWER and "重想一次" in warnings[0]
+    replies[:] = [ModelOutputTruncatedError("到上限"), ModelOutputTruncatedError("到上限"), '{"ok": 2}']
+    assert ask()[0] == {"ok": 2} and [call[0] for call in calls] == [True, True, False] and calls[2][1] < 2000
     for stalled in (httpx.ReadTimeout("停住了"), asyncio.TimeoutError()):
         replies[:] = [stalled, '{"ok": 6}']
         result, warnings = ask()

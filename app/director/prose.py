@@ -71,6 +71,18 @@ def _by_scene(project: dict[str, Any], config: dict[str, Any]) -> bool:
     return setting == "always" or (setting == "auto" and not is_local_endpoint(project.get("settings", {})))
 
 
+def time_passed(scenes: list[dict[str, str]], number: int) -> str:
+    """A word on the time between two scenes: a day nobody mentions reads as the same morning."""
+    now = scenes[number - 1].get("when", "")
+    before = scenes[number - 2].get("when", "") if number > 1 else "上一章结尾"
+    if not now or now == before:
+        return ""
+    return (
+        f"这一场的时候是“{now}”，前面是“{before or '更早'}”。开头让读者看得出时间：同一天里带一个词就够；"
+        "隔了一夜或更久，用一两句写出中间过了几天、做了什么，不能让人以为还是同一天。"
+    )
+
+
 def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: int) -> str:
     """What to write now, and where to stop."""
     lines = [
@@ -82,8 +94,10 @@ def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: in
         lines.append(
             "本章前面几场就在上文里，从它的最后一句接下去。说过的话、问过的问题、讲定的事、做完的动作都算数，"
             "不换个说法再来一遍；走开的人已经不在场，放下的东西已经不在手里。"
-            "这一场计划里如果有一件上文已经写了，跳过它往下写。"
+            "这一场计划里如果有一件上文已经写了，跳过它往下写。第一句写新的动作或话，不把上文最后一句换个说法再写一遍。"
         )
+    if passed := time_passed(scenes, number):
+        lines.append(passed)
     if number < len(scenes):
         lines.append(
             "写到这一场的结果为止。下一场才轮到的事，这里不要让它发生，也不要让人物先说出来："

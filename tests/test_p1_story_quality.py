@@ -12,7 +12,7 @@ from app.director.draft_choice import keep_first_draft
 from app.director.prose import _by_scene, scene_instruction
 from app.llm.structured_output import THINKING_TOKENS
 import app.director.service as director_runtime
-from app.planning.plan_review import improve_plan, review_plan
+from app.planning.plan_review import improve_plan, review_plan, scene_beat
 from app.review.literary_review import literary_advice, review_chapter
 from app.review.memory_settlement import _apply_director_memory
 from app.storage.project_store import ProjectStore
@@ -330,6 +330,21 @@ def test_a_scene_goes_on_from_the_last_line_and_leaves_the_next_scene_alone():
     first, last = scene_instruction("写好这一章。", SCENES, 1), scene_instruction("写好这一章。", SCENES, len(SCENES))
     assert SCENES[1]["outcome"] in first.split("下一场才轮到的事")[1] and "最后一句接下去" not in first
     assert "最后一句接下去" in last and "下一场才轮到" not in last and "章末结果就停" in last
+
+
+def test_a_scene_on_another_day_says_that_time_has_passed():
+    scenes = [
+        {"when": "五月初五天没亮", "place": "值房门口", "want": "", "obstacle": "", "choice": "认下", "outcome": "账上添一行"},
+        {"when": "五月初五天没亮", "place": "架子前", "want": "", "obstacle": "", "choice": "放回", "outcome": "铜漏归架"},
+        {"when": "五月初六清早", "place": "正间", "want": "交差", "obstacle": "", "choice": "接下差事", "outcome": "动身"},
+    ]
+    assert scene_beat(scenes[2]).startswith("五月初六清早，正间——想要交差")
+    same, later = scene_instruction("写。", scenes, 2), scene_instruction("写。", scenes, 3)
+    assert "这一场的时候是" not in same
+    assert "这一场的时候是“五月初六清早”，前面是“五月初五天没亮”" in later and "中间过了几天、做了什么" in later
+    assert "前面是“上一章结尾”" in scene_instruction("写。", scenes, 1)
+    # A plan from before scenes had a time says nothing about it.
+    assert "这一场的时候是" not in scene_instruction("写。", [{**scene, "when": ""} for scene in scenes], 3)
 
 
 @pytest.mark.parametrize(("setting", "address", "by_scene"), [

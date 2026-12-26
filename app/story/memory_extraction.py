@@ -99,7 +99,8 @@ facts 最多{facts}项，description_updates 最多{descriptions}项；importanc
         schema="""{{
   "character_updates":[{{"name":"人物名","state":"章末新状态，不超过35字","goal":"仅当本章改变了此人的当前目标时填写新目标，不超过40字","location":"章末位置","knowledge_gains":[{{"text":"此人新知道的原子信息","learned_how":"亲历/被告知/推断","certainty":"confirmed或suspected","evidence":"正文连续原句8-30字"}}],"items":"获得、失去或仍持有的重要道具","emotion":"结束时情绪","appearance_state":"仅记录衣着/伤势/伪装等可变外观","evidence":"能证明状态变化的正文连续原句8-30字"}}]
 }}
-character_updates 最多{characters}项，每人 knowledge_gains 最多{gains}项；只写本章真正发生变化的人物。""",
+character_updates 最多{characters}项，每人 knowledge_gains 最多{gains}项；只写本章真正发生变化的人物。
+只写“已有角色”名单上、本章确实露面的人。名单以外的人（杂役、伙计、只有一个称呼的人）说的话、做的事、知道的消息，不要记到名单上别的人头上。""",
         caps={"characters": 5, "gains": 2},
         state_keys=("characters",),
         max_tokens=1700,
@@ -159,7 +160,7 @@ item_updates 最多{items}项，injury_updates 最多{injuries}项；只写本�
 }}
 只记三类事：
 1. 有期限的：谁限谁几日之内办成什么，约好哪一天来。正文写几日就填 days（三日之内填 3），写了哪一天就填 due。
-2. 要办好几章的活：抄写、测量、修补、查找、筹钱，progress 写到章末的进度，册数、页数、户数都写在这里。
+2. 要办好几章的活：抄写、测量、修补、查找、筹钱，progress 写到章末的进度，册数、页数、户数都写在这里。每夜、每天都要做一回的，what 里写明“每夜”“每天”，progress 写明一共做了几夜、几天，中间断过的写明断了哪几夜。
 3. 每天加一的数：正文写“第三夜”“第五天”这种，count 填那个数，what 写清数的是什么；别的数目不填 count。
 输入里列出的每一件旧事都要按编号回答：本章没提到、没有变化的只写 {{"id":"K2","status":"same"}}；有进展、改了期限的照抄编号写全；办完了、交出去了、用不着再办了的写 done 或 dropped，并写 evidence。
 新的事先和旧事比一比，只是换了说法的就用旧编号。新的事最多{matters}条。""",
@@ -208,6 +209,11 @@ def memory_time_budget(seconds: float) -> Iterator[None]:
         yield
     finally:
         _MEMORY_DEADLINE.reset(token)
+
+
+def memory_deadline() -> float | None:
+    """The deadline of the :func:`memory_time_budget` around this call."""
+    return _MEMORY_DEADLINE.get()
 
 
 def _halved(caps: dict[str, int]) -> dict[str, int]:
@@ -327,7 +333,7 @@ async def extract_staged_memory(
     warnings: list[str] = []
     report: list[dict[str, Any]] = []
     if deadline is None:
-        deadline = _MEMORY_DEADLINE.get()
+        deadline = memory_deadline()
     if only is not None:
         selected = {str(name) for name in only}
         stages = tuple(stage for stage in stages if stage.name in selected)

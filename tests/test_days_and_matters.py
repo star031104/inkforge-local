@@ -159,6 +159,24 @@ def test_only_nights_and_days_count_on_by_themselves():
     assert "今天是第 13" in next(line for line in lines if "守夜" in line)
 
 
+@pytest.mark.parametrize(("what", "progress", "today", "said"), [
+    # 初六做到两夜，初九：初六、初七、初八三夜没有交代。
+    ("每夜翻墙到墙根测三组水位", "已测两夜六组", "定波七年五月初九", "中间这几夜做没做，正文没有交代：本章要带一句，是照做了，最多做到第 5 夜"),
+    ("天天去码头问船", "还没有消息", "定波七年五月初九", "中间这几天做没做，正文没有交代：本章要带一句，是照做了，还是断了"),
+    ("每夜测水位，要够十五夜", "还差十三夜", "定波七年五月初九", "是照做了，还是断了"),
+    # 昨天才写过，今天不必再提。
+    ("每夜翻墙到墙根测三组水位", "已测两夜六组", "定波七年五月初七", ""),
+    # 不是每天都要做的事。
+    ("把十七册旧簿搬走", "搬了两天，搬完九册", "定波七年五月初九", ""),
+])
+def test_work_of_every_night_asks_what_became_of_the_nights_nobody_wrote(what, progress, today, said):
+    memory: dict = {}
+    chapter = _chapter(3, "定波七年五月初六", "两夜偷测，六组数。")
+    assert _settle(memory, chapter, 3, {"what": what, "progress": progress, "count": 0, "evidence": "两夜偷测，六组数"}) == []
+    line = render_matters(_project([_chapter(1), _chapter(2), chapter, _chapter(4, today)], memory=memory), 3, today)
+    assert said in line and ("正文没有交代" in line) == bool(said)
+
+
 def test_every_old_matter_is_answered_for_and_none_pushes_out_a_new_one():
     stage = next(item for item in MEMORY_STAGES if item.name == "matters")
     old = [{"id": f"K{number}", "status": "same"} for number in range(1, 9)]

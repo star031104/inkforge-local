@@ -39,6 +39,7 @@ _WEIGHT = {"high": "重", "medium": "中", "low": "轻"}
 _ID = re.compile(r"P(\d+)\s*-\s*S(\d+)", re.IGNORECASE)
 _MARKER = re.compile(r"[\[【]?P\d+\s*-\s*S\d+[\]】]?", re.IGNORECASE)
 _SPACE = re.compile(r"\s+")
+_BREAKS = re.compile(r"[ \t　]*\n(?:[ \t　]*\n)*")
 _WORDS = re.compile(r"\W+")
 
 _TEXT = {"type": "string"}
@@ -58,7 +59,7 @@ EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的
 2. 一处改了，后面受它牵连的句子一起改。东西换了样子，人换了位置，某句话没有说过，后文就不能再照原来的写。
 3. 用最少的改动。能换几个字就不重写整句，能删一句就不补一段。
 4. 给了“以此为准”的，正文和它不合的说法一律照它改正，写得像本来就是这样，不解释，不补来历。
-5. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。
+5. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。
 6. 这一章要做到的事不能改没；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
 7. 标着“轻”的问题，如果改起来要牵动好几处，就不改。
 每处改动写成 edits 里的一条。from 和 to 是要换掉的第一句和最后一句的编号，只换一句就写同一个编号；text 是换上去的完整文字。
@@ -263,6 +264,7 @@ def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]]
     """``(new draft, edits put in, problems)``; an edit with a problem is left out."""
     units = split_draft_units(draft)
     order = {unit_id: position for position, (unit_id, _start, _sentence) in enumerate(units)}
+    gap = "\n\n" if re.search(r"\n[ \t　]*\n", draft) else "\n"
     read = [_read_edit(raw, units, order) for raw in edits]
     problems = [problem for _row, problem in read if problem]
     rows: list[dict[str, Any]] = []
@@ -275,6 +277,9 @@ def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]]
     kept: list[dict[str, Any]] = []
     for row in rows:
         old = draft[row["start"]:row["end"]]
+        if all(found.count("\n") > 1 for found in _BREAKS.findall(old)):
+            # A new paragraph stands as far from its neighbours as the others do.
+            row["text"] = _BREAKS.sub(gap, row["text"])
         row["text"] = _without_echo(row["text"], draft[:row["start"]], draft[row["end"]:])
         if kept and kept[-1]["last"] + 1 == row["first"]:
             row["text"] = _without_echo(row["text"], kept[-1]["text"], "")
@@ -303,7 +308,6 @@ def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]]
     if sum(row["end"] - row["start"] for row in rows) > MAX_SHARE * len(draft):
         return draft, [], [*problems, "换掉的文字超过了全章的一半，只改和问题有关的句子"]
     # A paragraph that was taken out leaves its empty lines behind.
-    gap = "\n\n" if re.search(r"\n[ \t　]*\n", draft) else "\n"
     return re.sub(rf"[ \t　]*\n(?:[ \t　]*\n){{{len(gap)},}}", gap, text).strip(), rows, problems
 
 

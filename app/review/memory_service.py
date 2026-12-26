@@ -32,6 +32,7 @@ from app.review.contracts import ensure_contracts, scan_contracts
 from app.writing.craft_settings import craft_setting
 from app.review.editorial_policy import _audit_issues
 from app.story.hook_ledger import record_chapter_hook, settle_hooks
+from app.story.memory_check import check_memory
 from app.story.memory_extraction import (
     CHAPTER_MEMORY_COMPACT_PROMPT,
     build_stage_inputs,
@@ -333,6 +334,7 @@ def install_memory_routes(ctx: Any) -> None:
                 state_blocks,
                 completion=structured_completion,
             )
+            result = await check_memory(project, content, shared_context, result, completion=structured_completion)
             return extracted(result)
         except Exception as exc:
             if recoverable_model_error(exc):

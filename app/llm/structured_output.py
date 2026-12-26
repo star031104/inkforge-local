@@ -35,6 +35,9 @@ THINKING_TOKENS = 32000
 # For a call that reads a whole volume: a quarter of those used up the usual room and had no answer.
 LONG_READ_TOKENS = 60000
 MIN_THINKING_TOKENS = 4000
+COME_TO_AN_ANSWER = (
+    "上一次你一直在想，到了长度上限还没有写出答案。这一次先挑出最要紧的几处，每处想清楚就往下走，不要来回推翻，然后直接写出完整的 JSON。"
+)
 THINKING_SECONDS = 420
 
 
@@ -208,11 +211,23 @@ async def structured_completion(
                 options=None, **kwargs,
             )
 
+    async def first_answer() -> str:
+        try:
+            return await ask(messages, temperature=temperature, max_tokens=max_tokens + room)
+        except ModelOutputTruncatedError:
+            if not room:
+                raise
+            # Told so, it mostly comes to an end, and a check that has reasoned
+            # is worth far more than the plain answer that is left after this.
+            warnings.append("想到长度上限还没有写出答案，已提醒后重想一次")
+            reminder = {"role": "user", "content": COME_TO_AN_ANSWER}
+            return await ask([*messages, reminder], temperature=temperature, max_tokens=max_tokens + room)
+
     if max_tokens < requested_tokens:
         warnings.append(f"保留全部输入，按剩余上下文将本批输出预算调整为 {max_tokens} tokens")
     try:
         try:
-            raw = await ask(messages, temperature=temperature, max_tokens=max_tokens + room)
+            raw = await first_answer()
         except (httpx.TimeoutException, asyncio.TimeoutError):
             if not room:
                 raise
@@ -246,7 +261,7 @@ async def structured_completion(
         })
         truncated = isinstance(first_error, ModelOutputTruncatedError)
         if truncated and room:
-            # It reasoned up to the limit; the answer itself was never too long.
+            # It reasoned up to the limit twice; the answer itself was never too long.
             room, truncated = 0, False
             schema_state["options"] = options and replace(options, think=False)
         # A truncated answer needs real headroom, not +256 tokens: double the

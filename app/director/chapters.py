@@ -234,7 +234,7 @@ def install(ctx: DirectorContext) -> None:
         if provisional:
             chapter["memory_status"] = "provisional_pending"
         try:
-            memory = await _director_chapter_memory(project, chapter, draft)
+            memory = await _director_chapter_memory(task, project, chapter, draft)
             _apply_director_memory(project, chapter, memory)
             await _director_repair_memory(task, project, chapter)
             if settle_ledger:
@@ -341,7 +341,7 @@ def install(ctx: DirectorContext) -> None:
                         task = _save_director_task(
                             task, f"第 {index + 1} 章正文已保存，正在补全剧情记忆"
                         )
-                        memory = await _director_chapter_memory(project, chapter, draft)
+                        memory = await _director_chapter_memory(task, project, chapter, draft)
                         _apply_director_memory(project, chapter, memory)
                         await _director_repair_memory(task, project, chapter)
                         chapter["memory_status"] = "committed"
@@ -767,7 +767,7 @@ def install(ctx: DirectorContext) -> None:
                     task = _save_director_task(
                         task, f"第 {index + 1} 章正文已写入作品，正在提取剧情记忆", "success"
                     )
-                    memory = await _director_chapter_memory(project, chapter, draft)
+                    memory = await _director_chapter_memory(task, project, chapter, draft)
                     memory_warnings = list(memory.get("warnings", [])) if isinstance(memory, dict) else []
                     _apply_director_memory(project, chapter, memory)
                     await _director_repair_memory(task, project, chapter)

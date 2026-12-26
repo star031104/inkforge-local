@@ -700,6 +700,7 @@ def _apply_director_memory(
         ],
         "knowledge_ids": projected_knowledge_ids,
         "warnings": list(warnings),
+        **({"memory_check": deepcopy(result["memory_check"])} if any((result.get("memory_check") or {}).values()) else {}),
     }
     finish_memory_rebuild(project, chapter)
     execution = chapter.setdefault("execution", {})
@@ -851,6 +852,7 @@ async def repair_incomplete_memory(
     Returns ``{"status": "noop" | "repaired" | "partial", "stages": [...],
     "remaining": [...], "warnings": [...]}``.
     """
+    from app.story.memory_check import check_memory
     from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs, extract_staged_memory, settled_block
 
     index, chapter = next(
@@ -904,6 +906,9 @@ async def repair_incomplete_memory(
         completion=completion,
         deadline=deadline,
         only=stages,
+    )
+    result = await check_memory(
+        project, content, shared_context, result, completion=completion, settings=settings, deadline=deadline,
     )
     previous = deepcopy(chapter.get("settlement") or {})
     previous_summary = str(chapter.get("summary", ""))

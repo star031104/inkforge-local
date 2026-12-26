@@ -91,6 +91,8 @@ def test_repair_reruns_only_failed_stages_and_clears_flags():
     async def fake(settings, messages, **kwargs):
         instruction = messages[-1]["content"]
         calls.append(instruction)
+        if "核对已经记下的内容" in instruction:
+            return {"wrong": [], "missing": []}, []
         assert "原子事实" in instruction
         return {"facts": [{"text": "桌上有一封盖火漆的信", "tags": ["林默"], "importance": 3,
                            "confidence": "confirmed", "visibility": "objective",
@@ -98,7 +100,7 @@ def test_repair_reruns_only_failed_stages_and_clears_flags():
 
     report = asyncio.run(repair_incomplete_memory(project, "c1", completion=fake))
     assert report["status"] == "repaired" and report["stages"] == ["facts"] and report["remaining"] == []
-    assert len(calls) == 1
+    assert len(calls) == 2 and "事实：桌上有一封盖火漆的信" in calls[1]
     settlement = chapter["settlement"]
     assert settlement["content_hash"]
     assert settlement["incomplete_stages"] == []
