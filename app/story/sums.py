@@ -121,7 +121,7 @@ def work_sums(project: dict[str, Any], table: str) -> list[str]:
             left = days_between(fixed[0][0], due) if due else None
             lines[said] = f"{said}：照“{row}”算，要做 {days} 天工" + (
                 f"；从{fixed[0][0]}到{due}只有 {left} 天，光靠工钱凑不齐：钱从哪里来、拿什么换的要写明白，"
-                "对方为什么肯认也要说得通；没有这样的来路，就写成到期没有还清，那天他当场拿什么顶、失去什么、还欠多少"
+                "对方为什么肯认也要说得通；没有这样的来路，就写成到期没有还清，那天他当场拿什么顶（对方真用得着的，不是随手一件旧物）、失去什么、还欠多少"
                 if left and 0 < left < days else ""
             )
     return list(lines.values())[:MOST_SUMS]

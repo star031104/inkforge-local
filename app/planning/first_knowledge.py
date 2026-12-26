@@ -12,7 +12,9 @@ just woken up in another man's life has nothing from hearsay: his debts, his
 office and the laws of the place come to him on the page, and until then he
 wants nothing that follows from them.  Whose life it is he keeps to himself:
 a model asked what six other people learn later writes six times that they
-find him out.
+find him out.  What he thinks of the others is written for the whole book as
+well (敬他修塘不要命，又疑他签字压数, on the morning before he has met the man),
+and the writer of the first chapter reads it: it is put back to that day too.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ from app.planning.author_facts import drop_conflicts, person_for, person_lines
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_FIRST_KNOWLEDGE_PROMPT
 from app.planning.validation import _chinese_bigrams
+from app.story.cast import names_of
 from app.story.core_facts import CHOICE
 from app.story.lead_names import taken_over
 
@@ -34,6 +37,7 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 SHORTEST, LONGEST = 4, 140
 MAX_LATER, LATER_LENGTH = 6, 60
 STATE_LENGTH, GOAL_LENGTH = 70, 50
+TIES_LENGTH = 200
 # How many words of a wish have to come from a life he has only just entered.
 BORROWED_WISH = 3
 FIRST_WISH = "先弄清楚自己在哪里、成了谁，不让人看出不对"
@@ -57,7 +61,7 @@ _TEXT = {"type": "string"}
 FIRST_KNOWLEDGE_SCHEMA = object_schema({
     "people": {"type": "array", "items": object_schema(
         {
-            "name": _TEXT, "later": {"type": "array", "items": _TEXT}, "goal": _TEXT, "state": _TEXT,
+            "name": _TEXT, "later": {"type": "array", "items": _TEXT}, "ties": _TEXT, "goal": _TEXT, "state": _TEXT,
             "knows": {"type": "array", "items": object_schema(
                 {"fact": _TEXT, "how": {"type": "string", "enum": [LIVED, HEARD, DAILY, HERE]}},
             )},
@@ -69,6 +73,7 @@ FIRST_KNOWLEDGE_SCHEMA = object_schema({
 def _listed(cards: list[dict[str, Any]]) -> str:
     return "\n".join(
         f"- {item['name']}（{str(item.get('role', ''))[:40]}）｜开篇所知：{item.get('knowledge') or '没写'}｜现状：{str(item.get('state', ''))[:80]}"
+        f"｜和别人：{str(item.get('relationships', '') or '没写')[:TIES_LENGTH]}"
         for item in cards
     )
 
@@ -155,6 +160,13 @@ class _Arrival:
         return "".join(part for part in _SENTENCES.findall(str(text or "")) if not self.unknown([(part, LIVED)]))
 
 
+def _ties(card: dict[str, Any], given: dict[str, Any], strangers: list[str]) -> str:
+    """How he stands with the others on that day.  ``strangers`` are the names nobody has yet given a face for him."""
+    before, said = str(card.get("relationships", "") or "").strip(), given.get("ties")
+    text = said.strip() if isinstance(said, str) and len(said.strip()) <= max(TIES_LENGTH, len(before)) else before
+    return "".join(part for part in _SENTENCES.findall(text) if not any(name in part for name in strangers)).strip()
+
+
 async def settle_first_knowledge(
     project: dict[str, Any], config: dict[str, Any], cards: list[dict[str, Any]], facts: dict[str, Any], completion: Completion,
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -196,7 +208,7 @@ async def settle_first_knowledge(
                     f"【各人的人物卡】\n{_listed(asked)}",
                 ) if part)},
             ],
-            temperature=0.1, max_tokens=2400, timeout_seconds=180, workload="planning", schema=FIRST_KNOWLEDGE_SCHEMA,
+            temperature=0.1, max_tokens=3200, timeout_seconds=180, workload="planning", schema=FIRST_KNOWLEDGE_SCHEMA,
             validate=validate, think=CHECK,
         )
     except Exception as exc:  # noqa: BLE001 - the cards are usable as they are
@@ -215,6 +227,9 @@ async def settle_first_knowledge(
             goal, state, _wrong = arrival.first(_given(result, arrival.name))
             state = _BY_WHOM.sub(r"\1了", state)
             card = {**card, "first_goal": goal, "state": state or card.get("state", ""), "secrets": arrival.own_secrets(card.get("secrets"))}
+        if known:
+            strangers = [name for other in cards if other is not card and arrived for name in names_of(other)]
+            card = {**card, "relationships": _ties(card, _given(result, str(card.get("name", ""))), strangers)}
         public, hidden = person_lines(facts, person_for(facts, str(card.get("name", ""))))
         if not arrived and not any(arrival.finds_out(line) for line in public + hidden):
             later = [line for line in later if not arrival.finds_out(line)]

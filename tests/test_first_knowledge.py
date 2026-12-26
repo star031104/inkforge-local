@@ -116,6 +116,37 @@ def test_a_man_in_another_mans_life_has_nothing_from_hearsay():
     assert "目标：还清欠账，查清旧潮簿" in later
 
 
+def test_what_he_thinks_of_the_others_is_put_back_to_the_first_day():
+    """敬他修塘不要命，又疑他签字压数: the writer of chapter 1 read that about a man he had not met yet."""
+    cards = [
+        {**CARDS[0], "relationships": "对崔守拙，觉得他像知道什么。欠着自己一个道歉。"},
+        {**CARDS[1], "relationships": "对宋九，心里有愧，后来替他作证。对豆子，捡来养大的。"},
+        {"name": "豆子", "role": "挂灯的孩子", "knowledge": "台阶有四十一级", "relationships": "对崔守拙，叫得亲。"},
+    ]
+    people = [
+        {**ANSWER["people"][0], "ties": "对崔守拙，觉得他像知道什么。欠着自己一个道歉。"},
+        {**ANSWER["people"][1], "ties": "对宋九，心里有愧。对豆子，捡来养大的。"},
+        {"name": "豆子", "knows": "台阶有四十一级", "later": []},
+    ]
+
+    async def completion(_settings, messages, *, validate, **_options):
+        assert "和别人：对宋九，心里有愧，后来替他作证" in messages[-1]["content"]
+        validate({"people": people})
+        return {"people": people}, []
+
+    def settle(seed):
+        return [card["relationships"] for card in asyncio.run(settle_first_knowledge({"settings": {}}, {"seed": seed}, cards, FACTS, completion))[0]]
+
+    arrived = "孟川是水文站观测员。他醒来时成了书手宋九。崔守拙是守台人。"
+    cards[0].update(name="孟川", aliases=["宋九"])
+    people[0]["name"] = "孟川"
+    assert settle(arrived) == ["欠着自己一个道歉。", "对宋九，心里有愧。对豆子，捡来养大的。", "对崔守拙，叫得亲。"], (
+        "nobody here has a face for him yet; without an answer a card stays as it is"
+    )
+    people[1]["ties"] = "他" * 300
+    assert settle(arrived)[1] == cards[1]["relationships"], "an essay is no line on a card"
+
+
 def test_nobody_is_told_beforehand_who_he_really_is():
     """Six of eight cards had 宋九已换成孟川 among what they would learn; the author lets him tell one person at most."""
     seed = "孟川是水文站观测员。他醒来时成了书手宋九，欠赌坊四十贯。只有他自己知道自己是孟川。钟四娘管着六十二户盐户。"
