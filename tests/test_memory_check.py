@@ -95,6 +95,30 @@ def test_wrong_lines_are_corrected_or_taken_out_only_for_a_sentence_of_the_chapt
     assert calls[0]["messages"][1]["content"] == "SHARED" and calls[0]["think"]
 
 
+def test_a_summary_put_right_in_one_place_keeps_the_rest():
+    """Asked for the corrected summary, the checker wrote down one scene; how the lead woke was gone from the book."""
+    woke = "孟川在值房醒来，右手两指裹着布，不能弯。"
+    found = "他从衣襟夹层里摸到半块木牌，决定先照着别人活下去。"
+    summary = f"{woke}{found}裴让之来收旧簿，把架上五册全收走了。孟川跟到照壁边，答应改日再说。"
+    now = "裴让之来收旧簿，只收走六年那一册，另外四册归架"
+
+    def corrected(why: str, now: str = now, summary: str = summary) -> str:
+        def answer(result):
+            return {"wrong": [{"n": 1, "why": why, "quote": "箱里一册，架上四册，一册不少", "now": now}], "missing": []}
+
+        return run(answer, result={**extraction(), "summary": summary})[0]["summary"]
+
+    kept = f"{woke}{found}{now}。孟川跟到照壁边，答应改日再说。"
+    assert corrected("只收走一册，另外四册归架") == kept
+    # What the reason speaks of was left out on purpose.
+    assert corrected("只收走一册；孟川没有跟到照壁边，也没有答应改日再说") == f"{woke}{found}{now}。"
+    # A correction as long as the summary is the summary.
+    whole = f"{woke}他没有摸到木牌。{now}。孟川没有应声，站在照壁边看他走远。"
+    assert corrected("木牌是后来才摸到的", whole) == whole
+    # One or two sentences are written anew as a whole.
+    assert corrected("只收走一册", "裴让之只收走一册", "裴让之来收旧簿，孟川把架上的五册都交了出去。") == "裴让之只收走一册"
+
+
 def test_whoever_the_chapter_does_not_name_is_looked_for_first():
     result, calls = run({"wrong": [], "missing": []})
     assert "崔守拙（正文没有写到这个名字）·现状：劝孟川别替人答" in calls[0]["text"]

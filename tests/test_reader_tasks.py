@@ -64,6 +64,20 @@ def test_a_plan_that_leaves_it_out_is_asked_again():
     assert not [item for item in review_plan(project, 3, {**plan, "scenes": []}, 1500) if item["kind"] == "读者不明白"]
 
 
+def test_the_same_past_is_told_whole_in_one_scene_only():
+    """Two scenes of a first chapter both told how somebody had died years ago, whole and in nearly the same words."""
+    past = "六年前他晚报了二十分钟，同事没能从堤上撤下来，这件事他没有跟任何人说过"
+    scenes = [dict(scene) for scene in SCENES]
+    scenes[0]["tells"] = past
+    scenes[2]["tells"] = f"廖三催得急，他又想起{past}"
+    project, _chapter_ = _chapter()
+    plan = _plan(scenes=scenes, key_choice="认下日子，搭上自己")
+    told = [item["message"] for item in review_plan(project, 3, plan, 1500) if item["kind"] == "讲了两遍"]
+    assert len(told) == 1 and told[0].startswith("第 1 场和第 3 场要把同一件事讲给读者两遍（“廖三催得急")
+    scenes[2]["tells"] = "廖三催得急，他只把手在衣襟上擦了擦"
+    assert not [item for item in review_plan(project, 3, {**plan, "scenes": scenes}, 1500) if item["kind"] == "讲了两遍"]
+
+
 def test_a_scene_is_told_what_is_its_own_and_what_was_left_out():
     project, chapter = _chapter(scenes=_with(2, CRIME))
     scenes = chapter["plan"]["scenes"]

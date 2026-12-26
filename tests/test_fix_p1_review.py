@@ -28,7 +28,7 @@ from app.writing.antislop import (
 from app.writing.candidate_selection import judge_excerpt, pairwise_judge, select_best_candidate
 from app.review.focused_critics import BLOCK_LABELS, run_focused_critics
 from app.planning.rolling_replan import apply_replan_changes, replan_targets, rolling_replan
-from tests.test_p1_craft import replan_project
+from tests.test_p1_craft import mended, replan_project
 
 
 def run(coro):
@@ -218,18 +218,18 @@ def test_replan_keeps_plan_and_marks_it_stale(tmp_path, monkeypatch):
     monkeypatch.setattr(replan_module, "route_issues", lambda *_a: [""] * 5)
 
     async def completion(settings, messages, **kwargs):
-        return {"adjustments": [{"number": 2, "changes": {"goal": "追查残页"}}]}, []
+        return {"conflicts": [mended(2, "从烧掉了的账册里追查残页")]}, []
 
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     chapter = updated["chapters"][1]
-    assert chapter["route"]["goal"] == "追查残页"
+    assert chapter["route"]["goal"] == "从烧掉了的账册里追查残页"
     assert chapter["plan"] == {"goal": "作者写的执行计划"}
     assert chapter["plan_stale"]["fields"] == ["goal"]
 
 
 def test_replan_goes_on_behind_a_route_that_was_already_at_fault(tmp_path, monkeypatch):
     project = replan_project(tmp_path)
-    faults = {"原目标4": "", "提前完成卷目标": "第4章越界"}
+    faults = {"原目标4": "", "烧掉了账册，提前完成卷目标": "第4章越界"}
 
     def issues(_project, _volume, routes):
         return ["第1章早就有问题", *(faults.get(route["goal"], "") for route in routes[1:])]
@@ -237,13 +237,11 @@ def test_replan_goes_on_behind_a_route_that_was_already_at_fault(tmp_path, monke
     monkeypatch.setattr(replan_module, "route_issues", issues)
 
     async def completion(settings, messages, **kwargs):
-        return {"adjustments": [
-            {"number": 2, "changes": {"goal": "追查残页"}}, {"number": 4, "changes": {"goal": "提前完成卷目标"}},
-        ]}, []
+        return {"conflicts": [mended(2, "从烧掉了的账册里追查残页"), mended(4, "烧掉了账册，提前完成卷目标")]}, []
 
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     assert [item["chapter"] for item in report["changes"]] == [2]
-    assert updated["chapters"][1]["route"]["goal"] == "追查残页"
+    assert updated["chapters"][1]["route"]["goal"] == "从烧掉了的账册里追查残页"
     assert updated["chapters"][3]["route"]["goal"] == "原目标4"
     assert any("第4章的路线调整没有通过校验" in item and "越界" in item for item in report["warnings"])
 
@@ -257,7 +255,7 @@ def test_a_volume_that_cannot_be_checked_accepts_no_replan(tmp_path, monkeypatch
     monkeypatch.setattr(replan_module, "route_issues", broken)
 
     async def completion(settings, messages, **kwargs):
-        return {"adjustments": [{"number": 2, "changes": {"goal": "追查残页"}}]}, []
+        return {"conflicts": [mended(2, "从烧掉了的账册里追查残页")]}, []
 
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     assert updated is project and not report["changes"]

@@ -364,7 +364,7 @@ def test_replanning_knows_the_dates_and_what_is_already_done():
 
     async def completion(_settings, messages, **_options):
         seen.append(messages[-1]["content"])
-        return {"adjustments": []}, []
+        return {"conflicts": []}, []
 
     asyncio.run(rolling_replan(ensure_project_defaults(project), 4, {}, completion))
     for part in ("第7章｜七月初三：豆子夜里走丢｜必须写到：全塘举灯", "八月十八（官定大潮）", "潮房钥匙", "钥匙交给陈书手"):

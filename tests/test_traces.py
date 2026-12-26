@@ -15,7 +15,6 @@ from app.planning.prompts import (
     DIRECTOR_TRACE_PROMPT,
 )
 from app.planning.read_through import Reading, read_routes, read_through
-from app.planning.rolling_replan import REPLAN_SYSTEM
 from app.planning.traces import _check, one_name, rename
 from app.planning.validation import character_name_bigrams
 from app.story.deadlines import unanswered
@@ -220,7 +219,7 @@ def test_a_break_that_is_seen_has_to_be_mended():
 
 def test_what_is_hidden_is_not_taken_out_in_front_of_whom_it_is_hidden_from():
     """The officer who has the other half of the token walked in, and then the lead took his half out of the lining."""
-    for rules in (CHAPTER_PLAN_PROMPT, DIRECTOR_CHAPTER_ROUTE_PROMPT, DIRECTOR_READ_THROUGH_PROMPT, DIRECTOR_TRACE_PROMPT, REPLAN_SYSTEM):
+    for rules in (CHAPTER_PLAN_PROMPT, DIRECTOR_CHAPTER_ROUTE_PROMPT, DIRECTOR_READ_THROUGH_PROMPT, DIRECTOR_TRACE_PROMPT):
         [said] = [line for line in rules.split("。") if "藏着瞒人的" in line]
         assert "要瞒的那个人" in said or "那个人在不在场" in said
     assert "当着要瞒的人拿出来的，只换先后" in DIRECTOR_TRACE_PROMPT

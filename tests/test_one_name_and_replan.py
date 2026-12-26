@@ -74,20 +74,71 @@ def test_the_programs_own_line_does_not_make_a_route_unsound():
     assert issues[0] and issues[1:] == [""] * 3, "a fault in one route does not hide the others"
 
 
-def test_every_proposal_stands_or_falls_alone():
-    async def completion(_settings, _messages, **_options):
-        return {"adjustments": [
-            {"number": 2, "changes": {"conflict": "盐户听说他押了工钱，围着他要一起算账，钟四娘只给他一炷香。"}, "reason": "工钱已经押出去了"},
-            {"number": 3, "changes": {"goal": ROUTES[1][1], "turning_point": ROUTES[1][3], "conflict": ROUTES[1][2]}, "reason": "错"},
-            {"number": 4, "changes": {"ending_hook": "腰牌背后刻着借条上的那个号。"}, "reason": "接上借条"},
-        ]}, []
+FACT = "赵五收下宋九押出去的工钱，写了一张欠账的借条，借条上有一个号"
 
-    updated, report = asyncio.run(rolling_replan(_planned(), 0, {}, completion, window=3))
+
+def _written() -> dict:
+    """The same routes behind a first chapter that is told and booked."""
+    project = _planned()
+    project["chapters"][0]["summary"] = f"{FACT}。宋九到塘上找过钟四娘，看过她腰间的麻绳。"
+    return project
+
+
+def _replan(changes: list[dict], project: dict | None = None) -> tuple[dict, dict]:
+    async def completion(_settings, _messages, **_options):
+        return {"conflicts": changes}, []
+
+    return asyncio.run(rolling_replan(project or _written(), 0, {}, completion, window=3))
+
+
+def test_every_proposal_stands_or_falls_alone():
+    seen = "宋九到塘上找过钟四娘，看过她腰间的麻绳"
+    updated, report = _replan([
+        {"code": "2.conflict", "quote": "盐户围着他骂官府的人", "fact": FACT, "rewrite": "盐户听说他押了工钱，围着他要一起算账，钟四娘只给他一炷香。"},
+        {"code": "3.goal", "quote": ROUTES[2][1], "fact": seen, "rewrite": ROUTES[1][1]},
+        {"code": "3.turning_point", "quote": ROUTES[2][3], "fact": seen, "rewrite": ROUTES[1][3]},
+        {"code": "4.ending_hook", "quote": "刻着一个他不认得的号", "fact": FACT, "rewrite": "腰牌背后刻着借条上的那个号。"},
+    ])
     assert [item["chapter"] for item in report["changes"]] == [2, 4]
     assert updated["chapters"][1]["route"]["conflict"].startswith("盐户听说")
     assert updated["chapters"][2]["route"]["goal"] == ROUTES[2][1]
     assert updated["planning"]["volumes"][0]["chapters"][3]["ending_hook"] == "腰牌背后刻着借条上的那个号。"
     assert len(report["warnings"]) == 1 and report["warnings"][0].startswith("第3章的路线调整没有通过校验，已保留原路线：")
+
+
+def test_a_route_changes_only_where_the_written_text_no_longer_lets_it_stand():
+    goal, turn = ROUTES[1][1], ROUTES[2][3]
+    kept = {
+        "没有这样一句正文": {"code": "2.goal", "quote": "两担盐的水位", "fact": "钟四娘已经把麻绳交给了巡使院", "rewrite": goal.replace("两担盐的水位", "巡使院的一句话")},
+        "那一句说的是别的事": {"code": "2.goal", "quote": "两担盐的水位", "fact": FACT, "rewrite": goal.replace("两担盐的水位", "半夜的潮时")},
+        "为顺口整行重写": {"code": "2.goal", "quote": "到宇字塘头", "fact": FACT, "rewrite": "宋九押掉工钱以后，拿着借条上的号上塘打听，想弄清楚是谁先欠下的账。"},
+        "正文还没写到就删掉": {"code": "3.turning_point", "quote": "，没有拦他", "fact": FACT, "rewrite": turn.replace("，没有拦他", "")},
+        "只说了改哪一行": {"code": "3.goal", "quote": "", "fact": FACT, "rewrite": "宋九拿着借条上的号上塘。"},
+    }
+    for why, change in kept.items():
+        updated, report = _replan([change])
+        assert not report["changes"] and updated["chapters"][1]["route"]["goal"] == goal, why
+        assert updated["chapters"][2]["route"]["turning_point"] == turn, why
+    updated, report = _replan([{
+        "code": "2.goal", "quote": "换来她肯让他看绳结", "fact": "宋九到塘上找过钟四娘，看过她腰间的麻绳",
+        "rewrite": "宋九到宇字塘头找钟四娘，用两担盐的水位换来她把上回看过的麻绳解下来，一个结一个结说给他听。",
+    }])
+    assert updated["chapters"][1]["route"]["goal"] == "宋九到宇字塘头找钟四娘，用两担盐的水位换来她把上回看过的麻绳解下来，一个结一个结说给他听。"
+    assert report["changes"][0]["reason"] == "正文：宋九到塘上找过钟四娘，看过她腰间的麻绳"
+
+
+def test_the_planner_sees_the_routes_line_by_line():
+    seen = []
+
+    async def completion(_settings, messages, **_options):
+        seen.extend(message["content"] for message in messages)
+        return {"conflicts": []}, []
+
+    updated, report = asyncio.run(rolling_replan(_written(), 0, {}, completion, window=3))
+    assert not report["changes"] and updated["chapters"][1]["route"]["goal"] == ROUTES[1][1]
+    assert "没有写到不等于没有" in seen[0] and "conflicts 就返回空数组" in seen[0]
+    assert f"第2章《{ROUTES[1][0]}》\n[2.goal] 第2章目标：{ROUTES[1][1]}\n[2.conflict] 第2章阻力：{ROUTES[1][2]}" in seen[1]
+    assert seen[1].index("【实际已经发生】") < seen[1].index("【后面几章的路线】") < seen[1].index("[4.ending_hook]")
 
 
 # -- a planned visit ---------------------------------------------------------

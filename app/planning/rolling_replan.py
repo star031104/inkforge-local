@@ -6,6 +6,12 @@ later plans react to what was actually written keeps long stories coherent.
 After each settled chapter the director re-plans the next ``window`` unwritten
 chapters (default 3, as in novel-studio's sealed 3-chapter window):
 
+* the routes were read through as a whole and corrected before the first
+  chapter was written, so a line is changed only where the written text no
+  longer lets it stand.  Asked to "adjust" them, the model reworded fifty of
+  fifty-two windows, and struck out the notes a chapter in between was going
+  to make because nobody had written them yet.  Now it names the words that
+  fail and the written sentence that shows it, and the rest of the line stays;
 * the volume contract is never touched; only route fields
   ``goal / conflict / turning_point / ending_hook`` may change;
 * routes edited or locked by the author (``source=author`` and
@@ -20,35 +26,53 @@ chapters (default 3, as in novel-studio's sealed 3-chapter window):
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
 from typing import Any
 
-from app.llm.json_schemas import REPLAN_SCHEMA
 from app.llm.structured_output import PLAN
+from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.route_validation import breaks_author_limit, route_issues, volume_beat
+from app.planning.validation import _chinese_bigrams
 from app.story.authority_text import render_events
 from app.story.calendar import countdown_lines
+from app.story.cast import cast_names
 from app.story.chapter_moves import render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 ADJUSTABLE_FIELDS = ("goal", "conflict", "turning_point", "ending_hook")
+FIELD_NAMES = {"goal": "目标", "conflict": "阻力", "turning_point": "转折", "ending_hook": "章末"}
 
-REPLAN_SYSTEM = (
-    "你是长篇小说的分卷编辑。正文已经写到某一章，你要根据“实际发生的事”微调后面几章的路线，"
-    "让它们承接真实的结果、人物状态和新出现的问题，避免重复已经完成的事件，也不要遗漏已经埋下的线索。"
-    "只能修改 goal/conflict/turning_point/ending_hook 四个字段；不得提前完成卷目标，"
-    "不得新增卷契约之外的大事件；如果原路线仍然合适就不要改。"
-    "已经办完的交接、发现、揭穿和约定，后面的路线不得再安排一次，要写成承接它的下一步；"
-    "用到某件东西时，以“东西现在在哪”为准，不在手里的先安排去拿，拿不到就换别的办法。"
-    "藏着瞒人的东西，要瞒的那个人在场就拿不出来：路线写成当着他拿出来的，换个先后，让他晚到一步或者先走开，办成的事不变。"
-    "后面某一章要还清、凑齐、核完的数目，照现在的进度还差多少，就在中间的章里写明从哪里来、每次得多少；"
-    "“节拍”里的日期和事件是全书排好的，路线可以换做法，不能换掉它们，也不能挪到别的章。"
-    "ending_hook 写成最后看得见的一件事：谁做了什么、说了什么、什么来了；不写它意味着什么，不盘点手里还剩什么、还差多少。"
-    "只输出 JSON：{\"adjustments\":[{\"number\":章号,\"changes\":{\"goal\":\"...\"},\"reason\":\"20字内\"}]}"
-)
+REPLAN_SYSTEM = """你是长篇小说的分卷编辑。正文已经写到某一章。后面几章的路线在动笔以前就连着读过、改过好几遍，前后是扣着的。
+你只做一件事：把写出来的正文和这几章的路线对一遍，找出照不下去的那几处，只改那几处。
+
+只有这几种要改：
+1. 路线要用的东西已经不在那里，要找的人走了、伤了、闹翻了。以“东西现在在哪”为准：不在手里的先安排去拿，拿不到就换别的办法。
+2. 路线安排的交接、发现、揭穿、约定，正文里已经办完、说破、看见过了。写成承接它的下一步，不再安排一次。
+3. 路线里的数目、日子、说法和正文写出来的不一样，照正文改。后面某一章要还清、凑齐、核完的数目，照现在的进度到不了的，写明中间从哪里来、每次得多少。
+4. 正文里说定了一件事，到期的日子就在这几章里，路线却一个字也没有交代。在最合适的那一句后面添半句，写明办了没有。
+
+下面这些一律不改：
+- 只是和“节拍”、卷契约的说法不同；节拍写得更早，路线是照着它改细了的。
+- 只是没有提起上一章，或者你觉得可以写得更顺、更满。
+- 路线里的东西，正文里还没有写到。没有写到不等于没有，多半是中间那几章要做出来的，后面还要用。
+
+每改一处写四样：
+- code：方括号里的编号，照抄；
+- quote：路线里照不下去的那几个字，逐字照抄，不要抄整行；添半句的，抄它前面紧挨着的那几个字；
+- fact：正文那边让它照不下去的原话，从“实际已经发生”“已经发生过的具体事情”“东西现在在哪”里逐字照抄 8 到 60 字；找不出这样一句，就是不用改；
+- rewrite：这一行改好以后的全文。quote 以外的字原样留着；只删不补不算改，原来那件事办不成了，写明现在改成怎么办。
+不能换掉节拍里的日期和事件，不能挪到别的章，不能提前完成卷目标，也不能添出卷契约以外的大事。章末写最后看得见的一件事：谁做了什么、说了什么、什么来了；不写它意味着什么，不盘点手里还剩什么、还差多少。
+多数时候一处也不用改，conflicts 就返回空数组。
+只返回严格 JSON：{"conflicts":[{"code":"3.goal","quote":"路线里的原话","fact":"正文里的原话","rewrite":"这一行改好以后的全文"}]}"""
+
+# Of the words around the ones that fail so many stay as they were.
+KEEPS_ROUTE = 0.8
+# A line that only got shorter by so much, with fewer new words than this, lost something nobody put anything in place of.
+CUT, NEW_WORDS = 6, 4
+SHOWN_FACT = 60
 
 
 def route_fingerprint(route: dict[str, Any]) -> str:
@@ -159,6 +183,21 @@ def _beats_brief(project: dict[str, Any], volume: dict[str, Any] | None, numbers
     return "\n".join(lines)
 
 
+def proven_changes(
+    result: Any, rows: list[tuple[str, str, str]], written: str, names: Iterable[str] = ()
+) -> list[dict[str, str]]:
+    """The proposed changes a sentence of the written part calls for: it speaks of what they are about, and nothing is only struck out."""
+    known = set().union(*(_chinese_bigrams(name) for name in names))
+    taken = []
+    for item in accepted_conflicts(result, rows, written, keep=KEEPS_ROUTE):
+        before, after = _chinese_bigrams(item["before"]), _chinese_bigrams(item["after"])
+        only_cut = len(after - before) < NEW_WORDS and len(item["after"]) + CUT <= len(item["before"])
+        about = (_chinese_bigrams(item["quote"]) | (after - before)) - known
+        if not only_cut and _chinese_bigrams(item["fact"]) & about:
+            taken.append(item)
+    return taken
+
+
 async def rolling_replan(
     project: dict[str, Any],
     index: int,
@@ -175,30 +214,38 @@ async def rolling_replan(
         return project, report
     chapters = project["chapters"]
     volume = _volume_for(project, chapters[targets[0]])
-    upcoming = [
-        {"number": number + 1, **{key: chapters[number]["route"].get(key, "") for key in ("title", *ADJUSTABLE_FIELDS)}}
-        for number in targets
+    rows = [
+        (f"{number + 1}.{key}", f"第{number + 1}章{FIELD_NAMES[key]}", text)
+        for number in targets for key in ADJUSTABLE_FIELDS if (text := str(chapters[number]["route"].get(key, "") or "").strip())
     ]
+    routes_text = "\n".join(
+        "\n".join([
+            f"第{number + 1}章《{chapters[number]['route'].get('title', '')}》",
+            *(f"[{code}] {label}：{text}" for code, label, text in rows if code.startswith(f"{number + 1}.")),
+        ]) for number in targets
+    )
     from app.planning.plot_paths import chosen_path_brief  # local: plot_paths builds on this module
 
     moves = render_recent_moves(project, index + 1)
     chosen = chosen_path_brief(project, index)
-    scene_text = json.dumps(upcoming, ensure_ascii=False)
     items = "\n".join(
-        part for part in (render_items(project, index + 1, scene_text, 16), crowded_items_note(project, index + 1)) if part
+        part for part in (render_items(project, index + 1, routes_text, 16), crowded_items_note(project, index + 1)) if part
     )
-    events = render_events(project, scene_text, index + 1, 2400)
+    events = render_events(project, routes_text, index + 1, 2400)
     beats = _beats_brief(project, volume, [number + 1 for number in targets])
-    user = (
-        f"【卷契约（不可修改）】\n{_volume_brief(volume)}\n\n"
-        + (f"【节拍（日期和事件不可改）】\n{beats}\n\n" if beats else "")
-        + f"【实际已经发生】\n{_happened(project, index)}\n\n"
-        + (f"【已经发生过的具体事情（不得再安排一次）】\n{events}\n\n" if events else "")
-        + (f"【东西现在在哪】\n{items}\n\n" if items else "")
-        + (f"【近章推进方式（避免后续路线重复）】\n{moves}\n\n" if moves else "")
-        + (f"【作者选定的走向（必须沿用）】\n{chosen}\n\n" if chosen else "")
-        + f"【后续待写路线】\n{json.dumps(upcoming, ensure_ascii=False, indent=1)}"
-    )
+    written = "\n\n".join(part for part in (
+        f"【实际已经发生】\n{_happened(project, index)}",
+        f"【已经发生过的具体事情（不得再安排一次）】\n{events}" if events else "",
+        f"【东西现在在哪】\n{items}" if items else "",
+        f"【近章推进方式（避免后续路线重复）】\n{moves}" if moves else "",
+    ) if part)
+    user = "\n\n".join(part for part in (
+        f"【卷契约（不可修改）】\n{_volume_brief(volume)}",
+        f"【节拍（日期和事件不可改）】\n{beats}" if beats else "",
+        written,
+        f"【作者选定的走向（必须沿用）】\n{chosen}" if chosen else "",
+        f"【后面几章的路线】\n{routes_text}",
+    ) if part)
     try:
         result, warnings = await completion(
             settings,
@@ -207,37 +254,22 @@ async def rolling_replan(
             max_tokens=1500,
             timeout_seconds=150,
             workload="planning",
-            schema=REPLAN_SCHEMA,
+            schema=CONFLICT_SCHEMA,
             think=PLAN,
         )
         report["warnings"].extend(warnings)
     except Exception as exc:  # noqa: BLE001 - re-planning is best effort
         report["warnings"].append(f"滚动重规划失败，沿用原路线：{exc}")
         return project, report
-    allowed_numbers = {number + 1 for number in targets}
     proposals: list[dict[str, Any]] = []
-    for item in result.get("adjustments", []) if isinstance(result.get("adjustments"), list) else []:
-        if not isinstance(item, dict):
-            continue
-        try:
-            number = int(item.get("number", 0))
-        except (TypeError, ValueError):
-            continue
-        if number not in allowed_numbers:
-            continue
-        changes = item.get("changes", {}) if isinstance(item.get("changes"), dict) else {}
-        route = chapters[number - 1]["route"]
-        diff = {}
-        for key in ADJUSTABLE_FIELDS:
-            value = str(changes.get(key, "") or "").strip()
-            if not value or value == str(route.get(key, "")).strip() or len(value) > 400:
-                continue
-            diff[key] = {"before": route.get(key, ""), "after": value}
-        if diff:
-            proposals.append({
-                "chapter": number, "title": route.get("title", ""),
-                "reason": str(item.get("reason", ""))[:60], "fields": diff,
-            })
+    for item in proven_changes(result, rows, written, cast_names(project)):
+        number, key = item["code"].split(".")
+        proposal = next((entry for entry in proposals if entry["chapter"] == int(number)), None)
+        if proposal is None:
+            proposal = {"chapter": int(number), "title": chapters[int(number) - 1]["route"].get("title", ""), "reason": "", "fields": {}}
+            proposals.append(proposal)
+        proposal["reason"] = proposal["reason"] or f"正文：{item['fact'][:SHOWN_FACT]}"
+        proposal["fields"][key] = {"before": item["before"], "after": item["after"]}
     if not proposals:
         return project, report
     updated, applied = project, []

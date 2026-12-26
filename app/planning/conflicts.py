@@ -121,13 +121,21 @@ def _whole_line(text: str, quote: str, rewrite: str) -> str:
     return f"{before}{rewrite.rstrip('。；，')}{quote[-1] if quote[-1] in '。；，' else ''}{after}"
 
 
+def _loses_rest(text: str, quote: str, rewrite: str, keep: float) -> bool:
+    """Whether a rewrite drops more than it may of what stands around the quoted words."""
+    before, _, after = text.partition(quote)
+    rest = _chinese_bigrams(before) | _chinese_bigrams(after)
+    return len(rest & _chinese_bigrams(rewrite)) < keep * len(rest)
+
+
 def accepted_conflicts(
-    raw: Any, rows: list[tuple[str, str, str]], settled: str, room: int = 0, author: str = ""
+    raw: Any, rows: list[tuple[str, str, str]], settled: str, room: int = 0, author: str = "", keep: float = 0.0
 ) -> list[dict[str, str]]:
     """Conflicts whose two quotes exist and whose rewrite is a usable line.
 
-    ``room`` is what a short line may grow by.  A rewrite that gives another
-    distance in place of the one the ``author`` names is no correction.
+    ``room`` is what a short line may grow by, ``keep`` the share of the words
+    around the quote a rewrite has to leave standing.  A rewrite that gives
+    another distance in place of the one the ``author`` names is no correction.
     """
     by_code, shifts = {code: (label, text) for code, label, text in rows}, clock_shifts(author)
     accepted: list[dict[str, str]] = []
@@ -142,7 +150,9 @@ def accepted_conflicts(
         rewrite, piece = undated(bare_line(item.get("rewrite"), label), text, label), verify_quote(text, quote, QUOTE_MATCH)
         if rewrite and piece["verified"]:
             rewrite = _whole_line(text, piece["quote"], rewrite)
-        elif len(_chinese_bigrams(text) & _chinese_bigrams(rewrite)) < KEEPS_REST * len(_chinese_bigrams(text)):
+            if _loses_rest(text, piece["quote"], rewrite, keep):
+                continue
+        elif keep or len(_chinese_bigrams(text) & _chinese_bigrams(rewrite)) < KEEPS_REST * len(_chinese_bigrams(text)):
             continue  # the bracket was rewritten, not the line behind it
         fact = str(item.get("fact", "") or "").strip().lstrip("- ")
         longest = max(60, int(len(text) * 1.8), min(len(text) + room, LONGEST_LINE))
@@ -151,5 +161,5 @@ def accepted_conflicts(
         found = verify_quote(settled, fact, QUOTE_MATCH)
         if len(fact) < MIN_FACT or not found["verified"]:
             continue
-        accepted.append({"code": code, "label": label, "before": text, "after": rewrite, "fact": found["quote"]})
+        accepted.append({"code": code, "label": label, "before": text, "after": rewrite, "fact": found["quote"], "quote": piece["quote"]})
     return accepted[:MAX_CONFLICTS]

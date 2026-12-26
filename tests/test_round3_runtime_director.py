@@ -177,11 +177,11 @@ def test_rolling_replan_conflict_replays_only_untouched_fields(monkeypatch, stor
                     if route["id"] == "route-3":
                         route["goal"] = "作者亲改的目标"
                 store.save(project["id"], latest, reason="author-edit")
-                return {"adjustments": [
-                    {"number": 2, "changes": {"goal": "追查码头编号的来历"}, "reason": "承接"},
-                    {"number": 3, "changes": {"goal": "模型想改的目标"}, "reason": "承接"},
+                return {"conflicts": [
+                    {"code": "2.goal", "quote": "原目标2", "fact": "许澄决定前往码头", "rewrite": "前往码头，追查编号的来历"},
+                    {"code": "3.goal", "quote": "原目标3", "fact": "许澄决定前往码头", "rewrite": "模型想让人前往码头"},
                 ]}, []
-            return {"adjustments": []}, []
+            return {"conflicts": []}, []
         return {}, []
 
     _install_fakes(monkeypatch, draft, structured)
@@ -192,7 +192,7 @@ def test_rolling_replan_conflict_replays_only_untouched_fields(monkeypatch, stor
     saved = store.get(project["id"])
     assert task["status"] == "completed", task.get("message")
     goals = {chapter["route_id"]: chapter["route"]["goal"] for chapter in saved["chapters"]}
-    assert goals["route-2"] == "追查码头编号的来历"
+    assert goals["route-2"] == "前往码头，追查编号的来历"
     assert goals["route-3"] == "作者亲改的目标"
     history = task["replan_history"][0]["changes"]
     assert [item["chapter"] for item in history] == [2]

@@ -18,6 +18,7 @@ from app.planning.price import price_findings
 from app.planning.reader_tasks import unplaced
 from app.planning.route_validation import volume_beat
 from app.planning.scenes import MAX_SCENES, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
+from app.planning.validation import _chinese_bigrams
 from app.story.chapter_moves import MOVE_KINDS, about_records, move_kind, overused_means, plan_means
 from app.story.memory import lexical_similarity
 
@@ -26,6 +27,8 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 MAX_THREAD_ACTIONS = 2
 SAME_OUTCOME = 0.6
 SAME_AS_EARLIER = 0.55
+# Two scenes that are to tell the reader the same thing share at least so many pairs of characters; others share nine at most.
+SAME_TOLD = 10
 LOOKBACK = 6
 STAGING_FIELDS = ("scenes", "key_choice", "opening_beat", "emotional_turn", "thread_actions", "may_defer")
 
@@ -45,6 +48,7 @@ REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计�
 每场戏写清：什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么；starts 写这一场谁先动手；cost 写他为这个结果付出了什么、被谁拿住了什么，没有就空着；size 写“重头戏”“普通”或“过场”，重头戏一章只有一场；tells 写这一场让读者弄明白什么，没有就空着。这几样原来写了的不能丢，场次合并了就跟着挪过去。when 照原来的计划写，不改日子。相邻两场的选择和结果必须不同；关键选择要让人物放弃或承担一样具体的东西。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
 要求让读者弄明白某件事时，挑最合适的一场写进它的 tells，数目、日子和谁在场照抄。
+同一件事两场都要讲给读者时，只在最要紧的一场里讲全，那一场的 tells 照抄；另一场的 tells 去掉这件事，换成他当场的一个动作，让读者自己接上。
 装不下的内容放进 may_defer，不要硬塞。只使用计划里已经出现的人物、地点和物品。每个字段不超过60字。
 means_kind 写调整后本章主要靠什么推进，从这些里选一个：""" + "、".join(MOVE_KINDS) + """。
 只输出 JSON：{"scenes":[{"when":"","place":"","want":"","obstacle":"","choice":"","outcome":"","starts":"","cost":"","size":"","tells":""}],"key_choice":"","opening_beat":"","emotional_turn":"","means_kind":"","thread_actions":[],"may_defer":[]}"""
@@ -74,6 +78,19 @@ def _drifts_to_paper(project: dict[str, Any], index: int, scenes: list[dict[str,
         f"这一章安排的是“{event[:80]}”，第 {'、'.join(paper)} 场却都围着簿册、抄件、账目转；"
         "把这件事放回现场，由人物当场去做，纸面的东西最多留一场"
     )
+
+
+def _told_twice(scenes: list[dict[str, str]]) -> str:
+    """The two scenes that are both to tell the reader the same thing."""
+    told = [_chinese_bigrams(scene.get("tells", "")) for scene in scenes]
+    for later in range(1, len(scenes)):
+        for earlier in range(later):
+            if len(told[earlier] & told[later]) >= SAME_TOLD:
+                return (
+                    f"第 {earlier + 1} 场和第 {later + 1} 场要把同一件事讲给读者两遍（“{scenes[later]['tells'][:60]}”）；"
+                    "只在一场里讲全，另一场只留他当场的一个动作或者半句话"
+                )
+    return ""
 
 
 def review_plan(
@@ -107,6 +124,8 @@ def review_plan(
     ]
     if repeated:
         add("重复前文", f"目标和转折与第 {'、'.join(map(str, repeated))} 章很接近，本章必须写出不同的过程和新的结果")
+    if twice := _told_twice(scenes):
+        add("讲了两遍", twice)
     for text in unplaced(project, index, plan) if scenes else []:
         add("读者不明白", f"没有哪一场让读者弄明白这件事：{text}")
     for kind, message in price_findings(project, plan, scenes):

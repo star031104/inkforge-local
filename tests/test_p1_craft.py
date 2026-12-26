@@ -486,22 +486,25 @@ def replan_project(tmp_path) -> dict:
     return project
 
 
+def mended(number: int, rewrite: str, field: str = "goal", quote: str = "", fact: str = "周砚提前烧掉了账册") -> dict:
+    """A change the way the planner reports it: the words that fail, the written sentence against them, the new line."""
+    return {"code": f"{number}.{field}", "quote": quote or f"原目标{number}", "fact": fact, "rewrite": rewrite}
+
+
 def test_rolling_replan_adjusts_unlocked_routes_and_records_diff(tmp_path, monkeypatch):
     project = replan_project(tmp_path)
     assert replan_targets(project, 0, 3) == [1, 3]
     monkeypatch.setattr(replan_module, "route_issues", lambda *_a: [""] * 5)
 
     async def completion(settings, messages, **kwargs):
-        return {"adjustments": [
-            {"number": 2, "changes": {"goal": "追查账册灰烬里的残页"}, "reason": "承接烧账"},
-            {"number": 3, "changes": {"goal": "不允许改动"}},
-        ]}, []
+        return {"conflicts": [mended(2, "从烧掉了的账册灰里找残页"), mended(3, "不去管烧掉了的账册")]}, []
 
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
-    assert updated["chapters"][1]["route"]["goal"] == "追查账册灰烬里的残页"
+    assert updated["chapters"][1]["route"]["goal"] == "从烧掉了的账册灰里找残页"
     assert updated["chapters"][2]["route"]["goal"] == "原目标3"
-    assert updated["planning"]["volumes"][0]["chapters"][1]["goal"] == "追查账册灰烬里的残页"
+    assert updated["planning"]["volumes"][0]["chapters"][1]["goal"] == "从烧掉了的账册灰里找残页"
     assert report["changes"][0]["fields"]["goal"]["before"] == "原目标2"
+    assert report["changes"][0]["reason"] == "正文：周砚提前烧掉了账册"
     assert project["chapters"][1]["route"]["goal"] == "原目标2"  # input untouched
 
 
@@ -511,7 +514,7 @@ def test_rolling_replan_reverts_when_validation_gets_worse(tmp_path, monkeypatch
     monkeypatch.setattr(replan_module, "route_issues", lambda *_a: next(results))
 
     async def completion(settings, messages, **kwargs):
-        return {"adjustments": [{"number": 2, "changes": {"goal": "提前完成卷目标"}}]}, []
+        return {"conflicts": [mended(2, "烧掉了账册，提前完成卷目标")]}, []
 
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     assert updated is project and report["reverted"] and not report["changes"]

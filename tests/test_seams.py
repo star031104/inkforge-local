@@ -188,3 +188,9 @@ def test_a_break_two_readers_saw_is_still_the_correction_s():
 def test_whose_head_the_page_is_in_is_read_for_as_well():
     _result, _warnings, _seam, [asked] = _read(CLOUD, DRAFT)
     assert "忽然写出了别人心里怎么想" in asked
+
+
+def test_what_a_body_cannot_do_is_read_for_as_well():
+    """“他右手指头就去摸那两根断指”: they are on that very hand, and five readers passed over it."""
+    _result, _warnings, _seams, pages = _read(CLOUD, DRAFT)
+    assert pages and all("一只手去按它自己" in asked and "照字面做不出来的动作" in asked for asked in pages)

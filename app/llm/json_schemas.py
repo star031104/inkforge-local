@@ -69,19 +69,6 @@ REHEARSAL_SCHEMA = object_schema(
     ["intent", "lines"],
 )
 
-REPLAN_SCHEMA = object_schema(
-    {
-        "adjustments": {
-            "type": "array",
-            "items": object_schema(
-                {"number": {"type": "integer"}, "changes": {"type": "object"}, "reason": _STRING},
-                ["number", "changes"],
-            ),
-        }
-    }
-)
-
-
 CHAPTER_PLAN_SCHEMA = {
     "type": "object",
     "properties": {

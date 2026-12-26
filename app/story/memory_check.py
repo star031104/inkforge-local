@@ -40,6 +40,10 @@ SHORT = 80
 FROM_QUOTE = 0.3
 # Longer than this is not a name but an account of where the thing lies.
 LONGEST_NAME = 12
+# A correction shorter than this share of an account of several sentences retells only the part that was wrong.
+WHOLE, SENTENCES = 0.75, 3
+# So much of a sentence stands in the correction when it is retold there, and so much in the reason when it is the wrong one.
+RETOLD, SPOKEN_OF = 0.35, 0.2
 THINK_TOKENS = 12000
 # Reasoning over a whole chapter does not fit into less.
 MIN_SECONDS = 60.0
@@ -47,6 +51,7 @@ MIN_SECONDS = 60.0
 _WORDS = re.compile(r"\W+")
 _PLAN_LINE = re.compile(r"^本章计划：.*\n", re.MULTILINE)
 _NOBODY = re.compile("没有人|无人|没人|不在")
+_SENTENCE = re.compile(r"[^。！？]+[。！？]*[”’」』]*")
 
 _TEXT = {"type": "string"}
 MEMORY_CHECK_SCHEMA = object_schema({
@@ -73,7 +78,7 @@ MEMORY_CHECK_TASK = """【当前阶段：核对已经记下的内容】
 4. 把打算、猜测、问话、谎话记成已经发生的事，把没有做成的记成做成了。摘要和经过里的每一句，都要在正文里指得出是哪几句写的；正文只写他做了什么，记录却替他添上用意、名目（替人担下、当众认错、答应下来），指不出来就是记错。
 5. 两条记录互相打架：回到正文看哪一条对，错的那条算记错。
 下面这些不算记错：只是说法不同；写得不全；正文没有提到、但和正文也不冲突的旧情况。“审校确认本章写错的地方”已经给出正确说法的，以正确说法为准。
-每挑出一条写四样：n 是编号；why 说明错在哪，不超过 40 字；quote 是最能说明它记错的一句正文，逐字照抄 8 到 60 字；now 是照正文改好的这一条，只写冒号后面的内容，只改错的地方，长短和原来差不多；这一条整个不成立、没有可以改成的说法，now 就留空，它会被删掉。“在谁手里”只写人名，章末没有人拿着，now 也留空。
+每挑出一条写四样：n 是编号；why 说明错在哪，不超过 40 字；quote 是最能说明它记错的一句正文，逐字照抄 8 到 60 字；now 是照正文改好的这一条，只写冒号后面的内容，只改错的地方，没有错的句子原样抄全，长短和原来差不多；这一条整个不成立、没有可以改成的说法，now 就留空，它会被删掉。“在谁手里”只写人名，章末没有人拿着，now 也留空。
 missing 是上面一条也没有记、以后写反了就会穿帮的事，最多 {missing} 条：东西换了人或换了地方、说定的日子和数目、谁对谁说了什么来历或谎话、谁答应了谁什么。每条只写 quote 那一句里明明白白写着的一件事，不把别处的事连进来。没有就返回空数组，不要拿场面、心情和猜测来凑数。
 只返回严格 JSON：
 {{"wrong":[{{"n":1,"why":"错在哪","quote":"正文连续原句","now":"改好的内容，或者留空"}}],"missing":[{{"text":"一件事，不超过45字","tags":["人物或地点"],"visibility":"objective/private/rumor","quote":"正文连续原句"}}]}}"""
@@ -172,13 +177,18 @@ def _quoted(content: str, value: Any) -> str:
     return str(found.get("quote", "")) if found.get("verified") else ""
 
 
-def _says(quote: str, text: str, names: Iterable[str]) -> bool:
-    """Whether ``quote`` alone carries ``text``; who is meant may stand elsewhere."""
+def _share(text: str, told: str, names: Iterable[str]) -> float:
+    """How much of ``text`` stands in ``told``; who is meant may stand elsewhere."""
     for name in sorted(names, key=len, reverse=True):
         text = text.replace(name, "")
-    words, quote = _WORDS.sub("", text), _WORDS.sub("", quote)
+    words, told = _WORDS.sub("", text), _WORDS.sub("", told)
     pairs = {words[place:place + 2] for place in range(len(words) - 1)}
-    return sum(pair in quote for pair in pairs) >= FROM_QUOTE * len(pairs)
+    return sum(pair in told for pair in pairs) / len(pairs) if pairs else 1.0
+
+
+def _says(quote: str, text: str, names: Iterable[str]) -> bool:
+    """Whether ``quote`` alone carries ``text``."""
+    return _share(text, quote, names) >= FROM_QUOTE
 
 
 def _absent(answer: dict[str, Any], unnamed: set[str], others: set[str]) -> set[str]:
@@ -229,6 +239,25 @@ def _corrected(line: Line, now: Any) -> str:
     return "" if line.key == "holder" and (len(text) > LONGEST_NAME or _NOBODY.search(text)) else text
 
 
+def _put_in_place(text: str, now: str, why: str, names: Iterable[str]) -> str:
+    """The whole account with the corrected part in it, when only that part was written anew.
+
+    Asked for the corrected summary, a checker that found one scene wrong wrote
+    down that scene: how the lead woke and what he found on himself were gone
+    from the book's memory, though nobody had anything against them.
+    """
+    told = _SENTENCE.findall(text)
+    if len(told) < SENTENCES or len(now) >= WHOLE * len(text):
+        return now
+    shares = [_share(sentence, now, names) for sentence in told]
+    if not any(shares):
+        return now
+    again = [place for place, share in enumerate(shares) if share >= RETOLD] or [shares.index(max(shares))]
+    stay = {place for place, sentence in enumerate(told) if place not in again and _share(sentence, why, names) < SPOKEN_OF}
+    part = now if now[-1] in "。！？”’」』" else f"{now}。"
+    return "".join(part if place == again[0] else sentence for place, sentence in enumerate(told) if place in stay or place == again[0])
+
+
 def apply_check(
     result: dict[str, Any], lines: list[Line], answer: dict[str, Any], content: str,
     *, unnamed: set[str] = frozenset(), names: set[str] = frozenset(),
@@ -246,7 +275,8 @@ def apply_check(
             continue
         seen.add(number)
         line = lines[number - 1]
-        now = _corrected(line, item.get("now"))
+        if now := _corrected(line, item.get("now")):
+            now = _put_in_place(line.text, now, str(item.get("why", "") or ""), names)
         if (
             now == line.text or len(now) > max(SHORT, MAX_GROWTH * len(line.text))
             or any(line.label.startswith(name) for name in absent)
