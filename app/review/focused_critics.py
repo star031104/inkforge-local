@@ -17,6 +17,7 @@ import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from functools import partial
 from typing import Any
 
@@ -438,6 +439,19 @@ def changed_units(old: str, new: str) -> list[tuple[str, str]]:
     ]
 
 
+def removed_units(old: str, new: str) -> list[tuple[str, str]]:
+    """``(evidence_id, text)``: what was taken out of ``old``, and the sentence of ``new`` that now stands there."""
+    before = [sentence for _id, _start, sentence in split_draft_units(old)]
+    now = [(unit_id, _compact_sentence(sentence)) for unit_id, _start, sentence in split_draft_units(new)]
+    if not now:
+        return []
+    matcher = SequenceMatcher(None, [_compact_sentence(sentence) for sentence in before], [text for _id, text in now], autojunk=False)
+    return [
+        (now[min(there, len(now) - 1)][0], "".join(before[start:end]).strip())
+        for tag, start, end, there, _to in matcher.get_opcodes() if tag == "delete"
+    ]
+
+
 def _revision_changes(
     previous: dict[str, Any] | None, draft: str, blocks: dict[str, str] | None
 ) -> list[tuple[str, str]] | None:
@@ -605,6 +619,22 @@ DELTA_TASK = """【本轮为修订稿增量审计（合并审计各类别，仅�
 """
 _DELTA_CHANGED_CAP = 3000
 
+# “崔老？” became an old man telling his name, and the next line, which nobody had touched, still had him
+# neither nod nor deny it.  The checkers above look for what is wrong; this one reads across the seam.
+SEAM_TASK = """【本轮只负责：改动的地方前后读不读得顺】
+这份草稿刚做过局部修改。下面列出改过的、新加的几句，和删去的地方，其余的字都没有动：
+{changed}
+你是头一次读到这一章的读者。从每一处改动的前五句读到后五句，只报改动带出来的毛病，别处的一律不管：
+- 后面没有动的句子接不住改过的话：问话改成了答话，后一句还在等他回答；东西已经交出去，后一句还拿在手里；刚说了他是谁，后一句又写他没有应；话里的“这个”“他”现在指到别处去了。
+- 人说了他不会说的话：话少的人忽然自己报姓名、报来历，有事瞒着的人自己说破，对着熟人介绍大家早就知道的事。
+- 旁边已经写着的，改过的句子又说一遍；同一个名字、同一个字眼连着出现，读着绊脚。
+- 删去的那几句里有后文还要用的东西：后一句接的是删掉的那句话，读者不知道他在回答谁、说的是什么。
+报 medium，message 以“读不通”开头，写明会读成什么。evidence_ids 先写改过的那一句（删去的写它后面那一句），再写和它接不上的那一句；authority_evidence 抄和它接不上的那一句；suggestion 写怎么改动最小就能接上。
+只是换一种写法会更好，不算毛病。最多3个，没有就返回空数组。"""
+# How far from a corrected sentence a finding about its seam may point.
+SEAM_REACH = 5
+REMOVED_CHARS = 160
+
 
 _TASK_LINE = re.compile(r"^(C\d+) (.+)$", re.MULTILINE)
 _FACT_LINE = re.compile(r"^(F\d+) (.+)$", re.MULTILINE)
@@ -682,6 +712,21 @@ def delta_messages(
     return messages
 
 
+def seam_messages(
+    numbered_draft: str, changed: list[tuple[str, str]], removed: list[tuple[str, str]] | None = None
+) -> list[dict[str, str]]:
+    """One reader for the places where corrected sentences meet the ones that stayed (same cached prefix)."""
+    listing = "\n".join([
+        *(f"[{unit_id}]{sentence}" for unit_id, sentence in changed),
+        *(f"[{unit_id}]的前面删去了：{text[:REMOVED_CHARS]}" for unit_id, text in removed or []),
+    ])
+    return [
+        {"role": "system", "content": CHECKER_SYSTEM},
+        {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
+        {"role": "user", "content": SEAM_TASK.format(changed=_bounded(listing, _DELTA_CHANGED_CAP))},
+    ]
+
+
 def _validate_verification(result: dict[str, Any]) -> None:
     if not isinstance(result.get("results", []), list):
         raise ValueError("字段 results 必须是数组")
@@ -711,6 +756,13 @@ def within_changed(issue: dict[str, Any], order: list[str], changed_ids: set[str
     """Whether a finding is about a changed sentence, alone or against one that stayed."""
     ids = _expand_ids(issue.get("evidence_ids", []), order)
     return any(item in changed_ids for item in ids or [])
+
+
+def beside_changed(issue: dict[str, Any], order: list[str], changed_ids: set[str]) -> bool:
+    """Whether a finding is about a changed sentence or one that stands right next to it."""
+    ids = _expand_ids(issue.get("evidence_ids", []), order) or []
+    places = [order.index(item) for item in changed_ids if item in order]
+    return any(abs(order.index(item) - place) <= SEAM_REACH for item in ids for place in places)
 
 
 def _locate_quotes(draft: str, quotes: list[str]) -> list[str]:
@@ -1263,6 +1315,33 @@ async def _verify_prior(
     return verdicts, [f"修订复核：{item}" for item in call_warnings]
 
 
+async def _read_seams(
+    settings: dict[str, Any],
+    numbered_draft: str,
+    changed: list[tuple[str, str]],
+    removed: list[tuple[str, str]],
+    *,
+    completion: Completion,
+    prepare: Prepare,
+) -> dict[str, Any]:
+    """What the corrections broke around them; a reading that fails is told and costs nothing else."""
+    messages = seam_messages(numbered_draft, changed, removed)
+    answer = (await _ask_checkers(
+        {**settings, "_critic_budget": "seam"}, [(NEAR_CHECKER, prepare(messages) if prepare is not None else messages)], completion,
+    ))[0]
+    if isinstance(answer, NoAnswer):
+        return {"issues": [], "warnings": [f"改动前后的通读未完成：{answer.reason}"], "status": "failed"}
+    result, call_warnings = answer
+    return {
+        "issues": [
+            {**issue, "checker": NEAR_CHECKER.key, "category": f"{NEAR_CHECKER.label}/改动带出来的"}
+            for issue in result.get("issues", [])[:3] if isinstance(issue, dict)
+        ],
+        "warnings": [f"改动前后的通读：{item}" for item in call_warnings],
+        "status": "completed",
+    }
+
+
 async def _verify_audit(
     settings: dict[str, Any],
     blocks: dict[str, str],
@@ -1281,20 +1360,23 @@ async def _verify_audit(
     warnings: list[str] = []
     report: list[dict[str, Any]] = []
     verdicts: dict[str, dict[str, Any]] = {}
-    jobs: list[Callable[[], Awaitable[Any]]] = []
+    jobs: dict[str, Callable[[], Awaitable[Any]]] = {}
     if prior or tasks:
-        jobs.append(partial(
+        jobs["verify"] = partial(
             _verify_prior, settings, prior, tasks, numbered_draft, completion=completion, prepare=prepare
-        ))
+        )
     if changed:
-        jobs.append(partial(
+        jobs["delta"] = partial(
             _run_merged, {**settings, "_critic_budget": "verify"}, blocks, numbered_draft, completion=completion, prepare=prepare,
             messages=delta_messages(blocks, numbered_draft, changed, roomy=is_roomy(settings)),
-        ))
-    answers = await all_answers(settings, jobs)
+        )
+    removed = removed_units(plan["previous"]["draft"], draft) if is_roomy(settings) else []
+    if is_roomy(settings) and (changed or removed):
+        jobs["seam"] = partial(_read_seams, settings, numbered_draft, changed, removed, completion=completion, prepare=prepare)
+    answers = dict(zip(jobs, await all_answers(settings, list(jobs.values())), strict=True))
     calls = len(jobs)
-    if prior or tasks:
-        verdicts, call_warnings = answers[0]
+    if "verify" in answers:
+        verdicts, call_warnings = answers["verify"]
         warnings.extend(call_warnings)
     carried: list[dict[str, Any]] = []
     resolved: list[dict[str, Any]] = []
@@ -1312,7 +1394,7 @@ async def _verify_audit(
     new_issues: list[dict[str, Any]] = []
     dropped = 0
     if changed:
-        delta = answers[-1]
+        delta = answers["delta"]
         if delta["failures"]:
             return None
         warnings.extend(delta["warnings"])
@@ -1323,6 +1405,13 @@ async def _verify_audit(
             else:
                 dropped += 1
         report.append({"checker": "delta", "status": "completed", "issues": len(new_issues), "dropped": dropped})
+    if "seam" in answers:
+        seam = answers["seam"]
+        warnings.extend(seam["warnings"])
+        places = {unit_id for unit_id, _text in [*changed, *removed]}
+        broken = [item for item in seam["issues"] if beside_changed(item, order, places)]
+        new_issues.extend(broken)
+        report.append({"checker": "seam", "status": seam["status"], "issues": len(broken)})
     if dropped:
         warnings.append(f"增量审计有 {dropped} 条问题的证据不在改动句内，已忽略")
     return {

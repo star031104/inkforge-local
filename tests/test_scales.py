@@ -256,7 +256,7 @@ def test_an_hour_and_a_bit_is_more_than_an_hour(quarters, wrong):
     assert bool(against_author([line], clock_shifts(SPEC))) is wrong
 
 
-@pytest.mark.parametrize("what", ["账面上比实际晚", "写着的比实际晚", "甲比实际晚"])
+@pytest.mark.parametrize("what", ["账面上比实际晚", "写着的比实际晚", "甲比实际晚", "官颁潮历所载比实际晚", "官颁潮历上写的比实际晚"])
 def test_the_table_is_called_what_the_author_calls_it(what):
     entry, _notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [TIDE, {**GAP, "what": what}]})
     assert "官颁潮历比实际晚：五月初三是一刻" in entry["content"] and "账面" not in entry["content"]

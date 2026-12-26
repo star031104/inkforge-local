@@ -199,7 +199,7 @@ def first_seen(project: dict[str, Any], index: int, plan: dict[str, Any]) -> lis
     people.sort(key=lambda person: min((place for name in names_of(person) if (place := text.find(name)) >= 0), default=len(text)))
     return [
         f"{FIRST_SEEN}{person['name']}：读者要当场看明白他是谁" + (f"（{office}）" if (office := _office(person)) else "")
-        + f"、和眼前的事有什么关系；{(names_of(lead) or ['主角'])[0]}不认得他的话，先写看见的样子，等有人叫出来、他自己报了名，再用名字"
+        + f"、和眼前的事有什么关系；{(names_of(lead) or ['主角'])[0]}不认得他的话，先写看见的样子，等旁人叫他、提到他，才用名字；没有人问，他不会自己报姓名、报来历"
         for person in people[:INTRODUCED]
     ]
 

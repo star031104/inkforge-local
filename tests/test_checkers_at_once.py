@@ -88,7 +88,7 @@ def test_a_revision_is_verified_and_its_new_lines_read_at_the_same_time():
     first = "宋九蹲在滩边量水。潮水漫过第二道木桩。豆子在台上数着台阶。崔守拙敲了三通鼓。钟四娘牵着绳子站在塘上。"
     second = first.replace("宋九蹲在滩边量水。", "宋九左手扶着竿子，在滩边量水。")
     slip = {"checker": "facts", "severity": "medium", "message": "没有写左手", "evidence_ids": ["P1-S1"], "authority_evidence": "宋九右手两指断了"}
-    for settings, most in ((CLOUD, 2), (LOCAL, 1)):
+    for settings, most in ((CLOUD, 3), (LOCAL, 1)):
         state = {"open": 0, "most": 0}
 
         async def completion(_settings, messages, state=state, **_options):

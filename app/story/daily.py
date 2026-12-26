@@ -46,6 +46,8 @@ _WRITTEN = re.compile(r"历|榜|告示|[时刻班]表|官[颁定]|[写印]着?�
 _PAPER = re.compile(
     r"[（(][^（）()]*[)）]|^.*?(?:历[书本]?|榜文?|告示|[时刻班]表)(?:[上里中内]面?)?(?:所?[写印载标记列注定])?的?|官[颁定]的?|所?[写印载标记列注]的"
 )
+# 官颁潮历所载比实际晚: 官颁潮历所载写的是 is what every chapter would read.
+_SAYS_SO = re.compile(r"(?<=[\u3400-\u9fff]{2})[上里中内]?所?[载写记印][着明]?的?(?=比)")
 _WHICH_TURN = re.compile(r"第[一二两]次|头一?[次回]")
 # 实际比官历早: the two clocks the other way round.
 _TWO = re.compile(r"^(?P<left>[^比]{1,12})比(?P<right>[^早晚比]{1,12})(?P<way>[早晚])[来到]?$")
@@ -101,7 +103,7 @@ def daily_line(item: dict[str, Any], fixed: Iterable[tuple[str, str]] = ()) -> t
     """``(line, what is wrong)`` for one row a model has given; ``fixed`` are the author's own days."""
     kind, what, day = (_field(item, key) for key in ("kind", "what", "day"))
     # 五月初三　八月十八大潮到来时刻：寅时六刻: what comes every day has no day in its name.
-    what = without_day if len(without_day := _ITS_DAY.sub("", what)) >= 2 else what
+    what = _SAYS_SO.sub("", without_day if len(without_day := _ITS_DAY.sub("", what)) >= 2 else what)
     if not 0 < len(what) <= 30 or _first(day) is None:
         return "", f"daily 里“{what or kind}”要写明是什么，day 写到几月几日"
     if kind == "周期":

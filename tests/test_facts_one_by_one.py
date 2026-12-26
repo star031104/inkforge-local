@@ -82,6 +82,6 @@ def test_a_correction_is_checked_against_the_facts_too():
         {"id": "F3", "draft_says": "九册", "status": "broken", "evidence_ids": ["P1-S1"]},
         {"id": "F4", "draft_says": "钥匙搁在案上", "status": "broken", "evidence_ids": ["P3-S1"]},
     ]}
-    result, asked = _audit([verdict, delta], draft=mended, key="k")
-    assert result["audit_mode"] == "verify" and len(asked) == 2
+    result, asked = _audit([verdict, delta, {"issues": []}], draft=mended, key="k")
+    assert result["audit_mode"] == "verify" and len(asked) == 3
     assert [item["authority_evidence"] for item in result["issues"]] == ["钥匙在裴让之袖中"], "old sentences were read before"
