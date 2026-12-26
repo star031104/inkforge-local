@@ -191,19 +191,118 @@ def clock_orders(text: Any, limit: int = 5) -> list[str]:
     return list(notes)[:limit]
 
 
-def shifted_notes(text: Any) -> list[str]:
-    """What 未时三刻 less 一个多时辰 comes to, for lines that name one time and a distance."""
-    notes = []
+@dataclass(frozen=True)
+class ClockShift:
+    """One time the author names and how far from it the other one lies: 历上未时三刻，真的早一个多时辰."""
+    time: ClockTime
+    early: bool
+    low: int
+    high: int
+    said: str
+    day: str
+    matter: frozenset[str]
+
+    def at(self, hours: int) -> str:
+        """The time that many 时辰 away, in the direction the author gives."""
+        place = _HOURS.index(self.time.text[0]) + (-hours if self.early else hours)
+        return _HOURS[place % 12] + self.time.text[1:]
+
+    @property
+    def note(self) -> str:
+        """The distance ready worked out: 比未时三刻早一个时辰是午时三刻，早两个时辰是巳时三刻."""
+        steps = (f"{'早' if self.early else '晚'}{word}个时辰是{self.at(count)}" for count, word in ((1, "一"), (2, "两")))
+        return f"比{self.time.text}{'，'.join(steps)}"
+
+    def fits(self, time: ClockTime) -> bool:
+        """Whether ``time`` can be one of the two, or belongs to another turn of the day altogether."""
+        away = (time.start + time.end - self.time.start - self.time.end) // 2 % 1440
+        away = away - 1440 if away > 720 else away
+        if abs(away) <= NEAR or abs(away) > ANOTHER_TURN:
+            return True
+        return (away < 0) == self.early and self.low - NEAR <= abs(away) <= self.high + NEAR
+
+
+# From one day to the next such a time moves by three quarters; a first measurement may be half an 时辰 out.
+NEAR = 60
+ANOTHER_TURN = 480
+MONTH_DAY = r"[正一二三四五六七八九十冬腊]{1,2}月(?:初[一二三四五六七八九十]|[十廿二三]{1,2}[一二三四五六七八九十]?)"
+_BESIDE = r"[^。！？!?；;\n]{0,4}$"
+_YEAR = r"(?:年|去岁|上回|那回)"
+_NO_WORD = re.compile(rf"[^\u3400-\u9fff]|{MONTH_DAY}|{_CLOCK.pattern}")
+
+
+def _near_words(line: str, start: int, end: int) -> set[str]:
+    """Pairs of characters in the clause around a place, without its dates and hours."""
+    left = max((line.rfind(mark, 0, start) for mark in "，。；！？\n"), default=-1) + 1
+    right = min((place for mark in "，。；！？\n" if (place := line.find(mark, end)) >= 0), default=len(line))
+    words = _NO_WORD.sub("　", line[left:right]).split("　")
+    return {word[place:place + 2] for word in words for place in range(len(word) - 1)}
+
+
+def clock_shifts(text: Any) -> list[ClockShift]:
+    """Lines that name one time and, for the same matter, a distance from it."""
+    found = []
     for line in str(text or "").splitlines():
         times, lengths = _exact_times(line), [item for item in _stated(line) if item["unit"] == "时辰"]
         if len(times) != 1 or not lengths:
             continue
-        before = line[max(0, lengths[0].start() - 5):lengths[0].start()]
-        early = "早" in before or "提前" in before
-        hour, rest = _HOURS.index(times[0].text[0]), times[0].text[1:]
-        steps = [
-            f"{'早' if early else '晚'}{word}个时辰是{_HOURS[(hour + (-count if early else count)) % 12]}{rest}"
-            for count, word in ((1, "一"), (2, "两"))
-        ]
-        notes.append(f"比{times[0].text}" + "，".join(steps))
-    return list(dict.fromkeys(notes))[:2]
+        first = lengths[0]
+        before = line[max(0, first.start() - 5):first.start()]
+        start, end = next((start, end) for time, start, end in clock_times(line) if time.text == times[0].text)
+        days = re.findall(MONTH_DAY, line[:start])
+        found.append(ClockShift(
+            times[0], "早" in before or "提前" in before, *_length(first), first[0], days[-1] if days else "",
+            frozenset(_near_words(line, start, end) & _near_words(line, first.start(), first.end())),
+        ))
+    return found
+
+
+def shifted_notes(text: Any) -> list[str]:
+    """What 未时三刻 less 一个多时辰 comes to, for lines that name one time and a distance."""
+    return list(dict.fromkeys(shift.note for shift in clock_shifts(text)))[:2]
+
+
+def _same_days(day: str) -> str:
+    """八月十八 and the days beside it, as a pattern."""
+    month, _, number = day.partition("月")
+    place = DAYS.index(number) if number in DAYS else -1
+    days = DAYS[max(0, place - 1):place + 2] if place >= 0 else [number]
+    # 二十 is no beginning of 二十二; what comes after 十七 cannot belong to it.
+    names = [name + ("(?![一二三四五六七八九])" if name.endswith("十") else "") for name in sorted(days, key=len, reverse=True)]
+    return f"{month}月(?:{'|'.join(names)})"
+
+
+DAYS = [f"初{digit}" for digit in "一二三四五六七八九十"] + [
+    f"{tens}{digit}" for tens in ("十", "二十") for digit in "一二三四五六七八九"
+]
+DAYS.insert(19, "二十")
+DAYS.append("三十")
+
+
+def shift_slips(text: Any, shifts: Iterable[ClockShift]) -> list[dict[str, str]]:
+    """Times given for the matter of a shift, on its day of this or another year, that are neither of its two.
+
+    An old table with 大潮，辰时二刻 in it stands five hours from the calendar of
+    a book in which the water comes 一个多时辰 early.  Only a time that stands
+    right beside the matter, or right beside that day in another year, is
+    meant; who gets up at which hour on that day is nobody's mistake.
+    """
+    sentences = [match[0].strip() for match in _SENTENCE.finditer(str(text or ""))]
+    slips: dict[str, dict[str, str]] = {}
+    for shift in shifts:
+        if not shift.day:
+            continue
+        that_day = _same_days(shift.day)
+        matter = "|".join(re.escape(word) for word in sorted(shift.matter))
+        for place, sentence in enumerate(sentences):
+            known = "".join(sentences[max(0, place - 2):place])
+            for time, start, end in clock_times(sentence):
+                before = sentence[:start]
+                named = matter and re.search(rf"(?:{matter}){_BESIDE}", before) and re.search(that_day, known + before)
+                entry = re.search(rf"{_YEAR}{that_day}{_BESIDE}", before) and re.match(r"[；;。”』」]|到|$", sentence[end:])
+                if time.exact and (named or entry) and not shift.fits(time):
+                    slips.setdefault(sentence, {
+                        "quote": sentence, "said": time.text, "time": shift.time.text,
+                        "right": f"{shift.at(1)}到{shift.at(2)}之间", "distance": f"{'早' if shift.early else '晚'}{shift.said}",
+                    })
+    return list(slips.values())

@@ -92,6 +92,7 @@ CHAPTER_PLAN_SCHEMA = {
         "turning_point": _STRING,
         "ending_hook": _STRING,
         "key_choice": _STRING,
+        "stake": _STRING,
         "means_kind": _STRING,
         "scenes": _OBJECTS,
         "hard_facts": _STRINGS,

@@ -6,6 +6,10 @@ wall, the plan still asks for the old step.  The writer follows the plan, the
 critics fail the chapter for it, and no revision can help.  One short call
 compares the plan with the settled facts instead.  The model has to quote both
 sides; a line is changed only when both quotes really exist.
+
+The same reading settles the figures the chapter is going to state for the
+first time.  A writer who needs an old entry of the tide table in the middle
+of a sentence makes one up, five hours from where the book's own sum puts it.
 """
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
 
+from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
@@ -22,6 +27,7 @@ from app.planning.plan_review import scene_beat
 from app.planning.rolling_replan import route_is_locked
 from app.story.authority_text import render_settled
 from app.story.cast import named_in
+from app.story.clock import clock_slips
 from app.story.day_count import correct_day_counts
 from app.story.fact_slips import slip_lines
 from app.story.matters import chapter_day
@@ -31,6 +37,7 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 SINGLE_FIELDS = (
     ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末结果"),
     ("time_location", "时间地点"), ("opening_beat", "开场"), ("key_choice", "关键选择"),
+    ("stake", "办不成会怎样"),
     ("emotional_turn", "态度变化"),
 )
 LIST_FIELDS = (
@@ -42,6 +49,14 @@ SCENE_FIELDS = (
 )
 # So many corrected lines without a person who stood in them take him out of the chapter.
 TAKEN_OUT = 3
+MAX_FIGURES = 4
+_TEXT = {"type": "string"}
+PLAN_FACTS_SCHEMA = object_schema({
+    **CONFLICT_SCHEMA["properties"],
+    "figures": {"type": "array", "maxItems": MAX_FIGURES, "items": object_schema({"what": _TEXT, "value": _TEXT, "sum": _TEXT})},
+}, ["conflicts"])
+# 午时初刻, 四十贯, 三十一人, 2.4: something a sum can be done with.
+_NUMBER = re.compile(r"[0-9]+|[零一二两三四五六七八九十百千万半廿]+(?=[\u4e00-\u9fff])|[子丑寅卯辰巳午未申酉戌亥](?:时|初|正)")
 # What keeps somebody from coming at all; "随后离开" ends every visit and is none of it.
 _KEPT_AWAY = re.compile(
     r"死|身亡|丧命|断气|咽气|下葬|出殡|昏迷|失踪|逃走|逃离|被抓|被捕|押[进在走到送往回]|关[进在]|下狱|收监|入狱|锁在"
@@ -58,6 +73,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事。
 5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上；两章之间已经到期的事，计划当作还没有到期，或者没有交代那天的结果；新定的期限落在后面两章之间没人写的日子。本章日期以程序给的为准，不要改早也不要改晚。
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
+7. 两场一样：后一场查到、说破、争定的，前一场的结果里已经有了。把后一场改成承接前一场结果的下一步：人物拿着已经知道的去做一件新的事，碰上新的阻力。这时 code 写后一场的编号，fact 抄前一场的原话。
 不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；事实里没有提到的事；写法可以更好。拿不准就不报。
 改写要求：
 - 只改冲突的部分，保留这一行原来要达到的目的和长短；目的已经达成过时，改成承接已有结果的下一步。
@@ -66,7 +82,9 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 - 同一处冲突出现在好几行时，每一行各报一条，改法保持一致。
 - 只使用输入里已有的人物、地点和物件。
 每条写：code（计划行前的编号，照抄）；quote（计划里冲突的原话，逐字照抄）；fact（事实里的原话，逐字照抄一句）；rewrite（改好的整行，不带编号和标签）。
-没有冲突就返回空数组，最多 8 条。只输出 JSON：{"conflicts":[{"code":"","quote":"","fact":"","rewrite":""}]}"""
+没有冲突就返回空数组，最多 8 条。
+再替写正文的人把数目定下来。这一章写到的事里，有些数目前面没有写过，动笔时一定要写出来（旧记录上的时刻、别人报的钱数、某处有几个人、东西多大、从哪天到哪天），而且应当和前面的数目合得上。把这样的数目先算好，写进 figures，最多 4 个：what 写是什么的数目（带上哪年哪天、谁的、哪里的），不超过30字；value 写定下来的数目，不超过15字；sum 写它是照哪个已有的数目怎么算出来的，带上那个数目，不超过40字。已经写明的数目不列，和前面的数目没有关系的不列，没有就返回空数组。
+只输出 JSON：{"conflicts":[{"code":"","quote":"","fact":"","rewrite":""}],"figures":[{"what":"","value":"","sum":""}]}"""
 
 
 def plan_rows(plan: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -151,6 +169,36 @@ def _without_cause(project: dict[str, Any], conflicts: list[dict[str, str]]) -> 
     return taken
 
 
+def _scene_of(code: str) -> int:
+    found = re.match(r"scene(\d+)\.", code)
+    return int(found[1]) if found else 0
+
+
+def _repeated_scenes(result: Any, rows: list[tuple[str, str, str]]) -> list[dict[str, str]]:
+    """Rewrites of a scene that has the result of an earlier one; what proves them stands in the plan itself."""
+    found = []
+    for number in sorted({_scene_of(code) for code, _label, _text in rows} - {0, 1}):
+        before = "\n".join(text for code, _label, text in rows if 0 < _scene_of(code) < number)
+        own = [row for row in rows if _scene_of(row[0]) == number]
+        found += accepted_conflicts(result, own, before)
+    return found
+
+
+def settled_figures(result: Any, known: str) -> list[str]:
+    """``是什么：数目（怎么算的）`` for each figure whose sum starts from a number the book has and comes out right."""
+    figures = result.get("figures") if isinstance(result, dict) else None
+    lines = []
+    for item in figures if isinstance(figures, list) else []:
+        what, value, how = (str(item.get(key, "") or "").strip(" 。；，") for key in ("what", "value", "sum")) if isinstance(item, dict) else ("", "", "")
+        if not (what and value and how) or len(what) > 60 or len(value) > 30 or len(how) > 90 or not _NUMBER.search(value):
+            continue
+        line = f"{what}：{value}（{how}）"
+        if value in what or not any(number in known for number in _NUMBER.findall(how)) or clock_slips(f"{value}，{how}"):
+            continue
+        lines.append(line)
+    return list(dict.fromkeys(lines))[:MAX_FIGURES]
+
+
 async def check_plan_facts(
     project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion, later: list[str] | None = None
 ) -> dict[str, Any]:
@@ -158,7 +206,8 @@ async def check_plan_facts(
 
     ``project`` is the chapter-local view and ``later`` what the volume keeps
     for the chapters after this one.  Lines of a route the author locked are
-    reported and left alone.
+    reported and left alone.  ``plan["figures"]`` holds the numbers settled
+    for this chapter before it is written.
     """
     plan, counted = _count_days(project, index, plan)
     rows = plan_rows(plan)
@@ -183,11 +232,13 @@ async def check_plan_facts(
                 {"role": "system", "content": PLAN_FACTS_SYSTEM},
                 {"role": "user", "content": f"{settled}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}"},
             ],
-            temperature=0.1, max_tokens=1500, timeout_seconds=180, workload="planning", schema=CONFLICT_SCHEMA, think=CHECK,
+            temperature=0.1, max_tokens=1800, timeout_seconds=180, workload="planning", schema=PLAN_FACTS_SCHEMA, think=CHECK,
         )
     except Exception as exc:  # noqa: BLE001 - an unchecked plan is still usable
         return {**plan, "review": {**review, "facts": counted, "facts_error": str(exc)[:160]}}
     conflicts = accepted_conflicts(result, rows, settled)
+    taken = {item["code"] for item in conflicts}
+    conflicts += [item for item in _repeated_scenes(result, rows) if item["code"] not in taken]
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
     locked = bool(conflicts) and route_is_locked(project, project["chapters"][index])
@@ -201,7 +252,11 @@ async def check_plan_facts(
         applied.append(item)
     if applied and fixed.get("scenes"):
         fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
-    return {**fixed, "review": {**review, "facts": applied, "facts_locked": kept, "facts_needed": sorted(needed)}}
+    figures = settled_figures(result, f"{settled}\n{listed}")
+    return {
+        **fixed, "figures": figures,
+        "review": {**review, "facts": applied, "facts_locked": kept, "facts_needed": sorted(needed), "figures": figures},
+    }
 
 
 def route_changes(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -232,6 +287,8 @@ def plan_facts_events(review: dict[str, Any], number: int) -> list[tuple[str, st
         events.append((
             f"第 {number} 章写前核对：有几处改法会让{'、'.join(review['facts_needed'])}从这一章里消失，前文没有写他来不了，已保留原计划", "info"
         ))
+    if review.get("figures"):
+        events.append((f"第 {number} 章写前核对：要新写的数目先算好了（{'；'.join(review['figures'][:3])}）", "info"))
     if review.get("facts_error"):
         events.append((f"第 {number} 章写前核对没有完成，按原计划写：{review['facts_error']}", "warning"))
     return events

@@ -8,6 +8,7 @@ from typing import Any
 
 from app.writing.style_engine import style_stats
 from app.review.manuscript_quality import cross_chapter_reuse, jargon_hits
+from app.story.echoes import PLAYED_TWICE, played_twice
 from app.story.told_often import CIRCLING, IN_CIRCLES, sentences_with, told_often
 
 
@@ -111,6 +112,7 @@ def _claim_supported_by_context(claim: str, context: str) -> bool:
 
 
 TOLD_TWICE = 0.86
+TOLD_AGAIN = "同一句写了两遍"
 
 
 def told_twice(draft: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -231,12 +233,23 @@ def local_quality_check(
             issues.append(
                 {
                     "severity": "medium",
-                    "category": "同一句写了两遍",
+                    "category": TOLD_AGAIN,
                     "message": f"本章里这句话写了两遍：{first['quote'][:60]}",
                     "suggestion": "留下更合适的一处，另一处删掉。",
                     "evidence": [first, second],
                 }
             )
+
+    if echoes := played_twice(draft):
+        issues.append(
+            {
+                "severity": "medium",
+                "category": PLAYED_TWICE,
+                "message": "后面一场把前面说过的话又说了一遍：" + "".join(f"“{line[:24]}”" for line, _again, _place in echoes[:6]),
+                "suggestion": "留下前一遍；后一处重说的来回删掉，从前一场已经有的结果接着往下走，后一场自己的新事都留着。",
+                "evidence": [{"quote": again[:80], "start": place} for _line, again, place in echoes[:8]],
+            }
+        )
 
     if len(runs := told_often(draft)) >= IN_CIRCLES:
         issues.append(

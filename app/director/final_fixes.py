@@ -6,6 +6,9 @@ its contract that was never written stayed unwritten.  A chapter that reports
 the same few things over and over passes as well, and tires the reader.  Such
 a chapter is corrected in place once; the corrected draft counts only when it
 still passes and has fewer of these points left than before.
+
+The small slips the critics quoted go with them: 每页一行 and, two lines on,
+今日这一页记了两行.  Each costs hardly a point and is seen by every reader.
 """
 from __future__ import annotations
 
@@ -14,7 +17,10 @@ from typing import Any
 
 from app.review.chapter_edits import ChapterEdit
 from app.review.editorial_policy import _refinement_candidate_passes, accepted_contradictions
+from app.review.local_quality import TOLD_AGAIN
 from app.story.chapter_contract import unfinished_items
+from app.story.echoes import PLAYED_TWICE
+from app.story.evidence import CONTRADICTION_CHECKERS
 from app.story.told_often import CIRCLING
 
 Candidate = dict[str, Any]
@@ -25,18 +31,37 @@ def _missing(audit: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"issue_id": line, "message": line} for line in unfinished_items(audit.get("contract_report"))]
 
 
-def _circling(audit: dict[str, Any]) -> list[dict[str, Any]]:
-    """The one finding of the program that a chapter tells the same things over and over."""
+def _repeating(audit: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the program found told twice, played twice or told in circles."""
     local = audit.get("local_checks")
     found = local.get("issues") if isinstance(local, dict) else None
     return [
-        {"issue_id": CIRCLING, "message": str(item.get("message", ""))}
-        for item in (found if isinstance(found, list) else []) if isinstance(item, dict) and item.get("category") == CIRCLING
+        {"issue_id": f"{item['category']}{number or ''}", "message": str(item.get("message", ""))}
+        for category in (CIRCLING, PLAYED_TWICE, TOLD_AGAIN)
+        for number, item in enumerate(
+            row for row in (found if isinstance(found, list) else []) if isinstance(row, dict) and row.get("category") == category
+        )
     ]
 
 
 def _points(audit: dict[str, Any]) -> list[dict[str, Any]]:
-    return [*accepted_contradictions(audit), *_missing(audit), *_circling(audit)]
+    return [*accepted_contradictions(audit), *_missing(audit), *_repeating(audit)]
+
+
+def small_slips(audit: dict[str, Any]) -> list[dict[str, Any]]:
+    """Slips of fact the critics quoted from the page and thought too small to matter."""
+    issues = audit.get("issues")
+    return [
+        item for item in (issues if isinstance(issues, list) else [])
+        if isinstance(item, dict) and str(item.get("severity", "")).lower() == "low"
+        and str(item.get("checker", "")) in CONTRADICTION_CHECKERS
+        and item.get("evidence_verified") and not item.get("needs_review") and not item.get("self_cleared")
+    ]
+
+
+def _improved(points: list[dict[str, Any]], left: list[dict[str, Any]], before: int, after: int) -> bool:
+    """Fewer real points; or as many as before, and fewer small slips."""
+    return len(left) < len(points) or (len(left) == len(points) and after < before)
 
 
 async def correct_passed_draft(
@@ -47,22 +72,22 @@ async def correct_passed_draft(
     read: Callable[[str], Awaitable[Candidate]],
 ) -> tuple[Candidate, list[dict[str, Any]], list[dict[str, Any]]]:
     """``(draft to keep, points corrected, points left)``."""
-    points = _points(best["audit"])
-    if not points:
+    points, slips = _points(best["audit"]), small_slips(best["audit"])
+    if not points and not slips:
         return best, [], []
     mended = await mend(best["draft"], best["audit"])
     if not mended.changed:
         return best, [], points
     candidate = await read(mended.draft)
-    left = _points(candidate["audit"])
+    left, small = _points(candidate["audit"]), small_slips(candidate["audit"])
     if (
-        len(left) >= len(points)
+        not _improved(points, left, len(slips), len(small))
         or len(accepted_contradictions(candidate["audit"])) > len(accepted_contradictions(best["audit"]))
         or not _refinement_candidate_passes(candidate["audit"], candidate["contract"], threshold)
     ):
         return best, [], points
-    remaining = {item.get("issue_id") for item in left}
-    return candidate, [item for item in points if item.get("issue_id") not in remaining], left
+    remaining = {item.get("issue_id") for item in [*left, *small]}
+    return candidate, [item for item in [*points, *slips] if item.get("issue_id") not in remaining], left
 
 
 def correction_event(number: int, corrected: list[dict[str, Any]], left: list[dict[str, Any]]) -> tuple[str, str]:

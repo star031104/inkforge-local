@@ -18,6 +18,7 @@ FACT_KEYS = {
     "grounds": "全书的底，写到时不能反过来（没写到不算缺失）",
     "keep": "必须保持的事实",
     "facts": "不能写错的时间、数字和物品归属",
+    "figures": "这一章要新写出来的数目（已经和前面的数目算过，写到时照这个写；没写到不算缺失）",
     "marks": "人物身上不会变的记号（写到时不能换地方、换样子；不必特意去写）",
 }
 
@@ -71,6 +72,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     task("目标", core["goal"])
     task("读者要知道", str(route.get("reader_learns", "") or "").strip())
     task("关键选择", str(plan.get("key_choice", "") or "").strip())
+    task("人物心里", str(plan.get("past", "") or "").strip())
     task("转折", core["turning_point"])
     task("章末结果", core["ending_hook"])
     for action in _strings(plan.get("thread_actions"), 3):
@@ -79,9 +81,11 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     return {
         "tasks": tasks,
         "conflict": core["conflict"],
-        "grounds": _strings(plan.get("grounds"), 5),
+        "stake": str(plan.get("stake", "") or "").strip(),
+        "grounds": _strings(plan.get("grounds"), 6),
         "keep": keep,
         "facts": [item for item in _strings(plan.get("hard_facts"), 8) if item not in keep],
+        "figures": _strings(plan.get("figures"), 4),
         "marks": _strings(plan.get("marks"), 5),
         "knowledge": _strings(plan.get("knowledge_limits"), 4),
         "forbid": _strings(first("must_avoid"), 8),
@@ -100,6 +104,8 @@ def render_contract(chapter: dict[str, Any]) -> str:
         lines.extend(f"{item['id']} {item['kind']}：{item['text']}" for item in contract["tasks"])
     if contract["conflict"]:
         lines.append(f"主要阻力：{contract['conflict']}")
+    if contract["stake"]:
+        lines.append(f"今天办不成会怎样（早些让读者看出来，不用旁白讲道理）：{contract['stake']}")
     number = 0
     for key, label in FACT_KEYS.items():
         if contract[key]:

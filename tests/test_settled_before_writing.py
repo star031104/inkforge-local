@@ -1,0 +1,291 @@
+"""Figures settled before writing, scenes played twice, days nobody wrote, and the lead's own past."""
+from __future__ import annotations
+
+import asyncio
+
+import app.director.service as director_runtime
+from app.api import container
+from app.director.final_fixes import correct_passed_draft, correction_event, small_slips
+from app.planning.plan_facts import check_plan_facts, plan_facts_events, settled_figures
+from app.review.chapter_edits import ChapterEdit, findings_to_mend
+from app.review.local_quality import TOLD_AGAIN, local_quality_check
+from app.story.anchors import lead_past, past_due, past_note, past_task, quiet_anchors, reminders
+from app.story.chapter_contract import build_contract, render_contract
+from app.story.clock import clock_shifts, shift_slips, shifted_notes
+from app.story.echoes import PLAYED_TWICE, echo_note, echoes_of, played_twice
+from app.story.evidence import bind_evidence
+from app.story.fact_slips import check_fact_slips, slip_lines
+from app.story.recalls import days_untold, recall_sentences, render_recalls
+from tests.test_plan_facts_and_second_look import _audit, _found, _plan, _project
+from tests.test_round3_runtime_director import _install_fakes, _start, _three_chapter_project, store  # noqa: F401
+
+AUTHOR = (
+    "官颁潮历写着八月十八大潮未时三刻到。宋九拿旧潮簿一推，真正的大潮会早来一个多时辰，正好赶在人最多的时候。"
+    "必须连续实测十五天才敢说准，起初误差有半个时辰。"
+)
+
+
+# -- two times of one matter ------------------------------------------------
+
+def test_the_other_time_is_worked_out_from_the_one_the_author_names():
+    shift, = clock_shifts(AUTHOR)
+    assert (shift.time.text, shift.early, shift.day, shift.matter) == ("未时三刻", True, "八月十八", {"大潮"})
+    assert shifted_notes(AUTHOR) == ["比未时三刻早一个时辰是午时三刻，早两个时辰是巳时三刻"]
+    assert clock_shifts("大潮未时三刻到。") == [] and clock_shifts("真的早一个多时辰。") == []
+
+
+def test_an_old_entry_that_fits_neither_time_is_a_slip():
+    shifts = clock_shifts(AUTHOR)
+    wrong = "簿里八月十七一行写的是“大潮，辰时二刻”，下头分两行注。\n三年八月十七，辰时二刻；五年八月十七，辰时一刻。"
+    assert [(item["said"], item["right"]) for item in shift_slips(wrong, shifts)] == [("辰时二刻", "午时三刻到巳时三刻之间")] * 2
+    for right in (
+        "历上写着八月十八大潮未时三刻。", "三年八月十七，午时二刻；五年八月十七，巳时三刻。",  # the two times of the matter
+        "八月十八，辰时二刻，韩敬斋上了塘，等着大潮。",  # who comes at which hour is his own affair
+        "八月十八，辰时二刻。塘上已经站满了人，都说大潮好看。",  # the time of the chapter itself
+        "三年六月初三，辰时二刻。", "八月十八那夜的大潮，丑时二刻就到了。",  # another day, the other tide of the day
+    ):
+        assert shift_slips(right, shifts) == [], right
+
+
+def test_the_slip_reaches_the_plan_and_the_audit():
+    project = _project(production_spec=AUTHOR)
+    project["production_spec"] = AUTHOR
+    found, = check_fact_slips(project, 4, "三年八月十七，辰时二刻。")
+    assert found["category"] == "时刻算错" and "午时三刻到巳时三刻之间" in found["suggestion"]
+    assert slip_lines(project, 4, "三年八月十七，辰时二刻。") == ["比未时三刻早一个多时辰，就是午时三刻到巳时三刻之间，不是辰时二刻"]
+
+
+# -- the plan is settled before the chapter is written ----------------------
+
+def _checked(plan: dict, answer: dict, **extra) -> dict:
+    project = {**_project(), **extra}
+
+    async def completion(_settings, messages, **kwargs):
+        assert "figures" in kwargs["schema"]["properties"] and "先算好" in messages[0]["content"]
+        return answer, []
+
+    return asyncio.run(check_plan_facts(project, 4, plan, completion))
+
+
+def test_numbers_the_chapter_needs_are_settled_with_their_sum():
+    good = {"what": "定波三年八月十七大潮的时刻", "value": "午时初刻", "sum": "官历未时三刻，早一个多时辰"}
+    answer = {"conflicts": [], "figures": [
+        good,
+        {**good, "value": "辰时二刻"},                                                       # the sum is wrong
+        {"what": "赵五的月钱", "value": "一贯二百文", "sum": "照潮房旧例"},                      # nothing to agree with
+        {"what": "来的人", "value": "不少", "sum": "照六十二户算"}, "不是对象", {"what": "", "value": "", "sum": ""},
+    ]}
+    plan = _checked(_plan(), answer, production_spec=AUTHOR)
+    line = "定波三年八月十七大潮的时刻：午时初刻（官历未时三刻，早一个多时辰）"
+    assert plan["figures"] == plan["review"]["figures"] == [line]
+    assert any("先算好了" in text and level == "info" for text, level in plan_facts_events(plan["review"], 5))
+    contract = render_contract({"plan": plan, "route": {}})
+    assert f"F2 {line}" in contract and "写到时照这个写" in contract
+    assert settled_figures({"figures": None}, "") == settled_figures(None, "") == []
+
+
+def test_a_scene_with_the_outcome_of_the_one_before_goes_a_step_further():
+    scenes = [
+        {"place": "闸口", "want": "核对出入簿", "obstacle": "吴闸官催他快抄", "choice": "照实抄下牌号", "outcome": "查出初八那枚牌号差一个字"},
+        {"place": "闸房", "want": "弄清牌号", "obstacle": "吴闸官不认", "choice": "把簿子摊开", "outcome": "发现初八的牌号差了一个字"},
+    ]
+    answer = {"conflicts": [{
+        "code": "scene2.outcome", "quote": "发现初八的牌号差了一个字", "fact": "查出初八那枚牌号差一个字",
+        "rewrite": "吴闸官收起簿子，答应明早让他看领牌底册",
+    }]}
+    plan = _checked(_plan(scenes=scenes), answer)
+    assert plan["scenes"][1]["outcome"] == "吴闸官收起簿子，答应明早让他看领牌底册"
+    # What only the scene itself says, or a later one, proves nothing.
+    answer["conflicts"][0] |= {"code": "scene1.outcome", "quote": "查出初八那枚牌号差一个字", "fact": "发现初八的牌号差了一个字"}
+    assert _checked(_plan(scenes=scenes), answer)["scenes"] == scenes
+
+
+# -- a scene played twice ---------------------------------------------------
+
+TALK = "“初八，宇十二。”他念。\n“我的牌，宇二。”钟四娘说。\n“你敢照实抄？”吴闸官问。\n“我照实抄。”\n"
+FILLER = (
+    "挑盐的人一个接一个从闸口过去。\n老常把车停在坡下，自己蹲着抽烟。\n风从塘外头吹进来，带着泥腥气。\n闸板底下的水又落了两指。\n"
+    "有个孩子跑来借火，借完又跑了。\n钟四娘把绳子绕在腕上，一圈一圈收紧。\n远处有人喊了一嗓子，听不清喊的什么。\n日头从屋脊上移过去，影子短了一截。\n"
+)
+ELSEWHERE = (
+    "宋九没有回潮房。他沿着塘脚往南走，走到第三个窝棚，掀开草帘子弯腰进去。里头坐着的老汉抬起头，看了看他裹着布的右手，把矮凳往前推了推。"
+    "宋九坐下，从怀里摸出小册，翻到空着的那一格。老汉不识字，只伸出指头在泥地上画了三道，又抹掉一道。宋九照着记下，把笔夹回耳朵上，问他明早能不能同去。"
+)
+
+
+def test_the_same_talk_a_page_later_is_found_and_mended_there():
+    draft = f"{TALK}{FILLER}{TALK}"
+    assert len(played_twice(draft)) == 4 and played_twice(f"{TALK}{FILLER}") == []
+    # Somebody who asks to hear it again at once does not play the scene twice.
+    assert played_twice(f"{TALK}{TALK}") == []
+    assert echoes_of(f"{TALK}{FILLER}", TALK)[:1] == ["初八，宇十二。"] and echoes_of(TALK, FILLER) == []
+    assert "“我照实抄。”" in echo_note(echoes_of(f"{TALK}{FILLER}", TALK))
+
+    found, = [item for item in local_quality_check(draft)["issues"] if item["category"] == PLAYED_TWICE]
+    second = len(TALK) + len(FILLER)
+    bound = bind_evidence(draft, found, trusted=True)
+    assert found["severity"] == "medium" and all(item["start"] >= second for item in bound["evidence"])
+    mended = findings_to_mend(draft, {"local_checks": {"issues": [bound]}})
+    assert mended[0]["ids"][0] == "P13-S1", "the editor is sent to the later place"
+
+
+def test_a_scene_that_plays_the_last_one_again_is_written_anew(monkeypatch, store):  # noqa: F811
+    project = _three_chapter_project(store)
+    project["genre"] = "都市悬疑"
+    project["settings"].update(rolling_replan=False, dialogue_rehearsal="off", lookback_tools="off", scene_writing="always")
+    project = store.save(project["id"], project, reason="settings")
+    prompts: list[str] = []
+
+    async def structured(_settings, _messages, **_kwargs):
+        return {"rewrites": []}, []
+
+    _install_fakes(monkeypatch, lambda: "", structured)
+
+    async def plan(_body):
+        return {"goal": "拿到底册", "ending_hook": "证人留下", "scenes": [
+            {"when": "清早", "place": "档案室", "want": "拿到底册", "obstacle": "柜子锁着", "choice": "撬锁", "outcome": "锁断了"},
+            {"when": "午后", "place": "码头", "want": "找到证人", "obstacle": "船要开了", "choice": "跳上船", "outcome": "证人留下"},
+        ]}
+
+    async def stream(_settings, messages, *_args, **kwargs):
+        prompts.append("\n".join(item["content"] for item in messages))
+        second = "现在只写第 2/2 场" in prompts[-1]
+        again = "又演了一遍" in prompts[-1]
+        yield ELSEWHERE if again else f"{ELSEWHERE}\n{TALK}" if second else f"{TALK}{FILLER}"
+        kwargs["outcome"].observe({"choices": [{"finish_reason": "stop"}]})
+
+    monkeypatch.setattr(container, "chapter_plan", plan)
+    monkeypatch.setattr(director_runtime, "chat_stream", stream)
+    task_id = _start(store, project)
+    asyncio.run(container._run_auto_director(task_id))
+
+    task = store.get_director_task(task_id)
+    assert task["status"] == "completed", task.get("message")
+    assert sum("又演了一遍" in prompt for prompt in prompts) == 3, "once in every chapter"
+    assert all(chapter["content"].count("你敢照实抄？") == 1 for chapter in store.get(project["id"])["chapters"])
+    assert any("又说了一遍，已重写这一场" in item["message"] for item in task["events"])
+
+
+def test_a_sentence_that_stands_there_twice_has_two_places():
+    line = "三年八月十七那一行写的是午时二刻。"
+    draft = f"{line}他合上簿子，往外走。\n{FILLER}{line}"
+    found, = [item for item in local_quality_check(draft)["issues"] if item["category"] == TOLD_AGAIN]
+    bound = bind_evidence(draft, found, trusted=True)
+    assert [item["start"] for item in bound["evidence"]] == [0, draft.rindex(line)]
+    # A place that does not hold the quotation is not believed.
+    moved = bind_evidence(draft, {"evidence": [{"quote": line, "start": 7}]})
+    assert moved["evidence"][0]["start"] == 0
+
+
+# -- small slips go with the others -----------------------------------------
+
+def _slip(number: int = 1, **extra) -> dict:
+    return {**_found(number), "severity": "low", **extra}
+
+
+def test_small_quoted_slips_of_a_chapter_that_passes_are_corrected_too():
+    audit = _audit(_slip(1), _slip(2, needs_review=True), _slip(3, checker="reading"), {**_slip(4), "evidence_verified": False})
+    assert [item["issue_id"] for item in small_slips(audit)] == ["I1"]
+    best = {"draft": "旧稿", "audit": audit, "contract": {"passed": True}}
+
+    async def mend(_text, _found):
+        return ChapterEdit("新稿", 1)
+
+    def run(after: dict) -> tuple:
+        async def read(text):
+            return {"draft": text, "audit": after, "contract": {"passed": True}}
+        return asyncio.run(correct_passed_draft(best, 80, mend=mend, read=read))
+
+    chosen, corrected, left = run(_audit())
+    assert chosen["draft"] == "新稿" and [item["issue_id"] for item in corrected] == ["I1"] and left == []
+    assert "又改好了 1 处" in correction_event(3, corrected, left)[0]
+    # A small slip never pays for a real one, and one for another is no gain.
+    assert run(_audit(_found(9)))[0]["draft"] == "旧稿"
+    assert run(_audit(_slip(9))) == (best, [], [])
+
+
+def test_a_leftover_repetition_is_a_point_to_correct():
+    row = {"severity": "medium", "category": TOLD_AGAIN, "message": "写了两遍：甲", "evidence": []}
+    best = {"draft": "旧稿", "contract": {"passed": True}, "audit": {**_audit(), "local_checks": {"issues": [row, {**row, "message": "写了两遍：乙"}]}}}
+
+    async def mend(_text, _found):
+        return ChapterEdit("新稿", 2)
+
+    async def read(text):
+        return {"draft": text, "audit": _audit(), "contract": {"passed": True}}
+
+    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 80, mend=mend, read=read))
+    assert chosen["draft"] == "新稿" and len(corrected) == 2 and left == []
+
+
+# -- the days nobody wrote --------------------------------------------------
+
+def test_what_is_told_of_the_days_in_between_is_held_against_the_book():
+    project = _project(2)
+    project["chapters"][0] |= {"story_date": "定波七年五月初七", "content": "豆子的哨声隔着街辨不出长短，他只好上台。风很大。"}
+    project["chapters"][1] |= {"story_date": "定波七年五月十九", "content": "他坐在案前。"}
+    project["chapters"][2] |= {"story_date": "定波七年五月廿三"}
+    untold = days_untold(project, 2)
+    assert all(untold.search(text) for text in ("二十、廿一两夜", "廿二夜落雨", "二十一那天"))
+    assert not any(untold.search(text) for text in ("五月二十，", "十九夜", "廿三夜", "二十个人", "第二十那"))
+    assert days_untold(project, 1) and days_untold(project, 0) is None
+
+    draft = "宋九推门进去，屋里没有人在等他。\n二十、廿一两夜豆子的哨声隔街还听得真，他照旧记了下来。\n这几夜他都没有睡好，右手的布也没有换过。"
+    rows = [text[:4] for _unit, text in recall_sentences(draft, {"宋九"}, untold=untold)]
+    assert rows == ["二十、廿", "这几夜他"]
+    note = render_recalls(project, 2, draft)
+    assert "R1 [P2-S1] 二十、廿一两夜" in note and "第1章原文：豆子的哨声隔着街辨不出长短" in note
+    # A gap of months is told in summary; its days have no names.
+    project["chapters"][2]["story_date"] = "定波七年八月初二"
+    assert days_untold(project, 2) is None
+
+
+# -- what the lead carries with him -----------------------------------------
+
+PAST = "六年前一次风暴潮，他想再核一遍才上报，晚了二十分钟，同事老梁没能撤下来。这件事他没跟任何人说过。"
+
+
+def _with_past(count: int, told: tuple[int, ...] = ()) -> dict:
+    project = _project(count)
+    project["characters"][0] |= {"importance": "main", "secrets": PAST}
+    for number in told:
+        project["chapters"][number - 1]["content"] += "他想起老梁。"
+    return project
+
+
+def test_the_lead_s_own_past_comes_back_after_some_chapters():
+    past = lead_past(_with_past(5))
+    assert past["words"] == ["六年前", "二十分钟", "老梁"] and past["text"].startswith("六年前") and past["text"].endswith("没能撤下来")
+    assert past_due(_with_past(5, (1,)), 4) is None
+    due = past_due(_with_past(5, (1,)), 5)
+    assert due["chapters"] == 4 and "已经 4 章没有碰到：六年前" in past_note(_with_past(5, (1,)), 5)
+    assert past_due(_with_past(5, (1, 3)), 5) is None and past_note(_with_past(5, (1, 3)), 5) == ""
+    # Never told at all: the reader has to meet it once.
+    assert past_due(_with_past(5), 1) is None and "还没有写到过" in past_note(_with_past(5), 2)
+    # It is told in other words as well.
+    other = _with_past(5)
+    other["chapters"][3]["content"] = "那一次风暴潮来的时候，他也是想再核一遍才上报。人没能撤下来。"
+    assert past_due(other, 5) is None
+
+
+def test_the_past_is_a_task_only_of_his_own_chapters_and_no_secret_of_the_plot():
+    project = _with_past(5, (1,))
+    task = past_task(project, 5, {"pov_character": "宋九"})
+    assert "让宋九想起自己的旧事（六年前" in task and past_task(project, 5, {"pov_character": "钟四娘"}) == ""
+    contract = build_contract({"plan": {**_plan(), "past": task}, "route": {}})
+    assert [item["kind"] for item in contract["tasks"] if item["text"] == task] == ["人物心里"]
+    project["planning"]["master"]["mystery_answers"] = [
+        {"question": "宋九六年前做错了什么？", "truth": PAST, "reveal": "他当众说出来", "reveal_chapter": 9},
+    ]
+    assert past_task(project, 5, {}) == "" and past_due(project, 9) is not None
+    assert lead_past(_project(3)) is None
+
+
+def test_a_reminder_nobody_took_makes_room_for_the_next():
+    project = _project(4)
+    project["planning"]["master"]["reader_anchors"] = [
+        {"text": f"第{number}件事", "words": [word]} for number, word in ((1, "早一个多时辰"), (2, "三十一人"), (3, "宇十七"))
+    ]
+    assert reminders(project, 4) == ["第1件事", "第2件事"]
+    project["chapters"][3]["plan"] = {"reminders": ["第1件事", "第2件事"]}
+    assert reminders(project, 4) == ["第3件事", "第1件事"] and len(quiet_anchors(project, 4)) == 3

@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.story.clock import clock_slips
+from app.story.clock import clock_shifts, clock_slips, shift_slips
 from app.story.day_count import day_slips
 from app.story.matters import chapter_day
 
@@ -23,7 +23,7 @@ OFFICES = tuple(sorted((
 _COMPOUND = (
     "欧阳 上官 诸葛 东方 皇甫 尉迟 公孙 慕容 令狐 司徒 司马 夏侯 南宫 长孙 宇文 端木 百里 独孤 轩辕 东郭 申屠 鲜于 闻人"
 ).split()
-_SURNAMES = set(
+SURNAMES = set(
     "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏窦章苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳鲍史唐"
     "费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于傅皮卞齐康伍余元卜顾孟平黄和穆萧尹姚邵湛汪祁毛禹狄米贝明臧计伏成戴谈宋茅庞熊纪舒屈项祝董"
     "梁杜阮蓝闵席季麻强贾路娄危江童颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍虞万支柯管卢莫经房裘缪干解应宗丁宣邓郁单杭洪包诸左石崔吉钮龚"
@@ -40,7 +40,7 @@ SLIPS = "fact_slips"
 def surname_of(name: str) -> str:
     if len(name) > 2 and name[:2] in _COMPOUND:
         return name[:2]
-    return name[0] if 2 <= len(name) <= 4 and name[0] in _SURNAMES else ""
+    return name[0] if 2 <= len(name) <= 4 and name[0] in SURNAMES else ""
 
 
 def _offices(text: str) -> list[str]:
@@ -110,6 +110,12 @@ def _settled(project: dict[str, Any], index: int) -> str:
     return "\n".join(line for line in lines if re.search(r"升|擢|授|改任|调任|出任|接任|署理|兼|罢|贬|革|降|任命|当上|做了", line))
 
 
+def _shift_slips(project: dict[str, Any], text: str) -> list[dict[str, str]]:
+    """Times that fit neither the author's official hour nor the distance he gives from it."""
+    author = str(project.get("production_spec", "") or project.get("premise", "") or "")
+    return shift_slips(text, clock_shifts(author))[:3]
+
+
 def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[dict[str, Any]]:
     """The provable slips of ``draft`` as local findings, both sides quoted."""
     issues = [
@@ -132,6 +138,16 @@ def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[di
         }
         for item in clock_slips(draft)[:3]
     ]
+    issues += [
+        {
+            "severity": "medium", "category": "时刻算错",
+            "message": f"设定里的两个时刻是{item['time']}和比它{item['distance']}，正文写成“{item['said']}”，两边都对不上",
+            "suggestion": f"改成{item['right']}的一个时刻；同一个数在别处也写了的，一起改。",
+            "evidence": [item["quote"]], "authority_evidence": f"比{item['time']}{item['distance']}，就是{item['right']}",
+            "source": SLIPS,
+        }
+        for item in _shift_slips(project, draft)
+    ]
     today = chapter_day(project, index)
     issues += [
         {
@@ -152,4 +168,7 @@ def slip_lines(project: dict[str, Any], index: int, text: str) -> list[str]:
         f"{item['name']}的官职是{item['office']}，称呼是“{item['right']}”，不是“{item['wrong']}”"
         for item in office_slips(project, text, _settled(project, index))
     ]
-    return lines + [f"{item['times']}相差{item['right']}，不是{item['said']}" for item in clock_slips(text)[:3]]
+    lines += [f"{item['times']}相差{item['right']}，不是{item['said']}" for item in clock_slips(text)[:3]]
+    return lines + [
+        f"比{item['time']}{item['distance']}，就是{item['right']}，不是{item['said']}" for item in _shift_slips(project, text)
+    ]

@@ -24,9 +24,9 @@ SINGLE_VOTE_NOTE = "三次审校中只有一次提出，仅作提醒"
 
 def same_finding(left: dict[str, Any], right: dict[str, Any]) -> bool:
     """Same quoted passage, or same category with nearly the same message."""
-    for first in map(_compact, _evidence_values(left)):
-        for second in map(_compact, _evidence_values(right)):
-            short, long = sorted((first, second), key=len)
+    for first, _place in _evidence_values(left):
+        for second, _place in _evidence_values(right):
+            short, long = sorted((_compact(first), _compact(second)), key=len)
             if len(short) >= MIN_SHARED_QUOTE and short in long:
                 return True
     if issue_category(left) != issue_category(right):

@@ -42,6 +42,7 @@ from app.story.history import render_story_date
 from app.story.retrieval import render_memories, retrieve_memories
 from app.story.lead_names import keep_name
 from app.story.names_apart import keep_apart
+from app.story.echoes import TWICE, echo_note, echoes_of
 from app.story.told_often import told_often
 from app.writing.context_builder import build_prompt
 from app.llm.budget import estimate_tokens
@@ -658,14 +659,16 @@ def install(ctx: DirectorContext) -> None:
         """
         share = max(320, math.ceil(target_chars / len(scenes)))
         written, index = "", _chapter_number(project, chapter) - 1
-        for number, scene in enumerate(scenes, start=1):
+
+        async def write(number: int, note: str = "") -> str:
             working = deepcopy(project)
             current = next(item for item in working["chapters"] if item.get("id") == chapter.get("id"))
             current["content"] = written
+            told = scene_instruction(instruction, scenes, number, written)
             request = {
                 "project": working, "chapter_id": chapter["id"],
                 "mode": "continue" if written else "instruction",
-                "instruction": scene_instruction(instruction, scenes, number, written),
+                "instruction": f"{told}\n{note}" if note else told,
                 "selection": "", "target_words": share,
                 "_rehearsal_material": rehearsal,
                 "_lookback_material": lookback,
@@ -681,7 +684,22 @@ def install(ctx: DirectorContext) -> None:
             if _prose_char_count(text) < 80:
                 raise ValueError(f"第 {number} 场正文不足 80 字")
             # The scenes after this one go on with the name they find here.
-            text = _with_his_name(task, project, index, text)
+            return _with_his_name(task, project, index, text)
+
+        for number in range(1, len(scenes) + 1):
+            text = await write(number)
+            if len(echoes := echoes_of(written, text)) >= TWICE:
+                try:
+                    other = await write(number, echo_note(echoes))
+                except Exception as exc:  # noqa: BLE001 - the scene is there already
+                    _record_task_event(task, f"第 {number} 场重写没有完成：{planning_exception_detail(exc)}", "warning")
+                    other = text
+                better = len(echoes_of(written, other)) < len(echoes)
+                text = other if better else text
+                _record_task_event(
+                    task, f"第 {number} 场把前面说过的 {len(echoes)} 句话又说了一遍，已重写这一场"
+                    + ("" if better else "，没有写好，留用原稿"), "info" if better else "warning",
+                )
             written = f"{written}\n\n{text}".strip()
         return _dedupe_exact_paragraphs(written)
 

@@ -83,7 +83,7 @@ def _narration(text: Any) -> str:
     return _SPOKEN.sub("", str(text or ""))
 
 
-def _told_by_him(project: dict[str, Any], chapter: dict[str, Any], names: list[str]) -> bool:
+def told_by_him(project: dict[str, Any], chapter: dict[str, Any], names: list[str]) -> bool:
     """Whether he is not seen through the eyes of somebody else, to whom he is the other name."""
     plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
     pov = str(plan.get("pov_character", "") or "").strip()
@@ -98,7 +98,7 @@ def _settled(project: dict[str, Any], index: int) -> list[str]:
         return []
     names = [names_of(lead_of(project))[0], *others]
     chapters = project.get("chapters", []) or []
-    if index < len(chapters) and not _told_by_him(project, chapters[index], names):
+    if index < len(chapters) and not told_by_him(project, chapters[index], names):
         return []
     return names
 
@@ -110,7 +110,7 @@ def narrated_name(project: dict[str, Any], index: int, own: str = "") -> str:
         return ""
     before = [
         chapter for chapter in (project.get("chapters", []) or [])[:index]
-        if str(chapter.get("content", "") or "").strip() and _told_by_him(project, chapter, names)
+        if str(chapter.get("content", "") or "").strip() and told_by_him(project, chapter, names)
     ]
     for text in (own, "\n".join(str(chapter["content"]) for chapter in before[-RECENT:])):
         plain = _narration(text)

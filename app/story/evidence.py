@@ -390,23 +390,33 @@ def resolve_status_quotes(text: str, statuses: Any) -> list[dict[str, Any]]:
     return resolved
 
 
-def _evidence_values(issue: dict[str, Any]) -> list[str]:
+def _evidence_values(issue: dict[str, Any]) -> list[tuple[str, int]]:
+    """``(quote, place it is said to stand at)``; -1 when no place is given."""
     value = issue.get("evidence", issue.get("quote", []))
     if isinstance(value, str):
         value = [value]
     if not isinstance(value, list):
         return []
-    values: list[str] = []
+    values: list[tuple[str, int]] = []
     for item in value:
+        start: Any = -1
         if isinstance(item, dict):
             # Re-binding an already bound issue: prefer the model's own words so
             # verification is recomputed rather than trusted.
             text = str(item.get("model_quote") or item.get("quote") or "").strip()
+            start = item.get("start")
         else:
             text = str(item).strip()
         if text:
-            values.append(text)
+            values.append((text, start if isinstance(start, int) else -1))
     return values
+
+
+def _verify_at(text: str, quote: str, start: int) -> dict[str, Any]:
+    """A quotation at the place named for it: a sentence that stands there twice has two places."""
+    if start > 0 and text.startswith(quote, start):
+        return {"quote": quote[:240], "verified": True, "start": start, "match": "exact", "ratio": 1.0}
+    return verify_quote(text, quote)
 
 
 def bind_evidence(
@@ -425,7 +435,7 @@ def bind_evidence(
     )
     evidence: list[dict[str, Any]] = []
     if mismatch and not trusted:
-        for quote in _evidence_values(clean)[:8]:
+        for quote, _start in _evidence_values(clean)[:8]:
             evidence.append({"quote": quote[:240], "verified": False, "start": -1, "match": "draft_mismatch"})
         clean["evidence_status"] = "draft_mismatch"
     else:
@@ -433,8 +443,8 @@ def bind_evidence(
         evidence.extend(_resolve_ids(text, ids))
         quotes = _evidence_values(clean)[:8]
         if not any(item.get("verified") for item in evidence) or not ids:
-            for quote in quotes:
-                evidence.append(verify_quote(text, quote))
+            for quote, start in quotes:
+                evidence.append(_verify_at(text, quote, start))
         # Drop unresolved quote duplicates once an ID resolved the same issue.
         if any(item.get("verified") for item in evidence):
             evidence = [item for item in evidence if item.get("verified")] or evidence

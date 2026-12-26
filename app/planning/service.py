@@ -10,7 +10,7 @@ from typing import Any, Callable
 from app.core.routing import RouteTable, ServiceError
 
 from app.storage.schema.project import ensure_project_defaults
-from app.story.anchors import reminders, render_quiet_anchors
+from app.story.anchors import past_note, past_task, reminders, render_quiet_anchors
 from app.story.authority_text import (
     render_injuries,
     render_lore,
@@ -20,7 +20,7 @@ from app.story.authority_text import (
 )
 from app.story.calendar import countdown_lines
 from app.story.cast import fixed_marks
-from app.story.clock import clock_notes, clock_times
+from app.story.clock import clock_notes, clock_shifts, clock_times
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
 from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
@@ -201,6 +201,8 @@ def build_planning_handlers(
     {render_reckoning(project, index, scene_text) or '没有。'}
     【读者快忘了的事】
     {render_quiet_anchors(project, index) or '没有。'}
+    【主角心里那件旧事】
+    {past_note(project, index) or '这几章碰到过，本章不必特意写。'}
     【更早的章节（已经发生，不要重演，也不要写得和它相反）】
     {recap or '没有。'}
     【最近章节】
@@ -285,6 +287,7 @@ def build_planning_handlers(
                 "time_location": str(result.get("time_location", "")),
                 "opening_beat": str(result.get("opening_beat", "")),
                 "key_choice": str(result.get("key_choice", "") or "").strip()[:200],
+                "stake": str(result.get("stake", "") or "").strip()[:160],
                 "means_kind": move_kind(result.get("means_kind")),
                 "scenes": scenes if len(scenes) >= 2 else [],
                 "scene_beats": scene_beats,
@@ -314,13 +317,19 @@ def build_planning_handlers(
             planned = json.dumps(plan, ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
             fixed = json.dumps(project.get("planning", {}).get("fixed_dates", []), ensure_ascii=False)
-            # The writer gets the distance between two clock times ready worked out.
+            # The writer gets the distance between two clock times ready worked out, and what an hour less comes to.
             sums = clock_notes(planned, fixed, limit=2) if clock_times(planned) else []
+            author = project.get("production_spec", "") or project.get("premise", "")
+            sums += [
+                shift.note for shift in clock_shifts(author)
+                if shift.time.text in planned or any(word in planned for word in shift.matter)
+            ]
             return {
                 **plan, "hard_facts": list(dict.fromkeys([*sums, *plan["hard_facts"]])),
                 "grounds": chapter_core_facts(project, scene_text + planned, index + 1),
                 "marks": fixed_marks(project, {"plan": plan}),
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
+                "past": past_task(project, index, plan),
             }
         except Exception as exc:
             if recoverable_model_error(exc):
