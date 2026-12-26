@@ -90,6 +90,7 @@ def test_what_moves_with_the_days_is_counted_by_the_program():
     assert today in render_reckoning(project, 0)
     planner = author_block(project, SPEC)
     assert "大潮：五月初三、五月十八、六月初三" in planner and "五月十三　大潮潮头：午时三刻、子时三刻" in planner
+    assert "不是谁量错了多少" in planner, "how far the calendar is out is not how badly he measures"
 
 
 def test_a_moving_figure_is_held_against_the_author():

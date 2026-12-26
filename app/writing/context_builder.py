@@ -256,15 +256,18 @@ def _narrative_contract(project: dict[str, Any], current_index: int) -> str:
     # free-text arc was written for the opening and is never updated.
     planned = bool(project.get("planning", {}).get("volumes"))
     current_arc = "" if planned else active_guidance(narrative.get("current_arc", ""), current_index + 1)
+    # The settled ending stands on the director's board, for the chapters that may know it.
+    settled = bool(project.get("planning", {}).get("master", {}).get("ending_state"))
+    ending = "" if settled else str(narrative.get("ending_direction", "") or "").strip()
     base = (
         f"作品形态：{'短篇/中短篇' if mode == 'short' else '长篇/连载'}\n"
         f"叙事视角：{narrative.get('pov', 'auto')}\n"
         f"时态：{narrative.get('tense', 'auto')}\n"
         f"总体气质：{narrative.get('tone', '')}\n"
         f"核心问题：{narrative.get('central_question', '')}\n"
-        f"结局方向：{narrative.get('ending_direction', '')}\n"
+        + (f"结局方向：{ending}\n" if ending else "")
         + (f"当前故事弧：{current_arc}\n" if current_arc else "")
-        +         f"计划篇幅：约 {target} 章；当前进度约 {progress:.0%}。"
+        + f"计划篇幅：约 {target} 章；当前进度约 {progress:.0%}。"
     )
     if mode == "short":
         if progress >= 0.7:

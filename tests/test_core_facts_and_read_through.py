@@ -13,6 +13,7 @@ from app.planning.comparisons import direction_lines, wanted_lines
 from app.planning.conflicts import accepted_conflicts
 from app.planning.sides import cleared_people
 from app.planning.core_facts import (
+    agree_with_author,
     bible_rows,
     project_rows,
     rewrite_bible,
@@ -22,7 +23,7 @@ from app.planning.core_facts import (
     with_wanted,
 )
 from app.planning.doubts import beat_rows, by_chapter, program_doubts, route_rows
-from app.planning.model import normalize_master_plan
+from app.planning.model import ending_known, normalize_master_plan, render_planning_context
 from app.planning.opening import author_block
 from app.planning.read_through import (
     ROUNDS,
@@ -31,12 +32,14 @@ from app.planning.read_through import (
     read_through,
     with_line,
 )
+from app.planning.schedule import chapter_days, day_of_chapter
 from app.review.focused_critics import BLOCK_LABELS, CHECKERS, checker_messages
 from app.storage.schema.planning import normalize_core_facts
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import build_contract, render_contract
 from app.story.core_facts import chapter_core_facts, render_core_facts, told_in
 from app.story.memory_extraction import build_stage_inputs
+from app.writing.context_builder import build_prompt
 
 AUTHOR = (
     "官历写着八月十八未时三刻大潮，真正的大潮要早一个多时辰到。绳上一百一十八个结，一个结是一条人命。"
@@ -221,6 +224,24 @@ def test_an_answer_names_people_and_accuses_nobody_the_author_clears():
     assert "【上一次的结论没有通过检查】\n没有可用的回答" in asked[-1][0]
 
 
+def test_an_answer_is_dated_so_that_the_plot_tells_it_on_the_same_day():
+    """Chapter eighteen in the list of answers and 六月三十 in the plot, which is chapter fifteen: the volume went by the day."""
+    fixed = [{"date": "定波七年五月初三", "event": "醒来"}, {"date": "六月三十", "event": "债到期"}, {"date": "八月十八", "event": "大潮"}]
+    assert chapter_days(fixed, 30).startswith("第1章 五月初三；第5章 五月十九；") and chapter_days(fixed, 30).endswith("第27章 八月十八")
+    assert "第15章 六月三十" in chapter_days(fixed, 30) and day_of_chapter(fixed, 30, 29) == "八月十八"
+    assert chapter_days(fixed[:1], 30) == "" and chapter_days([{"date": "初夏"}, {"date": "秋天"}], 30) == ""
+    asked: list[str] = []
+
+    async def model(_settings, messages, **_options):
+        asked.append(messages[1]["content"])
+        return {"conflicts": []}, []
+
+    project = {**_project(), "narrative": {"target_chapters": 30}}
+    project["planning"]["fixed_dates"] = fixed
+    asyncio.run(agree_with_author(project, _bible(mystery_answers=[dict(ANSWER)]), model))
+    assert "踩断他的手指（第 21 章，大约七月廿四，才揭开）" in asked[0]
+
+
 def test_the_bible_is_read_against_the_author_sentence_by_sentence():
     asked = []
 
@@ -251,7 +272,7 @@ def test_the_bible_is_read_against_the_author_sentence_by_sentence():
     assert bible["subplots"] == ["钟四娘的绳结", "豆子点灯"] and bible["mystery_answers"][0]["truth"] == ANSWER["truth"]
     assert "有 2 句和作者原文或谜底相反" in notes[0] and len(asked) == 4
     assert "【不能写反的底】" in asked[2] and "[ending_state.2] 塘保住了一半。" in asked[2]
-    assert "【已经定下的谜底】\n- 是谁推宋九下望潮台书吏冯七推宋九下台" in asked[2] and "[answer1.truth]" not in asked[2]
+    assert "【已经定下的谜底，和各在什么时候揭开】\n- 是谁推宋九下望潮台书吏冯七推宋九下台" in asked[2] and "[answer1.truth]" not in asked[2]
     volume = {"title": "上卷", "synopsis": "他量水。", "goal": "量水", "chapter_count": 6}
     assert normalize_master_plan({**bible, "volumes": [volume]}, 6)["master"]["core_facts"][0]["line"] == TIDE["line"]
 
@@ -278,6 +299,29 @@ def test_a_secret_is_marked_until_the_chapter_that_tells_it():
     assert len(early) == 2 and not any("冯七" in text for text in early) and any("冯七" in text for text in late)
     assert "【不能写反的底】" in author_block(project, AUTHOR)
     assert chapter_core_facts(ensure_project_defaults({"title": "没有底的书"}), "任何事", 1) == []
+
+
+def test_only_the_last_part_of_the_book_is_told_how_it_ends():
+    """推宋九的人被拿问 stood before the writer in every chapter from the first, and beside it the ending the first step had guessed."""
+    volumes = [
+        {"id": "v1", "number": 1, "title": "上卷", "chapter_start": 1, "chapter_end": 6, "chapters": []},
+        {"id": "v2", "number": 2, "title": "下卷", "chapter_start": 7, "chapter_end": 10, "chapters": []},
+    ]
+    chapters = [{"id": f"c{number}", "title": f"第{number}章", "content": "", "plan": {}} for number in range(1, 11)]
+    project = _project(chapters=chapters, narrative={"target_chapters": 10, "ending_direction": "钟四娘的弟弟被拿问"}, planning={
+        "master": {"ending_state": "推宋九的冯七被拿问", "mystery_answers": [dict(ANSWER)]}, "volumes": volumes,
+    })
+
+    def told(number: int) -> str:
+        return "".join(message["content"] for message in build_prompt(project, {"chapter_id": f"c{number}", "instruction": "写"}).messages)
+
+    assert "被拿问" not in told(1) and "被拿问" not in told(6)
+    assert "终局状态：推宋九的冯七被拿问" in told(7) and "钟四娘的弟弟" not in told(7)
+    assert "推宋九的冯七被拿问" in render_planning_context(project, 0), "the planner of a chapter has to know"
+    project["planning"]["volumes"] = volumes[:1]
+    assert not ending_known(project, 5) and ending_known(project, 6), "one volume: the last part of the book"
+    project["planning"]["master"] = {}
+    assert "结局方向：钟四娘的弟弟被拿问" in told(1), "a book without a plan has the ending its author wrote down"
 
 
 def test_writer_critics_and_memory_read_the_same_facts():

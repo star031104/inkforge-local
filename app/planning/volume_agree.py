@@ -14,14 +14,14 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.llm.structured_output import CHECK
+from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.comparisons import SENTENCES
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
 from app.planning.reveals import reveal_chapter
 from app.planning.schedule import span_days
-from app.story.calendar import find_dates, parse_story_dates
+from app.story.calendar import days_between, find_dates, later_day, parse_story_dates
 from app.story.cast import names_of
 from app.story.evidence import verify_quote
 
@@ -36,9 +36,10 @@ LISTS = {"turning_points": "转折", "character_arcs": "人物变化", "subplots
 PERSON = {"state": "开书时", "knowledge": "知道", "hard_limits": "不会做", "secrets": "瞒着"}
 PERSON_CHARS, PEOPLE_CHARS = 110, 4000
 # Volumes read in one call; more of them would no longer be read line by line.
-AT_ONCE, ROUNDS = 4, 2
+AT_ONCE, ROUNDS = 4, 3
 # 已在第24章被扣问: the list of answers counts in chapters, the story does not.
 _CHAPTER = re.compile(r"[在到于]?第\s*[\d零一二三四五六七八九十百]+\s*章(?:里|中|以?前|以?后|时|才|便|就)?")
+_BEGINS = re.compile(r"^[，,、；;：:。\s]+")
 
 
 def volume_rows(volumes: list[dict[str, Any]], first: int = 1) -> list[tuple[str, str, str]]:
@@ -62,7 +63,7 @@ def _rewritten(volumes: list[dict[str, Any]], changes: list[dict[str, str]]) -> 
         number, key, place = change["code"].split(".")
         volume, at, after = fixed[int(number) - 1], int(place) - 1, change["after"]
         if not _CHAPTER.search(change["before"]):
-            after = _CHAPTER.sub("", after)
+            after = _BEGINS.sub("", _CHAPTER.sub("", after))
         if key in LISTS:
             volume[key] = [after if index == at else item for index, item in enumerate(volume[key])]
             continue
@@ -101,12 +102,28 @@ def spans(volumes: list[dict[str, Any]]) -> list[tuple[int, int]]:
     return found
 
 
-def _schedule(answers: Any, total: int) -> str:
+def _about(chapter: int, volumes: list[dict[str, Any]], places: list[tuple[int, int]]) -> str:
+    """（大约七月廿六）: where a chapter lies when the days of its volume are spread evenly; volumes count in days."""
+    for volume, (start, end) in zip(volumes, places):
+        text = str(volume.get("time_span", "") or "")
+        dates = [text[first:last] for date, first, last in find_dates(text) if date.exact]
+        if start <= chapter <= end and len(dates) > 1 and (days := days_between(dates[0], dates[-1])):
+            day = later_day(dates[0], round(days * (chapter - start) / max(1, end - start)))
+            return f"（大约{day}）" if day else ""
+    return ""
+
+
+def _schedule(answers: Any, total: int, volumes: list[dict[str, Any]], places: list[tuple[int, int]]) -> str:
     return "\n".join(
-        f"- 第 {reveal_chapter(item, total)} 章才揭开：{item['question']}答案：{item['truth']}"
+        f"- 第 {(chapter := reveal_chapter(item, total))} 章{_about(chapter, volumes, places)}才揭开：{item['question']}答案：{item['truth']}"
         + (f"怎样揭开：{item['reveal']}" if item.get("reveal") else "")
         for item in answers or [] if isinstance(item, dict) and item.get("question") and item.get("truth")
     )
+
+
+def _corrected(changed: list[dict[str, str]]) -> str:
+    """What the rounds before have put right: one mistake stands in the goal, in the synopsis and in a turning point."""
+    return "\n".join(f"- {item['label']}“{item['before'][:90]}”改成了“{item['after'][:90]}”，因为：{item['fact'][:60]}" for item in changed)
 
 
 def _people(project: dict[str, Any]) -> str:
@@ -137,7 +154,7 @@ async def agree_volumes(
     total = max((end for _start, end in places), default=0)
     if not total:
         return volumes, ["分卷规划没有连起来核对：不知道每一卷有几章"] if volumes else []
-    schedule, people = _schedule(bible.get("mystery_answers"), total), _people(project)
+    schedule, people = _schedule(bible.get("mystery_answers"), total, volumes, places), _people(project)
     settled = "\n\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
@@ -147,19 +164,24 @@ async def agree_volumes(
     changed: list[dict[str, str]] = []
     notes: list[str] = []
     for start in range(0, len(volumes), AT_ONCE):
+        before = len(changed)
         for _round in range(ROUNDS):
             # The volume before the first one read is there to join on to.
             shown = range(max(0, start - 1), min(len(volumes), start + AT_ONCE))
             rows = volume_rows([volumes[index] for index in shown], shown[0] + 1)
             listed = f"（{_places(volumes, places, shown)}）\n" + "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
+            corrected = _corrected(changed[before:])
             try:
                 result, _warnings = await completion(
                     project.get("settings", {}),
                     [
                         {"role": "system", "content": DIRECTOR_VOLUMES_CHECK_PROMPT},
-                        {"role": "user", "content": f"{settled}\n\n【分卷规划】\n{listed}"},
+                        {"role": "user", "content": f"{settled}\n\n【分卷规划】\n{listed}" + (
+                            f"\n\n【前面几遍已经改过的。先看别的行里还有没有同样的错，有就照同一个意思改掉】\n{corrected}" if corrected else ""
+                        )},
                     ],
-                    temperature=0.1, max_tokens=2400, timeout_seconds=240, workload="planning", schema=CONFLICT_SCHEMA, think=CHECK,
+                    temperature=0.1, max_tokens=2400, timeout_seconds=240, workload="planning", schema=CONFLICT_SCHEMA,
+                    think=CHECK, think_tokens=LONG_READ_TOKENS,
                 )
             except Exception as exc:  # noqa: BLE001 - the beats are read against the author once more
                 notes.append(f"分卷规划没有连起来核对：{str(exc)[:120]}")

@@ -201,6 +201,9 @@ def install(ctx: DirectorContext) -> None:
         planning["fixed_dates"] = project.get("planning", {}).get("fixed_dates", [])
         project["planning"] = planning
         project.update(bible.get("project_text") or {})
+        if project.get("production_spec") and planning["master"].get("ending_state"):
+            # The first step wrote an ending before anybody knew who had done it.
+            project["narrative"] = {**project["narrative"], "ending_direction": planning["master"]["ending_state"]}
         if planning.get("master", {}).get("full_outline"):
             project["outline"] = planning["master"]["full_outline"]
         project = store.save(project["id"], project, reason="director-master-plan")

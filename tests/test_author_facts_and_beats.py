@@ -171,6 +171,23 @@ def test_opening_steps_carry_the_authors_text_and_survive_a_bad_reply():
     assert all("作者原文（最高依据" in text for text in seen[1:])
 
 
+def test_the_first_page_leaves_open_what_the_author_leaves_open():
+    """Written in one breath it named the culprit and the man behind him, and cards, bible and ending took them over."""
+    seen: list[tuple[str, str, str]] = []
+
+    async def completion(_settings, messages, **options):
+        seen.append((messages[0]["content"], messages[1]["content"], options.get("think", "")))
+        return {"title": "潮信"}, []
+
+    steps = create_opening_steps(completion)
+    project, config = ensure_project_defaults({"id": "p", "title": "潮信"}), {"seed": SEED, "target_chapters": 30}
+    asyncio.run(steps.seed_brief(project, config, {"mysteries": [{"question": "是谁推的宋九？", "ids": [1]}]}))
+    asyncio.run(steps.seed_brief(project, config, {"mysteries": []}))
+    system, told, think = seen[0]
+    assert "【作者留着没有说的（后面有一步专门想答案，这里不写答案）】\n- 是谁推的宋九？" in told and think
+    assert "不新起一个人来当答案" in system and "作者留着没有说的" not in seen[1][1]
+
+
 # -- calendar ---------------------------------------------------------------
 
 def test_story_dates_are_compared_across_years_and_eras():

@@ -25,6 +25,8 @@ CLOSING_SHARE = 0.6
 TURN_SLACK = 2
 # Days that may lie between the last fixed day and the chapter right before it.
 EVE_DAYS = 5
+# Chapters a book keeps for what its climax costs, and how many chapters lie between two rows of its calendar.
+AFTERMATH, ROW_CHAPTERS = 0.1, 5
 # Lines an ending is cut into when the steps before the beat sheet have to leave it alone.
 CONSEQUENCES = 6
 # 交出旧潮簿 is four words long, and three of them are enough to know it by.
@@ -51,6 +53,35 @@ class Finale:
 def ending_chapters(start: int, end: int) -> int:
     count = end - start + 1
     return max(1, round(count * ENDING_SHARE)) if count >= MIN_CHAPTERS else 0
+
+
+def climax_chapter(total: int) -> int:
+    """The chapter the last fixed day falls into, as long as no volume has said anything else."""
+    return total - max(1, round(total * AFTERMATH))
+
+
+def day_of_chapter(fixed: list[dict[str, Any]] | None, total: int, chapter: int) -> str:
+    """The day a chapter falls on when the author's days are spread evenly over the book; ``""`` when they cannot be."""
+    days = [(date, str(item["date"])) for item in fixed or [] if (date := next(iter(parse_story_dates(item.get("date"))), None)) and date.exact]
+    if len(days) < 2 or total < MIN_CHAPTERS * 2:
+        return ""
+    whole, climax = max(gap_days(days[0][0], date) or 0 for date, _text in days), climax_chapter(total)
+    if whole < ROW_CHAPTERS:
+        return ""
+    return later_day(days[0][1], round(whole * (min(chapter, climax) - 1) / (climax - 1)))
+
+
+def chapter_days(fixed: list[dict[str, Any]] | None, total: int) -> str:
+    """``第1章 五月初三；第5章 五月十九；…`` for whoever sets a chapter and a day beside each other.
+
+    A bible gave the culprit's name to chapter eighteen and told it on
+    六月三十, which is chapter fifteen.  The volume went by the day, two
+    answers came out in the middle of the book, and nothing was left to find
+    out behind it.
+    """
+    climax, step = climax_chapter(total), max(ROW_CHAPTERS, total // 8)
+    rows = [1, *range(step, climax - 1, step), climax]
+    return "；".join(f"第{chapter}章 {day}" for chapter in rows if (day := day_of_chapter(fixed, total, chapter)))
 
 
 def span_days(time_span: Any) -> str:

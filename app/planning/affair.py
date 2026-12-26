@@ -19,7 +19,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
-from app.planning.answers import ANSWERS_SCHEMA, by_number, check_answers, telltales
+from app.planning.answers import ANSWERS_SCHEMA, by_number, check_answers, fates_of, names_by_card, telltales
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_AFFAIR_PROMPT
 from app.planning.sides import cast_lines, cleared_lines, cleared_people
@@ -50,7 +50,7 @@ def _lines(value: Any, most: int, size: int) -> list[str]:
 
 
 async def design_affair(project: dict[str, Any], completion: Completion) -> tuple[dict[str, Any], list[str]]:
-    """``(affair, notes)``: ``past``, ``answers``, ``signs``, ``choice`` and whom the author clears; ``{}`` when there is none.
+    """``(affair, notes)``: ``past``, ``answers``, ``signs``, ``choice``, ``fates`` and whom the author clears; ``{}`` when there is none.
 
     Never stops the run: without it the bible finds its own answers, as before.
     """
@@ -93,6 +93,11 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
     except Exception as exc:  # noqa: BLE001 - the bible finds its own answers
         return {"cleared": cleared}, [*notes, f"没有先把谜底单独想一遍，由故事圣经一起定：{str(exc)[:160]}"]
     rows = by_number(result)
+    # Two answers about one man each say what becomes of him; the fuller sentence stays.
+    ends: dict[str, str] = {}
+    for row in rows.values():
+        for names, text in fates_of(row.get("people"), str(row.get("truth", "") or ""), names_by_card(project)):
+            ends[names[0]] = max(ends.get(names[0], ""), text, key=len)
     affair = {
         "past": str(result["past"]).strip(),
         "answers": [
@@ -102,6 +107,7 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
             for number, item in enumerate(asked, start=1)
         ],
         "signs": _lines(result.get("signs"), 8, 80), "choice": str(result.get("choice", "") or "").strip()[:160], "cleared": cleared,
+        "fates": [text for text in ends.values() if text],
     }
     dropped = _lines(result.get("dropped"), 2, 80)
     return affair, [
@@ -118,17 +124,19 @@ def affair_text(affair: dict[str, Any] | None) -> str:
         for number, item in enumerate(affair["answers"], start=1)
     )
     signs = "\n".join(f"- {line}" for line in affair.get("signs") or [])
+    fates = "\n".join(f"- {line}" for line in affair.get("fates") or [])
     return "\n".join(part for part in (
         "【谜底（已经单独想好，照它写，不要另想一套）】",
         "mystery_answers 里这几条的 question、truth 照抄，你只定在第几章揭开，reveal 可以照你排的场面改。别处写到从前的事、写到谁做了什么，都照这一套。",
         f"书开始以前：{affair['past']}", answers,
         f"真相揭开时逼主角选的：{affair['choice']}" if affair.get("choice") else "",
         f"作者写过的细节各是怎么回事：\n{signs}" if signs else "",
+        f"做了这件事的人最后怎么样（ending_state 照它写）：\n{fates}" if fates else "",
     ) if part)
 
 
 def with_affair(bible: dict[str, Any], affair: dict[str, Any] | None) -> dict[str, Any]:
-    """The bible with the answers that were thought out; from its own it keeps the chapter, and a question of its own."""
+    """The bible with the answers and signs that were thought out; from its own it keeps the chapter, and a question of its own."""
     given = [item for item in bible.get("mystery_answers") or [] if isinstance(item, dict) and item.get("question")]
     if not affair or not affair.get("answers"):
         return bible
@@ -140,4 +148,4 @@ def with_affair(bible: dict[str, Any], affair: dict[str, Any] | None) -> dict[st
         answers.append({
             **item, "reveal": str(own.get("reveal", "") or "").strip() or item["reveal"], "reveal_chapter": own.get("reveal_chapter", 0),
         })
-    return {**bible, "mystery_answers": [*answers, *given][:max(MOST_ANSWERS, len(answers))]}
+    return {**bible, "mystery_answers": [*answers, *given][:max(MOST_ANSWERS, len(answers))], "signs": affair.get("signs") or []}

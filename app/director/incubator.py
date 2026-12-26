@@ -241,40 +241,40 @@ def install(ctx: DirectorContext) -> None:
     async def _run_incubator_phase(
         task: dict[str, Any], project: dict[str, Any], config: dict[str, Any]
     ) -> dict[str, Any]:
-        """Seed brief → author facts → cast → character cards → world → project skeleton."""
-        brief = task.get("seed_brief")
-        if not isinstance(brief, dict):
-            task["incubator_step"] = "brief"
-            task = _save_director_task(
-                task, "灵感开书 1/5：正在生成单套故事骨架"
-            )
-            brief, brief_warnings = await director_seed_brief(
-                project, config
-            )
-            task["seed_brief"] = brief
-            task["incubator_step"] = "facts"
-            for warning in brief_warnings:
-                _director_event(task, warning, "warning")
-            task = _save_director_task(
-                task,
-                "故事骨架已保存；下一步整理作者写定的设定",
-                "success",
-            )
+        """Author facts → seed brief → cast → character cards → world → project skeleton."""
         facts = task.get("seed_facts")
         if not isinstance(facts, dict):
             task["incubator_step"] = "facts"
             task = _save_director_task(
-                task, "灵感开书 2/5：正在把作者原文按人物、规则、谜团和日期归类"
+                task, "灵感开书 1/5：正在把作者原文按人物、规则、谜团和日期归类"
             )
             facts, facts_warnings = await director_author_facts(project, config)
             task["seed_facts"] = facts
-            task["incubator_step"] = "cast"
+            task["incubator_step"] = "brief"
             for warning in facts_warnings:
                 _director_event(task, warning, "warning")
             task = _save_director_task(
                 task,
                 f"作者设定已归类：{len(facts['people'])} 个人物、{len(facts['rules'])} 条规则、"
                 f"{len(facts['mysteries'])} 个谜团、{len(facts['dates'])} 个日期，后续步骤直接引用原句",
+                "success",
+            )
+        brief = task.get("seed_brief")
+        if not isinstance(brief, dict):
+            task["incubator_step"] = "brief"
+            task = _save_director_task(
+                task, "灵感开书 2/5：正在生成单套故事骨架"
+            )
+            brief, brief_warnings = await director_seed_brief(
+                project, config, facts
+            )
+            task["seed_brief"] = brief
+            task["incubator_step"] = "cast"
+            for warning in brief_warnings:
+                _director_event(task, warning, "warning")
+            task = _save_director_task(
+                task,
+                "故事骨架已保存；下一步确定主要人物",
                 "success",
             )
         cast_result = task.get("seed_cast")

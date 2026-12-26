@@ -36,7 +36,7 @@ NEW = {
 BARE = {"conflicts": [], "own": [], "newcomers": []}
 
 
-def _agree(*answers, project=PROJECT, again=BARE):
+def _agree(*answers, project=PROJECT, again=BARE, signs=()):
     """``answers`` are the tries of the first reading, ``again`` is what the second one brings."""
     asked: list[str] = []
 
@@ -53,7 +53,7 @@ def _agree(*answers, project=PROJECT, again=BARE):
                     raise
         raise AssertionError
 
-    return *asyncio.run(settle_card_answers(project, {"mystery_answers": ANSWERS}, completion)), asked
+    return *asyncio.run(settle_card_answers(project, {"mystery_answers": ANSWERS, "signs": list(signs)}, completion)), asked
 
 
 def test_the_cards_follow_the_answers():
@@ -80,6 +80,21 @@ def test_the_cards_follow_the_answers():
     assert (culprit["name"], culprit["importance"], culprit["active"], culprit["secrets"]) == ("周怀安", "supporting", True, NEW["secrets"])
     assert culprit["knowledge"] == NEW["knowledge"], "he knows from the first day what he has handled himself"
     assert "周怀安（潮房书手，宋九的同僚）有了人物卡" in notes[0]
+
+
+def test_what_it_has_left_on_him_is_a_habit_others_see():
+    """The reader may see that something is wrong with the man long before he hears what."""
+    habit = "每月十五叫人往潮房送一包药，问起来只说是衙里的例"
+    own = {"name": "韩敬斋", "number": 2, "knows": "他用半块潮牌约宋九上过望潮台", "shows": habit}
+    lead = {"name": "宋九", "number": 1, "knows": "是周怀安把他推下去的", "shows": "见了台阶就停一停"}
+    changed, notes, asked = _agree(
+        {**BARE, "newcomers": [NEW], "own": [own, lead]}, signs=[f"韩敬斋{habit}"],
+        again={**BARE, "own": [{**own, "shows": "夜里绕开望潮台走"}], "conflicts": []},
+    )
+    assert f"【和谜底一起想好的细节】\n- 韩敬斋{habit}" in asked[0]
+    assert changed["characters"][1]["mannerisms"] == habit, "one habit, whatever the second reading adds"
+    assert "mannerisms" not in changed["characters"][0] and f"韩敬斋平日里看得见的样子：{habit}" in notes[0]
+    assert "【和谜底一起想好的细节】" not in _agree(BARE)[2][0]
 
 
 def test_a_card_holds_on_the_first_morning():
@@ -180,6 +195,20 @@ def test_what_the_reading_moves_to_another_day_stands_among_that_day():
     ]
 
 
+def test_a_chapter_number_taken_out_leaves_no_loose_comma():
+    volume = {"chapter_count": 30, "time_span": "定波七年七月初一至八月二十", "turning_points": ["七月中，钟四娘带盐户作证。"]}
+    late = {
+        "code": "1.turning_points.1", "quote": "七月中，钟四娘带盐户作证", "fact": "第 17 章才揭开：另外半块潮牌在谁手里？",
+        "rewrite": "到第24章，钟四娘带盐户当众作证。",
+    }
+
+    async def completion(_settings, _messages, **_options):
+        return {"conflicts": [late]}, []
+
+    [fixed], _notes = asyncio.run(agree_volumes(PROJECT, {"mystery_answers": ANSWERS}, [volume], completion))
+    assert fixed["turning_points"] == ["钟四娘带盐户当众作证。"]
+
+
 def test_a_long_book_is_read_a_few_volumes_at_a_time():
     asked: list[str] = []
     many = [{"chapter_start": 10 * n + 1, "chapter_end": 10 * n + 10, "goal": f"第{n + 1}件事做成。"} for n in range(6)]
@@ -217,7 +246,8 @@ def test_the_volumes_are_read_as_the_director_hands_them_over():
 
     volumes, notes = asyncio.run(agree_volumes(PROJECT, {"mystery_answers": ANSWERS}, fresh, completion))
     assert "（第1卷是第 1-15 章，定波七年五月初三至六月三十，前后 57 天；第2卷是第 16-30 章，定波七年七月初一至八月二十，前后 49 天）" in asked[0]
-    assert "第 18 章才揭开" in asked[0] and len(asked) == 2
+    assert "第 18 章（大约七月初八）才揭开" in asked[0] and len(asked) == 2, "volumes count in days"
+    assert "【前面几遍已经改过的" not in asked[0] and "目标“还清四十贯。”改成了“先还上十贯，余下的廖三肯等。”，因为：" in asked[1]
     assert volumes[0]["goal"] == "先还上十贯，余下的廖三肯等。" and "chapter_start" not in volumes[0] and "1 处" in notes[0]
     assert "不知道每一卷有几章" in asyncio.run(agree_volumes(PROJECT, {}, [{"goal": "还清四十贯。"}], completion))[1][0]
 
@@ -229,7 +259,10 @@ def test_a_culprit_of_two_answers_is_punished_once():
 
 def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan(monkeypatch):
     order: list[str] = []
-    saved = {"project": {"id": "p", "settings": {}, "narrative": {"target_chapters": 4}, "characters": CAST, "planning": {}, "chapters": []}}
+    saved = {"project": {
+        "id": "p", "settings": {}, "narrative": {"target_chapters": 4, "ending_direction": "韩敬斋的弟弟被拿问"}, "production_spec": "有人推了宋九",
+        "characters": CAST, "planning": {}, "chapters": [],
+    }}
 
     def step(name, answer):
         async def run(*args):
@@ -260,7 +293,9 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
     found: dict = {}
     for name in ("validate_director_volume_expansion", "validate_master_result"):
         monkeypatch.setattr(master, name, lambda *_args: None)
-    monkeypatch.setattr(master, "normalize_master_plan", lambda raw, _target: {"master": {"full_outline": raw["full_outline"]}, "volumes": raw["volumes"]})
+    monkeypatch.setattr(master, "normalize_master_plan", lambda raw, _target: {
+        "master": {"full_outline": raw["full_outline"], "ending_state": "周怀安刺配"}, "volumes": raw["volumes"],
+    })
     master.install(ctx)
     task = asyncio.run(found["_run_master_phase"]({"project_id": "p"}, {"preferred_volume_count": 1}))
     assert order == ["affair", "bible", "cards", "table", "contract", "core", "details", "volumes"], "a volume is planned with the measures known"
@@ -268,3 +303,4 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
     assert [item["name"] for item in saved["project"]["characters"]] == ["孟川", "韩敬斋", "裴让之", "周怀安"]
     assert saved["project"]["planning"]["volumes"][0]["synopsis"] == saved["project"]["outline"] == "没有漏底"
     assert task["cards_agreed"] and task["volumes_agreed"] and task["phase"] == "volumes"
+    assert saved["project"]["narrative"] == {"target_chapters": 4, "ending_direction": "周怀安刺配"}, "what the first step guessed is gone"

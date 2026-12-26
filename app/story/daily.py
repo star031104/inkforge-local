@@ -50,6 +50,8 @@ _TWO = re.compile(r"^(?P<left>[^比]{1,12})比(?P<right>[^早晚比]{1,12})(?P<w
 _NO_MATTER = frozenset("时刻日天夜早晚的一了到")
 # 一个多时辰: three quarters over the full hour, where the author leaves it open.
 MORE = 45
+# 把误差从四刻缩到七刻 took how far the calendar is out for how badly he measures, and the reading made it grow.
+APART = "上面两套时刻差多少，说的是写着的和真的差多少，不是谁量错了多少。人量得准不准（误差）另外写，越量越小。"
 # 一个时辰，即八刻; 一个时辰零三刻; 半个时辰; 十一刻.
 _LONG = re.compile(rf"(?P<half>半)个?时辰|(?P<hours>{_N})个?(?P<more>半)?时辰(?:[零又加]?(?P<rest>{_N})刻)?|(?P<quarters>{_N})刻")
 _SPAN = re.compile(rf"^[^，。；\d零〇一二两三四五六七八九十百]{{0,4}}[，,]?[共整合计总一是有]{{0,3}}?(?P<days>{_N})[天日](?![后前初])")
@@ -394,4 +396,6 @@ def day_by_day(text: str) -> str:
             f"{what}：{said}" for what, said in _on(_ROUND.sub("", text), day) if said
         )):
             lines.append(f"{day}　{moving}")
+    if any(match["unit"] == "刻" and _AGAINST.search(match["what"]) for pattern in (_AMOUNT, _STEADY) for match in pattern.finditer(text)):
+        lines.append(APART)
     return "\n".join(lines)

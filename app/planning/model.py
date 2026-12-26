@@ -23,6 +23,8 @@ from app.storage.schema.planning import (
 
 # Written by the volume contract step.  The route planner, the chapter prompts
 # and the rolling re-plan all read them, so normalising must not drop them.
+# From here on a chapter writes towards the ending; an earlier one is not told it.
+ENDING_KNOWN_FROM = 0.6
 VOLUME_CONTRACT_FIELDS = (
     "theme_test", "primary_arena", "time_span", "irreversible_change",
     "character_choice", "new_story_question",
@@ -516,13 +518,25 @@ def find_planning_for_chapter(
     return None, None
 
 
+def ending_known(project: dict[str, Any], chapter_number: int) -> bool:
+    """Whether a chapter is near enough to the end to be told how the book ends.
+
+    The ending says who did it and what becomes of him, and a chapter in the
+    middle of the book whose writer has read it lets it show.
+    """
+    volumes = project.get("planning", {}).get("volumes") or [{}]
+    target = max(1, int(project.get("narrative", {}).get("target_chapters", 30) or 30))
+    return chapter_number >= max(int(volumes[-1].get("chapter_start", 1) or 1), target * ENDING_KNOWN_FROM)
+
+
 def render_planning_context(
     project: dict[str, Any], chapter_index: int, *, writer: bool = False
 ) -> str:
     """Strategy for one chapter.
 
     ``writer`` leaves out the volume goals and the route card: the writer gets
-    them once, from the stage section and the chapter contract.
+    them once, from the stage section and the chapter contract; and how the
+    book ends, until a chapter is near enough to write towards it.
     """
     planning = ensure_planning_defaults(project.get("planning"))
     master = planning["master"]
@@ -532,7 +546,7 @@ def render_planning_context(
         f"主题命题：{master.get('theme', '')}",
         f"核心冲突：{master.get('central_conflict', '')}",
         f"故事驱动器：{master.get('story_engine', '')}",
-        f"终局状态：{master.get('ending_state', '')}",
+        *([] if writer and not ending_known(project, chapter_index + 1) else [f"终局状态：{master.get('ending_state', '')}"]),
         # Prose generation needs the current causal boundary, not the full
         # machine-generated outline. Long master outlines and plot chains
         # contain future names/turns that smaller models copy prematurely.

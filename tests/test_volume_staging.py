@@ -21,7 +21,7 @@ from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
 from app.planning.retelling import retold, told_sentences, trim_retelling, without_retelling
 from app.planning.reveals import known_words, leaks, reveal_chapter, schedule_text, split_answers
 from app.planning.schedule import consequences, told_too_early
-from app.planning.volume_checks import record_notes
+from app.planning.volume_checks import record_notes, volume_scope, without_leaks
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import render_contract
 from app.story.chapter_moves import MOVE_KINDS, about_records
@@ -170,6 +170,18 @@ def test_only_the_secret_itself_counts_as_a_leak():
     # What somebody will choose is the plot, not a secret.
     choice = {"question": "他会不会说出老梁的事？", "truth": "会，他在大潮前一夜对钟四娘说出那二十分钟，说完就去敲鼓。", "reveal_chapter": 27}
     assert not leaks([choice["truth"]], [choice], known)
+
+
+def test_a_line_that_names_the_culprit_is_struck_before_the_answer_is_moved():
+    """One subplot too open, and the two answers the second half lived on came out in the middle of the book."""
+    who = {**WHO, "newcomers": [{"name": "冯七", "identity": "塘务书吏"}]}
+    scope = volume_scope(_project(), [who], SPECS[0], 30, [])
+    assert not scope.leaks(["塘务书吏冯七来催宋九交旧簿，把他的左手字拿走一张。"]), "he has to be met before he is unmasked"
+    open_line = "冯七拿着另一半潮牌约宋九上台，逼他交出夹层里的东西"
+    details = {"turning_points": ["塌方", "逼债", open_line], "subplots": [open_line, "豆子学会看潮"], "must_keep": ["右手握不了笔", "四十一级台阶"]}
+    kept, notes = without_leaks(details, scope)
+    assert kept["subplots"] == ["豆子学会看潮"] and kept["turning_points"] == details["turning_points"], "three turning points have to stay"
+    assert len(notes) == 1 and "提前说出谜底" in notes[0] and details["subplots"][0] == open_line
 
 
 def test_a_sheet_may_not_answer_before_its_time_and_not_twice():

@@ -9,8 +9,9 @@ The world book was written without the cards as well: there the keeper of the
 tower puts every tide on paper, and on his card he never writes one down.
 One call reads all of it next to the answers, and once more what it has
 changed.  A line is rewritten only with proof, everybody gets to know what he
-did, saw or holds himself, and whoever the answers brought into the book gets
-a card before he is first met.
+did, saw or holds himself, what it has left on the one who did it stands among
+his habits, and whoever the answers brought into the book gets a card before
+he is first met.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
-from app.llm.structured_output import CHECK
+from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.comparisons import SENTENCES
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
@@ -38,7 +39,7 @@ FIELDS = {
 }
 CARD_FIELDS = ("role", "description", "appearance", "personality", "voice", "goal", "knowledge", "hard_limits", "relationships", "secrets")
 NEEDED = ("role", "appearance", "voice", "secrets")
-KNOWS_LENGTH = (6, 60)
+KNOWS_LENGTH = SHOWS_LENGTH = (6, 60)
 ROUNDS = 2
 # A line about the same thing shares this much of its shorter side.
 SAME = 0.6
@@ -53,7 +54,9 @@ _FIGURE = re.compile(r"[零〇一二两三四五六七八九十百千万\d]{3,}"
 _TEXT = {"type": "string"}
 CARD_ANSWERS_SCHEMA = object_schema({
     "conflicts": CONFLICT_SCHEMA["properties"]["conflicts"],
-    "own": {"type": "array", "items": object_schema({"name": _TEXT, "number": {"type": "integer"}, "knows": _TEXT})},
+    "own": {"type": "array", "items": object_schema(
+        {"name": _TEXT, "number": {"type": "integer"}, "knows": _TEXT, "shows": _TEXT}, ["name", "number", "knows"],
+    )},
     "newcomers": {"type": "array", "items": object_schema({"name": _TEXT, **dict.fromkeys(CARD_FIELDS, _TEXT)}, ["name", *NEEDED])},
 })
 
@@ -140,13 +143,25 @@ def _held(topic: str, held: str) -> bool:
     )
 
 
-def _with_own(cards: list[dict[str, Any]], own: Any, lead: str) -> tuple[list[dict[str, Any]], list[str]]:
-    """What everybody but the lead has done, seen or holds himself stands among his secrets, not among what he learns."""
+def _with_own(cards: list[dict[str, Any]], own: Any, lead: str, marked: set[str]) -> tuple[list[dict[str, Any]], list[str]]:
+    """What everybody but the lead has done, seen or holds himself stands among his secrets, not among what he learns.
+
+    What others see of it without knowing why is a habit of his, one and no
+    more (``marked`` has theirs): the reader meets it long before the reason.
+    """
     fixed, told = [{**card} for card in cards], []
     for item in own if isinstance(own, list) else []:
-        name, knows = (str(item.get(key, "") or "").strip(" 。；") for key in ("name", "knows")) if isinstance(item, dict) else ("", "")
+        name, knows, shows = (
+            (str(item.get(key, "") or "").strip(" 。；") for key in ("name", "knows", "shows")) if isinstance(item, dict) else ("", "", "")
+        )
         card = next((row for row in fixed if name in names_of(row)), None)
-        if card is None or card["name"] == lead or not KNOWS_LENGTH[0] <= len(knows) <= KNOWS_LENGTH[1]:
+        if card is None or card["name"] == lead:
+            continue
+        if card["name"] not in marked and SHOWS_LENGTH[0] <= len(shows) <= SHOWS_LENGTH[1]:
+            marked.add(card["name"])
+            card["mannerisms"] = "；".join(part for part in (str(card.get("mannerisms", "") or "").rstrip("。；"), shows) if part)
+            told.append(f"{card['name']}平日里看得见的样子：{shows}")
+        if not KNOWS_LENGTH[0] <= len(knows) <= KNOWS_LENGTH[1]:
             continue
         # 是谁推的：后来守台人说 goes only when that is just what he knows.
         later = [text for text in card.get("learns_later") or [] if not _same(str(text).split("：")[0], knows)]
@@ -197,13 +212,16 @@ async def settle_card_answers(
         return {}, []
     wanted = {name: identity for name, identity in _newcomers(answers).items() if not any(name in names_of(card) for card in cards)}
     listed = "\n".join(f"{number}. {item['question']}{item['truth']}" for number, item in enumerate(answers, start=1))
-    settled = "\n\n".join((
+    signs = "\n".join(f"- {line}" for line in bible.get("signs") or [])
+    settled = "\n\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600), f"【已经定下的谜底】\n{listed}",
-    ))
+        f"【和谜底一起想好的细节】\n{signs}" if signs else "",
+    ) if part)
     lead, count, tries = str(cards[0]["name"]), len(cards), 0
     entries = [*cards, *world]
     new: list[dict[str, Any]] = []
     notes: list[str] = []
+    marked: set[str] = set()
 
     def validate(result: dict[str, Any]) -> None:
         nonlocal tries
@@ -229,7 +247,7 @@ async def settle_card_answers(
                     ) if part)},
                 ],
                 temperature=0.2, max_tokens=2000 + 700 * len(wanted), timeout_seconds=240, workload="planning",
-                schema=CARD_ANSWERS_SCHEMA, validate=validate, think=CHECK,
+                schema=CARD_ANSWERS_SCHEMA, validate=validate, think=CHECK, think_tokens=LONG_READ_TOKENS,
             )
         except Exception as exc:  # noqa: BLE001 - the book can be planned on the first cards
             notes.append(f"人物卡没有和谜底核对，照{'原来的' if turn == 1 else '改过一遍的'}继续：{str(exc)[:120]}")
@@ -240,7 +258,7 @@ async def settle_card_answers(
             if not verify_quote(item["before"], item["fact"], 0.9)["verified"]
         ]
         fixed = _with_changes(entries, changes)
-        told_cards, told = _with_own(fixed[:count], result.get("own"), lead)
+        told_cards, told = _with_own(fixed[:count], result.get("own"), lead, marked)
         entries = [*told_cards, *fixed[count:]]
         added = _new_cards(result.get("newcomers"), wanted)
         new += added

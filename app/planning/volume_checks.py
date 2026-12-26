@@ -15,7 +15,8 @@ from typing import Any
 
 from app.planning.retelling import repeat_notes, retold, told_sentences
 from app.planning.reveals import known_words, leak_notes, leaks, split_answers
-from app.planning.validation import character_name_bigrams
+from app.planning.validation import _chinese_bigrams, character_name_bigrams
+from app.llm.structured_output import PLAN
 from app.story.chapter_moves import about_records
 from app.story.clock import clock_problems
 
@@ -25,6 +26,8 @@ CONTRACT_TEXTS = (
     "goal", "conflict", "ending_state", "bridge_to_next", "irreversible_change", "character_choice", "new_story_question",
 )
 DETAIL_LISTS = ("turning_points", "subplots", "must_keep")
+# A list may lose the line that gives an answer away while this many stay.
+KEEP_AT_LEAST = {"turning_points": 3, "subplots": 1, "must_keep": 2}
 RECORD_SENTENCES = 1
 
 
@@ -48,7 +51,27 @@ def volume_scope(
     project: dict[str, Any], answers: Any, spec: dict[str, int], total: int, earlier: list[dict[str, Any]]
 ) -> VolumeScope:
     _due, kept, _told = split_answers(answers, int(spec["chapter_start"]), int(spec["chapter_end"]), total)
-    return VolumeScope(kept, told_sentences(earlier), known_words(project), character_name_bigrams(project))
+    # Whoever only the answers name has to be met before he is unmasked: who he is gives nothing away.
+    met = {
+        word for item in answers or [] if isinstance(item, dict) for person in item.get("newcomers") or []
+        for word in _chinese_bigrams(f"{person.get('identity', '')}{person.get('name', '')}")
+    }
+    return VolumeScope(kept, told_sentences(earlier), known_words(project) | met, character_name_bigrams(project))
+
+
+def without_leaks(details: dict[str, Any], scope: VolumeScope) -> tuple[dict[str, Any], list[str]]:
+    """``(details, notes)`` without the lines that still give a later answer away, as long as enough of them stay.
+
+    One subplot that named the culprit too early moved two answers to the
+    middle of the book, and the second half had nothing left to find out.
+    """
+    kept, notes = {**details}, []
+    for key, least in KEEP_AT_LEAST.items():
+        for line in list(kept.get(key) or []):
+            if len(kept[key]) > least and scope.leaks([line]):
+                kept[key] = [other for other in kept[key] if other is not line]
+                notes.append(f"去掉一条提前说出谜底的内容：{str(line)[:60]}")
+    return kept, notes
 
 
 def record_notes(texts: list[Any], what: str) -> list[str]:
@@ -86,7 +109,7 @@ async def revise_step(
     try:
         revised, notes = await completion(
             settings, [*messages, request], temperature=0.45, max_tokens=max_tokens,
-            timeout_seconds=240, validate=validate, token_ceiling=token_ceiling,
+            timeout_seconds=240, validate=validate, token_ceiling=token_ceiling, think=PLAN,
         )
     except (ValueError, KeyError, TypeError) as exc:
         return result, [f"有 {len(problems)} 处需要改正但没有改成，沿用上一版：{str(exc)[:120]}"]

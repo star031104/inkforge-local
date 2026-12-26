@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 
 from app.planning.affair import affair_text, design_affair, with_affair
-from app.planning.answers import settle_answers
+from app.planning.answers import settle_answers, two_doers
 
 SPEC = (
     "宋九是在望潮台上被人推下来的。钟四娘三年前被逼着按了手印，认下是盐户偷工。那一年的潮簿缺了三页。"
@@ -62,6 +62,7 @@ def test_the_old_affair_is_thought_out_before_the_bible():
     assert notes[0].startswith("谜底已经先单独想好：定波四年") and "赌坊叫人推的" in notes[1] and not refused
     text = affair_text(affair)
     assert "照它写，不要另想一套" in text and f"书开始以前：{PAST}" in text and "真相揭开时逼主角选的：说出冯七" in text
+    assert "最后怎么样（ending_state 照它写）：\n- 冯七在塘上认下开闸的事" in text and affair["fates"] == [GUILTY["fate"]], "said once for both answers"
 
 
 def test_the_bible_keeps_only_the_chapters_of_its_own_answers():
@@ -74,6 +75,7 @@ def test_the_bible_keeps_only_the_chapters_of_its_own_answers():
     assert first["truth"].startswith("冯七约宋九") and first["reveal_chapter"] == 0 and first["reveal"] == "冯七拿出另外半块潮牌"
     assert second["truth"].startswith("冯七撕了三页") and second["reveal_chapter"] == 22 and second["reveal"] == "塘塌以前从夹墙里找出来"
     assert own["question"] == "裴让之是来做什么的？", "a question of its own stays"
+    assert with_affair(bible, affair)["signs"] == DESIGNED["signs"], "for the cards"
     assert with_affair(bible, {"cleared": {}}) is bible and affair_text({"cleared": {}}) == ""
 
 
@@ -100,4 +102,42 @@ def test_the_judge_reads_the_answers_beside_the_past_they_come_from():
     settled, _notes = asyncio.run(settle_answers(PROJECT, bible, judge, affair))
     assert len(asked) == 1 and f"【先单独想好的旧事，各条谜底都从它来】\n{PAST}" in asked[0]
     assert settled["mystery_answers"][0]["newcomers"] == [{"name": "冯七", "identity": "宇字塘闸官"}]
-    assert settled["ending_state"] == "大潮早到。冯七在塘上认下开闸的事。"
+    assert settled["ending_state"] == "大潮早到。冯七在塘上认下开闸的事。" and settled["signs"] == DESIGNED["signs"]
+
+
+HAN = {"name": "韩敬斋", "identity": "塘务通判", "harm": True, "why": "停了修塘的银子，八段塘都要垮", "fate": "韩敬斋摘了官帽，自己走进大牢"}
+LU = {"name": "陆五", "identity": "通判署书办", "harm": True, "why": "撕页的是他，查出来要抵罪", "fate": "陆五被押上刺配的船"}
+HE_PUSHED = {"number": 1, "people": [HAN, LU], "truth": "韩敬斋签字压数后，书办陆五经手撕页，持另半块潮牌约宋九上望潮台，把他推下", "reveal": "崔守拙说出来"}
+
+
+def test_one_deed_has_one_doer_in_all_answers():
+    """The judge gave the tower to 陆五 and left the pages with 韩敬斋."""
+    he_tore = {"number": 2, "people": [HAN], "truth": "韩敬斋撕去三页，上面记着一百一十八人，他好把决口推给盐户", "reveal": "纸茬"}
+    assert two_doers({1: HE_PUSHED, 2: he_tore}) == [
+        "第 1 条里“撕”的是陆五（韩敬斋签字压数后，书办陆五经手撕页，持另半块潮牌约宋九上望潮台，把他推下）；"
+        "第 2 条里“撕”的是韩敬斋（韩敬斋撕去三页，上面记着一百一十八人，他好把决口推给盐户）"
+    ], "and 推给盐户 is no push"
+    agreed = {**he_tore, "people": [HAN, LU], "truth": "韩敬斋压数以后，撕去三页的是陆五"}
+    assert two_doers({1: HE_PUSHED, 2: agreed}) == [], "said the other way round it is the same man"
+    asked, verdicts = [], [{"answers": [HE_PUSHED, he_tore]}, {"answers": [HE_PUSHED, agreed]}]
+
+    async def judge(_settings, messages, *, validate, **_options):
+        asked.append(messages[1]["content"])
+        verdict = verdicts[min(len(asked), len(verdicts)) - 1]
+        validate(verdict)
+        return verdict, []
+
+    bible: dict = {"ending_state": "大潮早到。韩敬斋辞了官。", "mystery_answers": [
+        {"question": "是谁把宋九推下望潮台？", "truth": "韩敬斋推的，他怕旧事翻出来"}, {"question": "缺的三页是谁撕的？", "truth": he_tore["truth"]},
+    ]}
+    settled, _notes = asyncio.run(settle_answers(PROJECT, bible, judge, {"cleared": {"钟四娘": {"side": "受害", "quote": "被逼着按了手印"}}}))
+    assert len(asked) == 2 and "同一件事写成了两个人做的" in asked[1] and "就定下一个人" in asked[1] and "同一件事写成了" not in asked[0]
+    assert [item["truth"] for item in settled["mystery_answers"]] == [HE_PUSHED["truth"], agreed["truth"]]
+    assert settled["mystery_answers"][0]["fates"] == [HAN["fate"], LU["fate"]], "the ending is read against what becomes of them"
+    assert "signs" not in settled
+    asked.clear()
+    verdicts[1] = verdicts[0]
+    bible["signs"] = ["韩敬斋每月十五叫人送药"]
+    settled, _notes = asyncio.run(settle_answers(PROJECT, bible, judge, {"cleared": {"钟四娘": {"side": "受害", "quote": "被逼着按了手印"}}}))
+    assert len(asked) == 2 and settled["mystery_answers"][1]["truth"] == he_tore["truth"], "asked once more, never refused"
+    assert settled["signs"] == [], "thought out for another culprit"

@@ -16,6 +16,7 @@ from typing import Any
 from app.core.text import bounded_excerpt
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
+from app.llm.structured_output import PLAN
 from app.planning.author_facts import (
     author_units,
     card_from_author,
@@ -219,10 +220,21 @@ def with_author_words(option: dict[str, Any], facts: dict[str, Any], config: dic
     }
 
 
+def _left_open(facts: dict[str, Any]) -> str:
+    """The author's open questions, for a step that must not answer them."""
+    questions = "\n".join(f"- {item['question']}" for item in facts.get("mysteries", []))
+    return f"\n【作者留着没有说的（后面有一步专门想答案，这里不写答案）】\n{questions}" if questions else ""
+
+
 def create_opening_steps(structured_completion: Callable[..., Any]) -> OpeningSteps:
     async def director_seed_brief(
-        project: dict[str, Any], config: dict[str, Any]
+        project: dict[str, Any], config: dict[str, Any], facts: dict[str, Any]
     ) -> tuple[dict[str, Any], list[str]]:
+        """The first page of the book; whom the author does not name it leaves open.
+
+        Written in one breath it named the culprit, the man behind him and a
+        penalty nobody had heard of, and cards, bible and ending took them over.
+        """
         target_chapters = max(3, int(config.get("target_chapters", 30) or 30))
         story_mode = "short" if config.get("story_mode") == "short" else "long"
         spine_hint = (
@@ -238,7 +250,7 @@ def create_opening_steps(structured_completion: Callable[..., Any]) -> OpeningSt
 【作品形态】
 {'短篇/中短篇' if config.get('story_mode') == 'short' else '长篇/连载'}；计划约 {config.get('target_chapters', 30)} 章
 【故事骨架长度提示】
-{spine_hint}
+{spine_hint}{_left_open(facts)}
 
 这是自动导演的第一检查点。这里只建立一套因果清楚、可继续扩写的故事骨架；详细分卷、逐章路线、人物卡和世界书会由后续独立步骤完成。"""
         return await structured_completion(
@@ -254,6 +266,7 @@ def create_opening_steps(structured_completion: Callable[..., Any]) -> OpeningSt
                 payload, target_chapters=target_chapters, story_mode=story_mode,
             ),
             token_ceiling=4200,
+            think=PLAN,
         )
 
     async def director_author_facts(

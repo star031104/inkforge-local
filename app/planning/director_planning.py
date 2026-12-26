@@ -77,11 +77,11 @@ from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
 from app.planning.reveals import move_reveals, schedule_text
 from app.planning.scales import settle_scales
-from app.planning.schedule import consequences, span_days, told_too_early
+from app.planning.schedule import chapter_days, consequences, span_days, told_too_early
 from app.planning.sides import names_of
 from app.planning.written import standing, volume_text
 from app.planning.volume_agree import agree_volumes
-from app.planning.volume_checks import CONTRACT_TEXTS, DETAIL_LISTS, record_notes, revise_step, volume_scope
+from app.planning.volume_checks import CONTRACT_TEXTS, DETAIL_LISTS, record_notes, revise_step, volume_scope, without_leaks
 from app.planning.prompts import (
     DIRECTOR_CHAPTER_ROUTE_PROMPT,
     DIRECTOR_MASTER_BIBLE_PROMPT,
@@ -166,6 +166,8 @@ def create_director_planning_service(
         ]
         planning = project.get("planning", {})
         dates = "；".join(f"{item['date']}：{item['event']}" for item in planning.get("fixed_dates", []))
+        days = chapter_days(planning.get("fixed_dates"), int(narrative.get("target_chapters", 0) or 0))
+        days = f"\n    【章数和日子大约这样对应】\n    {days}" if days else ""
         mysteries = "\n".join(
             f"- {item.get('title', '')}" for item in project.get("memory", {}).get("plot_threads", [])
             if isinstance(item, dict) and item.get("source") == "author"
@@ -175,14 +177,14 @@ def create_director_planning_service(
     题材：{project.get('genre', '')}
     计划章节数：{narrative.get('target_chapters', 30)}
     核心构想：{project.get('premise', '')}
-    现有故事主脊：{bounded_excerpt(project.get('outline', ''), 4200)}
+    早先写的故事主脊（写它的时候谜底还没有定；和作者原文、谜底不合的地方不照它）：{bounded_excerpt(project.get('outline', ''), 4200)}
     【作者控制】
     长期意图：{project.get('author_intent', '')}
     硬规则：{project.get('book_rules', '')}
     作者原文（人物身份、数字、日期和制度以这里为准；若含编号分卷，顺序、卷名和阶段事件均高于模型自行发挥）：
     {bounded_excerpt(project.get('production_spec', ''), 12000)}
     核心问题：{narrative.get('central_question', '')}
-    结局方向：{narrative.get('ending_direction', '')}
+    早先写的结局方向（同上）：{narrative.get('ending_direction', '')}
     总体气质：{narrative.get('tone', '')}
     【主要人物】
     {json.dumps(characters, ensure_ascii=False)}
@@ -191,7 +193,7 @@ def create_director_planning_service(
     【作者留下的谜团】
     {mysteries or '没有单独列出。'}
     【作者定下的日期】
-    {dates or '没有单独列出。'}
+    {dates or '没有单独列出。'}{days}
     【时间线与人物登场硬约束】
     {planning_constraints(project) or '无'}
     【本次补充】
@@ -276,7 +278,7 @@ def create_director_planning_service(
         mandate = mandates.get(index + 1, {})
         total = int(specs[-1]["chapter_end"])
         answers = bible.get("mystery_answers")
-        story = {key: value for key, value in bible.items() if key not in {"mystery_answers", "core_facts", "project_text"}}
+        story = {key: value for key, value in bible.items() if key not in {"mystery_answers", "core_facts", "project_text", "signs"}}
         context = f"""{told_author(project, bible, production_spec, 6000, 1800)}
     【全书故事圣经】
     {json.dumps(story, ensure_ascii=False)}
@@ -324,6 +326,7 @@ def create_director_planning_service(
                 timeout_seconds=240,
                 validate=validate_with_mandate,
                 token_ceiling=2200,
+                think=PLAN,
             )
         except ValueError as first_error:
             # Local 8-12B models often understand the story but repeat the same
@@ -578,6 +581,7 @@ def create_director_planning_service(
                 timeout_seconds=210,
                 validate=validate_details_with_stage_boundary,
                 token_ceiling=2100,
+                think=PLAN,
             )
         except ValueError as first_error:
             repair_messages = [dict(message) for message in messages]
@@ -618,8 +622,8 @@ def create_director_planning_service(
             lambda details: scope.notes(detail_texts(details)) + record_notes(details.get("turning_points", []), "turning_points "),
             validate=validate_details_with_stage_boundary, max_tokens=1500, token_ceiling=2200,
         )
-        details = result["volume_details"]
-        warnings += notes + follow_early_answers(bible, scope.leaks(detail_texts(details)), specs[index])
+        details, given_away = without_leaks(result["volume_details"], scope)
+        warnings += [*notes, *given_away, *follow_early_answers(bible, scope.leaks(detail_texts(details)), specs[index])]
         for key, keep, share in (("turning_points", 3, 0.0), ("subplots", 0, SAME_THREAD)):
             details[key], dropped = without_retelling(
                 [str(item) for item in details.get(key, [])], scope.told, scope.names, keep, share=share

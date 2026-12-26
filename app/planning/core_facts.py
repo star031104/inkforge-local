@@ -23,6 +23,7 @@ from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.danger import with_danger
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
+from app.planning.schedule import day_of_chapter
 from app.planning.validation import _chinese_bigrams
 from app.story.core_facts import render_core_facts
 from app.story.evidence import verify_quote
@@ -68,6 +69,20 @@ def with_wanted(
 def _answers(bible: dict[str, Any]) -> str:
     rows = bible.get("mystery_answers") if isinstance(bible.get("mystery_answers"), list) else []
     return "\n".join(f"- {item.get('question', '')}{item.get('truth', '')}" for item in rows if isinstance(item, dict))
+
+
+def _scheduled(project: dict[str, Any], bible: dict[str, Any]) -> str:
+    """The answers with the chapter each comes out in, about which day that is, and what becomes of whoever did it."""
+    total, fixed = int(project.get("narrative", {}).get("target_chapters", 0) or 0), project.get("planning", {}).get("fixed_dates")
+    lines = []
+    for item in bible.get("mystery_answers") or []:
+        if isinstance(item, dict):
+            chapter = int(item.get("reveal_chapter") or 0)
+            day = day_of_chapter(fixed, total, chapter) if chapter else ""
+            when = f"（第 {chapter} 章{f'，大约{day}，' if day else ''}才揭开）" if chapter else ""
+            fates = "；".join(str(text).rstrip("。") for text in item.get("fates") or [])
+            lines.append(f"- {item.get('question', '')}{item.get('truth', '')}{when}" + (f"结局里：{fates}。" if fates else ""))
+    return "\n".join(lines)
 
 
 def usable_core_facts(raw: Any, author: str, answers: str) -> list[dict[str, Any]]:
@@ -200,7 +215,7 @@ async def agree_with_author(
     settled = "\n".join(part for part in (
         _author(project),
         f"【不能写反的底】\n{facts}" if facts else "",
-        f"【已经定下的谜底】\n{_answers(bible)}" if bible.get("mystery_answers") else "",
+        f"【已经定下的谜底，和各在什么时候揭开】\n{_scheduled(project, bible)}" if bible.get("mystery_answers") else "",
     ) if part)
     changes: list[dict[str, str]] = []
     notes: list[str] = []
