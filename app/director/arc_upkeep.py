@@ -1,10 +1,11 @@
-"""Housekeeping after an arc: write its digest and settle the thread ledger."""
+"""Housekeeping between chapters: cards for new regulars, an arc's digest, the thread ledger."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
 
+from app.director.recurring_people import add_recurring_person
 from app.llm.json_schemas import object_schema
 from app.review.manuscript_quality import memory_integrity_issues
 from app.review.thread_repair import repair_plot_threads, summarize_thread_repair
@@ -56,6 +57,11 @@ async def run_arc_upkeep(
     notes: list[tuple[str, str]] = []
     if working.get("memory", {}).get("stale_from_chapter"):
         return working, notes  # summaries are being rebuilt; digest them afterwards
+    try:
+        if note := await add_recurring_person(working, index, completion):
+            notes.append(note)
+    except Exception as exc:  # noqa: BLE001 - asked again after the next chapter they are in
+        notes.append(("warning", f"反复出场的配角没有补成人物卡：{str(exc)[:120]}"))
     for start, end in pending_digests(working, index + 1)[:MAX_DIGESTS_PER_CALL]:
         try:
             store_digest(working, start, end, await _write_digest(working, start, end, completion))

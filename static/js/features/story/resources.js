@@ -102,6 +102,7 @@ function charCard(x,i){
   const cp=asObject(x.canon_profile);
   return `<div class="entry-card" data-i="${i}">
   <div class="row"><input class="c-name" value="${escapeHtml(x.name)}" placeholder="姓名"><input class="c-role" value="${escapeHtml(x.role)}" placeholder="身份/叙事角色"><button type="button" class="icon delete" data-i="${i}">×</button></div>
+  ${x.source==="auto"?`<small class="hint">第 ${+x.since_chapter||"?"} 章写完后按正文自动补的，可以改，也可以删</small>`:""}
   <div class="row"><label>重要性<select class="c-importance"><option value="main" ${x.importance==="main"?"selected":""}>核心人物</option><option value="supporting" ${x.importance!=="main"&&x.importance!=="minor"?"selected":""}>重要配角</option><option value="minor" ${x.importance==="minor"?"selected":""}>次要人物</option></select></label><input class="c-aliases" value="${escapeHtml(asArray(x.aliases).join(", "))}" placeholder="别名/称谓，逗号分隔"><label><input class="c-active" type="checkbox" ${x.active!==false?"checked":""}> 启用</label></div>
   <details class="canon-card" ${cp.enabled?"open":""}><summary>同人原作正典锁 ${cp.enabled?"· 已启用":""}</summary>
     <div class="row"><label><input class="c-canon-enabled" type="checkbox" ${cp.enabled?"checked":""}> 这是原作角色，启用 Canon Lock</label><label><input class="c-canon-verified" type="checkbox" ${cp.user_verified?"checked":""}> 我已人工核对这份档案</label></div>

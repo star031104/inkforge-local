@@ -10,6 +10,7 @@ from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
 from app.story.story_systems import rebuild_narrative_state
 
 DYNAMIC_FIELDS = ("state", "location", "items", "emotion", "appearance_state")
+LATER_FIELDS = ("knowledge", "knowledge_baseline", "relationships", "goal")
 
 
 def chapter_context(project: dict[str, Any], index: int) -> dict[str, Any]:
@@ -60,6 +61,9 @@ def chapter_context(project: dict[str, Any], index: int) -> dict[str, Any]:
 
     names = card_names(view)
     for character in view.get("characters", []):
+        if int(character.get("since_chapter", 0) or 0) >= number:
+            # A card made from the text later on: who they are stays, what they had learned does not.
+            character.update({field: "" for field in LATER_FIELDS})
         character["knowledge_ledger"] = [x for x in character.get("knowledge_ledger", []) if available(x)]
         last = int(character.get("last_state_chapter_number", 0) or 0)
         # Older projects may not have a baseline. Unknown is safer than a future state.

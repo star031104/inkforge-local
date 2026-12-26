@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from app.story.cast import cast_names
+
 LINES = 10
 ROSTER = 40
 KEPT = 600
@@ -77,6 +79,13 @@ def apply_minor_people(
     return warnings
 
 
+def _without_card(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
+    """The people met before chapter ``index + 1``; whoever has been given a card is read from it."""
+    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
+    cast = cast_names(project)
+    return [item for name, item in minor_states(memory, index + 1).items() if name not in cast]
+
+
 def _line(item: dict[str, Any]) -> str:
     about = "，".join(part for part in (item["who"], item["look"]) if part) or "身份没有写明"
     last = f"；第{item['last']}章：{item['did']}" if item.get("did") else ""
@@ -85,21 +94,16 @@ def _line(item: dict[str, Any]) -> str:
 
 def minor_named(project: dict[str, Any], index: int, text: str) -> list[str]:
     """Names of such people from earlier chapters that ``text`` mentions."""
-    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
-    return [name for name in minor_states(memory, index + 1) if name in text]
+    return [item["name"] for item in _without_card(project, index) if item["name"] in text]
 
 
 def render_minor_people(project: dict[str, Any], index: int, text: str = "", limit: int = LINES, *, named_only: bool = False) -> str:
     """Those ``text`` names first, then the ones seen last."""
-    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
-    people = sorted(
-        minor_states(memory, index + 1).values(), key=lambda item: (item["name"] in text, item["last"]), reverse=True
-    )
+    people = sorted(_without_card(project, index), key=lambda item: (item["name"] in text, item["last"]), reverse=True)
     return "\n".join(_line(item) for item in people[:limit] if not named_only or item["name"] in text)
 
 
 def render_roster(project: dict[str, Any], index: int, limit: int = ROSTER) -> str:
     """Every name already given away, so that nobody new is called the same."""
-    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
-    people = sorted(minor_states(memory, index + 1).values(), key=lambda item: item["last"], reverse=True)[:limit]
+    people = sorted(_without_card(project, index), key=lambda item: item["last"], reverse=True)[:limit]
     return "、".join(item["name"] + (f"（{item['who'][:12]}）" if item["who"] else "") for item in people)
