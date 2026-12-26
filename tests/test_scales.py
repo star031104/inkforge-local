@@ -11,7 +11,7 @@ from app.planning.opening import author_block
 from app.planning.scales import _said, settle_scales
 from app.story.authority_text import render_lore
 from app.story.clock import clock_shifts
-from app.story.daily import against_author, daily_line, meet_author
+from app.story.daily import against_author, daily_line, meet_author, on_the_day
 from app.story.matters import render_reckoning
 from app.story.scales import SOURCE, render_scales
 from app.story.sums import work_sums
@@ -124,7 +124,7 @@ def test_a_moving_figure_is_held_against_the_author():
 
     entry, _notes = asyncio.run(settle_scales(_project(planning=FIXED), twice))
     assert "潮每天往后推 天天在变" in refused[0]
-    assert "表里只有一套" in refused[1] and "官颁潮历比实际晚：六月三十是五刻，一天天变到八月十八的十一刻" in refused[1]
+    assert "表里只有一套" in refused[1] and "官颁潮历比实际晚：六月三十是三刻，一天天变到八月十八的十一刻" in refused[1]
     assert "该在八刻到十四刻之间" in refused[2] and "写到几月几日" in refused[3]
     assert "大潮：每十五天一回，定波七年八月十八是其中一回" in entry["content"], "the author's day is one of its days"
     assert "申时初刻" not in entry["content"] and "大潮潮头：八月十八在午时初刻" in entry["content"], "the hour is worked out from the author's own"
@@ -136,19 +136,43 @@ def test_an_hour_begun_in_may_meets_the_authors_day_in_august():
     ebb = {**flood, "what": "落潮时刻", "value": "未时六刻"}
     entry, notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [flood, ebb]})
     assert "涨潮时刻：五月初三在寅时五刻" in entry["content"] and "落潮时刻：五月初三在巳时五刻" in entry["content"], "one is moved with the other"
-    assert "官颁潮历比实际晚：五月初三是五刻，一天天变到八月十八的十一刻" in entry["content"], "nobody has to make up the other table"
+    assert "官颁潮历比实际晚：五月初三是三刻，一天天变到八月十八的十一刻" in entry["content"], "nobody has to make up the other table"
     assert any("从八月十八倒推，五月初三改成寅时五刻" in note for note in notes)
     assert "涨潮时刻：午时初刻、子时初刻；落潮时刻：卯时初刻、酉时初刻；官颁潮历比实际晚：十一刻" in notes[-1]
 
 
-@pytest.mark.parametrize(("row", "line"), [
-    ({"what": "官历涨潮", "day": "五月初三", "value": "辰时六刻"}, "官历涨潮：五月初三在辰时初刻"),  # the table itself meets the hour written in it
-    ({"what": "大潮潮头", "day": "八月十八", "value": "巳时正刻"}, "大潮潮头：八月十八在巳时正刻"),  # early enough as it is
-    ({"what": "渡船开船", "day": "五月初三", "value": "辰时六刻"}, "渡船开船：五月初三在辰时六刻"),  # not what the author's hour is about
+@pytest.mark.parametrize(("row", "begins"), [
+    ({"what": "官历涨潮", "day": "五月初三", "value": "辰时六刻"}, "辰时初刻"),  # the table itself meets the hour written in it
+    ({"what": "大潮潮头", "day": "八月十八", "value": "巳时正刻"}, "巳时正刻"),  # early enough as it is
+    ({"what": "渡船开船", "day": "五月初三", "value": "辰时六刻"}, "辰时六刻"),  # not what the author's hour is about
 ])
-def test_only_what_misses_the_authors_day_is_begun_anew(row, line):
-    given = daily_line({"kind": "时刻", "step": "3", "times": "2", **row})[0]
-    assert meet_author([given], clock_shifts(SPEC))[0][0].startswith(line)
+def test_only_what_misses_the_authors_day_is_begun_anew(row, begins):
+    given, real = (daily_line({"kind": "时刻", "step": "3", "times": "2", **item})[0] for item in (row, TIDE))
+    assert meet_author([given, real], clock_shifts(SPEC))[0] == [given.replace(row["value"], begins), real]
+
+
+def test_a_table_with_only_the_official_hour_is_turned_into_the_real_one():
+    """官历所载第一次涨潮时刻 and nothing else: right on the author's day, and what he measures every night stood nowhere."""
+    paper = {"kind": "时刻", "what": "官历所载第一次涨潮时刻", "day": "五月初三", "value": "辰时初刻", "step": "3", "times": "2"}
+    entry, notes, asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [paper]})
+    assert "官历所载" not in entry["content"] and "涨潮时刻：五月初三在寅时五刻，每天往后推三刻，一昼夜两回" in entry["content"]
+    assert "官颁潮历比实际晚：五月初三是三刻，一天天变到八月十八的十一刻" in entry["content"]
+    assert notes[-1].endswith("涨潮时刻：午时初刻、子时初刻；官颁潮历比实际晚：十一刻，合一个时辰零三刻，官颁潮历写的是丑时三刻、未时三刻")
+    assert len(asked) == 1, "the question is put once, inside the same call"
+
+
+def test_two_clocks_the_other_way_round_say_the_same():
+    lines = ["涨潮时刻：八月十八在午时初刻，每天往后推三刻，一昼夜两回", "落潮时刻：八月十八在酉时初刻，每天往后推三刻，一昼夜两回"]
+    told, _changed = meet_author([*lines, "实际比官历早来：五月初三是两刻，一天天变到八月十八的十一刻"], clock_shifts(SPEC))
+    assert told == [*lines, "官历比实际晚：五月初三是两刻，一天天变到八月十八的十一刻"]
+    assert "官历写的是涨潮时刻丑时三刻、未时三刻，落潮时刻" in on_the_day("；".join(told), "八月十八"), "for each of the two"
+    wrong_way = "官历比实际早：五月初三是两刻，一天天变到八月十八的十一刻"
+    assert meet_author([wrong_way], clock_shifts(SPEC))[0] == [wrong_way.replace("早", "晚")], "the author says which of them is late"
+
+
+def test_a_distance_without_an_hour_is_asked_about():
+    entry, _notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [GAP]}, {**TABLE, "daily": [GAP, TIDE]})
+    assert "大潮潮头：八月十八在午时初刻" in entry["content"]
 
 
 def test_an_empty_list_of_moving_figures_is_asked_for_once_more():

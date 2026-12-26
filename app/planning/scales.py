@@ -21,7 +21,7 @@ from app.llm.structured_output import PLAN
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_SCALES_PROMPT
 from app.story.clock import clock_shifts
-from app.story.daily import against_author, correct_spans, daily_line, gap_line, meet_author, on_the_day
+from app.story.daily import against_author, correct_spans, daily_line, gap_line, hours_on, meet_author, on_the_day
 from app.story.scales import SOURCE, TITLE, UNKNOWN, scales_entry
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -151,6 +151,11 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
             wrong.append(
                 f"作者写了两套对不上的时刻，表里只有一套：天天差得一样多，就在 scales 里写一条“甲比乙晚：几刻”；"
                 f"越差越大，就在 daily 里写一条“数目”，照这个样子：{gap}"
+            )
+        if daily and shifts and shifts[0].day and not hours_on("；".join(daily), shifts[0].day):
+            wrong.append(
+                f"daily 里没有一条写那样东西当天几时来，每一章只好自己编：真正来的时刻写一条“时刻”，"
+                f"{shifts[0].day}是几时、每天往后推几刻、一昼夜几回"
             )
         if not daily and not wrong and shifts:
             wrong.append(
