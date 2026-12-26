@@ -23,7 +23,7 @@ from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
 from app.planning.validation import _chinese_bigrams
-from app.story.core_facts import render_core_facts
+from app.story.core_facts import core_facts, is_hidden, render_core_facts
 from app.story.evidence import verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -51,6 +51,11 @@ _DIRECTION = re.compile(
 
 # 迟报二十分钟 says the same as 晚了二十分钟.
 _SAME_WAY = (("早", "提前"), ("晚", "迟", "推迟"))
+
+# 不得提前写出 is how a ban begins, not a word about the tide; what he may not say to others stays banned.
+_AHEAD = re.compile(r"(?:提前|过早)(?=[写揭说透兑让完出发知交给把将有公表解讲])")
+_SAID_ALOUD = re.compile(r"(?:让|叫|使|由)[^，。；！？\n]{0,16}(?:说出|说破|说起|公开|告诉|告知|当众|当场|惊动|透露|声张|承认|交给)")
+THOUGHTS = "（主角心里的推算和担心可以写，读者早就知道；只是还没有证实，也没有当众说破）"
 
 _TEXT = {"type": "string"}
 CORE_FACTS_SCHEMA = object_schema({
@@ -90,6 +95,51 @@ def wanted_lines(project: dict[str, Any], author: str) -> list[tuple[str, str, s
 def _closing_words(project: dict[str, Any]) -> set[str]:
     fixed = project.get("planning", {}).get("fixed_dates", [])
     return _chinese_bigrams(str(fixed[-1].get("event", ""))) if fixed else set()
+
+
+def greatest_danger(project: dict[str, Any]) -> tuple[str, str, str]:
+    """``(line, clause, direction)`` of what the author says about the day everything runs towards.
+
+    Empty when there is no such day, no such line, or when the reader is only
+    to find out later.
+    """
+    day = _closing_words(project)
+    return next((
+        (str(item["line"]), clause, word)
+        for item in core_facts(project) if not is_hidden(project, item, 1)
+        for _sentence, clause, word in direction_lines(str(item["line"])) if day & _chinese_bigrams(clause)
+    ), ("", "", ""))
+
+
+def with_danger(project: dict[str, Any], bible: dict[str, Any]) -> list[dict[str, Any]]:
+    """The reader's anchors with the greatest danger first; its day alone does not say what goes wrong on it."""
+    anchors = [item for item in bible.get("reader_anchors") or [] if isinstance(item, dict)]
+    line, clause, direction = greatest_danger({**project, "planning": {**project.get("planning", {}), "master": bible}})
+    if not line or any(_stands_for(str(item.get("text", "")), clause, direction) for item in anchors):
+        return anchors
+    how_much = clause.partition(direction)[2].lstrip("来到了出")
+    mark = how_much if 2 <= len(how_much) <= 12 else clause[-12:]
+    return [{"text": line, "words": [mark]}, *anchors]
+
+
+def let_him_think(lines: list[str], project: dict[str, Any]) -> list[str]:
+    """Bans of a plan that would also keep the greatest danger from the reader, told where they end.
+
+    不得提前写出大潮提前的推算 is meant for the day it comes true.  A writer
+    who takes it at its word lets the lead measure the water for twenty
+    chapters without a reason.
+    """
+    _line, _clause, direction = greatest_danger(project)
+    if not direction:
+        return lines
+    day = _closing_words(project)
+    said = next((words for words in _SAME_WAY if direction in words), (direction,))
+
+    def muzzles(text: str) -> bool:
+        bare = _AHEAD.sub("", text)
+        return any(word in bare for word in said) and bool(day & _chinese_bigrams(bare)) and not _SAID_ALOUD.search(bare)
+
+    return [f"{text.rstrip('。')}{THOUGHTS}" if THOUGHTS not in text and muzzles(text) else text for text in lines]
 
 
 def with_wanted(
@@ -231,7 +281,9 @@ async def settle_core_facts(
     except Exception as exc:  # noqa: BLE001 - the author's sentences stand in for the list
         if not usable:
             notes.append(f"没有列出“不能写反的底”，照原规划继续：{str(exc)[:120]}")
-    return {**bible, "core_facts": with_wanted(project, usable, wanted)}, notes
+    bible = {**bible, "core_facts": with_wanted(project, usable, wanted)}
+    anchors = with_danger(project, bible)
+    return {**bible, **({"reader_anchors": anchors} if anchors else {})}, notes
 
 
 async def agree_with_author(

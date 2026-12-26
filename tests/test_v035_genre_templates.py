@@ -263,6 +263,8 @@ def test_volume_planning_route_with_mocked_completion(monkeypatch, base_url, exp
             return {"pairs": []}, []
         if "traces" in (kwargs.get("schema") or {}).get("properties", {}):
             return {"traces": [{"what": "盟书", "path": "第1章：在使者手里", "broken": "无"}], "conflicts": []}, []
+        if "links" in (kwargs.get("schema") or {}).get("properties", {}):
+            return {"links": [{"number": n, "changed": "使者又少一份盟书", "next": n + 1} for n in range(1, 8)], "conflicts": []}, []
         if "conflicts" in (kwargs.get("schema") or {}).get("properties", {}):
             readings.append(user)
             return {"conflicts": []}, []
@@ -329,6 +331,8 @@ def test_volume_planning_keeps_batches_that_follow_the_beat_sheet(monkeypatch, w
             return {"pairs": []}, []
         if "traces" in (kwargs.get("schema") or {}).get("properties", {}):
             return {"traces": [{"what": "盟书", "path": "第1章：在使者手里", "broken": "无"}], "conflicts": []}, []
+        if "links" in (kwargs.get("schema") or {}).get("properties", {}):
+            return {"links": [{"number": n, "changed": "使者又少一份盟书", "next": n + 1} for n in range(1, 8)], "conflicts": []}, []
         if "conflicts" in (kwargs.get("schema") or {}).get("properties", {}):
             return {"conflicts": []}, []
         asked.append(user)

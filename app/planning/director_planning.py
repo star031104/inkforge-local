@@ -67,7 +67,7 @@ from app.planning.beats import (
     told_before,
     volume_ledger,
 )
-from app.planning.core_facts import settle_bible
+from app.planning.core_facts import let_him_think, settle_bible
 from app.planning.opening import author_anchors, author_block, create_opening_steps
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
@@ -192,9 +192,9 @@ def create_director_planning_service(
 
 
     def told_author(project: dict[str, Any], bible: dict[str, Any], seed: str, cloud: int, local: int) -> str:
-        """The author's text with the core facts of a bible that is not in the project yet."""
+        """The author's text with the core facts of a bible that is not in the project yet, and when its secrets come out."""
         planning = project.get("planning", {})
-        master = {**planning.get("master", {}), "core_facts": bible.get("core_facts", [])}
+        master = {**planning.get("master", {}), **{key: bible.get(key, []) for key in ("core_facts", "mystery_answers")}}
         return author_block({**project, "planning": {**planning, "master": master}}, seed, cloud, local)
 
 
@@ -585,6 +585,10 @@ def create_director_planning_service(
                 [str(item) for item in details.get(key, [])], scope.told, scope.names, keep
             )
             warnings += [f"第 {index + 1} 卷去掉一条前面已经写过的内容：{text[:60]}" for text in dropped]
+        details["must_avoid"] = let_him_think(
+            [str(item) for item in details.get("must_avoid", [])],
+            {**project, "planning": {**project.get("planning", {}), "master": bible}},
+        )
         return details, warnings
 
 
@@ -679,7 +683,9 @@ def create_director_planning_service(
         elif climax and chapter_number > climax:
             ending_note = "高潮已经过去：写结果怎样落到具体的人身上，不再重打一遍核心对抗"
         else:
-            ending_note = "这不是卷末章：严禁提前兑现卷目标、卷末状态或下一卷桥梁"
+            ending_note = (
+                "这不是卷末章：严禁提前兑现卷目标、卷末状态或下一卷桥梁；本章节拍里写明要在这一章做成的那一件除外，那一件就在这一章做成"
+            )
         characters = [
             {
                 "name": item.get("name", ""), "role": item.get("role", ""),

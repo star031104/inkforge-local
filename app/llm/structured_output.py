@@ -220,8 +220,10 @@ async def structured_completion(
             # Told so, it mostly comes to an end, and a check that has reasoned
             # is worth far more than the plain answer that is left after this.
             warnings.append("想到长度上限还没有写出答案，已提醒后重想一次")
-            reminder = {"role": "user", "content": COME_TO_AN_ANSWER}
-            return await ask([*messages, reminder], temperature=temperature, max_tokens=max_tokens + room)
+            reminded = [*messages, {"role": "user", "content": COME_TO_AN_ANSWER}]
+            # The reminder takes a few tokens too, and a long reading has none to spare.
+            space = fit_output_tokens(routed, reminded, max_tokens + room)
+            return await ask(reminded, temperature=temperature, max_tokens=space)
 
     if max_tokens < requested_tokens:
         warnings.append(f"保留全部输入，按剩余上下文将本批输出预算调整为 {max_tokens} tokens")

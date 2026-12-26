@@ -4,7 +4,8 @@ Asked whether thirty planned chapters repeat anything, a small model says no.
 Shown chapter 5 and chapter 18 side by side, it sees that the same boy falls
 on the same stair.  So the program ranks the pairs by the rare words they
 share, and every pair needs a verdict; a rewrite counts only when the two
-chapters are less alike afterwards.
+chapters are less alike afterwards, or when the chapter tells something else
+although the stair, the boy and the lamp are still there.
 """
 from __future__ import annotations
 
@@ -27,7 +28,13 @@ ALIKE = 0.06
 MAX_PAIRS = 12
 MIN_LINE = 8
 LONGEST = 1.8
-AGAIN = "（上一次判为重复，可是只换了几个词，两章还是同一件事：这一次把发生的事、地点和结果一起换掉，几行都要改）"
+# A rewritten chapter has to share this much less with its twin, or to have lost this much of its own wording.
+LESS_ALIKE = 0.8
+TOLD_ANEW = 0.25
+# A line that lost so much of its words tells something else, and the lines around it have to follow.
+ANOTHER_THING = 0.5
+STORY_LINES = ("scene", "event", "goal", "conflict", "turning_point", "ending_hook")
+AGAIN = "（上一次判为重复，可是没有改够，两章还是同一件事：这一次把发生的事、地点和结果一起换掉，写到它的几行都要改）"
 
 _TEXT = {"type": "string"}
 REPEATS_SCHEMA = object_schema({
@@ -66,6 +73,24 @@ def alike(texts: dict[int, str], ignore: set[str], free: set[int], done: set[Pai
         if score >= ALIKE and pair not in done and (pair[0] in free or pair[1] in free)
     ]
     return sorted(close, key=lambda pair: -scores[pair])[:MAX_PAIRS]
+
+
+def _lost(before: str, after: str, names: set[str]) -> float:
+    words = _chinese_bigrams(before) - names
+    return len(words - _chinese_bigrams(after)) / len(words) if words else 0.0
+
+
+def told_anew(before: dict[str, str], rewrite: dict[str, str], names: set[str]) -> bool:
+    """Whether a chapter tells something else now, although people, place and things may stay the same."""
+    told = {key: before[key] for key in STORY_LINES if key in before}
+    return _lost("。".join(told.values()), "。".join({**told, **rewrite}.values()), names) >= TOLD_ANEW
+
+
+def half_done(before: dict[str, str], rewrite: dict[str, str], names: set[str]) -> bool:
+    """A new event among lines that still tell the old one: the chapter would contradict itself."""
+    told = [key for key in STORY_LINES if key in before]
+    moved = any(_lost(before[key], rewrite[key], names) >= ANOTHER_THING for key in ("event", "goal") if key in before and key in rewrite)
+    return moved and 2 * sum(key in rewrite for key in told) < len(told) + 1
 
 
 @dataclass(frozen=True)

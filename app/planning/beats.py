@@ -30,9 +30,11 @@ from app.planning.beat_review import (
     still_won,
 )
 from app.planning.incidents import imagine_incidents
+from app.planning.core_facts import greatest_danger
+from app.planning.doubts import beat_rows
+from app.planning.milestones import GOAL_DUTY, unplaced_goals
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
-from app.planning.doubts import beat_rows
 from app.planning.read_through import Reading, dated_before, read_through
 from app.planning.reveals import known_words, leaks, reveal_duty, split_answers
 from app.planning.route_validation import volume_beat
@@ -90,6 +92,16 @@ def _chapter_event(volume: dict[str, Any], number: int) -> str:
         return str(route.get("goal", "")).strip()
     beat = next((item for item in volume.get("beats", []) if int(item.get("number", 0) or 0) == number), None)
     return str((beat or {}).get("event", "")).strip()
+
+
+def volume_aims(volume: dict[str, Any]) -> str:
+    """What the volume is to bring about: its goal, its last state, and how its people change."""
+    arcs = "；".join(str(item) for item in volume.get("character_arcs", []) if str(item).strip())
+    return "\n".join(
+        f"{label}：{text}" for label, text in (
+            ("目标", volume.get("goal", "")), ("卷末状态", volume.get("ending_state", "")), ("人物的变化", arcs),
+        ) if str(text or "").strip()
+    )
 
 
 def volume_ledger(
@@ -258,8 +270,12 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
 
     if start == 1:
         lead = (project.get("characters") or [{}])[0]
-        secret = str(lead.get("secrets", "")).strip()
-        add("R", [f"第1-2章就让读者明白（书中旁人不知道）：{secret[:180]}"] if secret else [])
+        secret, (danger, _clause, _word) = str(lead.get("secrets", "")).strip(), greatest_danger(project)
+        add("R", [
+            f"第1-2章就让读者明白（书中旁人不知道）：{secret[:180]}" if secret else "",
+            "第1-3章就让读者明白全书最大的危险，往后每一章才有分量（主角知道几分、有没有把握，照作者原文；旁人还不知道）："
+            f"{danger}" if danger else "",
+        ])
     add("T", [str(item) for item in volume.get("turning_points", [])])
     add("S", [str(item) for item in volume.get("subplots", [])][:6])
     duties.extend(_mystery_duties(project, start, end, last=index == total - 1))
@@ -283,13 +299,20 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
         for number, part in enumerate(ending_parts(ending, chapters, people), start=1):
             when = f"{finale.date}当天的结果" if finale and number == 1 else "高潮之后的后果，单独写一章"
             duties.append({"code": f"E{number}", "kind": "E", "text": f"{when}：{part}", "part": part})
+    goals = unplaced_goals(
+        volume, [text for item in duties for text in (item["text"], item.get("truth", ""))], character_name_bigrams(project)
+    )
+    duties += [
+        {"code": f"G{number}", "kind": "G", "text": f"{GOAL_DUTY}，写明在哪天、怎么做成：{goal}", "part": goal}
+        for number, goal in enumerate(goals, start=1)
+    ]
     return duties
 
 
 def _numbers(value: Any, known: set[str]) -> list[str]:
     found = []
     for item in value if isinstance(value, list) else []:
-        for code in re.findall(r"[RTSMDPE]\d{1,2}", str(item).upper()):
+        for code in re.findall(r"[RTSMDPEG]\d{1,2}", str(item).upper()):
             if code in known and code not in found:
                 found.append(code)
     return found
@@ -456,6 +479,7 @@ def beats_context(
 目标：{volume.get('goal', '')}
 冲突：{volume.get('conflict', '')}
 梗概：{volume.get('synopsis', '')}
+人物的变化：{'；'.join(str(item) for item in volume.get('character_arcs', [])) or '没有单独写明'}
 卷末状态：{volume.get('ending_state', '')}
 {f"【章数和日子怎么分】{chr(10)}{division}{chr(10)}" if division else ''}【下一卷（本卷不得写到）】
 {f"《{following.get('title', '')}》：{str(following.get('goal', ''))[:160]}" if following else '没有下一卷'}
@@ -541,7 +565,7 @@ async def plan_volume_beats(
     laid, peak = done, finale.climax if finale else next((item["number"] for item in done if item["climax"]), 0)
     done, notes = await read_through(project, done, Reading(
         what=f"第 {index + 1} 卷的节拍表",
-        rows=lambda rows: beat_rows(rows, {item["code"]: item["text"] for item in duties if item["kind"] in "TE"}),
+        rows=lambda rows: beat_rows(rows, {item["code"]: item["text"] for item in duties if item["kind"] in "TEG"}),
         faults=lambda rows: len(review_beats(
             rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
             scenes=scenes, finale=finale,
@@ -550,7 +574,7 @@ async def plan_volume_beats(
             told_before(project, volume, 6000), standing(project, end + 1, volume_text(volume)),
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),
         ) if part),
-        earlier=tuple(scenes), kept=bound, past=dated_before(project, volume),
+        earlier=tuple(scenes), kept=bound, past=dated_before(project, volume), aims=volume_aims(volume),
     ), completion)
     warnings += notes
     settle_climax(done, span=(start, end), final=final, finale=finale)

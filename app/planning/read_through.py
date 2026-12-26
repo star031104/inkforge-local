@@ -5,8 +5,9 @@ same copy is handed over in six chapters, an admission is made twice, and the
 answer to a riddle comes from nowhere.  Reading the whole plan in one go shows
 all of that.  The reader quotes the line and what it clashes with; a rewrite
 is taken only when both quotes exist and the program's own checks do not get
-worse.  At the same time chapters that look alike are judged pair by pair, and
-every thing, promise and secret is followed from its first chapter to its last.
+worse.  At the same time chapters that look alike are judged pair by pair,
+every thing, promise and secret is followed from its first chapter to its last,
+and a beat sheet is asked what comes of every chapter.
 """
 from __future__ import annotations
 
@@ -22,9 +23,12 @@ from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.beat_review import owed_route_cut
 from app.planning.carried import ROUTE_TOLD, carry_over
+from app.planning.causes import find_loose_ends
 from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts
+from app.planning.core_facts import let_him_think
 from app.planning.doubts import (
     BEAT_FIELDS,
+    LEARNS,
     ROUTE_LISTS,
     Row,
     by_chapter,
@@ -36,7 +40,7 @@ from app.planning.doubts import (
 )
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_READ_THROUGH_PROMPT
-from app.planning.repeats import Pair, Verdict, alike, judge_pairs, likeness
+from app.planning.repeats import LESS_ALIKE, Pair, Verdict, alike, half_done, judge_pairs, likeness, told_anew
 from app.planning.rolling_replan import route_is_locked
 from app.planning.route_validation import _audit_route_checkpoint_prefix, _director_routes_before_volume
 from app.planning.traces import find_breaks, rename
@@ -48,8 +52,6 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 ROUNDS = 2
 OLDER_LENGTH = 80
 MAX_PEOPLE, LIMIT_LENGTH = 14, 110
-# A rewritten chapter has to share this much less with its twin.
-LESS_ALIKE = 0.8
 READ_SCHEMA = object_schema({
     "checked": {"type": "array", "items": object_schema(
         {"number": {"type": "integer"}, "real": {"type": "boolean"}, "why": {"type": "string"}}, ["number", "real"],
@@ -71,6 +73,8 @@ class Reading:
     kept: frozenset[int] = frozenset()
     # The chapters in front with their days: what was promised there may fall due here.
     past: tuple[tuple[int, str, str], ...] = ()
+    # What the volume is to bring about.  With it, the reading also asks what comes of every chapter.
+    aims: str = ""
     # Filled while reading: the other name of a minor person, and the one that stays.
     renamed: dict[str, str] = field(default_factory=dict)
 
@@ -180,7 +184,7 @@ async def find_repeats(
 def _tell_apart(
     items: list[dict[str, Any]], reading: Reading, verdicts: list[Verdict], names: set[str], done: set[Pair]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], set[Pair]]:
-    """``(items, taken, refused)``: the rewrites that make two chapters less alike without spoiling the plan."""
+    """``(items, taken, refused)``: the rewrites that make two chapters tell different things without spoiling the plan."""
     taken: list[dict[str, str]] = []
     changed: set[int] = set()
     refused: set[Pair] = set()
@@ -195,10 +199,11 @@ def _tell_apart(
             likeness({**dict(reading.earlier), **by_chapter(reading.rows(version))}, names).get(verdict.pair, 0.0)
             for version in (items, trial)
         )
-        if new > old * LESS_ALIKE or reading.faults(trial) > reading.faults(items):
+        before = _lines(reading.rows(items))[verdict.chapter]
+        apart = new <= old * LESS_ALIKE or told_anew(before, verdict.rewrite, names)
+        if not apart or half_done(before, verdict.rewrite, names) or reading.faults(trial) > reading.faults(items):
             refused.add(verdict.pair)
             continue
-        before = _lines(reading.rows(items))[verdict.chapter]
         first = next(iter(verdict.rewrite))
         taken.append({"label": f"第{verdict.chapter}章", "before": before[first], "after": verdict.rewrite[first]})
         items = trial
@@ -252,16 +257,36 @@ def _one_name(
 
 async def _follow(
     project: dict[str, Any], items: list[dict[str, Any]], reading: Reading, completion: Completion
-) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
-    """``(items, taken, open)`` after following every thing, promise and secret through the plan as it now stands."""
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str], list[str]]:
+    """``(items, taken, open, notes)`` after a closer look at the plan as it now stands.
+
+    One reader follows every thing, promise and secret; at the same time
+    another asks what comes of each chapter.  A line both rewrite goes to the
+    second one, whose repairs hold the plot together.
+    """
     rows = [row for row in reading.rows(items) if chapter_of(row[0]) not in reading.kept]
-    mended, renamed = await find_breaks(
-        project.get("settings", {}), rows, settled=_context(project, reading.before), listed=_listed(rows),
-        carded=[name for person in people_of(project) for name in person], completion=completion,
-    )
-    items, taken, left = _correct(items, reading, mended)
+    settings, settled, listed = project.get("settings", {}), _context(project, reading.before), _listed(rows)
+    people = people_of(project)
+    readers = [find_breaks(
+        settings, rows, settled=settled, listed=listed, carded=[name for person in people for name in person], completion=completion,
+    )]
+    if reading.aims:
+        readers.append(find_loose_ends(
+            settings, rows, settled=settled, listed=listed, aims=reading.aims, people=people, completion=completion,
+        ))
+    found = await asyncio.gather(*readers, return_exceptions=True)
+    notes: list[str] = []
+    for failed, what in zip(found, ("没有跟完线", "没有查完因果"), strict=False):
+        if isinstance(failed, asyncio.CancelledError):
+            raise failed
+        if isinstance(failed, BaseException):
+            notes.append(f"{reading.what}{what}，照原计划继续：{planning_exception_detail(failed)[:120]}")
+    mended, renamed = found[0] if isinstance(found[0], tuple) else ([], {})
+    joined = found[1] if len(found) > 1 and isinstance(found[1], list) else []
+    items, taken, left = _correct(items, reading, joined)
+    items, more, still = _correct(items, reading, mended)
     items, named = _one_name(items, reading, renamed)
-    return items, taken + named, left
+    return items, [*taken, *more, *named], [*left, *still], notes
 
 
 async def read_through(
@@ -307,13 +332,10 @@ async def read_through(
         items, corrected, left = _correct(items, reading, clashes if isinstance(clashes, list) else [])
         taken += corrected
         if turn < ROUNDS:  # after the clashes, so that one gap is not closed in two places
-            try:
-                items, mended, open_steps = await _follow(project, items, reading, completion)
-            except Exception as exc:  # noqa: BLE001 - the plan stays as it is
-                notes.append(f"{reading.what}没有跟完线，照原计划继续：{planning_exception_detail(exc)[:120]}")
-            else:
-                taken += mended
-                left += open_steps
+            items, mended, open_steps, missed = await _follow(project, items, reading, completion)
+            taken += mended
+            left += open_steps
+            notes += missed
         changes += taken
         if not taken and not again and not left:
             break
@@ -382,10 +404,15 @@ async def read_routes(
     bound = [(number, written.get(number, text)) for number, text in _told_routes(item for item in routes if int(item["number"]) in kept)]
     beats = {int(item["number"]): item for item in volume.get("beats") or []}
     routes = carry_over(routes, list(beats.values()), people_of(project), kept)
-    items = [{**item, **{key: beats.get(int(item["number"]), {}).get(key, "") for key, _label in BEAT_FIELDS}} for item in routes]
+    items = [
+        {**item, **{key: beats.get(int(item["number"]), {}).get(key) or item.get(key, "") for key, _label in BEAT_FIELDS}}
+        for item in routes
+    ]
 
     def plain(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [{key: value for key, value in row.items() if key not in dict(BEAT_FIELDS)} for row in rows]
+        """The routes without what only their beats hold; what the reader learns stands in both."""
+        kept_out = {key for key, _label in BEAT_FIELDS} - {LEARNS[0]}
+        return [{key: value for key, value in row.items() if key not in kept_out and (value or key != LEARNS[0])} for row in rows]
 
     reading = Reading(
         what=f"第 {volume.get('number', '')} 卷的逐章路线",
@@ -404,4 +431,8 @@ async def read_routes(
         if (number := int(beat["number"])) in read and number not in kept else beat
         for beat in volume.get("beats") or []
     ]
-    return carry_over(plain(items), settled, people_of(project), kept), settled, notes
+    routes = [
+        item if int(item["number"]) in kept else {**item, "must_avoid": let_him_think(item.get("must_avoid") or [], project)}
+        for item in carry_over(plain(items), settled, people_of(project), kept)
+    ]
+    return routes, settled, notes

@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app.llm import structured_output
+from app.llm.budget import validate_request_budget
 from app.llm.completion import ModelOutputTruncatedError
 from app.llm.providers import PayloadOptions, build_chat_payload
 from app.planning.beats import saved_beats, unmet_newcomers, volume_duties
@@ -223,6 +224,12 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     assert asked[0] == asked[1][:-1] and asked[1][-1]["content"] == structured_output.COME_TO_AN_ANSWER and "重想一次" in warnings[0]
     replies[:] = [ModelOutputTruncatedError("到上限"), ModelOutputTruncatedError("到上限"), '{"ok": 2}']
     assert ask()[0] == {"ok": 2} and [call[0] for call in calls] == [True, True, False] and calls[2][1] < 2000
+    # A long reading fills the window to the last token: the reminder takes its own out of the room to reason in.
+    narrow = {**DEEPSEEK, "context_budget": 20000}
+    replies[:] = [ModelOutputTruncatedError("到上限"), '{"ok": 2}']
+    assert ask(narrow, think_tokens=structured_output.LONG_READ_TOKENS)[0] == {"ok": 2} and calls[1][0] and calls[1][1] < calls[0][1]
+    for messages, (_think, tokens, _seconds) in zip(asked, calls, strict=True):
+        validate_request_budget(narrow, messages, tokens)
     for stalled in (httpx.ReadTimeout("停住了"), asyncio.TimeoutError()):
         replies[:] = [stalled, '{"ok": 6}']
         result, warnings = ask()

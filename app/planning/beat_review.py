@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from app.planning.milestones import GOAL_DUTY, tells_goal
 from app.planning.retelling import retold, same_scene
 from app.planning.reveals import leaks
 from app.planning.route_validation import takes_turn
@@ -139,6 +140,21 @@ def _moved_reveals(beats: list[dict[str, Any]], duties: list[dict[str, str]]) ->
     return problems
 
 
+def _hollow_duties(beats: list[dict[str, Any]], duties: list[dict[str, str]], names: set[str]) -> list[str]:
+    """What the reader has to know at the start placed too late, and goals a chapter has taken on without telling them."""
+    problems = []
+    for duty in duties:
+        placed = [item for item in beats if duty["code"] in item["covers"]]
+        if duty["kind"] == "R" and placed and min(item["number"] for item in placed) > OPENING_CHAPTERS:
+            problems.append(f"{duty['code']} 排到了第 {placed[0]['number']} 章：读者最晚第 {OPENING_CHAPTERS} 章就要知道，挪到前面，写进 reader_learns")
+        told = "。".join(str(item.get(key, "")) for item in placed for key in ("event", "gain", "reader_learns"))
+        if duty["kind"] == "G" and placed and not tells_goal(told, duty["part"], names):
+            problems.append(
+                f"第 {'、'.join(str(item['number']) for item in placed)} 章的 covers 写了 {duty['code']}，event 里却没有写到它：{duty['part'][:60]}"
+            )
+    return problems
+
+
 def staged(beat: dict[str, Any]) -> str:
     """What stands on stage in a planned chapter."""
     return f"{beat.get('scene', '')}。{beat.get('event', '')}"
@@ -234,6 +250,7 @@ def review_beats(
             problems.append(f"“{name}”在第 {'、'.join(used)} 章反复使用，最多保留两次，其余换一种推进")
     problems += _staging_problems(beats) + _losing_streaks(beats)
     problems += _early_answers(beats, duties, known or set()) + _moved_reveals(beats, duties)
+    problems += _hollow_duties(beats, duties, set(names))
     problems += clock_problems(item["event"] for item in beats)
     start, end = span
     if finale:
@@ -262,10 +279,10 @@ def _robbed(now: str, then: str, owed: set[str] | None) -> bool:
 
 
 def owed_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], duties: list[dict[str, str]], peak: int) -> int:
-    """Chapters a correction robbed of what they are there for: the climax, a turn, an answer, a part of the ending."""
+    """Chapters a correction robbed of what they are there for: the climax, a turn, a goal, an answer, a part of the ending."""
     owed = {
         duty["code"]: _chinese_bigrams(duty["truth"] if duty["kind"] == "M" else duty.get("part") or duty["text"])
-        for duty in duties if duty["kind"] in "TE" or duty.get("revealed")
+        for duty in duties if duty["kind"] in "TEG" or duty.get("revealed")
     }
     before = {item["number"]: item["event"] for item in laid}
     return CUT * sum(
@@ -295,7 +312,7 @@ def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], vol
         number = int(route["number"])
         beat = next((item for item in volume.get("beats") or [] if int(item.get("number", 0) or 0) == number), {})
         event = str(beat.get("event", ""))
-        bound = [*beat.get("turns", []), *(str(text) for text in beat.get("duties", []) if str(text).startswith("揭开谜团"))]
+        bound = [*beat.get("turns", []), *(str(text) for text in beat.get("duties", []) if str(text).startswith(("揭开谜团", GOAL_DUTY)))]
         if beat.get("climax"):
             bound.append(event)
         owed = _chinese_bigrams("；".join(bound))

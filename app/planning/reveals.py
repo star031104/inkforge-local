@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.planning.validation import _chinese_bigrams, character_name_bigrams
+from app.story.core_facts import CHOICE
 from app.story.focus import chinese_number
 
 # Words of the answer that neither the author nor the question already gave.
@@ -21,8 +22,6 @@ MIN_ANSWER_WORDS = 12
 _CHAPTER = re.compile(r"第\s*(\d+|[零一二两三四五六七八九十百]+)\s*章")
 _FRACTION = re.compile(r"([一二两三四五六七八九])分之([一二两三四五六七八九])")
 _TENTHS = re.compile(r"([一二两三四五六七八九])成(?!为|了|年|长)")
-# 他会不会开口 asks what somebody will choose; its answer is the plot, not a secret.
-_CHOICE = re.compile(r"会不会|能不能|要不要|是否会|能否|会.{1,24}吗|能.{1,24}吗")
 _SENTENCE = re.compile(r"[^。；！？\n]+")
 
 
@@ -96,7 +95,7 @@ def known_words(project: dict[str, Any]) -> set[str]:
 def answer_words(answer: dict[str, Any], known: set[str]) -> set[str]:
     """The words that make up the secret itself; empty when there is no real secret."""
     question = str(answer.get("question", ""))
-    if _CHOICE.search(question):
+    if CHOICE.search(question):
         return set()
     words = _chinese_bigrams(str(answer.get("truth", ""))) - _chinese_bigrams(question) - known
     return words if len(words) >= MIN_ANSWER_WORDS else set()
