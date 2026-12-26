@@ -306,7 +306,7 @@ def store(monkeypatch, tmp_path):
 def test_the_writer_reasons_first_only_when_switched_on_and_possible(monkeypatch, store, switch, address, thinks):
     project = _three_chapter_project(store)
     project["settings"].update(
-        think_prose=switch, base_url=address, model="deepseek-flash", context_budget=200000, rolling_replan=False, dialogue_rehearsal="off", lookback_tools="off",
+        think_prose=switch, base_url=address, model="deepseek-flash", context_budget=24000, rolling_replan=False, dialogue_rehearsal="off", lookback_tools="off",
     )
     project = store.save(project["id"], project, reason="settings")
     asked: list[dict] = []

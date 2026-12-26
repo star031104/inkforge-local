@@ -18,7 +18,7 @@ from app.llm.client import ModelContentFilteredError, chat_once
 from app.llm.budget import ContextBudgetError, fit_output_tokens
 from app.llm.completion import ModelOutputTruncatedError
 from app.llm import telemetry as model_telemetry
-from app.llm.providers import PayloadOptions, resolve_capabilities, settings_for_workload
+from app.llm.providers import PayloadOptions, context_window, resolve_capabilities, settings_for_workload
 from app.core.schema_validation import Validator, require_fields, require_schema
 
 __all__ = [
@@ -126,13 +126,28 @@ def reasons_first(settings: dict[str, Any], purpose: str) -> bool:
     return bool(purpose) and settings.get(purpose, True) is not False and resolve_capabilities(settings).thinking_object
 
 
+def with_space_to_think(settings: dict[str, Any], wanted: int) -> dict[str, Any]:
+    """The settings of a call that reasons first.
+
+    The author's context budget says how much material a call may carry.  Every
+    chapter of a long book fills more of it, and reasoning that had to live on
+    what is left would be gone by the time there is most to remember.  Where
+    the model is known to hold more, reasoning therefore comes on top.
+    """
+    budget, window = int(settings.get("context_budget", 0) or 0), context_window(settings)
+    return {**settings, "context_budget": min(window, budget + wanted)} if 0 < budget < window else settings
+
+
 def thinking_room(
     settings: dict[str, Any], messages: list[dict[str, str]], answer_tokens: int, purpose: str, wanted: int
 ) -> int:
-    """Tokens to reason with before the answer; 0 when it may not or when there is no space for it."""
+    """Tokens to reason with before the answer; 0 when it may not or when there is no space for it.
+
+    The call itself has to be made ``with_space_to_think``.
+    """
     if not reasons_first(settings, purpose):
         return 0
-    room = fit_output_tokens(settings, messages, answer_tokens + wanted) - answer_tokens
+    room = fit_output_tokens(with_space_to_think(settings, wanted), messages, answer_tokens + wanted) - answer_tokens
     return room if room >= MIN_THINKING_TOKENS else 0
 
 
@@ -185,6 +200,7 @@ async def structured_completion(
     room = thinking_room(routed, messages, max_tokens, think, think_tokens)
     if room:
         options = replace(options or PayloadOptions(), think=True)
+        routed = with_space_to_think(routed, think_tokens)
     schema_state = {"options": options}
 
     def seconds() -> float:

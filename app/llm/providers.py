@@ -236,6 +236,15 @@ def resolve_capabilities(settings: dict[str, Any]) -> ServerCapabilities:
     return capabilities_for(guess_server(base), detected=False)
 
 
+# What the models of a provider hold, input and output together, where its documentation says so.
+CONTEXT_WINDOWS = {"deepseek": 1_000_000}
+
+
+def context_window(settings: dict[str, Any]) -> int:
+    """Tokens the model itself holds; 0 when it is not known, which is never the author's context budget."""
+    return CONTEXT_WINDOWS.get(resolve_capabilities(settings).server, 0)
+
+
 # --------------------------------------------------------------------------
 # Settings migration and routing
 # --------------------------------------------------------------------------
@@ -641,7 +650,7 @@ _PRESETS: dict[str, dict[str, Any]] = {
         },
         "reasons": {
             "temperature": "创作类任务在 1.0 左右更有变化，不易平淡。",
-            "context_budget": "64K 足以放下前情、人物与世界书；稳定前缀可命中缓存。",
+            "context_budget": "64K 足以放下前情、人物与世界书；稳定前缀可命中缓存。先想再答的长度另算，不占这里。",
             "max_tokens": "一次写完长章，减少续写拼接。",
             "lore_budget": "云端上下文宽裕，可放更多设定条目。",
             "memory_items": "多检索记忆，减少前后矛盾。",

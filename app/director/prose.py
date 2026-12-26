@@ -46,7 +46,7 @@ from app.writing.context_builder import build_prompt
 from app.llm.budget import estimate_tokens
 from app.story.epistemics import render_epistemic_context
 from app.llm.providers import is_local_endpoint, settings_for_workload
-from app.llm.structured_output import THINKING_TOKENS, thinking_room
+from app.llm.structured_output import THINKING_TOKENS, thinking_room, with_space_to_think
 from app.writing.antislop import apply_antislop, prose_stream_options
 from app.writing.candidate_selection import candidate_count_for, select_best_candidate
 from app.writing.craft_settings import craft_setting
@@ -218,7 +218,9 @@ def install(ctx: DirectorContext) -> None:
             if craft_setting(project, "think_prose", config):
                 answer = int(prose_settings["max_tokens"])
                 if room := thinking_room(prose_settings, messages, answer, "think_prose", THINKING_TOKENS):
-                    prose_settings = {**prose_settings, "enable_thinking": True, "max_tokens": answer + room}
+                    prose_settings = {
+                        **with_space_to_think(prose_settings, THINKING_TOKENS), "enable_thinking": True, "max_tokens": answer + room,
+                    }
             # llama.cpp: bias distinctive cliché tokens down while generating.
             stream_options = await prose_stream_options(project, prose_settings, config)
             stream = (

@@ -10,7 +10,7 @@ import pytest
 from app.llm import structured_output
 from app.llm.budget import validate_request_budget
 from app.llm.completion import ModelOutputTruncatedError
-from app.llm.providers import PayloadOptions, build_chat_payload
+from app.llm.providers import PayloadOptions, build_chat_payload, context_window
 from app.planning.beats import saved_beats, unmet_newcomers, volume_duties
 from app.planning.model import apply_volume_routes
 from app.planning.doubts import beat_rows
@@ -179,6 +179,27 @@ def test_an_old_likeness_is_no_fault_of_the_next_chapter():
 # -- thinking before the answer ----------------------------------------------
 
 DEEPSEEK = {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash", "top_p": 0.9, "context_budget": 64000}
+# Reasons on demand as well, but nobody has said how much its models hold.
+ZHIPU = {"base_url": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-5", "context_budget": 64000}
+
+
+def test_a_book_that_fills_its_budget_still_leaves_room_to_reason():
+    wanted = structured_output.THINKING_TOKENS
+    late = [{"role": "user", "content": "前" * 58000}]
+    room = structured_output.thinking_room(DEEPSEEK, late, 4000, structured_output.CHECK, wanted)
+    assert room == wanted, "the budget is for what the model has to read; it holds far more than that"
+    space = structured_output.with_space_to_think(DEEPSEEK, wanted)
+    validate_request_budget(space, late, 4000 + room)
+    assert DEEPSEEK["context_budget"] == 64000 and space["context_budget"] == 64000 + wanted
+    with pytest.raises(ValueError, match="上下文预算不足"):  # what it has to read is still held to the budget
+        structured_output.thinking_room(DEEPSEEK, [{"role": "user", "content": "前" * 99000}], 4000, structured_output.CHECK, wanted)
+    # What a model holds is not guessed: there the reasoning has to fit into the budget.
+    assert structured_output.thinking_room(ZHIPU, late, 4000, structured_output.CHECK, wanted) == 0
+    assert structured_output.with_space_to_think(ZHIPU, wanted) is ZHIPU
+    saved = {**DEEPSEEK, "capabilities": {"detected": True, "server": "deepseek", "thinking_object": True}}
+    assert context_window(saved) == context_window(DEEPSEEK) == 1_000_000 and context_window(ZHIPU) == 0
+    unlimited = {**DEEPSEEK, "context_budget": 0}
+    assert structured_output.with_space_to_think(unlimited, wanted) is unlimited
 
 
 def test_only_a_check_that_asks_for_it_reasons_first():
@@ -225,7 +246,7 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     replies[:] = [ModelOutputTruncatedError("到上限"), ModelOutputTruncatedError("到上限"), '{"ok": 2}']
     assert ask()[0] == {"ok": 2} and [call[0] for call in calls] == [True, True, False] and calls[2][1] < 2000
     # A long reading fills the window to the last token: the reminder takes its own out of the room to reason in.
-    narrow = {**DEEPSEEK, "context_budget": 20000}
+    narrow = {**ZHIPU, "context_budget": 20000}
     replies[:] = [ModelOutputTruncatedError("到上限"), '{"ok": 2}']
     assert ask(narrow, think_tokens=structured_output.LONG_READ_TOKENS)[0] == {"ok": 2} and calls[1][0] and calls[1][1] < calls[0][1]
     for messages, (_think, tokens, _seconds) in zip(asked, calls, strict=True):
@@ -242,7 +263,7 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     replies[:] = [refused, '{"ok": 3}']
     result, warnings = ask()
     assert result == {"ok": 3} and [call[0] for call in calls] == [True, False] and "先思考再输出 JSON" in warnings[0]
-    for settings in ({**DEEPSEEK, "think_checks": False}, {**DEEPSEEK, "context_budget": 4000}, {**DEEPSEEK, "base_url": "http://127.0.0.1:8080/v1"}):
+    for settings in ({**DEEPSEEK, "think_checks": False}, {**ZHIPU, "context_budget": 4000}, {**DEEPSEEK, "base_url": "http://127.0.0.1:8080/v1"}):
         replies[:] = ['{"ok": 4}']
         assert ask(settings)[0] == {"ok": 4} and calls[0][0] is False and calls[0][1] == 1000 and calls[0][2] == 60
     # Plans have a switch of their own; what asks for nothing never reasons.
