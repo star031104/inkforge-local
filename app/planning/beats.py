@@ -57,6 +57,7 @@ from app.planning.reveals import (
 )
 from app.planning.route_validation import volume_beat
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, one_day_each, plan_finale
+from app.planning.turn_figures import follow_figures
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
 from app.planning.written import standing, volume_text, written_events
 from app.story.calendar import StoryDate, gap_days, parse_story_dates, proper_days
@@ -650,10 +651,12 @@ async def plan_volume_beats(
     for item in done:
         item["event"] = settled.get(item["number"]) or item["event"]
     sheet, reading = sheet_reading(project, volume, done, duties, frozenset(settled))
+    laid = [dict(item) for item in done]
     done, notes = await read_through(sheet, done, reading, completion)
     done, answered = await question_chapters(sheet, done, reading, completion)
     done, cut = await cut_back(sheet, done, reading, completion)
-    return closed_sheet(project, volume, done, duties), [*warnings, *notes, *answered, *cut]
+    followed = follow_figures(project, volume, laid, done, duties)
+    return closed_sheet(project, volume, done, duties), [*warnings, *notes, *answered, *cut, *followed]
 
 
 def _validate_shape(numbers: list[int]) -> Callable[[dict[str, Any]], None]:
