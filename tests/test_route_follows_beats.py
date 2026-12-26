@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 
 import pytest
 
-from app.planning import director_planning, route_validation
+from app.planning import director_planning, prompts, route_validation
 from app.planning.author_facts import merge_author_text
 from app.planning.beats import review_beats, saved_beats, volume_duties
 from app.planning.route_validation import (
@@ -52,18 +53,43 @@ def _book(**volume) -> dict:
     })
 
 
-def _plan(project: dict, monkeypatch, answers: list[dict]) -> tuple[dict, list[str], list[str]]:
+def _plan(project: dict, monkeypatch, answers: list[dict], how: list[dict] | None = None) -> tuple[dict, list[str], list[str]]:
     asked: list[str] = []
 
-    async def chat(_settings, messages, **_options):
+    def answer(messages) -> dict:
         asked.append(messages[-1]["content"])
-        return json.dumps({"route": answers[min(len(asked), len(answers)) - 1]}, ensure_ascii=False)
+        return {"route": answers[min(len(asked), len(answers)) - 1]}
+
+    async def chat(_settings, messages, **options):
+        (how if how is not None else []).append(options)
+        return json.dumps(answer(messages), ensure_ascii=False)
+
+    async def completion(_settings, messages, **options):
+        (how if how is not None else []).append(options)
+        return answer(messages), []
 
     monkeypatch.setattr(director_planning, "chat_once", chat)
-    service = director_planning.create_director_planning_service(None)
+    service = director_planning.create_director_planning_service(completion)
     volume = project["planning"]["volumes"][0]
     route, warnings = asyncio.run(service.plan_chapter_route(project, volume, 1, []))
     return route, warnings, asked
+
+
+def test_whoever_lays_out_a_chapter_plays_it_through_first(monkeypatch):
+    """In four seconds a second half of the token had appeared in the officer's hand, and the scar on the wrong man."""
+    how: list[dict] = []
+    _plan(_book(), monkeypatch, [ROUTE], how)
+    assert len(how) == 3 and all(item["think"] == director_planning.PLAN and item["workload"] == "reasoning" for item in how)
+    for plain in (_book(), _book(beats=[])):
+        if plain["planning"]["volumes"][0]["beats"]:
+            plain["settings"] = {**plain["settings"], "base_url": "http://127.0.0.1:11434/v1"}
+        how.clear()
+        with contextlib.suppress(ValueError):
+            _plan(plain, monkeypatch, [ROUTE], how)
+        assert how and all("think" not in item and item["json_mode"] for item in how), "no switch for it, or no sheet to play from"
+    rules = prompts.DIRECTOR_CHAPTER_ROUTE_PROMPT
+    assert "照先后把这一章演一遍" in rules and "不另添线索" in rules
+    assert not [word for word in ("潮", "塘", "书手", "盐户", "宋九", "鼓", "绳结", "知府", "调查", "证据", "证物") if word in rules]
 
 
 def test_a_route_that_follows_its_beat_never_stops_the_book(monkeypatch):

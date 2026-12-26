@@ -107,7 +107,7 @@ from app.planning.prompts import (
 )
 from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.llm.errors import bounded_excerpt, planning_exception_detail
-from app.llm.structured_output import PLAN, parse_json_response
+from app.llm.structured_output import PLAN, parse_json_response, reasons_first
 
 # Rounds a chapter route gets when its dated beat already fixes the event.
 BEAT_ROUTE_ROUNDS = 3
@@ -847,6 +847,9 @@ def create_director_planning_service(
         # that follows it is worth keeping even when a wording check still objects.
         own_beat = own_beat_text(volume, chapter_number)
         has_beat = bool(str(beat.get("event", "")).strip())
+        # Written in one breath, a route put a second half of the token into the officer's hand
+        # and a scar on the wrong man: whoever lays out a chapter plays it through first.
+        thinks = has_beat and reasons_first(project.get("settings", {}), PLAN)
 
         # A malformed response is a structural failure.  A complete route rejected
         # by a quality gate is recoverable: ask the model to alter the event/state,
@@ -932,18 +935,18 @@ def create_director_planning_service(
                         + json.dumps(previous_candidate, ensure_ascii=False)
                     )
                 messages.append({"role": "user", "content": repair})
+            wanted = {
+                "temperature": min(0.86, 0.46 + attempt * 0.08), "max_tokens": max(2400, 850 + attempt * 40), "timeout_seconds": 210,
+            }
             try:
-                raw = await chat_once(
-                    settings_for_workload(
-                        project.get("settings", {}), "reasoning"
-                    ),
-                    messages,
-                    temperature=min(0.86, 0.46 + attempt * 0.08),
-                    max_tokens=max(2400, 850 + attempt * 40),
-                    json_mode=True,
-                    timeout_seconds=210,
-                )
-                result = parse_json_response(raw)
+                if thinks:
+                    result, _notes = await structured_completion(
+                        project.get("settings", {}), messages, workload="reasoning", think=PLAN, **wanted
+                    )
+                else:
+                    result = parse_json_response(await chat_once(
+                        settings_for_workload(project.get("settings", {}), "reasoning"), messages, json_mode=True, **wanted
+                    ))
                 candidate = validate_director_route_structure(result, chapter_number)
                 candidate["story_date"] = str(beat.get("date", "") or candidate.get("story_date", ""))
                 if beat.get("reader_learns"):
