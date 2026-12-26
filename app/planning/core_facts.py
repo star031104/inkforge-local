@@ -236,7 +236,7 @@ async def agree_with_author(
 
 
 async def settle_bible(
-    project: dict[str, Any], bible: dict[str, Any], completion: Completion
+    project: dict[str, Any], bible: dict[str, Any], completion: Completion, affair: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], list[str]]:
     """Answers, core facts and the rest of the bible, each settled on the one before.
 
@@ -246,8 +246,8 @@ async def settle_bible(
     """
     planning = project.get("planning", {})
     project = {**project, "planning": {**planning, "master": {**(planning.get("master") or {}), "core_facts": []}}}
-    notes: list[str] = []
-    for step in (settle_answers, settle_core_facts, agree_with_author):
+    bible, notes = await settle_answers(project, bible, completion, affair)
+    for step in (settle_core_facts, agree_with_author):
         bible, found = await step(project, bible, completion)
-        notes += found
+        notes = [*notes, *found]
     return bible, notes

@@ -22,6 +22,7 @@ def install(ctx: DirectorContext) -> None:
     """Define the master closures on ``ctx``."""
     store = ctx.store
     _director_full_outline = ctx._director_full_outline
+    director_affair = ctx.director_affair
     director_master_bible = ctx.director_master_bible
     director_master_contract = ctx.director_master_contract
     director_master_volume_core = ctx.director_master_volume_core
@@ -50,10 +51,19 @@ def install(ctx: DirectorContext) -> None:
 
         bible = task.get("master_bible")
         if not isinstance(bible, dict):
+            affair = task.get("affair")
+            if not isinstance(affair, dict):
+                # Who did what before the book began carries thirty chapters: it is thought out on its own.
+                task["master_step"] = "affair"
+                task = _save_director_task(task, "全书规划 1/3：先单独把旧事和谜底想清楚，再写故事圣经")
+                affair, affair_notes = await director_affair(project)
+                task["affair"] = affair
+                for note in affair_notes:
+                    _director_event(task, note)
             task["master_step"] = "bible"
             task = _save_director_task(task, "全书规划 1/3：正在建立故事圣经")
             bible, bible_warnings = await director_master_bible(
-                project, "自动导演模式：建立可直接分卷执行的故事圣经。"
+                project, "自动导演模式：建立可直接分卷执行的故事圣经。", affair
             )
             task["master_bible"] = bible
             task["master_step"] = "contracts"

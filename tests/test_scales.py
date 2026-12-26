@@ -170,6 +170,33 @@ def test_two_clocks_the_other_way_round_say_the_same():
     assert meet_author([wrong_way], clock_shifts(SPEC))[0] == [wrong_way.replace("早", "晚")], "the author says which of them is late"
 
 
+@pytest.mark.parametrize("step", ["三刻半", "3.5", "每天三刻", "3"])
+def test_a_step_with_a_half_in_it_keeps_its_row(step):
+    """The whole tide was gone from the table because it moved on by three quarters and a half."""
+    assert "每天往后推三刻，一昼夜两回" in daily_line({**TIDE, "step": step})[0]
+
+
+def test_two_clocks_that_always_lie_the_same_apart_are_reckoned_too():
+    steady = {"scales": [*TABLE["scales"], {"what": "官历比实际晚", "is": "一个时辰，即八刻"}], "daily": [{**TIDE, "value": "午时三刻"}]}
+    entry, _notes, asked = _settle(_project(planning=FIXED), steady)
+    assert "官历比实际晚：天天都是八刻" in entry["content"] and entry["content"].count("官历比实际晚") == 1 and len(asked) == 1
+    assert "大潮潮头：辰时七刻、戌时七刻；官历比实际晚：八刻，官历写的是巳时七刻、亥时七刻" in on_the_day(entry["content"], "八月十四")
+    too_little = {**steady, "scales": [*TABLE["scales"], {"what": "实际比官历早", "is": "两刻"}]}
+    entry, _notes, _asked = _settle(_project(planning=FIXED), too_little)
+    assert "天天都是" not in entry["content"] and "官颁潮历比实际晚：六月三十是" in entry["content"], "the author says more than that"
+
+
+@pytest.mark.parametrize("what", ["账面上比实际晚", "写着的比实际晚", "甲比实际晚"])
+def test_the_table_is_called_what_the_author_calls_it(what):
+    entry, _notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [TIDE, {**GAP, "what": what}]})
+    assert "官颁潮历比实际晚：五月初三是一刻" in entry["content"] and "账面" not in entry["content"]
+
+
+def test_a_table_without_the_hour_says_that_it_is_missing():
+    _entry, notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [GAP]})
+    assert any("没有写真正的时刻每天几时来" in note for note in notes)
+
+
 def test_a_distance_without_an_hour_is_asked_about():
     entry, _notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [GAP]}, {**TABLE, "daily": [GAP, TIDE]})
     assert "大潮潮头：八月十八在午时初刻" in entry["content"]

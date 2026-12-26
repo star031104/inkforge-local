@@ -32,11 +32,13 @@ _AMOUNT = re.compile(
     rf"一天天变到(?P<day2>[^的；。]{{3,20}})的(?P<value2>{_N})(?P=unit)"
 )
 _ROUND = re.compile(rf"(?P<what>[^：；。]{{1,30}})：每(?P<step>{_N})天一回，(?P<day>[^是；。]{{3,20}})是其中一回")
+# Two tables that lie the same distance apart from the first day to the last.
+_STEADY = re.compile(rf"(?P<what>[^：；。]{{1,30}})：天天都是(?P<value>{_N})(?P<unit>刻)")
 _FIGURE = re.compile(rf"^(?P<value>{_N})个?(?P<unit>[^\d，；。]{{1,3}})$")
 # 官历比实际晚: whoever knows the real hour knows what the other table says.
 _AGAINST = re.compile(r"(?P<whose>[^比：；。]{1,12})比[^早晚]{1,12}(?P<way>[早晚])$")
 # 官历上的潮时 is the table itself, not what really comes.
-_WRITTEN = re.compile(r"历|榜|告示|[时刻班]表|官[颁定]|[写印]的")
+_WRITTEN = re.compile(r"历|榜|告示|[时刻班]表|官[颁定]|[写印]着?的|[账纸书]面")
 # 官历所载第一次涨潮时刻 without the words that say in whose table it stands.
 _PAPER = re.compile(
     r"[（(][^（）()]*[)）]|^.*?(?:历[书本]?|榜文?|告示|[时刻班]表)(?:[上里中内]面?)?(?:所?[写印载标记列注定])?的?|官[颁定]的?|所?[写印载标记列注]的"
@@ -48,6 +50,8 @@ _TWO = re.compile(r"^(?P<left>[^比]{1,12})比(?P<right>[^早晚比]{1,12})(?P<w
 _NO_MATTER = frozenset("时刻日天夜早晚的一了到")
 # 一个多时辰: three quarters over the full hour, where the author leaves it open.
 MORE = 45
+# 一个时辰，即八刻; 一个时辰零三刻; 半个时辰; 十一刻.
+_LONG = re.compile(rf"(?P<half>半)个?时辰|(?P<hours>{_N})个?(?P<more>半)?时辰(?:[零又加]?(?P<rest>{_N})刻)?|(?P<quarters>{_N})刻")
 _SPAN = re.compile(rf"^[^，。；\d零〇一二两三四五六七八九十百]{{0,4}}[，,]?[共整合计总一是有]{{0,3}}?(?P<days>{_N})[天日](?![后前初])")
 
 
@@ -77,8 +81,9 @@ def _field(item: dict[str, Any], key: str) -> str:
 
 
 def _whole(item: dict[str, Any], key: str, unit: str) -> int:
-    text = _field(item, key).lstrip("+-").removesuffix(unit)
-    return read_number(text) if text else 0
+    """三刻, 3 or 三刻半: the whole number of it, since the clock of the book has nothing smaller."""
+    match = re.search(rf"(?P<value>{_N})(?:\.\d+)?个?半?(?:{unit}|$)", _field(item, key))
+    return read_number(match["value"]) if match else 0
 
 
 def daily_line(item: dict[str, Any], fixed: Iterable[tuple[str, str]] = ()) -> tuple[str, str]:
@@ -124,14 +129,34 @@ def _leader(rows: list[re.Match[str]], shift: ClockShift) -> re.Match[str]:
     return max(rows, key=lambda match: len(set(match["what"]) & set("".join(shift.matter)) - _NO_MATTER))
 
 
+def _distances(text: str, day: str) -> Iterator[tuple[re.Match[str], int]]:
+    """Every line that says how far one table lies from another, with the quarters it gives for that day."""
+    for match in _AMOUNT.finditer(text):
+        if match["unit"] == "刻" and _AGAINST.search(match["what"]) and days_between(match["day2"], day) == 0:
+            yield match, read_number(match["value2"])
+    for match in _STEADY.finditer(text):
+        if _AGAINST.search(match["what"]):
+            yield match, read_number(match["value"])
+
+
 def _apart(lines: Iterable[str], shift: ClockShift) -> int:
     """How many quarters lie between the author's two hours: what the table says itself where that can be, or a figure that fits."""
-    for match in _AMOUNT.finditer("；".join(lines)):
-        if match["unit"] == "刻" and _AGAINST.search(match["what"]) and days_between(match["day2"], shift.day) == 0:
-            quarters = read_number(match["value2"])
-            if shift.low <= quarters * QUARTER <= shift.high:
-                return quarters
-    return (shift.low + min(MORE, (shift.high - shift.low) // 2)) // QUARTER
+    said = (quarters for _match, quarters in _distances("；".join(lines), shift.day) if shift.low <= quarters * QUARTER <= shift.high)
+    return next(said, (shift.low + min(MORE, (shift.high - shift.low) // 2)) // QUARTER)
+
+
+def steady_line(what: str, comes_to: str, shifts: list[ClockShift]) -> str:
+    """官历比实际晚：一个时辰，即八刻 as a line the program reckons with; ``""`` for a measure that is about something else.
+
+    As one fixed measure among others it left the sum to every chapter: the
+    real hour was worked out day by day, and what the calendar says never.
+    """
+    two, long = _TWO.match(what), _LONG.search(comes_to)
+    if not shifts or not two or not long or not (_WRITTEN.search(two["left"]) or _WRITTEN.search(two["right"])):
+        return ""
+    whole, rest = (read_number(long[key]) if long[key] else 0 for key in ("hours", "rest"))
+    quarters = read_number(long["quarters"]) if long["quarters"] else 4 if long["half"] else whole * 8 + (4 if long["more"] else rest)
+    return _paper_first(f"{what}：天天都是{_count(quarters)}刻", shifts) if quarters else ""
 
 
 def _out_by(match: re.Match[str], shift: ClockShift, quarters: int) -> int:
@@ -149,14 +174,15 @@ def _out_by(match: re.Match[str], shift: ClockShift, quarters: int) -> int:
 
 def _paper_first(line: str, shifts: list[ClockShift]) -> str:
     """实际比官历早 turned round to 官历比实际晚, and early or late as the author has it: the hour that counts is the real one."""
-    match = _AMOUNT.fullmatch(line)
+    match = _AMOUNT.fullmatch(line) or _STEADY.fullmatch(line)
     two = _TWO.match(match["what"]) if match and match["unit"] == "刻" else None
     if not two or not (_WRITTEN.search(two["left"]) or _WRITTEN.search(two["right"])):
         return line
     first, second, way = two["left"], two["right"], two["way"]
     if not _WRITTEN.search(first):
         first, second, way = second, first, "晚" if way == "早" else "早"
-    if shift := next((shift for shift in shifts if days_between(match["day2"], shift.day) == 0), None):
+    day = match.groupdict().get("day2")
+    if shift := next((shift for shift in shifts if not day or days_between(day, shift.day) == 0), None):
         way = "晚" if shift.early else "早"
     return f"{first}比{second}{way}{line[match.end('what'):]}"
 
@@ -223,22 +249,17 @@ def against_author(lines: Iterable[str], shifts: Iterable[ClockShift]) -> dict[s
             (match["what"], _minutes(match, shift.day)) for match in _HOUR.finditer(text)
             if shift.day and _same_matter(match["what"], shift) and not _WRITTEN.search(match["what"])
         ]
-        for match in _AMOUNT.finditer(text):
-            if match["unit"] != "刻" or not _AGAINST.search(match["what"]) or not shift.day or days_between(match["day2"], shift.day) != 0:
-                continue
-            quarters = read_number(match["value2"])
+        for match, quarters in _distances(text, shift.day) if shift.day else ():
+            said = f"daily 里“{match['what']}”{match.groupdict().get('day2') or shift.day}写成{_count(quarters)}刻"
             if not shift.low - QUARTER <= quarters * QUARTER <= shift.high + QUARTER:
                 wrong[match[0]] = (
-                    f"daily 里“{match['what']}”{match['day2']}写成{match['value2']}刻，作者写的是{shift.said}，"
+                    f"{said}，作者写的是{shift.said}，"
                     f"该在{_count(-(-shift.low // QUARTER))}刻到{_count(shift.high // QUARTER)}刻之间"
                 )
                 continue
             away = [min(abs(hour - shift.time.start) for hour in turns) // QUARTER for _what, turns in hours if turns]
             if away and all(gap and abs(gap - quarters) > 1 for gap in away):
-                wrong[match[0]] = (
-                    f"daily 里“{match['what']}”{match['day2']}写成{match['value2']}刻，可照“{hours[0][0]}”那一条"
-                    f"和作者写的{shift.time.text}，差的是{_count(away[0])}刻，改成一样"
-                )
+                wrong[match[0]] = f"{said}，可照“{hours[0][0]}”那一条和作者写的{shift.time.text}，差的是{_count(away[0])}刻，改成一样"
     return wrong
 
 
@@ -251,7 +272,7 @@ def gap_line(lines: Iterable[str], shifts: Iterable[ClockShift], first: str, who
     that it grows.
     """
     text = "；".join(lines)
-    if any(match["unit"] == "刻" and _AGAINST.search(match["what"]) for match in _AMOUNT.finditer(text)):
+    if any(match["unit"] == "刻" and _AGAINST.search(match["what"]) for pattern in (_AMOUNT, _STEADY) for match in pattern.finditer(text)):
         return ""
     for shift in shifts:
         rows = [match for match in _HOUR.finditer(text) if shift.day and _same_matter(match["what"], shift)]
@@ -310,18 +331,24 @@ def hours_on(text: str, today: str) -> list[tuple[str, list[int]]]:
     ]
 
 
+def _amounts(text: str, today: str) -> Iterator[tuple[re.Match[str], int]]:
+    """What each number that grows, and each that stays, comes to on one day."""
+    for match in _AMOUNT.finditer(text):
+        gap, whole = days_between(match["day"], today), days_between(match["day"], match["day2"])
+        if gap is not None and whole and gap >= 0:
+            first, last = read_number(match["value"]), read_number(match["value2"])
+            yield match, round(first + (last - first) * min(gap, whole) / whole)
+    for match in _STEADY.finditer(text):
+        yield match, read_number(match["value"])
+
+
 def _on(text: str, today: str) -> Iterator[tuple[str, str]]:
     """``(what, how much it is)`` on one day, for every line of ``text`` that moves with the days."""
     hours = list(_HOUR.finditer(text))
     for match in hours:
         if said := _hours(match, today):
             yield match["what"], said
-    for match in _AMOUNT.finditer(text):
-        gap, whole = days_between(match["day"], today), days_between(match["day"], match["day2"])
-        if gap is None or not whole or gap < 0:
-            continue
-        first, last = read_number(match["value"]), read_number(match["value2"])
-        amount = round(first + (last - first) * min(gap, whole) / whole)
+    for match, amount in _amounts(text, today):
         other = _AGAINST.search(match["what"])
         table = ""
         if other and match["unit"] == "刻" and (real := [hour for hour in hours if not _WRITTEN.search(hour["what"])]):

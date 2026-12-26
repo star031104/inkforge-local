@@ -34,6 +34,7 @@ DEPENDENCY_NAMES = {
     "director_author_facts": "director_author_facts",
     "director_character_card": "director_character_card",
     "director_first_knowledge": "director_first_knowledge",
+    "director_affair": "director_affair",
     "director_master_bible": "director_master_bible",
     "director_master_contract": "director_master_contract",
     "director_master_volume_core": "director_master_volume_core",

@@ -52,6 +52,9 @@ def _no_reading_beside_the_steps(monkeypatch):
     async def no_table(_project):
         return None, []
 
+    async def no_affair(_project):
+        return {}, []
+
     async def no_cards(_project, _bible):
         return {}, []
 
@@ -59,6 +62,7 @@ def _no_reading_beside_the_steps(monkeypatch):
         return volumes, []
 
     monkeypatch.setattr(container, "director_scales", no_table)
+    monkeypatch.setattr(container, "director_affair", no_affair)
     monkeypatch.setattr(container, "director_card_answers", no_cards)
     monkeypatch.setattr(container, "director_agree_volumes", same_volumes)
     yield

@@ -167,13 +167,13 @@ def _accused(row: dict[str, Any], cleared: dict[str, dict[str, str]], aliases: d
     return found
 
 
-def _check(
+def check_answers(
     project: dict[str, Any], answers: list[dict[str, Any]], cleared: dict[str, dict[str, str]]
 ) -> Callable[[dict[str, Any]], None]:
     aliases = {names[0]: names for item in project.get("characters", []) if isinstance(item, dict) and (names := names_of(item))}
 
     def validate(result: dict[str, Any]) -> None:
-        rows = _by_number(result)
+        rows = by_number(result)
         for number, answer in enumerate(answers, start=1):
             truth = str(rows.get(number, {}).get("truth", "") or "").strip()
             if not TRUTH_LENGTH[0] <= len(truth) <= TRUTH_LENGTH[1]:
@@ -187,11 +187,16 @@ def _check(
     return validate
 
 
-def _by_number(result: dict[str, Any]) -> dict[int, dict[str, Any]]:
+def by_number(result: dict[str, Any]) -> dict[int, dict[str, Any]]:
     return {
         int(item["number"]): item for item in result.get("answers", [])
         if isinstance(item, dict) and str(item.get("number", "")).strip().isdigit()
     }
+
+
+def telltales(text: Any) -> list[str]:
+    """Where the author says by what a person will be known: 另外半块在谁手里，就是谁约他上的台."""
+    return list(dict.fromkeys(_TELLTALE.findall(str(text or ""))))
 
 
 def _doubts(project: dict[str, Any], answers: list[dict[str, Any]], cleared: dict[str, dict[str, str]]) -> list[str]:
@@ -205,7 +210,7 @@ def _doubts(project: dict[str, Any], answers: list[dict[str, Any]], cleared: dic
                 if name in cleared else
                 f"- 第 {number} 条写的“{title}”是{name}的职务：真是这个人做的就写名字，不是就换成另一个人"
             )
-    for sign in dict.fromkeys(_TELLTALE.findall(str(project.get("production_spec", "") or project.get("premise", "")))):
+    for sign in telltales(project.get("production_spec", "") or project.get("premise", "")):
         lines.append(f"- 作者给了认人的记号：“{sign}”。哪一条谜底写这样东西丢了、被别人捡走、转到了别人手里，就改成到揭开时还在他手里")
     return lines
 
@@ -230,16 +235,21 @@ def _chapter(row: dict[str, Any], total: int, before: Any) -> int:
 
 
 async def settle_answers(
-    project: dict[str, Any], bible: dict[str, Any], completion: Completion
+    project: dict[str, Any], bible: dict[str, Any], completion: Completion, affair: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], list[str]]:
-    """``(bible, notes)`` with every answer judged; a failed call leaves the answers as they were."""
+    """``(bible, notes)`` with every answer judged; a failed call leaves the answers as they were.
+
+    ``affair`` is what was thought out before the bible: the past the answers
+    come from, and whom the author clears.
+    """
     raw = bible.get("mystery_answers") if isinstance(bible.get("mystery_answers"), list) else []
     answers = [item for item in raw if isinstance(item, dict) and item.get("question") and item.get("truth")]
     if not answers:
         return bible, []
     notes: list[str] = []
+    affair = affair or {}
     try:
-        cleared = await cleared_people(project, completion)
+        cleared = affair["cleared"] if affair.get("cleared") else await cleared_people(project, completion)
     except Exception as exc:  # noqa: BLE001 - the answers are judged without the list
         cleared = {}
         notes.append(f"没有分清人物各站在哪一边：{str(exc)[:120]}")
@@ -256,6 +266,7 @@ async def settle_answers(
         f"【人物表】\n{cast_lines(project)}",
         f"【作者写明清白的人】\n{cleared_lines(cleared)}" if cleared else "",
         f"【全书的长短和结局】\n{frame}" if frame else "",
+        f"【先单独想好的旧事，各条谜底都从它来】\n{affair['past']}" if affair.get("past") else "",
         f"【初步写好的谜底】\n{listed}",
         "【程序对照原文和人物表找到的】\n" + "\n".join(doubts) if doubts else "",
     ) if part)
@@ -265,14 +276,14 @@ async def settle_answers(
                 project.get("settings", {}),
                 [{"role": "system", "content": DIRECTOR_ANSWERS_PROMPT}, {"role": "user", "content": context}],
                 temperature=0.2, max_tokens=800 + 440 * len(answers), timeout_seconds=240, workload="planning",
-                schema=ANSWERS_SCHEMA, validate=_check(project, answers, cleared), think=CHECK,
+                schema=ANSWERS_SCHEMA, validate=check_answers(project, answers, cleared), think=CHECK,
             )
             break
         except Exception as exc:  # noqa: BLE001 - the book can be planned on the first answers
             if attempt == TRIES:
                 return bible, [*notes, f"谜底没有逐条核对，照原来的继续：{str(exc)[:200]}", *(f"请留意：{line[2:]}" for line in doubts)]
             context += f"\n【上一次的结论没有通过检查】\n{str(exc)[:400]}"
-    judged = _by_number(result)
+    judged = by_number(result)
     settled = []
     fates: list[tuple[list[str], str]] = []
     aliases = {names[0]: names for item in project.get("characters", []) if isinstance(item, dict) and (names := names_of(item))}

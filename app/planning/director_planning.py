@@ -67,6 +67,7 @@ from app.planning.beats import (
     told_before,
     volume_ledger,
 )
+from app.planning.affair import affair_text, design_affair, with_affair
 from app.planning.card_answers import settle_card_answers
 from app.planning.core_facts import settle_bible
 from app.planning.danger import let_him_think
@@ -108,6 +109,7 @@ class DirectorPlanningService:
     character_card: Callable[..., Any]
     first_knowledge: Callable[..., Any]
     seed_world: Callable[..., Any]
+    affair: Callable[..., Any]
     master_bible: Callable[..., Any]
     master_contract: Callable[..., Any]
     master_volume_core: Callable[..., Any]
@@ -196,15 +198,20 @@ def create_director_planning_service(
     {instruction or '保持已有构想，建立可供后续分卷和拆章执行的因果结构。'}"""
 
 
+    async def director_affair(project: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        return await design_affair(project, structured_completion)
+
+
     async def director_master_bible(
-        project: dict[str, Any], instruction: str = ""
+        project: dict[str, Any], instruction: str = "", affair: dict[str, Any] | None = None
     ) -> tuple[dict[str, Any], list[str]]:
         local = is_local_endpoint(project.get("settings", {}))
+        context = "\n\n".join(part for part in (_director_master_context(project, instruction), affair_text(affair)) if part)
         bible, warnings = await structured_completion(
             project.get("settings", {}),
             [
                 {"role": "system", "content": DIRECTOR_MASTER_BIBLE_PROMPT},
-                {"role": "user", "content": _director_master_context(project, instruction)},
+                {"role": "user", "content": context},
             ],
             temperature=0.38,
             max_tokens=3200 if local else 4800,
@@ -214,7 +221,7 @@ def create_director_planning_service(
             think=PLAN,
         )
         bible["reader_anchors"] = author_anchors(bible.get("reader_anchors"), project)
-        bible, notes = await settle_bible(project, bible, structured_completion)
+        bible, notes = await settle_bible(project, with_affair(bible, affair), structured_completion, affair)
         return bible, warnings + notes
 
 
@@ -1101,6 +1108,7 @@ def create_director_planning_service(
         character_card=opening.character_card,
         first_knowledge=director_first_knowledge,
         seed_world=opening.seed_world,
+        affair=director_affair,
         master_bible=director_master_bible,
         master_contract=director_master_contract,
         master_volume_core=director_master_volume_core,

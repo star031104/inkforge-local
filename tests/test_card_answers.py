@@ -243,7 +243,8 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
 
     ctx = SimpleNamespace(
         store=SimpleNamespace(get=lambda _id: saved["project"], save=keep),
-        director_master_bible=step("bible", lambda *_args: {"mystery_answers": ANSWERS}),
+        director_affair=step("affair", lambda _project: {"past": "旧事", "answers": ANSWERS}),
+        director_master_bible=step("bible", lambda _project, _instruction, affair: {"mystery_answers": affair["answers"]}),
         director_card_answers=step("cards", lambda project, bible: {
             "characters": [*project["characters"], {"id": "4", "name": bible["mystery_answers"][0]["newcomers"][0]["name"]}],
         }),
@@ -262,7 +263,7 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
     monkeypatch.setattr(master, "normalize_master_plan", lambda raw, _target: {"master": {"full_outline": raw["full_outline"]}, "volumes": raw["volumes"]})
     master.install(ctx)
     task = asyncio.run(found["_run_master_phase"]({"project_id": "p"}, {"preferred_volume_count": 1}))
-    assert order == ["bible", "cards", "table", "contract", "core", "details", "volumes"], "a volume is planned with the measures known"
+    assert order == ["affair", "bible", "cards", "table", "contract", "core", "details", "volumes"], "a volume is planned with the measures known"
     assert saved["project"]["world_entries"][0]["content"] == "短工一天：八十文"
     assert [item["name"] for item in saved["project"]["characters"]] == ["孟川", "韩敬斋", "裴让之", "周怀安"]
     assert saved["project"]["planning"]["volumes"][0]["synopsis"] == saved["project"]["outline"] == "没有漏底"
