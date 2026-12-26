@@ -208,7 +208,7 @@ def test_a_book_that_opens_with_waking_up_shows_it_in_its_first_chapter():
     assert crossing(project) == {"lead": "孟川", "name": "宋九", "line": "他醒来时成了潮房的书手宋九，欠赌坊四十贯"}
     volume = project["planning"]["volumes"][0]
     duty = volume_duties(project, volume)[-1 - sum(item["kind"] != "R" for item in volume_duties(project, volume))]
-    assert duty["kind"] == "R" and duty["text"].startswith("第1章从孟川醒来、发觉自己成了宋九写起") and "他醒来时成了潮房的书手宋九" in duty["text"]
+    assert duty["kind"] == "R" and duty["text"].startswith("全书第1章从孟川醒来、发觉自己成了宋九写起") and "他醒来时成了潮房的书手宋九" in duty["text"]
     assert not [item for item in volume_duties(project, project["planning"]["volumes"][1]) if item.get("opening")]
     sheet = [dict(item) for item in SHEET]
     assert both_ends(sheet, [duty], last=4, final=False)[0].startswith("第 1 章没有写主角是怎么到这里来的")

@@ -23,8 +23,8 @@ def opening_duty(project: dict[str, Any]) -> dict[str, str]:
         return {}
     return {
         "text": (
-            f"第1章从{crossed['lead']}醒来、发觉自己成了{crossed['name']}写起，当场演给读者看，写进第1章的 scene 和 event，"
-            f"这一天别的事接在它后面（作者原文：{crossed['line']}）"
+            f"全书第1章从{crossed['lead']}醒来、发觉自己成了{crossed['name']}写起：当场演给读者看，这一天别的事接在它后面"
+            f"（作者原文：{crossed['line']}）"
         ),
         "opening": f"{crossed['lead']}醒来，发觉自己成了{crossed['name']}",
     }
@@ -51,7 +51,7 @@ def both_ends(beats: list[dict[str, Any]], duties: list[dict[str, str]], *, last
     """What is wrong with the first and the last chapter, in words the planner can act on."""
     problems = []
     if duty := _opening(beats, duties):
-        problems.append(f"第 1 章没有写主角是怎么到这里来的：{duty['text']}")
+        problems.append(f"第 1 章没有写主角是怎么到这里来的，写进它的 scene 和 event：{duty['text']}")
     if not final and (place := _closing_turn(beats, duties, last)) is not None:
         problems.append(
             f"第 {beats[place]['number']} 章和第 {last} 章是同一天，这一卷最后一条转折却在第 {beats[place]['number']} 章："
