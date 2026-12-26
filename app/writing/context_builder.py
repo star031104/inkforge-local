@@ -16,6 +16,7 @@ from app.story.chapter_contract import contract_threads, plan_itself, render_con
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
     last_lines,
+    opening_note,
     previous_closing_state,
     previous_ending_text,
 )
@@ -180,6 +181,8 @@ def _chapter_boundary_contract(project: dict[str, Any], current_index: int) -> s
     )
     if current.get("content", "").strip():
         opening_rule = "这是续写：第一句只承接现有最后动作/感官/对话，不重新设计章节开头。"
+    elif opened := opening_note(project, current_index):
+        opening_rule += opened
     ending_rule = (
         "结尾必须落在本章选择已经造成的新状态上；钩子来自后果、期限、发现或关系变化，"
         "不得凭空闯入陌生人/新消息，也不得用泛泛感叹代替变化。"

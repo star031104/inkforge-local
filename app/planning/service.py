@@ -22,7 +22,7 @@ from app.story.authority_text import (
 from app.story.calendar import countdown_lines
 from app.story.cast import fixed_marks, names_of
 from app.story.clock import clock_notes, clock_shifts, clock_times
-from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
+from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, opening_note, previous_ending_text
 from app.story.chapter_contract import CORE_KEYS, plan_itself
 from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
@@ -236,6 +236,8 @@ def build_planning_handlers(
     {previous_ending_text(project, index) or '（本章之前没有正文）'}
     【近章推进方式】
     {render_recent_moves(project, index) or '（暂无记录）'}
+    【怎么开头（opening_beat 照这个写）】
+    {opening_note(project, index) or '从正在发生的事开始。'}
     【读者读完上一章的意见（说的毛病本章不要再犯；出的主意只作参考，和路线、事实冲突就不用）】
     {literary_advice(project, index) or '（暂无）'}
     【前面几章付出的代价、落下的把柄（该有人来讨、来用；已经有了下文的不再提）】

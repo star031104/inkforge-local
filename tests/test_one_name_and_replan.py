@@ -13,7 +13,7 @@ from app.planning.rolling_replan import rolling_replan
 from app.planning.route_validation import _audit_route_checkpoint_prefix, route_issues
 from app.review.focused_critics import changed_callbacks
 from app.storage.schema.project import ensure_project_defaults
-from app.story.chapter_boundary import last_lines
+from app.story.chapter_boundary import last_lines, opening_note
 from app.story.core_facts import chapter_core_facts, core_facts, render_core_facts
 from app.story.lead_names import former_name, identity_fact, keep_name, narrated_name, naming_line, other_names
 from app.story.recalls import past_days, render_recalls
@@ -192,6 +192,23 @@ def test_the_writer_sees_how_the_last_chapters_ended():
     text = "\n".join(item["content"] for item in build_prompt(project, {"mode": "draft", "chapter_id": "c3"}).messages)
     assert "第1章「他起身关了窗，灯还亮着，一寸没挪。」；第2章「“你查你的，我要我的数。”」。这一章换一种停法" in text
     assert "章末结果写出来就停笔" in text and "人物心里：" in text
+
+
+def test_chapters_do_not_all_begin_with_the_calendar():
+    """Twelve chapters out of fifteen began 五月初十清早，……: the day has to be told, but not first."""
+    def book(*openings):
+        return {"chapters": [{"content": f"{line}\n\n他坐下磨墨。"} for line in [*openings, ""]]}
+
+    dated = ("五月初十清早，宋九把最后一页回执抄完。", "封条是从中间撕开的，纸断成两截。", "天刚亮透，潮房里已经有墨味。")
+    note = opening_note(book(*dated), 3)
+    assert "都是先报日子、时辰再开场" in note and "第2章「封条是从中间撕开的" in note and "第一句不报日子" in note
+    other = opening_note(book("“你敢照实抄？”", dated[0], dated[1]), 3)
+    assert "都是先报日子" not in other and other.endswith("这一章换一种开法。")
+    assert opening_note(book(dated[0]), 1) == "", "one chapter makes no habit"
+    for line in ("五月廿三辰时，宋九到闸口时", "第三天夜里，风停了", "十六日傍晚", "次日清晨", "清早，窗纸刚透白", "六月初二清早"):
+        assert "都是先报日子" in opening_note(book(line, line), 2), line
+    for line in ("孟川是被水声弄醒的。", "一滴水落下来。", "门闩抽到一半卡在槽里", "十个人站在塘上"):
+        assert "都是先报日子" not in opening_note(book(line, line), 2), line
 
 
 # -- a lead with two names --------------------------------------------------------
