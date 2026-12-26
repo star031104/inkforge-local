@@ -23,6 +23,7 @@ from app.story.calendar import countdown_lines
 from app.story.cast import fixed_marks
 from app.story.clock import clock_notes, clock_shifts, clock_times
 from app.story.chapter_boundary import PREVIOUS_ENDING_TITLE, previous_ending_text
+from app.story.chapter_contract import plan_itself
 from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
 from app.story.core_facts import chapter_core_facts, render_core_facts
@@ -337,7 +338,7 @@ def build_planning_handlers(
                 plan = await check_plan_facts(
                     project, index, plan, structured_completion, later_events(volume or {}, index + 1)
                 )
-            planned = json.dumps(plan, ensure_ascii=False)
+            planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
             fixed = json.dumps(project.get("planning", {}).get("fixed_dates", []), ensure_ascii=False)
             # The writer gets the distance between two clock times ready worked out, and what an hour less comes to.

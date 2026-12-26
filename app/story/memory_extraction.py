@@ -30,6 +30,7 @@ from typing import Any
 from app.llm.budget import ContextBudgetError
 from app.core.text import bounded_excerpt
 from app.story.cast import who_is_who
+from app.story.chapter_contract import plan_itself
 from app.story.chapter_moves import MOVE_KINDS
 from app.story.core_facts import render_core_facts
 from app.story.continuity_state import render_continuity_state
@@ -479,7 +480,7 @@ def build_stage_inputs(
         "【当前章节】\n"
         f"章节：{chapter.get('title', '')}\n"
         f"已有角色：{people}\n{one_name}"
-        f"本章计划：{json.dumps(chapter.get('plan', {}), ensure_ascii=False)}\n"
+        f"本章计划：{json.dumps(plan_itself(chapter.get('plan')), ensure_ascii=False)}\n"
         "本章正文：\n"
         f"{bounded_excerpt(content, 18000)}"
     )

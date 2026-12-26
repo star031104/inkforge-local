@@ -13,6 +13,8 @@ from app.story.memory import normalize_thread_status
 
 CORE_KEYS = ("goal", "conflict", "turning_point", "ending_hook")
 STATUS_LABELS = {"done": "完成", "partial": "部分完成", "missing": "未完成"}
+# What the checks of a plan noted on it; a line they have corrected still stands there as it was.
+PLAN_NOTES = ("review", "warnings", "fallback", "reminders")
 # Checked one by one: a fact among twenty lines of plan is easily read over.
 FACT_KEYS = {
     "grounds": "全书的底，写到时不能反过来（没写到不算缺失）",
@@ -33,6 +35,13 @@ def _strings(value: Any, limit: int) -> list[str]:
 
 def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def plan_itself(plan: Any) -> dict[str, Any]:
+    """The plan as models are to read it: without the notes of its checks, empty fields and a second list of its scenes."""
+    plan = _dict(plan)
+    left_out = {*PLAN_NOTES, *(("scene_beats",) if plan.get("scenes") else ())}
+    return {key: value for key, value in plan.items() if key not in left_out and value not in ("", [], {}, None)}
 
 
 def contract_threads(project: dict[str, Any], chapter: dict[str, Any]) -> list[dict[str, Any]]:

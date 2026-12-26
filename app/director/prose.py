@@ -57,7 +57,7 @@ from app.writing.dialogue_rehearsal import rehearse_dialogue, should_rehearse
 from app.writing.lookback import run_lookback, should_lookback
 from app.llm.client import chat_with_tools
 from app.review.chapter_edits import ChapterEdit, edit_chapter
-from app.story.chapter_contract import render_contract
+from app.story.chapter_contract import plan_itself, render_contract
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
 from app.llm.errors import bounded_excerpt, planning_exception_detail
@@ -570,7 +570,7 @@ def install(ctx: DirectorContext) -> None:
                 segment_authority = "\n".join(
                     [
                         json.dumps(route, ensure_ascii=False),
-                        json.dumps(plan, ensure_ascii=False),
+                        json.dumps(plan_itself(plan), ensure_ascii=False),
                         "\n".join(character_lines),
                         render_memories(scene_memories),
                         str(scene_chapter.get("summary", "")),

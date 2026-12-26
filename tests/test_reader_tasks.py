@@ -9,6 +9,8 @@ from app.planning.plan_review import improve_plan, review_plan
 from app.planning.reader_tasks import FEWEST_CHARS, reader_note, scene_lengths, unplaced
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.story.cast import on_stage
+from app.story.chapter_contract import plan_itself
+from app.writing.chapter_session import stable_prefixes
 from tests.test_plan_facts_and_second_look import _plan, _project
 from tests.test_told_and_brought_back import TOLD, _tide
 
@@ -116,3 +118,22 @@ def test_the_first_scene_wakes_up_as_somebody_else_and_has_the_room_for_it():
     project, chapter = _chapter(scenes=_with(3, f"{CRIME}；{DEBT}"))
     assert scene_lengths(project, 3, chapter, chapter["plan"]["scenes"], 2100) == [600, 600, 900]
     assert set(scene_lengths(project, 3, chapter, SCENES, 300)) == {FEWEST_CHARS}
+
+
+def test_critics_and_memory_read_the_plan_and_not_the_notes_on_it():
+    review = {"facts": [{"before": "宋九三天前就交了钥匙", "after": "宋九今天交钥匙"}], "findings": [{"kind": "过满", "message": "太多"}]}
+    plan = _plan(review=review, warnings=["模型漏了一项"], fallback=False, reminders=["半块木牌"], danger="", grounds=["真潮早来"])
+    project = _project(3)
+    project["narrative"] |= {"current_arc": "开头几章先站稳脚跟", "central_question": "什么时候开口"}
+    chapter = project["chapters"][3] | {"plan": plan}
+    itself = plan_itself(plan)
+    assert not {"review", "warnings", "fallback", "reminders", "danger", "scene_beats"} & set(itself) and itself["grounds"] == ["真潮早来"]
+    assert plan_itself({"scene_beats": ["拍一"]}) == {"scene_beats": ["拍一"]} and plan_itself(None) == {}
+    prefixes = stable_prefixes(project, chapter)
+    assert "三天前就交了钥匙" not in prefixes["chapter_prefix"] and "宋九把钥匙放在桌上" in prefixes["chapter_prefix"]
+    assert "quality_warnings" not in prefixes["chapter_prefix"]
+    # The arc written for the opening gives way to the volumes.
+    assert "开头几章先站稳脚跟" in prefixes["project_prefix"]
+    project["planning"]["volumes"] = [{"number": 1}]
+    assert "开头几章先站稳脚跟" not in stable_prefixes(project, chapter)["project_prefix"]
+    assert project["narrative"]["current_arc"], "the author's own field is left alone"

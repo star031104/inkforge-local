@@ -299,3 +299,4 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 120. “没动、没接话、没抬头”这一类用“没做什么”代替反应的写法，最近三章写得太密就提醒写手（`app/writing/worn_words.py`）。提醒写手“读者都记得的”那几句，给完整的分句，不给截断的碎片；单单一个日期不算重复（`app/story/told_often.py::clauses_with`）。
 121. 读者要弄明白的事也有自己的一场（`app/planning/scenes.py`、`app/planning/reader_tasks.py`）：章节计划的场次多一栏 `tells`，写这一场让读者弄明白什么；“读者要知道”、最大的危险、主角那件旧事、读者快忘了的事，没有排进任何一场的，动笔前请规划重排一次。二十份旧计划里有三分之二没有排到，初稿就常常漏讲。
 122. 写到哪一场，就说清这一场该让读者弄明白什么（`app/director/prose.py::scene_instruction`）：已经写明白的不再提，排给前面的场却没写出来的接着要，最后一场必须补上；要讲的事多的那一场，篇幅也分得多一些（`reader_tasks.py::scene_lengths`），第一章醒来那一场最多。
+123. 审校和记忆读到的是计划本身，不是检查留在上面的批注（`app/story/chapter_contract.py::plan_itself`、`app/writing/chapter_session.py::stable_prefixes`）：写前核对改掉的错句以前原样夹在材料里；开书时写的“当前故事弧”有了分卷以后不再给审校看，它不会更新，到第三十章还在说第一卷的事。

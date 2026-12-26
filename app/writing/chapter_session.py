@@ -5,6 +5,10 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
+from app.story.chapter_contract import plan_itself
+
+_ROUTE_NOTES = ("id", "status", "quality_warnings")
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -19,13 +23,17 @@ def _hash(value: Any) -> str:
 
 
 def stable_prefixes(project: dict[str, Any], chapter: dict[str, Any]) -> dict[str, str]:
+    narrative, route = dict(project.get("narrative") or {}), dict(chapter.get("route") or {})
+    if project.get("planning", {}).get("volumes"):
+        # Written for the opening and never updated: the volumes say where the book is, and may have settled it otherwise.
+        narrative.pop("current_arc", None)
     project_payload = {
         "project_id": project.get("id", ""),
         "title": project.get("title", ""),
         "genre": project.get("genre", ""),
         "author_intent": project.get("author_intent", ""),
         "book_rules": project.get("book_rules", ""),
-        "narrative": project.get("narrative", {}),
+        "narrative": narrative,
         "style": {
             key: project.get("style", {}).get(key, "")
             for key in ("name", "profile", "dos", "donts")
@@ -34,8 +42,8 @@ def stable_prefixes(project: dict[str, Any], chapter: dict[str, Any]) -> dict[st
     chapter_payload = {
         "chapter_id": chapter.get("id", ""),
         "title": chapter.get("title", ""),
-        "route": chapter.get("route", {}),
-        "plan": chapter.get("plan", {}),
+        "route": {key: value for key, value in route.items() if key not in _ROUTE_NOTES},
+        "plan": plan_itself(chapter.get("plan")),
     }
     return {
         "project_prefix": _canonical(project_payload),

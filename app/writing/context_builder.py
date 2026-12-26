@@ -12,7 +12,7 @@ from typing import Any
 from app.story.canon import render_canon_context
 from app.story.cast import names_of, on_stage
 from app.story.lead_names import naming_line
-from app.story.chapter_contract import contract_threads, render_contract
+from app.story.chapter_contract import contract_threads, plan_itself, render_contract
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
     last_lines,
@@ -792,7 +792,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         pov_name=_pov_name(project, current.get("plan") if isinstance(current.get("plan"), dict) else {}), stage=stage,
     )
     # Whoever this chapter's plan, or the last chapters, put on stage without a card.
-    if minor := render_minor_people(project, current_index, query + json.dumps(current.get("plan") or {}, ensure_ascii=False), 6):
+    if minor := render_minor_people(project, current_index, query + json.dumps(plan_itself(current.get("plan")), ensure_ascii=False), 6):
         characters += f"\n\n【没有卡片的配角｜名字和身份照旧，新出场的人另起名字】\n{minor}"
     epistemic_context = render_epistemic_context(
         project, current_index, query, stage or active_character_names, shown=knowledge_context
