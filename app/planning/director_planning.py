@@ -69,6 +69,7 @@ from app.planning.beats import (
 )
 from app.planning.core_facts import settle_bible
 from app.planning.danger import let_him_think
+from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.opening import author_anchors, author_block, create_opening_steps
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling
@@ -100,6 +101,7 @@ class DirectorPlanningService:
     author_facts: Callable[..., Any]
     seed_cast: Callable[..., Any]
     character_card: Callable[..., Any]
+    first_knowledge: Callable[..., Any]
     seed_world: Callable[..., Any]
     master_bible: Callable[..., Any]
     master_contract: Callable[..., Any]
@@ -119,6 +121,11 @@ def create_director_planning_service(
     """Bind structured generation once and expose cohesive planning operations."""
     structured_completion = structured_completion_callback
     opening = create_opening_steps(structured_completion)
+
+    async def director_first_knowledge(
+        project: dict[str, Any], config: dict[str, Any], cards: list[dict[str, Any]], facts: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        return await settle_first_knowledge(project, config, cards, facts, structured_completion)
 
     def _director_master_context(project: dict[str, Any], instruction: str = "") -> str:
         narrative = project.get("narrative", {})
@@ -1067,6 +1074,7 @@ def create_director_planning_service(
         author_facts=opening.author_facts,
         seed_cast=opening.seed_cast,
         character_card=opening.character_card,
+        first_knowledge=director_first_knowledge,
         seed_world=opening.seed_world,
         master_bible=director_master_bible,
         master_contract=director_master_contract,

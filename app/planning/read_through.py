@@ -98,9 +98,12 @@ def _limits(project: dict[str, Any]) -> str:
     for item in project.get("characters", [])[:MAX_PEOPLE]:
         if not isinstance(item, dict) or item.get("active", True) is False:
             continue
+        later = "、".join(str(text) for text in item.get("learns_later") or [])
         known = "；".join(
-            f"{label}：{text[:LIMIT_LENGTH]}" for key, label in (("hard_limits", "绝不会做"), ("knowledge", "知道"), ("secrets", "瞒着"))
-            if (text := str(item.get(key, "") or "").strip())
+            f"{label}：{text[:LIMIT_LENGTH]}" for text, label in (
+                (str(item.get("hard_limits", "") or "").strip(), "绝不会做"), (str(item.get("knowledge", "") or "").strip(), "知道"),
+                (later, "开书时还不知道"), (str(item.get("secrets", "") or "").strip(), "瞒着"),
+            ) if text
         )
         if known:
             lines.append(f"- {item.get('name', '')}｜{known}")

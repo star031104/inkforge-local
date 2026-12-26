@@ -68,6 +68,7 @@ def _director_project_from_option(
                 "goal": str(item.get("goal", "")),
                 "state": str(item.get("state", "")),
                 "knowledge": str(item.get("knowledge", "")),
+                "learns_later": item.get("learns_later", []) if isinstance(item.get("learns_later"), list) else [],
                 "secrets": str(item.get("secrets", "")),
                 "voice": str(item.get("voice", "")),
                 "dialogue_examples": item.get("dialogue_examples", []) if isinstance(item.get("dialogue_examples"), list) else [],
@@ -150,6 +151,7 @@ def install(ctx: DirectorContext) -> None:
     _generate_incubator_core = ctx._generate_incubator_core
     director_author_facts = ctx.director_author_facts
     director_character_card = ctx.director_character_card
+    director_first_knowledge = ctx.director_first_knowledge
     director_seed_brief = ctx.director_seed_brief
     director_seed_cast = ctx.director_seed_cast
     director_seed_world = ctx.director_seed_world
@@ -316,6 +318,14 @@ def install(ctx: DirectorContext) -> None:
                 f"人物卡《{card.get('name', '')}》已保存（{len(cards)}/{len(cast)}）",
                 "success",
             )
+
+        if not task.get("seed_knowledge_settled"):
+            task = _save_director_task(task, "灵感开书 4/5：正在核对开书的那一刻谁知道什么")
+            cards, knowledge_notes = await director_first_knowledge(project, config, cards, facts)
+            task["seed_character_cards"] = cards
+            task["seed_knowledge_settled"] = True
+            for note in knowledge_notes or ["开书时谁知道什么已经核对，人物卡不用改"]:
+                task = _save_director_task(task, note, "success" if "已经核对" in note else "warning")
 
         world_result = task.get("seed_world")
         if not isinstance(world_result, dict):

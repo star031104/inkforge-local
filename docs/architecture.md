@@ -306,3 +306,4 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 127. 句子里说的是两个日子之间隔几天，就按那两个日子算，不当成离今天几天（`app/story/day_count.py`）；“六月三十四十贯”“廖三六月三十来”这样连着写的日子也认得出（`app/story/calendar.py`）。
 128. 已过审的章节最多改两遍（`app/director/final_fixes.py`）：第一遍改动自己带进来的新错，再改一次；补写漏掉的任务时，只要补进一处就算做到，不逼着改遍它提到的每一处。
 129. 通读一卷的路线时，程序先挑出相隔四章以内、停在同一处的章末（`app/planning/doubts.py::_same_endings`），由通读的模型改成停在那一章刚变了的事上；两章都说“第一笔”“第一份”的，也一并指出来。
+130. 人物卡写完以后，单独核对一遍“故事第一个场面开始的那一刻谁知道什么”（`app/planning/first_knowledge.py`）：主角要在书里查出来、量出来、被人告诉的事，不再算他开篇就知道；拿掉的记在卡上的 `learns_later`，通读规划和写第一章时照着看。

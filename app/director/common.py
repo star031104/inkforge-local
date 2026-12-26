@@ -89,6 +89,7 @@ class DirectorDependencies:
     chapter_plan: Callable[[], Callable[..., Any]]
     director_author_facts: Callable[[], Callable[..., Any]]
     director_character_card: Callable[[], Callable[..., Any]]
+    director_first_knowledge: Callable[[], Callable[..., Any]]
     director_master_bible: Callable[[], Callable[..., Any]]
     director_master_contract: Callable[[], Callable[..., Any]]
     director_master_volume_core: Callable[[], Callable[..., Any]]
