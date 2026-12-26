@@ -37,15 +37,20 @@ WAITS_SCHEMA = {
 }
 
 
-def _told(outcome: str, quote: str, number: int, rows: list[Row]) -> bool:
+def _told(outcome: str, quote: str, own: str, rows: list[Row]) -> bool:
     """Whether those words stand in that chapter or a later one, in the line or in what it is bound to.
 
-    What was done is not what came of it: words out of the quote itself do not
-    count, and neither does a sentence that ends in somebody's agreeing.
+    What was done is not what came of it: words out of the quote itself or in
+    front of it do not count, and neither does a sentence that ends in
+    somebody's agreeing.
     """
     if not outcome or _AGREED.search(outcome.rstrip("。；，、！ ")) or verify_quote(quote, outcome, 0.75)["verified"]:
         return False
-    return any(chapter_of(code) >= number and verify_quote(f"{label}：{text}", outcome, 0.75)["verified"] for code, label, text in rows)
+    for code, label, text in rows:
+        after = text.partition(quote)[2] if code == own and quote in text else text
+        if chapter_of(code) >= chapter_of(own) and verify_quote(f"{label}：{after}", outcome, 0.75)["verified"]:
+            return True
+    return False
 
 
 def untold(raw: Any, rows: list[Row]) -> list[dict[str, str]]:
@@ -58,7 +63,7 @@ def untold(raw: Any, rows: list[Row]) -> list[dict[str, str]]:
             continue
         quote, awaits, outcome = (str(item.get(key, "") or "").strip() for key in ("quote", "awaits", "outcome"))
         code = line_with(quote, str(item.get("code", "") or "").strip().strip("[]"), by_code)
-        if not code or chapter_of(code) > last or _told(outcome, quote, chapter_of(code), rows):
+        if not code or chapter_of(code) > last or _told(outcome, quote, code, rows):
             continue
         if any(chapter_of(other["code"]) == chapter_of(code) for other in found):
             continue

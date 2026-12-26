@@ -61,6 +61,13 @@ def test_that_she_did_as_she_was_told_is_no_outcome():
         assert [item["code"] for item in untold({"waits": [{**STOPPED, "outcome": text}]}, _rows(sheet))] == asked, text
 
 
+def test_what_stands_in_front_of_it_in_the_line_has_not_come_of_it():
+    """见水痕比官历早 is why she believes him, a week before the tide he warns her of."""
+    sheet = [SHEET[0], {**SHEET[1], "event": f"七月初三那回她见水痕比官历早，才信他；{SHEET[1]['event']}，天黑前潮漫过闸口"}, *SHEET[2:]]
+    for text, asked in (("她见水痕比官历早", ["10.event"]), ("天黑前潮漫过闸口", [])):
+        assert [item["code"] for item in untold({"waits": [{**STOPPED, "outcome": text}]}, _rows(sheet))] == asked, text
+
+
 def test_what_the_volume_tells_the_end_of_is_left_alone():
     agreed = {"code": "9.event", "quote": "约好每月交十五册"}
     assert _asked({**agreed, "outcome": "宋九交了六册，还差九册"}) == []

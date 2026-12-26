@@ -30,6 +30,7 @@ from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.conflicts import bare_line
 from app.planning.doubts import Row, chapter_of
 from app.planning.outcomes import MOST, WAITS_SCHEMA, untold
+from app.planning.own_questions import FORETOLD, came
 from app.planning.plan_questions import (
     ANSWERS_SCHEMA,
     QUESTIONS_SCHEMA,
@@ -51,7 +52,7 @@ QUESTIONS, ROUNDS = 8, 2
 # What could not be written in is asked for again, in the end without the listener.
 UNANSWERED = 6
 # Questions of the program on top of his.
-MORE = 3
+MORE = 3 + FORETOLD
 # How much of a question and its answer goes on to whoever cuts the lines back.
 ASKED, ANSWERED = 80, 100
 _QUESTION, _ANSWER = QUESTIONS_SCHEMA["properties"]["questions"]["items"], ANSWERS_SCHEMA["properties"]["answers"]["items"]
@@ -119,6 +120,9 @@ def _open_still(question: dict[str, str], answer: dict[str, Any], rows: list[Row
     if lost:
         return f"上一次的答复{'只写进去一半' if taken else '没有写进去'}：{'；'.join(lost[:3])}"
     where, said = question.get("within"), str(answer.get("settled", "") or "").strip()
+    if question.get("since"):
+        told = came(question, said, taken, rows)
+        return "" if told else "上一次答了，从这一章起的“事件”里却没有一句写到那件事来没来；把来的那一刻和当场的样子写进去"
     if not where or any(edit["code"] == where for edit in taken):
         return ""
     stands = bool(said) and any(code == where and verify_quote(text, said, 0.75)["verified"] for code, _label, text in rows)

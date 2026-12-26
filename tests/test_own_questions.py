@@ -7,7 +7,7 @@ import re
 from app.planning.beats import sheet_reading, volume_duties
 from app.planning.chapter_questions import question_chapters
 from app.planning.doubts import beat_rows
-from app.planning.own_questions import awaited, exposed, left_out, own_questions
+from app.planning.own_questions import awaited, came, exposed, foretold, left_out, own_questions
 from app.planning.read_through import Reading
 from app.planning.schedule import Finale
 from app.storage.schema.project import ensure_project_defaults
@@ -92,6 +92,39 @@ def test_whoever_has_been_named_is_somewhere_until_he_comes_back():
         assert exposed(judged, [{**WHO, **other}], ["韩敬斋"]) is None
 
 
+SMALL = [
+    _beat(5, "七月初十", "七月初三那回钟四娘见水痕比官历早，才信他。宋九劝六十二户停工避小潮，钟四娘宁白停半日，当场照做，事后交旧闸水痕"),
+    _beat(6, "七月十三", "廖三来取抄账，宋九交了六册"),
+    _beat(7, "八月十二", "宋九劝钟四娘八月十八带六十二户上高墩，避开大潮，她应下"),
+    _beat(8, "八月十八", "宋九劝知府撤祭典避大潮，潮头午时初刻到"),
+]
+
+
+def test_whatever_he_warned_them_of_comes_or_stays_away_in_front_of_the_reader():
+    """The listener missed the small tide once in three hearings, and once he asked for the rubbing instead."""
+    question, = foretold(SMALL, "八月十八")
+    assert question["code"] == "5.event" and question["since"] == "5" and "那件事到底来了没有" in question["ask"], "the great tide is asked about in its own chapter"
+    assert [item["code"] for item in foretold(SMALL)] == ["5.event", "7.event"], "what is said while a volume closes belongs to the next one"
+    for event in ("宋九劝盐户先退一步，廖三看他没躲债", "韩敬斋警告宋九别碰旧事", "豆子躲在台阶下，劝不动"):
+        assert foretold([_beat(5, "七月初十", event), SMALL[1]]) == [], event
+    rows = beat_rows(SMALL, {})
+    for said in ("当场照做，事后交旧闸水痕", "钟四娘宁白停半日，当场照做", "见水痕比官历早，才信他", "潮照他说的时辰来了", ""):
+        assert not came(question, said, [], rows), said
+    told = [{**SMALL[0], "event": f"{SMALL[0]['event']}；申时二刻潮漫上旧闸"}, *SMALL[1:]]
+    assert came(question, "申时二刻潮漫上旧闸", [], beat_rows(told, {}))
+
+
+def test_the_question_is_put_until_the_chapter_tells_what_came():
+    small, ending = SMALL[:3], "，申时二刻潮漫上旧闸，塘上一个人也没有，事后交旧闸水痕"
+    items, notes, asked = _hear(
+        {"questions": []}, {"answers": [_answer(1, settled="当场照做，事后交旧闸水痕")]},
+        {"questions": []}, {"answers": [_answer(1, ("5.event", "当场照做，事后交旧闸水痕", f"{small[0]['event'].split('，事后')[0]}{ending}"))]},
+        asks=own_questions({"characters": []}, [], None, 0), items=[dict(item) for item in small],
+    )
+    assert items[0]["event"].endswith(f"当场照做{ending}") and len(asked) == 4 and len(notes) == 1
+    assert "没有一句写到那件事来没来" in asked[3] and "“事件”里却找不到" not in asked[3]
+
+
 def test_only_the_last_volume_is_asked_about_them():
     project = _project()
     first, second = project["planning"]["volumes"]
@@ -140,6 +173,7 @@ def test_the_questions_name_no_book():
         text for question in (
             awaited([_beat(8, "", "甲")], Finale("", "", 8, ())), left_out([_beat(10, "", "乙")], 10, ["丙"]),
             exposed([_beat(7, "", "丁", covers=["M1"]), _beat(9, "", "戊己")], [{**WHO, "question": "是谁？", "truth": "戊己"}], ["戊己"]),
+            *foretold([_beat(5, "", "庚劝辛躲"), _beat(6, "", "壬")]),
         ) for text in question.values()
     )
     assert not re.search("潮|塘|鼓|知府|书手|账|调查|证据|证物", texts)
