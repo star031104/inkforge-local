@@ -1,0 +1,181 @@
+"""Cards and volumes read once more next to the answers they were written without."""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from app.director import master
+from app.planning.answers import with_fates
+from app.planning.card_answers import card_rows, settle_card_answers
+from app.planning.volume_agree import agree_volumes, volume_rows
+
+SPEC = "裴让之是司潮监派来的巡使，没人知道他是来查错的，还是来毁证据的。韩敬斋是塘务通判，清廉。宋九衣服夹层里有半块潮牌，另外半块在谁手里，就是谁约他上的望潮台。"
+CAST = [
+    {"id": "1", "name": "孟川", "aliases": ["宋九"], "importance": "main", "knowledge": "在潮位站干了十四年", "learns_later": ["谁推的他：崔守拙后来说"]},
+    {
+        "id": "2", "name": "韩敬斋", "description": "塘务通判，五十一岁。那年的潮簿缺页在他手中；修塘不要命。", "secrets": "签字改过死亡人数",
+        "learns_later": ["是谁推的宋九：崔守拙讲出后才知", "半块潮牌的来历：后来查知"],
+    },
+    {"id": "3", "name": "裴让之", "description": "巡使，三十三岁", "learns_later": ["潮簿缺了三页：收旧簿时查实"]},
+]
+ANSWERS = [
+    {"question": "是谁把宋九推下望潮台？", "truth": "周怀安三年前撕下潮簿三页，怕宋九揭出，趁韩敬斋约宋九问话时把他推下。", "reveal_chapter": 18,
+     "newcomers": [{"name": "周怀安", "identity": "潮房书手"}]},
+    {"question": "另外半块潮牌在谁手里？", "truth": "在韩敬斋手里，他用这块潮牌约宋九上望潮台问旧簿缺页的事。", "reveal_chapter": 17},
+    {"question": "裴让之是来查错还是毁证据？", "truth": "来查错，奉司潮监密令。", "reveal_chapter": 14},
+]
+PROJECT = {"settings": {}, "production_spec": SPEC, "characters": CAST, "world_entries": [], "planning": {}, "chapters": []}
+NEW = {
+    "name": "周怀安", "role": "潮房书手，宋九的同僚", "description": "四十来岁，在潮房抄了十几年官历。", "appearance": "袖口总有墨，走路贴着墙",
+    "personality": "见人先笑", "voice": "句尾爱带个“罢了”", "goal": "保住差事", "hard_limits": "不当面顶撞上官", "relationships": "和宋九同屋抄历",
+    "secrets": "撕过三页旧潮簿，推过宋九",
+}
+
+
+def _agree(*answers):
+    asked: list[str] = []
+
+    async def completion(_settings, messages, *, validate, **_options):
+        asked.append(messages[-1]["content"])
+        for number, answer in enumerate(answers, start=1):
+            try:
+                validate(answer)
+                return answer, []
+            except ValueError:
+                if number == len(answers):
+                    raise
+        raise AssertionError
+
+    return *asyncio.run(settle_card_answers(PROJECT, {"mystery_answers": ANSWERS}, completion)), asked
+
+
+def test_the_cards_follow_the_answers():
+    code = next(code for code, _label, text in card_rows(CAST) if "缺页在他手中" in text)
+    cards, notes, asked = _agree({
+        "conflicts": [{
+            "code": code, "quote": "那年的潮簿缺页在他手中", "fact": "周怀安三年前撕下潮簿三页", "rewrite": "那年的潮簿缺页他一直在找，不知道在谁手里；",
+        }],
+        "own": [
+            {"name": "韩敬斋", "number": 2, "knows": "他用半块潮牌约宋九上过望潮台"}, {"name": "裴让之", "number": 3, "knows": "自己奉密令来查错"},
+            {"name": "宋九", "number": 1, "knows": "是周怀安把他推下去的"}, {"name": "没有这个人", "number": 1, "knows": "是周怀安把他推下去的"},
+        ],
+        "newcomers": [NEW, {**NEW, "name": "路人"}],
+    })
+    assert "- 周怀安：潮房书手" in asked[0] and f"[{code}] 韩敬斋 来历：那年的潮簿缺页在他手中；" in asked[0]
+    lead, judge, envoy, culprit = cards
+    assert judge["description"] == "塘务通判，五十一岁。那年的潮簿缺页他一直在找，不知道在谁手里；修塘不要命。"
+    assert judge["secrets"] == "签字改过死亡人数；他用半块潮牌约宋九上过望潮台"
+    assert judge["learns_later"] == ["是谁推的宋九：崔守拙讲出后才知", "半块潮牌的来历：后来查知"], "who did the pushing he still has to learn"
+    assert envoy["secrets"] == "自己奉密令来查错"
+    assert lead == CAST[0], "the lead has everything still to find out"
+    assert (culprit["name"], culprit["importance"], culprit["active"], culprit["secrets"]) == ("周怀安", "supporting", True, NEW["secrets"])
+    assert "周怀安（潮房书手，宋九的同僚）有了人物卡" in notes[0]
+
+
+def test_a_missing_card_is_asked_for_once_more_and_nothing_stops_the_book():
+    bare = {"conflicts": [], "own": [], "newcomers": []}
+    assert [item["name"] for item in _agree(bare, {**bare, "newcomers": [NEW]})[0]][-1] == "周怀安"
+    assert _agree(bare, bare)[:2] == ([], [])
+
+    async def broken(*_args, **_options):
+        raise RuntimeError("524")
+
+    cards, notes = asyncio.run(settle_card_answers(PROJECT, {"mystery_answers": ANSWERS}, broken))
+    assert cards == [] and "照原来的继续" in notes[0]
+    assert asyncio.run(settle_card_answers(PROJECT, {"mystery_answers": []}, broken)) == ([], [])
+
+
+VOLUMES = [
+    {
+        "chapter_start": 1, "chapter_end": 15, "goal": "卷末宋九量满十五天；裴让之表明巡使身份。", "synopsis": "宋九量潮。", "must_avoid": ["不得提前揭开另外半块潮牌在谁手里"],
+        "character_arcs": ["崔守拙仍闭口不言推人者，但已告诉宋九，另外半块潮牌在韩敬斋手里。"], "ending_state": "崔守拙仍闭口不言；裴让之已走。",
+    },
+    {"chapter_start": 16, "chapter_end": 30, "goal": "大潮早到，人都撤下来。", "synopsis": "宋九敲鼓。", "ending_state": "塘塌了。"},
+]
+
+
+def test_volumes_are_read_together_before_the_first_beat():
+    leak = {
+        "code": "1.character_arcs.1", "quote": "但已告诉宋九，另外半块潮牌在韩敬斋手里", "fact": "第 17 章才揭开：另外半块潮牌在谁手里？",
+        "rewrite": "崔守拙仍闭口不言推人者，只叫宋九别把夹层里那半块牌子给人看。",
+    }
+    itself = {"code": "2.goal.1", "quote": "人都撤下来", "fact": "大潮早到，人都撤下来", "rewrite": "大潮早到，人撤了一半。"}
+    asked: list[str] = []
+    answers = iter([{"conflicts": [leak, itself]}, {"conflicts": []}])
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[-1]["content"])
+        return next(answers), []
+
+    volumes, notes = asyncio.run(agree_volumes(PROJECT, {"mystery_answers": ANSWERS}, VOLUMES, completion))
+    assert "第 17 章才揭开：另外半块潮牌在谁手里？答案：在韩敬斋手里" in asked[0] and "第1卷是第 1-15 章、第2卷是第 16-30 章" in asked[0]
+    assert "不得提前揭开" not in asked[0], "what a volume forbids is no statement"
+    assert volumes[0]["character_arcs"] == [leak["rewrite"]] and volumes[0]["must_avoid"] == VOLUMES[0]["must_avoid"]
+    assert volumes[1] == VOLUMES[1], "a line is no proof against itself"
+    assert len(asked) == 2 and "只叫宋九别把夹层里那半块牌子给人看" in asked[1] and "有 1 处漏了底" in notes[0]
+    assert VOLUMES[0]["character_arcs"][0].endswith("在韩敬斋手里。"), "the plan handed in is not touched"
+
+
+def test_a_long_book_is_read_a_few_volumes_at_a_time():
+    asked: list[str] = []
+    many = [{"chapter_start": 10 * n + 1, "chapter_end": 10 * n + 10, "goal": f"第{n + 1}件事做成。"} for n in range(6)]
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[-1]["content"])
+        code = "6.goal.1" if len(asked) == 2 else "none"
+        return {"conflicts": [{"code": code, "quote": "第6件事做成", "fact": "第5件事做成", "rewrite": "第6件事只做成一半。"}]}, []
+
+    volumes, _notes = asyncio.run(agree_volumes(PROJECT, {"mystery_answers": []}, many, completion))
+    assert [code for code, _label, _text in volume_rows(many)][:2] == ["1.goal.1", "2.goal.1"]
+    assert "[4.goal.1]" in asked[0] and "[5.goal.1]" not in asked[0]
+    assert "[3.goal.1]" not in asked[1] and "[4.goal.1]" in asked[1] and "[6.goal.1]" in asked[1]
+    assert volumes[5]["goal"] == "第6件事只做成一半。" and volumes[4] == many[4]
+
+    async def broken(*_args, **_options):
+        raise RuntimeError("524")
+
+    same, notes = asyncio.run(agree_volumes(PROJECT, {"mystery_answers": []}, many, broken))
+    assert same == many and "没有连起来核对" in notes[0]
+
+
+def test_a_culprit_of_two_answers_is_punished_once():
+    fates = [(["周怀安"], "周怀安被革去书手，杖后刺配。"), (["周怀安"], "周怀安交出藏页，革去书手，杖后刺配。"), (["冯七"], "")]
+    assert with_fates("大潮早到。宋九留在潮房。", fates) == "大潮早到。周怀安交出藏页，革去书手，杖后刺配。冯七为自己做过的事受到追究。宋九留在潮房。"
+
+
+def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan(monkeypatch):
+    order: list[str] = []
+    saved = {"project": {"id": "p", "settings": {}, "narrative": {"target_chapters": 4}, "characters": CAST, "planning": {}, "chapters": []}}
+
+    def step(name, answer):
+        async def run(*args):
+            order.append(name)
+            return answer(*args), []
+        return run
+
+    def keep(_id, project, reason):
+        saved["project"] = project
+        return project
+
+    ctx = SimpleNamespace(
+        store=SimpleNamespace(get=lambda _id: saved["project"], save=keep),
+        director_master_bible=step("bible", lambda *_args: {"mystery_answers": ANSWERS}),
+        director_card_answers=step("cards", lambda project, bible: [*project["characters"], {"id": "4", "name": bible["mystery_answers"][0]["newcomers"][0]["name"]}]),
+        director_master_contract=step("contract", lambda project, *_args: {"title": "、".join(item["name"] for item in project["characters"])}),
+        director_master_volume_core=step("core", lambda *_args: {"goal": "量满十五天", "synopsis": "漏了底"}),
+        director_master_volume_details=step("details", lambda *_args: {}),
+        director_agree_volumes=step("volumes", lambda _project, _bible, volumes: [{**volume, "synopsis": "没有漏底"} for volume in volumes]),
+        _save_director_task=lambda task, *_args: task, _director_event=lambda *_args: None, _director_full_outline=lambda volumes: volumes[0]["synopsis"],
+        register=lambda *functions: found.update({function.__name__: function for function in functions}),
+        **dict.fromkeys(("director_plan_chapter_route", "director_read_routes", "director_scales", "director_volume_beats", "_record_planning_debt")),
+    )
+    found: dict = {}
+    for name in ("validate_director_volume_expansion", "validate_master_result"):
+        monkeypatch.setattr(master, name, lambda *_args: None)
+    monkeypatch.setattr(master, "normalize_master_plan", lambda raw, _target: {"master": {"full_outline": raw["full_outline"]}, "volumes": raw["volumes"]})
+    master.install(ctx)
+    task = asyncio.run(found["_run_master_phase"]({"project_id": "p"}, {"preferred_volume_count": 1}))
+    assert order == ["bible", "cards", "contract", "core", "details", "volumes"]
+    assert [item["name"] for item in saved["project"]["characters"]] == ["孟川", "韩敬斋", "裴让之", "周怀安"]
+    assert saved["project"]["planning"]["volumes"][0]["synopsis"] == saved["project"]["outline"] == "没有漏底"
+    assert task["cards_agreed"] and task["volumes_agreed"] and task["phase"] == "volumes"

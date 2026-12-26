@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.story.daily import day_by_day, on_the_day
+
 SOURCE = "scales"
 TITLE = "尺度（全书照此换算）"
 # Knowing what the writer reckons with is not the same as having measured it.
@@ -19,7 +21,17 @@ def scales_entry(project: dict[str, Any]) -> dict[str, Any] | None:
     ), None)
 
 
-def render_scales(project: dict[str, Any]) -> str:
-    """The table as it stands in the world book; ``""`` when there is none or the author has switched it off."""
+def render_scales(project: dict[str, Any], *, days: bool = False) -> str:
+    """The table as it stands in the world book; ``""`` when there is none or the author has switched it off.
+
+    ``days`` adds what moves with the calendar, worked out from the first day to the last.
+    """
     entry = scales_entry(project)
-    return str(entry.get("content", "") or "").strip() if entry and entry.get("enabled", True) is not False else ""
+    text = str(entry.get("content", "") or "").strip() if entry and entry.get("enabled", True) is not False else ""
+    moving = day_by_day(text) if text and days else ""
+    return f"{text}\n程序照这张表推算好的（直接用，不要另算）：\n{moving}" if moving else text
+
+
+def scales_today(project: dict[str, Any], today: str) -> str:
+    """What the hours and gaps that move with the days come to on the day of one chapter."""
+    return on_the_day(render_scales(project), today)

@@ -69,6 +69,7 @@ def _director_project_from_option(
                 "state": str(item.get("state", "")),
                 "knowledge": str(item.get("knowledge", "")),
                 "learns_later": item.get("learns_later", []) if isinstance(item.get("learns_later"), list) else [],
+                "first_goal": str(item.get("first_goal", "")),
                 "secrets": str(item.get("secrets", "")),
                 "voice": str(item.get("voice", "")),
                 "dialogue_examples": item.get("dialogue_examples", []) if isinstance(item.get("dialogue_examples"), list) else [],

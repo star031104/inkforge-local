@@ -1,0 +1,220 @@
+"""Numbers that are another one every day: an hour that moves on, a gap that grows, a thing that comes round.
+
+A table of measures that only says 每天迟三刻 leaves the sum to every chapter,
+and a model that counts a hundred days back loses its way: of three tables
+one let the spring tide fall two days beside the day the book is about, and
+none said at what hour the water came on the first evening.  So the table
+gives a beginning and a step, and the program works out what the number is
+today, for planner, writer and critics alike.  Each of these lines keeps one
+fixed form inside the world entry; a figure the author changes there is the
+figure everybody reckons with.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator
+from typing import Any
+
+from app.story.calendar import days_between, find_dates, later_day, parse_story_dates
+from app.story.clock import _HOURS, ClockShift, clock_times
+from app.story.day_count import han_number, read_number
+
+QUARTER, DAY = 15, 1440
+# Days between two rows of the table for whoever plans the book, and the most rows it has.
+ROW_DAYS, MOST_ROWS = 10, 14
+_N = r"[\d零〇一二两三四五六七八九十百廿卅]+"
+_HOUR = re.compile(
+    rf"(?P<what>[^：；。]{{1,30}})：(?P<day>[^在；。]{{3,20}})在(?P<value>[{_HOURS}][^，；。]{{1,6}})，"
+    rf"每天往(?P<way>[前后])推(?P<step>{_N})刻(?:，一昼夜(?P<times>{_N})回)?"
+)
+_AMOUNT = re.compile(
+    rf"(?P<what>[^：；。]{{1,30}})：(?P<day>[^是；。]{{3,20}})是(?P<value>{_N})(?P<unit>[^，；。\d]{{1,3}})，"
+    rf"一天天变到(?P<day2>[^的；。]{{3,20}})的(?P<value2>{_N})(?P=unit)"
+)
+_ROUND = re.compile(rf"(?P<what>[^：；。]{{1,30}})：每(?P<step>{_N})天一回，(?P<day>[^是；。]{{3,20}})是其中一回")
+_FIGURE = re.compile(rf"^(?P<value>{_N})个?(?P<unit>[^\d，；。]{{1,3}})$")
+# 官历比实际晚: whoever knows the real hour knows what the other table says.
+_AGAINST = re.compile(r"(?P<whose>[^比：；。]{1,12})比[^早晚]{1,12}(?P<way>[早晚])$")
+_SPAN = re.compile(rf"^[^，。；\d零〇一二两三四五六七八九十百]{{0,4}}[，,]?[共整合计总一是有]{{0,3}}?(?P<days>{_N})[天日](?![后前初])")
+
+
+def clock_label(minutes: int) -> str:
+    """The quarter that begins ``minutes`` after midnight: 975 is 申时五刻."""
+    minutes = (minutes + 60) % DAY
+    hour, quarter = _HOURS[minutes // 120], minutes % 120 // QUARTER
+    return f"{hour}时{'初刻' if not quarter else '正刻' if quarter == 4 else f'{_count(quarter)}刻'}"
+
+
+def _count(value: int) -> str:
+    return "两" if value == 2 else han_number(value)
+
+
+def _first(day: str) -> Any:
+    dates = parse_story_dates(day)
+    return dates[0] if dates and dates[0].exact else None
+
+
+def _start(value: str) -> int | None:
+    times = clock_times(value)
+    return times[0][0].start if len(times) == 1 and times[0][0].exact else None
+
+
+def _field(item: dict[str, Any], key: str) -> str:
+    return re.sub(r"\s+", "", str(item.get(key, "") if item.get(key) is not None else "")).strip("。；，：")
+
+
+def _whole(item: dict[str, Any], key: str, unit: str) -> int:
+    text = _field(item, key).lstrip("+-").removesuffix(unit)
+    return read_number(text) if text else 0
+
+
+def daily_line(item: dict[str, Any], fixed: Iterable[tuple[str, str]] = ()) -> tuple[str, str]:
+    """``(line, what is wrong)`` for one row a model has given; ``fixed`` are the author's own days."""
+    kind, what, day = (_field(item, key) for key in ("kind", "what", "day"))
+    if not 0 < len(what) <= 30 or _first(day) is None:
+        return "", f"daily 里“{what or kind}”要写明是什么，day 写到几月几日"
+    if kind == "周期":
+        every = _whole(item, "step", "天")
+        if not 2 <= every <= 60:
+            return "", f"daily 里“{what}”的 step 写隔几天来一回，2 到 60"
+        words = {what[place:place + 2] for place in range(len(what) - 1)}
+        # The day the author has named for it is one of its days, whatever the model counted.
+        day = next((
+            named for named, event in fixed
+            if _first(named) and any(word in event for word in words) and (days_between(named, day) or 0) % every
+        ), day)
+        return f"{what}：每{_count(every)}天一回，{day}是其中一回", ""
+    if kind == "时刻":
+        value, step, often = _field(item, "value"), _whole(item, "step", "刻"), _whole(item, "times", "回")
+        if _start(value) is None or not 1 <= step <= 48:
+            return "", f"daily 里“{what}”的 value 写到刻，例如“午时三刻”，step 写每天推几刻"
+        way = "前" if _field(item, "step").startswith("-") else "后"
+        return f"{what}：{day}在{value}，每天往{way}推{_count(step)}刻" + (f"，一昼夜{_count(often)}回" if 1 < often <= 4 else ""), ""
+    if kind != "数目":
+        return "", f"daily 里“{what}”的 kind 只能写 时刻、数目、周期"
+    day2, first, last = _field(item, "day2"), _FIGURE.match(_field(item, "value")), _FIGURE.match(_field(item, "value2"))
+    if not first or not last or first["unit"] != last["unit"] or (days_between(day, day2) or 0) <= 0 or _first(day2) is None:
+        return "", f"daily 里“{what}”的 value 和 value2 写成数目加同一个单位，day2 是 day 以后的一天，写到几月几日"
+    return (
+        f"{what}：{day}是{_count(read_number(first['value']))}{first['unit']}，"
+        f"一天天变到{day2}的{_count(read_number(last['value']))}{last['unit']}"
+    ), ""
+
+
+def against_author(lines: Iterable[str], shifts: Iterable[ClockShift]) -> dict[str, str]:
+    """``{line: why}`` for hours and gaps that contradict a distance the author names: 历上未时三刻，真的早一个多时辰."""
+    text, wrong = "；".join(lines), {}
+    for shift in shifts:
+        hours = [match for match in _HOUR.finditer(text) if shift.day and days_between(match["day"], shift.day) == 0]
+        for match in hours:
+            time = clock_times(match["value"])[0][0]
+            if not shift.fits(time):
+                wrong[match[0]] = (
+                    f"daily 里“{match['what']}”{match['day']}写成{match['value']}，和作者写的“{shift.time.text}、"
+                    f"{'早' if shift.early else '晚'}{shift.said}”对不上：不是{shift.time.text}，就该在{shift.span}"
+                )
+        for match in _AMOUNT.finditer(text):
+            if match["unit"] != "刻" or not _AGAINST.search(match["what"]) or not shift.day or days_between(match["day2"], shift.day) != 0:
+                continue
+            quarters = read_number(match["value2"])
+            if not shift.low - QUARTER <= quarters * QUARTER <= shift.high + QUARTER:
+                wrong[match[0]] = (
+                    f"daily 里“{match['what']}”{match['day2']}写成{match['value2']}刻，作者写的是{shift.said}，"
+                    f"该在{_count(-(-shift.low // QUARTER))}刻到{_count(shift.high // QUARTER)}刻之间"
+                )
+                continue
+            away = [abs((_start(hour["value"]) or 0) - shift.time.start) // QUARTER for hour in hours if hour[0] not in wrong]
+            if away and all(gap and abs(gap - quarters) > 1 for gap in away):
+                wrong[match[0]] = (
+                    f"daily 里“{match['what']}”{match['day2']}写成{match['value2']}刻，可照“{hours[0]['what']}”那一条"
+                    f"和作者写的{shift.time.text}，差的是{_count(away[0])}刻，改成一样"
+                )
+    return wrong
+
+
+def correct_spans(text: str) -> str:
+    """五月初三到八月十八共一百零四天 with the number the calendar of the book gives."""
+    dates = [(date, start, end) for date, start, end in find_dates(text) if date.exact]
+    for (left, start, end), (_right, start2, end2) in reversed(list(zip(dates, dates[1:]))):
+        said = _SPAN.match(text[end2:])
+        days = days_between(text[start:end], text[start2:end2])
+        if said and days and days > 0 and re.fullmatch(r"[起算始]{0,2}[到至]", text[end:start2]) and left.month:
+            place, over = end2 + said.start("days"), end2 + said.end("days")
+            text = text[:place] + (str(days) if said["days"].isdigit() else han_number(days)) + text[over:]
+    return text
+
+
+def _quarters(value: int, unit: str) -> str:
+    said = f"{_count(value)}{unit}"
+    if unit != "刻" or value < 9:
+        return said
+    hours, rest = divmod(value, 8)
+    return f"{said}，合{_count(hours)}个时辰{f'零{_count(rest)}刻' if rest else ''}"
+
+
+def _hours(match: re.Match[str], today: str, moved: int = 0) -> str:
+    """The times of the day it falls on, ``moved`` quarters away for a table that is out by that much."""
+    start, gap = _start(match["value"]), days_between(match["day"], today)
+    if start is None or gap is None:
+        return ""
+    step = read_number(match["step"]) * (-1 if match["way"] == "前" else 1)
+    often = max(1, read_number(match["times"]) if match["times"] else 1)
+    first = start + (gap * step + moved) * QUARTER
+    return "、".join(clock_label(hour) for hour in sorted((first + DAY // often * turn) % DAY for turn in range(often)))
+
+
+def _on(text: str, today: str) -> Iterator[tuple[str, str]]:
+    """``(what, how much it is)`` on one day, for every line of ``text`` that moves with the days."""
+    hours = list(_HOUR.finditer(text))
+    for match in hours:
+        if said := _hours(match, today):
+            yield match["what"], said
+    for match in _AMOUNT.finditer(text):
+        gap, whole = days_between(match["day"], today), days_between(match["day"], match["day2"])
+        if gap is None or not whole or gap < 0:
+            continue
+        first, last = read_number(match["value"]), read_number(match["value2"])
+        amount = round(first + (last - first) * min(gap, whole) / whole)
+        other = _AGAINST.search(match["what"])
+        table = ""
+        if other and match["unit"] == "刻" and len(hours) == 1:
+            table = f"，{other['whose']}写的是{_hours(hours[0], today, amount if other['way'] == '晚' else -amount)}"
+        yield match["what"], _quarters(amount, match["unit"]) + table
+    for match in _ROUND.finditer(text):
+        gap, every = days_between(match["day"], today), read_number(match["step"])
+        if gap is None or not every:
+            continue
+        since = gap % every
+        before, after = later_day(today, -since), later_day(today, every - since)
+        yield match["what"], "今天正是一回" if not since else "，".join(
+            f"{word}{day}" for word, day in (("上一回", before), ("下一回", after)) if day
+        )
+
+
+def on_the_day(text: str, today: str) -> str:
+    """What the moving numbers of the table come to on the day of a chapter."""
+    return "；".join(f"{what}：{said}" for what, said in _on(text, today) if said) if _first(today) else ""
+
+
+def day_by_day(text: str) -> str:
+    """The same numbers every ten days from the first day the table names to the last, for whoever plans the book."""
+    named = [match.groupdict() for pattern in (_HOUR, _AMOUNT, _ROUND) for match in pattern.finditer(text)]
+    days = [day for item in named for key in ("day", "day2") if (day := item.get(key)) and _first(day)]
+    if not days:
+        return ""
+    first = min(days, key=lambda day: days_between(days[0], day) or 0)
+    whole = max(days_between(first, day) or 0 for day in days)
+    if not whole:
+        return ""
+    lines = []
+    for match in _ROUND.finditer(text):
+        every, start = read_number(match["step"]), days_between(first, match["day"]) or 0
+        if every:
+            turns = [later_day(first, offset) for offset in range(start % every, whole + 1, every)]
+            lines.append(f"{match['what']}：{'、'.join(day for day in turns if day)}")
+    for offset in [*range(0, whole, max(ROW_DAYS, -(-whole // MOST_ROWS))), whole]:
+        if (day := later_day(first, offset)) and (moving := "；".join(
+            f"{what}：{said}" for what, said in _on(_ROUND.sub("", text), day) if said
+        )):
+            lines.append(f"{day}　{moving}")
+    return "\n".join(lines)

@@ -77,9 +77,12 @@ def character_card(
     else:
         for label, key, limit in (
             ("现状", "state", 200), ("可变外观", "appearance_state", 120), ("位置", "location", 60),
-            ("随身物品", "items", 160), ("情绪", "emotion", 60), ("目标", "goal", 140),
+            ("随身物品", "items", 160), ("情绪", "emotion", 60),
         ):
             add(label, character.get(key), limit)
+        # What the whole book is about is nothing he can want on its first morning.
+        first = character.get("first_goal") if chapter_number == 1 else ""
+        add("这时候想的" if first else "目标", first or character.get("goal"), 140)
     add("开篇所知", character.get("knowledge_baseline") or character.get("knowledge"), 200)
     ledger = pick_ledger([
         item for item in character.get("knowledge_ledger", []) or []

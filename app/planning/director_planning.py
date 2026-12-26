@@ -67,6 +67,7 @@ from app.planning.beats import (
     told_before,
     volume_ledger,
 )
+from app.planning.card_answers import settle_card_answers
 from app.planning.core_facts import settle_bible
 from app.planning.danger import let_him_think
 from app.planning.first_knowledge import settle_first_knowledge
@@ -78,6 +79,7 @@ from app.planning.scales import settle_scales
 from app.planning.schedule import consequences, told_too_early
 from app.planning.sides import names_of
 from app.planning.written import standing, volume_text
+from app.planning.volume_agree import agree_volumes
 from app.planning.volume_checks import CONTRACT_TEXTS, DETAIL_LISTS, record_notes, revise_step, volume_scope
 from app.planning.prompts import (
     DIRECTOR_CHAPTER_ROUTE_PROMPT,
@@ -94,6 +96,8 @@ from app.llm.structured_output import PLAN, parse_json_response
 
 # Rounds a chapter route gets when its dated beat already fixes the event.
 BEAT_ROUTE_ROUNDS = 3
+# 旧案缺页线 of the second volume has three words in five from that of the first, and the end of it besides.
+SAME_THREAD = 0.85
 
 
 @dataclass(frozen=True)
@@ -112,6 +116,8 @@ class DirectorPlanningService:
     plan_chapter_route: Callable[..., Any]
     read_routes: Callable[..., Any]
     scales: Callable[..., Any]
+    card_answers: Callable[..., Any]
+    agree_volumes: Callable[..., Any]
     full_outline: Callable[..., str]
     generate_incubator_core: Callable[..., Any]
     complete_incubator_option: Callable[..., Any]
@@ -131,6 +137,14 @@ def create_director_planning_service(
 
     async def director_scales(project: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         return await settle_scales(project, structured_completion)
+
+    async def director_card_answers(project: dict[str, Any], bible: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+        return await settle_card_answers(project, bible, structured_completion)
+
+    async def director_agree_volumes(
+        project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        return await agree_volumes(project, bible, volumes, structured_completion)
 
     def _director_master_context(project: dict[str, Any], instruction: str = "") -> str:
         narrative = project.get("narrative", {})
@@ -593,9 +607,9 @@ def create_director_planning_service(
         )
         details = result["volume_details"]
         warnings += notes + follow_early_answers(bible, scope.leaks(detail_texts(details)), specs[index])
-        for key, keep in (("turning_points", 3), ("subplots", 0)):
+        for key, keep, share in (("turning_points", 3, 0.0), ("subplots", 0, SAME_THREAD)):
             details[key], dropped = without_retelling(
-                [str(item) for item in details.get(key, [])], scope.told, scope.names, keep
+                [str(item) for item in details.get(key, [])], scope.told, scope.names, keep, share=share
             )
             warnings += [f"第 {index + 1} 卷去掉一条前面已经写过的内容：{text[:60]}" for text in dropped]
         details["must_avoid"] = let_him_think(
@@ -1089,6 +1103,8 @@ def create_director_planning_service(
         plan_chapter_route=director_plan_chapter_route,
         read_routes=director_read_routes,
         scales=director_scales,
+        card_answers=director_card_answers,
+        agree_volumes=director_agree_volumes,
         full_outline=_director_full_outline,
         generate_incubator_core=_generate_incubator_core,
         complete_incubator_option=_complete_incubator_option,

@@ -9,15 +9,21 @@ from app.planning.model import planning_constraints
 from app.planning.opening import author_block
 from app.planning.scales import _said, settle_scales
 from app.story.authority_text import render_lore
+from app.story.clock import clock_shifts
+from app.story.daily import against_author, daily_line
+from app.story.matters import render_reckoning
 from app.story.scales import SOURCE, render_scales
 
 SPEC = "计时靠铜漏和线香。官颁潮历写着八月十八大潮未时三刻到，真正的大潮会早来一个多时辰。宋九欠赌坊四十贯。"
 TABLE = {"scales": [
     {"what": "一炷线香", "is": "烧两刻"},
-    {"what": "潮每天往后推", "is": "三刻"},
-    {"what": "官历比实际晚", "is": "五月初三晚两刻，往后每十五天多晚一刻，八月十八晚九刻"},
+    {"what": "从潮房到望潮台", "is": "走两刻"},
     {"what": "一贯", "is": "一千文"},
 ]}
+FIXED = {"volumes": [], "fixed_dates": [{"date": "六月三十", "event": "四十贯到期"}, {"date": "定波七年八月十八", "event": "大潮，祭潮大典"}]}
+TIDE = {"kind": "时刻", "what": "大潮潮头", "day": "八月十八", "value": "午时初刻", "step": "3", "times": "2"}
+GAP = {"kind": "数目", "what": "官历比实际晚", "day": "五月初三", "value": "1刻", "day2": "八月十八", "value2": "11刻"}
+ROUND = {"kind": "周期", "what": "大潮", "day": "五月初三", "step": "15天"}
 
 
 def _project(**extra) -> dict:
@@ -47,7 +53,7 @@ def test_the_table_is_one_hard_world_entry_that_every_step_reads():
     entry, notes, asked = _settle(project, TABLE)
     assert "官颁潮历写着八月十八" in asked[0] and "定波七年八月十八：祭潮大典" in asked[0]
     assert (entry["source"], entry["canon"], entry["constant"], entry["keys"]) == (SOURCE, "hard", True, [])
-    assert entry["content"].startswith("一个时辰：八刻；一炷线香：烧两刻；潮每天往后推：三刻")
+    assert entry["content"].startswith("一个时辰：八刻；一炷线香：烧两刻；从潮房到望潮台：走两刻")
     assert "不能张口就说出来" in entry["content"] and "写进世界书" in notes[0]
     settled = {**project, "world_entries": [entry]}
     for text in (author_block(settled, SPEC), planning_constraints(settled), render_lore(settled, "线香", 0, 2000)):
@@ -68,7 +74,63 @@ def test_an_open_figure_is_asked_for_once_more():
     entry, _notes, _asked = _settle(_project(), open_one, open_one)
     assert "烧约两刻" in entry["content"], "one open line is no reason to have no table"
     stretch = {"scales": [*TABLE["scales"][:2], {"what": "练成一套拳", "is": "从五月初三到八月十八，一百零三天"}]}
-    assert "一百零三天" in _settle(_project(), stretch)[0]["content"], "the first answer is taken"
+    assert "一百零五天" in _settle(_project(), stretch)[0]["content"], "a stretch of days is no open figure, and the program counts it"
+
+
+def test_what_moves_with_the_days_is_counted_by_the_program():
+    entry, notes, _asked = _settle(_project(planning=FIXED), {**TABLE, "daily": [TIDE, GAP, ROUND]})
+    assert "大潮潮头：八月十八在午时初刻，每天往后推三刻，一昼夜两回；官历比实际晚：五月初三是一刻，一天天变到八月十八的十一刻" in entry["content"]
+    assert "大潮：每十五天一回，五月初三是其中一回" in entry["content"]
+    assert notes[1].startswith("天天在变的数由程序按日期算，定波七年八月十八是：大潮潮头：午时初刻、子时初刻；官历比实际晚：十一刻，合一个时辰零三刻，官历写的是丑时三刻、未时三刻")
+    project = {**_project(planning=FIXED), "world_entries": [entry], "chapters": [{"story_date": "定波七年五月初八"}]}
+    today = "大潮潮头：辰时正刻、戌时正刻；官历比实际晚：一刻，官历写的是辰时五刻、戌时五刻；大潮：上一回五月初三，下一回五月十八"
+    assert today in render_reckoning(project, 0)
+    planner = author_block(project, SPEC)
+    assert "大潮：五月初三、五月十八、六月初三" in planner and "五月十三　大潮潮头：午时三刻、子时三刻" in planner
+
+
+def test_a_moving_figure_is_held_against_the_author():
+    # Three quarters a day among the fixed measures; a tide on the author's day at an hour he rules out; a round that misses it.
+    daily_among_fixed = {"scales": [*TABLE["scales"], {"what": "潮每天往后推", "is": "三刻"}]}
+    late, small = {**TIDE, "value": "申时初刻"}, {**GAP, "value2": "4刻"}
+    missed = {**ROUND, "day": "五月初五"}
+    refused: list[str] = []
+
+    async def completion(_settings, _messages, *, validate, **_options):
+        for answer in (daily_among_fixed, {**TABLE, "daily": [late]}, {**TABLE, "daily": [small]}, {**TABLE, "daily": [{**TIDE, "day": "八月"}]}):
+            again = asyncio.create_task(settle_scales(_project(planning=FIXED), _first(answer, refused)))
+            await again
+        validate({**TABLE, "daily": [missed, late]})
+        return {**TABLE, "daily": [missed, late]}, []
+
+    def _first(answer, seen):
+        async def ask(_settings, _messages, *, validate, **_options):
+            try:
+                validate(answer)
+            except ValueError as exc:
+                seen.append(str(exc))
+            raise RuntimeError("no more")
+        return ask
+
+    async def twice(_settings, messages, *, validate, **options):
+        try:
+            validate(daily_among_fixed)
+        except ValueError:
+            pass
+        return await completion(_settings, messages, validate=validate, **options)
+
+    entry, _notes = asyncio.run(settle_scales(_project(planning=FIXED), twice))
+    assert "潮每天往后推 天天在变" in refused[0]
+    assert "不是未时三刻，就该在午时三刻到巳时三刻之间" in refused[1]
+    assert "该在八刻到十四刻之间" in refused[2] and "写到几月几日" in refused[3]
+    assert "大潮：每十五天一回，定波七年八月十八是其中一回" in entry["content"], "the author's day is one of its days"
+    assert "申时初刻" not in entry["content"], "a line that contradicts the author is left out in the end"
+
+
+def test_two_lines_of_the_table_must_agree_with_each_other():
+    lines = [daily_line(TIDE)[0], daily_line({**GAP, "value2": "8刻"})[0]]
+    assert "差的是十一刻" in next(iter(against_author(lines, clock_shifts(SPEC)).values()))
+    assert against_author([lines[0], daily_line(GAP)[0]], clock_shifts(SPEC)) == {}
 
 
 @pytest.mark.parametrize("answer", [

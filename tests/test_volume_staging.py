@@ -254,6 +254,16 @@ def test_details_drop_what_the_first_volume_already_finished():
     assert result["subplots"] == ["豆子学会看潮"] and len(result["turning_points"]) == 3 and "去掉一条" in warnings[-1]
 
 
+def test_a_thread_that_goes_on_is_no_repetition():
+    """旧案缺页线 of volume two was struck out for sounding like that of volume one, and with it the end of the matter."""
+    before = "旧案缺页线：宋九翻旧潮簿发现定波四年八月缺三页，钟四娘绳结与周怀安藏页并进，本卷确认缺页但不知内容与去向。"
+    after = "旧案缺页线：钟四娘绳结与周怀安藏页并进，崔守拙指认后周怀安交出藏页，旧案重审。"
+    names = {"宋九", "钟四", "四娘", "崔守", "守拙"}
+    assert without_retelling([after], told_sentences([{"subplots": [before]}]), names, 0)[0] == []
+    assert without_retelling([after], told_sentences([{"subplots": [before]}]), names, 0, share=0.85)[0] == [after]
+    assert without_retelling([before], told_sentences([{"subplots": [before]}]), names, 0, share=0.85)[0] == []
+
+
 def test_what_only_the_climax_brings_about_is_kept_out_of_the_way_there():
     project, asked = _project(fixed_dates=[{"date": "八月十八", "event": "大潮"}]), []
     bible = {

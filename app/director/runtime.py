@@ -41,6 +41,8 @@ DEPENDENCY_NAMES = {
     "director_plan_chapter_route": "director_plan_chapter_route",
     "director_read_routes": "director_read_routes",
     "director_scales": "director_scales",
+    "director_card_answers": "director_card_answers",
+    "director_agree_volumes": "director_agree_volumes",
     "director_seed_brief": "director_seed_brief",
     "director_seed_cast": "director_seed_cast",
     "director_seed_world": "director_seed_world",

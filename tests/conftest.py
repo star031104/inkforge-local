@@ -42,14 +42,25 @@ def _guard_real_data_directory():
 
 
 @pytest.fixture(autouse=True)
-def _no_table_of_measures(monkeypatch):
-    """Every run of the director asks for it first, from a real endpoint; tests about it set their own."""
+def _no_reading_beside_the_steps(monkeypatch):
+    """Every run of the director asks a real endpoint for the table of measures and reads cards and volumes over once more.
+
+    Tests about these steps set their own.
+    """
     from app.api import container
 
-    async def nothing(_project):
+    async def no_table(_project):
         return None, []
 
-    monkeypatch.setattr(container, "director_scales", nothing)
+    async def no_cards(_project, _bible):
+        return [], []
+
+    async def same_volumes(_project, _bible, volumes):
+        return volumes, []
+
+    monkeypatch.setattr(container, "director_scales", no_table)
+    monkeypatch.setattr(container, "director_card_answers", no_cards)
+    monkeypatch.setattr(container, "director_agree_volumes", same_volumes)
     yield
 
 

@@ -67,6 +67,14 @@ def former_name(project: dict[str, Any]) -> str:
     ), "")
 
 
+def taken_over(project: dict[str, Any]) -> str:
+    """The one whose life he goes on with, whether his card carries that name or his own; ``""`` for anybody else."""
+    author = _author(project)
+    return former_name(project) or next((
+        name for name in names_of(lead_of(project)) if len(name) > 1 and re.search(_FORMER.format(name=re.escape(name)), author)
+    ), "")
+
+
 def identity_fact(project: dict[str, Any]) -> dict[str, Any] | None:
     """Who knows whom in such a book, for the list of what must not be turned around."""
     name = former_name(project)

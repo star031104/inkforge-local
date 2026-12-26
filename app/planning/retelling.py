@@ -95,15 +95,26 @@ def repeat_notes(found: list[str], limit: int = 8) -> list[str]:
     ]
 
 
-def without_retelling(items: list[str], told: list[str], ignore: set[str], keep: int) -> tuple[list[str], list[str]]:
-    """``(kept, dropped)`` list entries; at least ``keep`` entries always stay."""
+def without_retelling(
+    items: list[str], told: list[str], ignore: set[str], keep: int, *, share: float = 0.0
+) -> tuple[list[str], list[str]]:
+    """``(kept, dropped)`` list entries; at least ``keep`` entries always stay.
+
+    ``share`` asks for more than the usual overlap: a thread that goes on
+    under its old name repeats half of its words and still says how it ends.
+    """
     dropped: list[str] = []
     kept = list(items)
+    known = [_words(sentence, ignore) for sentence in told]
     for item in items:
         if len(kept) <= keep:
             break
         sentences = [part for part in _SENTENCE.findall(item) if part.strip()]
-        repeated = [part for part in sentences if retold([part], told, ignore) == [part.strip()]]
+        repeated = [
+            part for part in sentences if (
+                _covered(part, known, ignore, CLAUSE_WORDS, share) if share else retold([part], told, ignore) == [part.strip()]
+            )
+        ]
         if sentences and len(repeated) == len(sentences):
             kept.remove(item)
             dropped.append(item)

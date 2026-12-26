@@ -98,7 +98,7 @@ def author_block(project: dict[str, Any], seed: Any, cloud: int = 8000, local: i
         return ""
     # Models know the old hours by heart and still count them wrong.
     sums = shifted_notes(text)
-    facts, scales = render_core_facts(project), render_scales(project)
+    facts, scales = render_core_facts(project), render_scales(project, days=True)
     return (
         "【作者原文（最高依据；与下面任何摘要不一致时，以这里为准）】\n" + text
         + (f"\n（时刻换算，已经算好，直接照用：{'；'.join(sums)}）" if sums else "")

@@ -7,6 +7,7 @@ from app.director.incubator import _director_project_from_option
 from app.planning.author_facts import drop_dated_events
 from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.read_through import _limits
+from app.story.authority_text import character_card
 from app.story.epistemics import render_epistemic_context
 
 SEED = "孟川醒来时成了书手宋九，二十三岁。宋九是被人推下望潮台的。崔守拙六十四岁，看见了是谁推的，却一直不说。那年的潮簿缺了三页。"
@@ -19,7 +20,8 @@ CARDS = [
     {"name": "崔守拙", "role": "守台人", "knowledge": "知道是谁推的宋九；知道鼓灯规矩"},
 ]
 ANSWER = {"people": [
-    {"name": "宋九", "knows": "自己是水文观测员孟川；醒来时右手两指断了，躺在潮房里", "later": ["有人推了他：崔守拙后来说出来", "潮簿缺三页：翻旧簿时发现", ""]},
+    {"name": "宋九", "knows": "自己是水文观测员孟川；醒来时右手两指断了，躺在潮房里", "later": ["有人推了他：崔守拙后来说出来", "潮簿缺三页：翻旧簿时发现", ""],
+     "goal": "先弄清自己在哪里", "state": "右手两指断了，躺在一间堆满簿子的屋里"},
     {"name": "崔守拙", "knows": "知道是谁推的宋九；知道鼓灯规矩", "later": []},
 ]}
 
@@ -43,6 +45,70 @@ def test_what_the_lead_is_to_find_out_leaves_his_card():
     assert cards[0]["learns_later"] == ["有人推了他：崔守拙后来说出来", "潮簿缺三页：翻旧簿时发现"]
     assert cards[1]["knowledge"] == CARDS[1]["knowledge"], "the old man did see it"
     assert len(notes) == 1 and "《宋九》还不知道：有人推了他" in notes[0] and "崔守拙》" not in notes[0]
+
+
+def test_a_man_in_another_mans_life_has_nothing_from_hearsay():
+    """欠赌坊四十贯，六月三十到期 stood on his card; so nobody had to tell him, and the reader heard of it out of the blue."""
+    seed = (
+        "孟川是水文站观测员，在潮位站干了十四年。六年前他晚报二十分钟，同事老梁没能撤下来。"
+        "他醒来时成了临潮府潮房的书手宋九，欠赌坊四十贯，人人都当他是混日子的。私自推算潮时都叫私潮，查实杖八十。"
+    )
+    units = [{"id": number, "section": "", "text": text + "。"} for number, text in enumerate(seed.rstrip("。").split("。"), start=1)]
+    facts = {**FACTS, "units": units, "people": [{"name": "孟川", "aliases": ["宋九"], "on_stage": True, "ids": [1, 3], "hidden_ids": [2]}]}
+    card = {
+        "name": "孟川", "aliases": ["宋九"], "role": "主角", "knowledge": "欠赌坊四十贯；私潮是罪", "goal": "还清欠账，查清旧潮簿", "state": "欠赌坊四十贯",
+        "secrets": "他是水文站观测员，六年前晚报二十分钟。原来的宋九是被人推下来的；人人都当他是混日子的。",
+    }
+    now = {"goal": "先弄清这是哪里", "state": "躺在一堆簿子中间，右手两指肿得发紫"}
+    lived = [{"fact": "在潮位站干了十四年", "how": "经历"}, {"fact": "六年前晚报二十分钟，老梁没撤下来", "how": "经历"}]
+    right = [*lived, {"fact": "右手两指断了，躺在一间堆满簿子的屋里", "how": "眼前"}]
+    wrong = [
+        *right, {"fact": "醒来成了书手宋九", "how": "经历"}, {"fact": "欠赌坊四十贯", "how": "眼前"},
+        {"fact": "私自推算潮时要杖八十", "how": "经历"}, {"fact": "人人当他混日子", "how": "听说"},
+    ]
+    refused: list[str] = []
+
+    def settle(*answers):
+        async def completion(_settings, messages, *, validate, **_options):
+            assert "孟川在第一个场面里才成了宋九" in messages[-1]["content"]
+            for number, knows in enumerate(answers, start=1):
+                answer = {"people": [{"name": "孟川", "knows": knows, "later": ["谁推的他：守台人后来说"], **now}]}
+                try:
+                    validate(answer)
+                    return answer, []
+                except ValueError as exc:
+                    refused.append(str(exc))
+                    if number == len(answers):
+                        raise
+            raise AssertionError
+
+        return asyncio.run(settle_first_knowledge({"settings": {}}, {"seed": seed}, [card], facts, completion))[0][0]
+
+    known = "在潮位站干了十四年；六年前晚报二十分钟，老梁没撤下来；右手两指断了，躺在一间堆满簿子的屋里"
+    assert settle(right)["knowledge"] == known and refused == []
+    settled = settle(wrong, right)
+    assert settled["knowledge"] == known and settled["secrets"] == "他是水文站观测员，六年前晚报二十分钟。"
+    assert (settled["first_goal"], settled["state"], settled["goal"]) == (now["goal"], now["state"], card["goal"])
+    for fact in ("醒来成了书手宋九", "欠赌坊四十贯", "私自推算潮时要杖八十", "人人当他混日子"):
+        assert fact in refused[0]
+    assert "十四年" not in refused[0] and "右手" not in refused[0]
+    kept = settle(wrong, wrong)
+    assert kept["knowledge"] == known, "asked for twice in vain, the program takes it out"
+    assert kept["learns_later"][:2] == ["醒来成了书手宋九：先要听人说起或亲眼看见", "欠赌坊四十贯：先要听人说起或亲眼看见"]
+    assert kept["learns_later"][-1] == "谁推的他：守台人后来说"
+    old_form = "在潮位站干了十四年；欠赌坊四十贯；人人都当他是混日子的"
+    assert settle(old_form, old_form)["knowledge"] == "在潮位站干了十四年", "one line with semicolons is taken apart"
+    nothing = settle("欠赌坊四十贯", "欠赌坊四十贯")
+    assert nothing["knowledge"].startswith("只记得自己原来的事") and nothing["learns_later"][0].startswith("欠赌坊四十贯：")
+    # A wish and a state that come from the other man's life are asked for again, then set aside.
+    refused.clear()
+    now.update(goal="还清赌坊四十贯，在潮房站稳", state="欠赌坊四十贯，六月三十到期")
+    kept = settle(right, right)
+    assert "goal 写孟川那一刻想的事" in refused[0] and "state 只写孟川那一刻身上" in refused[0]
+    assert kept["first_goal"].startswith("先弄清楚自己在哪里") and kept["state"] == card["state"]
+    first, later = character_card(kept, 1), character_card(kept, 2)
+    assert "这时候想的：先弄清楚自己在哪里" in first and "查清旧潮簿" not in first
+    assert "目标：还清欠账，查清旧潮簿" in later
 
 
 @pytest.mark.parametrize("answer", [{"people": ANSWER["people"][:1]}, {"people": [{**ANSWER["people"][0], "knows": ""}, ANSWER["people"][1]]}])

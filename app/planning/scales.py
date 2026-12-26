@@ -20,11 +20,13 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_SCALES_PROMPT
+from app.story.clock import clock_shifts
+from app.story.daily import against_author, correct_spans, daily_line, on_the_day
 from app.story.scales import SOURCE, TITLE, UNKNOWN, scales_entry
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
-FEWEST, MOST = 3, 10
+FEWEST, MOST, MOST_DAILY = 3, 10, 5
 WHAT_LENGTH, IS_LENGTH = 30, 70
 SAID, SAID_CHARS, WORLD_CHARS = 24, 2400, 3000
 _NUMBER = r"[\d〇一二两三四五六七八九十百千半]+"
@@ -40,19 +42,31 @@ _OPEN = re.compile(
     rf"大概|左右|上下|不等|若干|约(?={_NUMBER})|[几数][十百]?[刻里步天日夜文贯]"
     rf"|(?<![初月第\d〇一二两三四五六七八九十百千半]){_NUMBER}(?:到|至|或|～|~|—){_NUMBER}(?!月)"
 )
+# 每日迟三刻 among the fixed measures would leave the counting to every chapter after all.
+_MOVES = re.compile(r"(?:每[天日夜]|逐[日天]|一天天|往后每)[^，。；]{0,6}(?:推|迟|晚|早|提前|[加减增多少差])")
 _TEXT = {"type": "string"}
+_DAILY_KEYS = ("kind", "what", "day", "value", "step", "times", "day2", "value2")
 SCALES_SCHEMA = object_schema({
     "scales": {"type": "array", "items": object_schema({"what": _TEXT, "is": _TEXT}, ["what", "is"])},
-})
+    "daily": {"type": "array", "items": object_schema(dict.fromkeys(_DAILY_KEYS, _TEXT), ["kind", "what", "day"])},
+}, ["scales"])
 
 
 def _rows(result: dict[str, Any]) -> list[tuple[str, str]]:
     rows = []
     for item in result.get("scales") or []:
-        what, comes_to = (str(item.get(key, "") or "").strip(" 。；：") for key in ("what", "is"))
+        what, comes_to = (correct_spans(str(item.get(key, "") or "").strip(" 。；：")) for key in ("what", "is"))
         if what and len(what) <= WHAT_LENGTH and len(comes_to) <= IS_LENGTH and _NUMERAL.search(comes_to):
             rows.append((what, comes_to))
     return rows[:MOST]
+
+
+def _daily(result: dict[str, Any], fixed: list[tuple[str, str]], author: str) -> tuple[list[str], list[str]]:
+    """``(lines, what is wrong)`` of what moves with the days; a line that contradicts the author is left out."""
+    given = [daily_line(item, fixed) for item in result.get("daily") or [] if isinstance(item, dict)]
+    lines = list(dict.fromkeys(line for line, _wrong in given if line))[:MOST_DAILY]
+    against = against_author(lines, clock_shifts(author))
+    return [line for line in lines if line not in against], [*(wrong for _line, wrong in given if wrong), *against.values()]
 
 
 def _texts(project: dict[str, Any]) -> Iterator[tuple[int, str]]:
@@ -97,9 +111,12 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
     """``(world entry, notes)``.  Never stops the run: a book without the table is planned as before."""
     if scales_entry(project):
         return None, []
-    dates = "\n".join(
-        f"- {item.get('date')}：{item.get('event')}" for item in project.get("planning", {}).get("fixed_dates", []) or [] if isinstance(item, dict)
-    )
+    fixed = [
+        (str(item.get("date", "")), str(item.get("event", "")))
+        for item in project.get("planning", {}).get("fixed_dates", []) or [] if isinstance(item, dict)
+    ]
+    dates = "\n".join(f"- {day}：{event}" for day, event in fixed)
+    author = str(project.get("production_spec", "") or project.get("premise", ""))
     world, said, tries = _world(project), _said(project), 0
 
     def validate(result: dict[str, Any]) -> None:
@@ -110,9 +127,16 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
         rows = _rows(result)
         if result["scales"] and len(rows) < FEWEST:
             raise ValueError(f"能用的不到 {FEWEST} 条：what 不超过 {WHAT_LENGTH} 字，is 不超过 {IS_LENGTH} 字，is 里要有数目")
+        if tries > 1:
+            return
         # Asked for once more; a table with one open line is still better than none.
-        if tries == 1 and (vague := [what for what, comes_to in rows if _OPEN.search(comes_to)]):
-            raise ValueError(f"{'、'.join(vague[:4])} 没有写死：只写一个数，不写大约、几、一到两")
+        wrong = _daily(result, fixed, author)[1]
+        if vague := [what for what, comes_to in rows if _OPEN.search(comes_to)]:
+            wrong.append(f"{'、'.join(vague[:4])} 没有写死：只写一个数，不写大约、几、一到两")
+        if moving := [what for what, comes_to in rows if _MOVES.search(f"{what}{comes_to}")]:
+            wrong.append(f"{'、'.join(moving[:4])} 天天在变，从 scales 里拿掉，写进 daily")
+        if wrong:
+            raise ValueError("；".join(wrong))
 
     try:
         result, _warnings = await completion(
@@ -120,25 +144,30 @@ async def settle_scales(project: dict[str, Any], completion: Completion) -> tupl
             [
                 {"role": "system", "content": DIRECTOR_SCALES_PROMPT},
                 {"role": "user", "content": "\n\n".join(part for part in (
-                    author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
+                    author_block(project, author, 9000, 2600),
                     f"【世界书】\n{world}" if world else "",
                     f"【作者定下的日期】\n{dates}" if dates else "",
                     f"【已经写进规划或正文的说法，先写的在前】\n{said}" if said else "",
                 ) if part)},
             ],
-            temperature=0.1, max_tokens=1600, timeout_seconds=240, workload="planning", schema=SCALES_SCHEMA,
+            temperature=0.1, max_tokens=2200, timeout_seconds=240, workload="planning", schema=SCALES_SCHEMA,
             validate=validate, think=PLAN,
         )
     except Exception as exc:  # noqa: BLE001 - every chapter can still be planned
         return None, [f"全书的尺度没有定下来，照原来的设定继续：{str(exc)[:120]}"]
-    rows = _rows(result)
-    if not rows:
+    daily, _wrong = _daily(result, fixed, author)
+    # What the program counts from now on must not stand there a second time in words.
+    rows = [(what, comes_to) for what, comes_to in _rows(result) if not (daily and _MOVES.search(f"{what}{comes_to}"))]
+    if not rows and not daily:
         return None, ["这本书用不上统一的尺度"]
-    lines = [f"{what}：{comes_to}" for what, comes_to in rows]
+    lines = [*(f"{what}：{comes_to}" for what, comes_to in rows), *daily]
     if "时辰" in f"{project.get('production_spec', '')}{world}" and not any(what.startswith("一个时辰") for what, _is in rows):
         lines.insert(0, "一个时辰：八刻")
     entry = {
         "id": str(uuid.uuid4()), "title": TITLE, "category": "度量换算", "keys": [], "content": f"{'；'.join(lines)}。{UNKNOWN}",
         "canon": "hard", "constant": True, "enabled": True, "order": 5, "source": SOURCE,
     }
-    return entry, [f"全书的尺度已经定下，写进世界书，以后每一章照它算：{'；'.join(lines[:4])}"]
+    notes = [f"全书的尺度已经定下，写进世界书，以后每一章照它算：{'；'.join(lines[:4])}"]
+    if daily and fixed and (then := on_the_day("；".join(daily), fixed[-1][0])):
+        notes.append(f"天天在变的数由程序按日期算，{fixed[-1][0]}是：{then}")
+    return entry, notes

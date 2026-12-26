@@ -97,6 +97,8 @@ class DirectorDependencies:
     director_plan_chapter_route: Callable[[], Callable[..., Any]]
     director_read_routes: Callable[[], Callable[..., Any]]
     director_scales: Callable[[], Callable[..., Any]]
+    director_card_answers: Callable[[], Callable[..., Any]]
+    director_agree_volumes: Callable[[], Callable[..., Any]]
     director_seed_brief: Callable[[], Callable[..., Any]]
     director_seed_cast: Callable[[], Callable[..., Any]]
     director_seed_world: Callable[[], Callable[..., Any]]

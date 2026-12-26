@@ -226,7 +226,7 @@ def render_epistemic_context(
             lines.append("仅可当作猜测：" + "；".join(suspected[-8:]))
         if current_number <= 1 and (later := [str(text).strip() for text in character.get("learns_later") or [] if str(text).strip()]):
             # From the second chapter on the ledger says what has been learned, in words of its own.
-            lines.append("这一章开始时还不知道（要用到，先写他怎么知道的）：" + "；".join(later[:6]))
+            lines.append("这一章开始时还不知道（要用到，先写他怎么知道的）：" + "；".join(later[:10]))
         if forbidden:
             lines.append("明确不可知/不可据此行动：" + "；".join(forbidden))
         character_blocks.append("\n".join(lines))

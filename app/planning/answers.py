@@ -125,11 +125,13 @@ def with_fates(ending: str, fates: Iterable[tuple[list[str], str]]) -> str:
     ``fates`` are ``(names of one person, what becomes of them)``.
     """
     sentences = _ENDED.findall(ending)
-    missing = [
-        f"{(text or f'{names[0]}为自己做过的事受到追究').rstrip('。；！？')}。"
-        for names, text in fates if not any(name in ending for name in names)
-    ]
-    return "".join([*sentences[:1], *dict.fromkeys(missing), *sentences[1:]])
+    # Two answers about one man each say what becomes of him; he is punished once, and the fuller sentence stays.
+    missing: dict[str, str] = {}
+    for names, text in fates:
+        if not any(name in ending for name in names):
+            missing[names[0]] = max(missing.get(names[0], ""), text or "", key=len)
+    told = [f"{(text or f'{name}为自己做过的事受到追究').rstrip('。；！？')}。" for name, text in missing.items()]
+    return "".join([*sentences[:1], *told, *sentences[1:]])
 
 
 def _fates(people: Any, truth: str, aliases: dict[str, list[str]]) -> list[tuple[list[str], str]]:

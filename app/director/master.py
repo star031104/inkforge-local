@@ -29,6 +29,8 @@ def install(ctx: DirectorContext) -> None:
     director_plan_chapter_route = ctx.director_plan_chapter_route
     director_read_routes = ctx.director_read_routes
     director_scales = ctx.director_scales
+    director_card_answers = ctx.director_card_answers
+    director_agree_volumes = ctx.director_agree_volumes
     director_volume_beats = ctx.director_volume_beats
     _director_event = ctx._director_event
     _save_director_task = ctx._save_director_task
@@ -58,6 +60,17 @@ def install(ctx: DirectorContext) -> None:
             for warning in bible_warnings:
                 _director_event(task, warning, "warning")
             task = _save_director_task(task, "全书故事圣经已保存", "success")
+
+        if not task.get("cards_agreed"):
+            # The cards were written before anybody had decided who did it.
+            _save_director_task(task, "全书规划 1/3：正在拿定下来的谜底核对人物卡")
+            characters, card_notes = await director_card_answers(project, bible)
+            if characters:
+                project = store.save(project["id"], {**project, "characters": characters}, reason="director-card-answers")
+            task["cards_agreed"] = True
+            for note in card_notes:
+                _director_event(task, note, "success" if characters else "warning")
+            task = _save_director_task(task)
 
         contracts = task.get("master_contracts")
         if not isinstance(contracts, list):
@@ -151,6 +164,14 @@ def install(ctx: DirectorContext) -> None:
                 f"第 {index + 1} 卷详细蓝图已保存（{len(expanded)}/{len(specs)}）",
                 "success",
             )
+
+        if not task.get("volumes_agreed"):
+            _save_director_task(task, "全书规划 3/3：正在把各卷连起来通读，找漏底和自相矛盾的地方")
+            expanded, agree_notes = await director_agree_volumes(project, bible, expanded)
+            task["master_volumes"], task["volumes_agreed"] = expanded, True
+            for note in agree_notes:
+                _director_event(task, note, "success" if "已改正" in note else "warning")
+            task = _save_director_task(task)
 
         raw_planning = {
             **bible,
