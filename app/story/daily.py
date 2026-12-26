@@ -440,6 +440,14 @@ def _amounts(text: str, today: str) -> Iterator[tuple[re.Match[str], int]]:
         yield match, read_number(match["value"])
 
 
+def gaps_on(text: str, today: str) -> list[tuple[str, int, str]]:
+    """``(what, how much, the same in words)`` on one day, for every two tables whose distance is another one each day."""
+    return [
+        (match["what"], amount, f"{_count(amount)}{match['unit']}") for match, amount in _amounts(text, today)
+        if match.re is _AMOUNT and _AGAINST.search(match["what"])
+    ]
+
+
 def _on(text: str, today: str) -> Iterator[tuple[str, str]]:
     """``(what, how much it is)`` on one day, for every line of ``text`` that moves with the days."""
     hours = list(_HOUR.finditer(text))

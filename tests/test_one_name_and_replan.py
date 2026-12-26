@@ -255,7 +255,9 @@ def test_chapters_do_not_all_begin_with_the_calendar():
     note = opening_note(book(*dated), 3)
     assert "都是先报日子、时辰再开场" in note and "第2章「封条是从中间撕开的" in note and "第一句不报日子" in note
     other = opening_note(book("“你敢照实抄？”", dated[0], dated[1]), 3)
-    assert "都是先报日子" not in other and other.endswith("这一章换一种开法。")
+    assert "先报日子" not in other and other.endswith("这一章换一种开法。")
+    again = opening_note(book("“你敢照实抄？”", dated[1], dated[0]), 3)
+    assert again.startswith("上一章是先报日子、时辰再开场") and "第一句不报日子" in again, "not twice in a row"
     assert opening_note(book(dated[0]), 1) == "", "one chapter makes no habit"
     for line in ("五月廿三辰时，宋九到闸口时", "第三天夜里，风停了", "十六日傍晚", "次日清晨", "清早，窗纸刚透白", "六月初二清早"):
         assert "都是先报日子" in opening_note(book(line, line), 2), line

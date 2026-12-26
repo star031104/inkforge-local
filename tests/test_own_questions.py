@@ -14,6 +14,7 @@ from app.planning.own_questions import (
     came,
     exposed,
     foretold,
+    growing,
     left_out,
     others,
     own_deed,
@@ -233,6 +234,41 @@ def test_the_others_see_in_him_the_man_he_has_become():
     assert [item["key"] for item in asks([woke, _beat(2, "五月初五", "豆子挂灯")])] == ["taken_for"]
 
 
+TABLE = "一个时辰：八刻；涨潮：八月十八在午时初刻，每天往后推三刻，一昼夜两回；官颁潮历比实际晚：六月三十是三刻，一天天变到八月十八的十一刻。"
+SUMMER = [
+    _beat(3, "五月十三", "他翻旧簿，见历年官历比实潮渐晚"),
+    _beat(8, "六月廿三", "他拿铜漏和线香双记，误差比头回小"),
+    _beat(9, "六月三十", "廖三来收四十贯"),
+    _beat(10, "七月初十", "水比官历早，比他说的晚两刻"),
+]
+
+
+def test_somebody_sees_that_two_tables_drift_apart():
+    """The calendar was one quarter late in May and eleven in August, and nobody in thirty chapters noticed it grow."""
+    asked = growing(SUMMER, TABLE, "八月十八")
+    assert asked["key"] == "growing" and asked["code"] == "9.event" and "within" not in asked, "two quarters are nothing to stumble over"
+    assert "“官颁潮历比实际晚”天天在变：五月十三是一刻，到第9章这一天是三刻（往后第10章五刻），到八月十八是十一刻" in asked["ask"]
+    for said in ("他把五月和六月的数一比，官历一天比一天晚", "两本越往后差得越多", "他看出差数在变大"):
+        assert growing([*SUMMER[:3], _beat(10, "七月初十", said)], TABLE, "八月十八") is None, said
+        assert growing(SUMMER[2:], TABLE, "八月十八", [_beat(3, "五月十三", "", reader_learns=said)]) is None, "told in the volume before"
+    for beside in ("误差越来越小", "差役越来越多", "他逐日补齐实测的日子", "每天早晚多测一回"):
+        assert growing([*SUMMER[:3], _beat(10, "七月初十", beside)], TABLE, "八月十八"), beside
+    assert growing(SUMMER[:2], TABLE) is None and growing([], TABLE) is None and growing(SUMMER, "一个时辰：八刻") is None
+    assert growing(SUMMER, TABLE.replace("六月三十是三刻，一天天变到八月十八的十一刻", "天天都是八刻")) is None, "nothing grows"
+
+
+def test_the_next_volume_is_asked_when_the_first_has_not_told_it():
+    project = _project()
+    project["world_entries"] = [{"id": "w", "title": "尺度", "content": TABLE, "source": "scales", "enabled": True}]
+    first, second = project["planning"]["volumes"]
+    asks = sheet_reading(project, second, [], volume_duties(project, second))[1].asks
+    rows = [_beat(7, "八月初一", "塘脚塌了"), _beat(8, "八月初二", "裴让之封存缺页")]
+    first["beats"] = [_beat(1, "五月初三", "他醒来")]
+    assert [(item["key"], item["code"]) for item in asks(rows)] == [("growing", "7.event")]
+    first["beats"].append(_beat(6, "七月廿六", "他看出官历一天比一天晚"))
+    assert asks(rows) == []
+
+
 def test_the_volumes_around_are_looked_at():
     project = _project()
     first, second = project["planning"]["volumes"]
@@ -295,6 +331,7 @@ def test_the_questions_name_no_book():
             *foretold([_beat(5, "", "庚劝辛躲"), _beat(6, "", "壬")]), remnant([_beat(5, "", "只认出残字"), _beat(6, "", "念残文")], [], []),
             remnant([_beat(6, "", "念残文")], ["只认出残字"], []),
             taken_for([_beat(1, "", "庚醒来")], {"lead": "庚", "name": "辛", "line": ""}),
+            growing([_beat(1, "五月初三", "甲"), _beat(2, "六月初三", "乙")], "甲表比乙表晚：五月初三是一刻，一天天变到六月初三的九刻", "六月初三"),
         ) for text in question.values()
     )
     assert not re.search("潮|塘|鼓|知府|书手|账|调查|证据|证物", texts)

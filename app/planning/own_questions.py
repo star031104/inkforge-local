@@ -25,6 +25,12 @@ The sixth belongs to the first page of a book whose lead wakes up as somebody
 else.  Asked where the man had gone whose life he leads, the author had the
 others say that the old one never woke, and call the lead by his name in the
 same breath.
+
+The seventh is asked when the measures of the book let two tables drift apart
+day by day.  The calendar was one quarter late in May and eleven in August; the
+lead measured all summer, and in no line of thirty did he or anybody else see
+the distance grow.  To the reader, one quarter in the fourth chapter and five
+in the tenth are a slip of the author's.
 """
 from __future__ import annotations
 
@@ -36,8 +42,10 @@ from app.planning.doubts import Row, chapter_of
 from app.planning.schedule import Finale
 from app.story.cast import names_of
 from app.story.crossing import crossing, waking
+from app.story.daily import gaps_on
 from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
+from app.story.scales import render_scales
 
 Question = dict[str, str]
 
@@ -53,7 +61,14 @@ _REMNANT = re.compile(r"残(?:页|迹|文|字|卷|片|稿|信|图|本|册|简|�
 # 三十一个名字, 三十一人: what he reads off it is counted or named.
 _READ_OFF = re.compile(r"名字|姓名|名单|[十百千][一二三四五六七八九十百]*(?:人|个|户|名|结)")
 _SENTENCE = re.compile(r"[^，；;。！？\n]+")
+# 一天比一天晚, 越差越多: somebody sees that a distance grows.  误差越来越小 is about how well he measures.
+_GROWS = re.compile(
+    r"一[天日]比一[天日]|(?<![天色])越来越|越[^，。；来]{1,6}越|日[渐益]|(?:逐日|天天|日日|每[天日])[^，。；]{0,3}?[多添加又]|[拉变加扩][大宽]"
+)
+_APART = re.compile(r"(?<!误)差(?![役事人遣官使])|早(?![晚上起饭间])|(?<![早夜今昨当每])晚(?![上饭间])")
 QUOTE, TORN, FORETOLD = 40, 110, 2
+# One quarter and two are nothing anybody would stumble over.
+CLEARLY = 2
 # So many characters of other people's business may stand in front of what the lead does in the last chapter.
 BEHIND = 40
 
@@ -268,6 +283,45 @@ def remnant(items: list[dict[str, Any]], before: list[str], after: list[str]) ->
     )
 
 
+def _told(row: dict[str, Any]) -> str:
+    return "。".join(str(row.get(key, "") or "") for key in ("event", "gain", "reader_learns"))
+
+
+def _grows(text: str) -> bool:
+    return any(_GROWS.search(clause) and _APART.search(clause) for clause in _CLAUSE.findall(text))
+
+
+def growing(items: list[dict[str, Any]], table: str, last: str = "", before: list[dict[str, Any]] | None = None) -> Question | None:
+    """Who sees that two tables lie further apart from day to day, asked where the reader meets a figure clearly unlike the first.
+
+    ``table`` holds the measures of the book, ``before`` the chapters in front
+    of these, and ``last`` is the day the book runs towards.
+    """
+    rows = [*(before or []), *items]
+    first = str(rows[0].get("date", "") or "") if rows else ""
+    start = {what: (amount, said) for what, amount, said in gaps_on(table, first)}
+    if not start or any(_grows(_told(row)) for row in rows):
+        return None
+    for item in items:
+        for what, amount, said in gaps_on(table, str(item.get("date", "") or "")):
+            then, was = start.get(what, (amount, said))
+            if abs(amount - then) < CLEARLY or max(amount, then) < CLEARLY * min(amount, then) or not str(item.get("event", "") or "").strip():
+                continue
+            end = next((words for name, value, words in gaps_on(table, last) if name == what and value != amount), "") if last else ""
+            # Whoever answers may write it into a later chapter, and does not see the table.
+            on = {words: row["number"] for row in reversed(items) for name, _value, words in gaps_on(table, str(row.get("date", "") or "")) if name == what}
+            later = "、".join(f"第{number}章{words}" for words, number in sorted(on.items(), key=lambda pair: pair[1]) if number > item["number"])
+            return _about(
+                item, "growing",
+                f"“{what}”天天在变：{first.split('年')[-1]}是{was}，到第{item['number']}章这一天是{said}"
+                f"{f'（往后{later}）' if later else ''}{f'，到{last}是{end}' if end else ''}。"
+                "是谁、在哪一章看出它在变，不是量错了？他把哪两回量来的数摆在一起比，当场说了什么？",
+                "读者前面读到一个数，后面读到另一个，没有人点破，就当是写错了；要凭它推后面哪一天会怎样，也得先有人看出它天天在变。"
+                "写进量得出不一样的那一章的“事件”，半句就够：谁拿哪两回的数一比，看出差得比从前多还是少。已经写明白的，settled 照抄那半句", here=False,
+            )
+    return None
+
+
 def came(question: Question, said: str, edits: list[dict[str, str]], rows: list[Row]) -> bool:
     """Whether what happens from that chapter on tells that the thing he warned of came or stayed away.
 
@@ -296,23 +350,23 @@ def own_questions(
     lead, people = names_of(lead_of(project)), others(project)
     reasons = [str(line) for line in project.get("planning", {}).get("master", {}).get("reasons") or []]
     fixed = project.get("planning", {}).get("fixed_dates") or [{}]
-    day = str(finale.date if finale else fixed[-1].get("date", "") or "").split("年")[-1]
+    day, table = str(finale.date if finale else fixed[-1].get("date", "") or "").split("年")[-1], render_scales(project)
     volumes = [item for item in project.get("planning", {}).get("volumes") or [] if isinstance(item, dict)]
 
-    def around(items: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
-        """The events of the volumes before these chapters, and the turns of those behind them."""
+    def around(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+        """The chapters of the volumes before these ones, and the turns of those behind them."""
         first, end = int(items[0]["number"]), int(items[-1]["number"])
-        before = [
-            str(row.get("event", "") or "") for volume in volumes for row in volume.get("beats") or [] if int(row.get("number", 0) or 0) < first
-        ]
+        before = [row for volume in volumes for row in volume.get("beats") or [] if int(row.get("number", 0) or 0) < first]
         return before, [str(turn) for volume in volumes if int(volume.get("chapter_start", 0) or 0) > end for turn in volume.get("turning_points") or []]
 
     def asks(items: list[dict[str, Any]]) -> list[Question]:
+        before, behind = around(items) if items else ([], [])
         found = [
             taken_for(items, crossing(project)),
             awaited(items, finale) if finale else None, exposed(items, duties, people),
             left_out(items, last, lead, people) if last else None, aftermath(items, duties, people, reasons, last) if last else None,
-            *foretold(items, day), remnant(items, *around(items)) if items else None,
+            *foretold(items, day), remnant(items, [str(row.get("event", "") or "") for row in before], behind),
+            growing(items, table, day, before),
         ]
         return [question for question in found if question]
 

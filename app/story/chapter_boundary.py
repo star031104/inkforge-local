@@ -94,15 +94,19 @@ def first_lines(project: dict[str, Any], index: int, back: int = 3, chars: int =
 
 
 def opening_note(project: dict[str, Any], index: int) -> str:
-    """How the last chapters opened, and another way to begin when they all read out the day first."""
+    """How the last chapters opened, and another way to begin when the last one, or two of them, read out the day first.
+
+    Told only 换一种开法 after one chapter that did, the next one began 五月廿三辰时前 again.
+    """
     lines = first_lines(project, index)
     if len(lines) < 2:
         return ""
     listed = "；".join(f"第{number}章「{line}」" for number, line in lines)
-    if sum(bool(_CALENDAR.match(line)) for _number, line in lines) < 2:
+    dated = [number for number, line in lines if _CALENDAR.match(line)]
+    if len(dated) < 2 and dated != [lines[-1][0]]:
         return f"前几章的开头：{listed}。这一章换一种开法。"
     return (
-        f"前几章都是先报日子、时辰再开场：{listed}。这一章的第一句不报日子，也不写天色，"
+        f"{'前几章都' if len(dated) > 1 else '上一章'}是先报日子、时辰再开场：{listed}。这一章的第一句不报日子，也不写天色，"
         "从一句话、一个动作或者一件正在变的东西开始；是哪一天、中间隔了几天，放到第二三句以后顺手带出来。"
     )
 
