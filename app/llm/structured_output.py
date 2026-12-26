@@ -32,7 +32,7 @@ __all__ = [
 CHECK, PLAN = "think_checks", "think_plans"
 # Reasoning counts as output: this much on top of the answer, or none at all.
 THINKING_TOKENS = 32000
-# For a call that reads a whole volume: a quarter of those used up the usual room and had no answer.
+# For a call that lays out or reads a whole volume: a quarter of those used up the usual room and had no answer.
 LONG_READ_TOKENS = 60000
 MIN_THINKING_TOKENS = 4000
 COME_TO_AN_ANSWER = (

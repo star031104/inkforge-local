@@ -98,12 +98,15 @@ def test_a_goal_no_turning_point_mentions_is_handed_out_too():
     assert not [item for item in volume_duties(project, project["planning"]["volumes"][1]) if item["kind"] in "RG"]
     assert volume_aims(volume) == f"目标：{GOAL}\n卷末状态：右手仍未痊愈。\n人物的变化：钟四娘从不信到肯听他说水"
     assert unplaced_goals({"goal": "他活着。"}, [], set()) == []
+    ending = {"goal": GOAL, "ending_state": "宋九的实测满十五天，推算出大潮早一个多时辰，但那本凭据还只在他自己手里。"}
+    assert unplaced_goals(ending, [], character_name_bigrams(project)) == GOAL.rstrip("。").split("。"), "the last state says it again"
 
 
 def test_a_chapter_that_takes_a_goal_on_has_to_tell_it():
     names = character_name_bigrams(_project())
     goal = "宋九连续实测满十五天，推算出真正的大潮比官历早一个多时辰"
     assert tells_goal("第十五天的潮时记完，连续实测满了十五天", goal, names) and not tells_goal("廖三上门讨债", goal, names)
+    assert tells_goal("崔守拙拿四十年的鼓点一条条对过，当场信了他", "必须让至少一个人看见并相信这份读数", names), "no amount to look for"
     duties = [
         {"code": "R2", "kind": "R", "text": "", "part": ""}, {"code": "G1", "kind": "G", "text": "", "part": goal},
     ]

@@ -25,7 +25,9 @@ TOLD = 0.3
 _SENTENCE = re.compile(r"[^。；！？\n]+")
 _CLAUSE = re.compile(r"[^，、。；：！？\n]+")
 # 右手仍未痊愈 is how things stay, not something somebody brings about.
-_STAYS = re.compile(r"仍|尚未|还没|还未|没有|依旧|照旧|不再|未愈|未能|继续|无法|不得|不许|不能|不敢")
+_STAYS = re.compile(r"仍|尚未|还没|还未|没有|依旧|照旧|不再|未愈|未能|继续|无法|不得|不许|不能|不敢|否则|只[在有剩]")
+# 满十五天 can be looked for in an event; 让一个人相信他 is told in words of its own.
+_COUNTED = re.compile(r"[二三四五六七八九十百千半\d]|一个多")
 
 
 def _clauses(sentence: str, names: set[str]) -> list[set[str]]:
@@ -50,6 +52,7 @@ def unplaced_goals(volume: dict[str, Any], placed: Iterable[Any], names: set[str
 
 
 def tells_goal(text: str, goal: str, names: set[str]) -> bool:
-    """Whether a planned event really brings a goal its chapter has taken on."""
-    words, clauses = _chinese_bigrams(text), _clauses(goal, names)
-    return not clauses or any(_share(clause, words) >= TOLD for clause in clauses)
+    """Whether a planned event brings a goal its chapter has taken on; only an amount can be looked for by its words."""
+    words = _chinese_bigrams(text)
+    counted = [clause for part in _CLAUSE.findall(goal) if _COUNTED.search(part) for clause in _clauses(part, names)]
+    return not counted or any(_share(clause, words) >= TOLD for clause in counted)

@@ -17,7 +17,7 @@ from typing import Any
 from app.core.text import bounded_excerpt
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
-from app.llm.structured_output import PLAN
+from app.llm.structured_output import LONG_READ_TOKENS, PLAN
 from app.planning.answers import with_fates
 from app.planning.beat_review import (
     SAME_AS_EARLIER,
@@ -537,7 +537,7 @@ async def plan_volume_beats(
                     settings, call, temperature=0.4 + 0.05 * attempt,
                     max_tokens=900 + 240 * len(numbers), timeout_seconds=300,
                     validate=_validate_shape(numbers), token_ceiling=1600 + 360 * len(numbers),
-                    schema=BEATS_SCHEMA, think=PLAN,
+                    schema=BEATS_SCHEMA, think=PLAN, think_tokens=LONG_READ_TOKENS,
                 )
             except (ValueError, KeyError, TypeError) as exc:
                 warnings.append(f"第 {numbers[0]}-{numbers[-1]} 章节拍表第 {attempt + 1} 次生成失败：{str(exc)[:120]}")
