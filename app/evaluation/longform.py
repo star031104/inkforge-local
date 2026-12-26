@@ -42,7 +42,7 @@ from app.review.manuscript_quality import (
     manuscript_health_report,
     normalize_text,
 )
-from app.story.memory import normalize_thread_status, thread_lifecycle
+from app.story.memory import thread_lifecycle
 from app.llm.telemetry import workload_health
 from app.core.text import relabel_ab as _relabel
 from app.writing.style_engine import style_stats
@@ -478,13 +478,12 @@ def memory_thread_status(project: dict[str, Any]) -> list[dict[str, Any]]:
     for thread in memory.get("plot_threads", []) or []:
         if not isinstance(thread, dict):
             continue
-        status = normalize_thread_status(thread.get("status"))
-        if status == "deferred":
+        lifecycle = thread_lifecycle(project, thread, max(0, written - 1))
+        if lifecycle["status"] == "deferred":
             continue
-        if status == "closed":
+        if lifecycle["status"] == "closed":
             state = "paid_off"
         else:
-            lifecycle = thread_lifecycle(project, thread, max(0, written - 1))
             state = "abandoned" if lifecycle.get("stale") or finished else "pending"
         results.append(
             {

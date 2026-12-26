@@ -14,7 +14,7 @@ from app.story.evidence import verify_quote
 from app.story.knowledge import project_accepted_memory_to_knowledge
 from app.review.manuscript_quality import refresh_learned_fatigue
 from app.story.chapter_moves import normalize_moves
-from app.story.memory import normalize_thread_status, normalize_thread_timing
+from app.story.memory import normalize_thread_status, normalize_thread_timing, planned_reveal
 from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
 from app.story.continuity_state import apply_continuity_updates
 from app.story.matters import apply_matter_updates
@@ -444,6 +444,10 @@ def _apply_director_memory(
         if old:
             if _memory_int(old.get("last_advanced_chapter", 0)) > number:
                 continue
+            if status == "closed" and (due := planned_reveal(project, old)) > number:
+                # Half of an answer reads like all of it; a closed question would be planned for no more.
+                warnings.append(f"线索“{old['title']}”定在第 {due} 章说破，本章先记作推进")
+                status = "progressing"
             old.update(
                 {
                     "status": status,

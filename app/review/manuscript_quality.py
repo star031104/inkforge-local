@@ -603,15 +603,18 @@ def memory_integrity_issues(project: dict[str, Any]) -> list[dict[str, Any]]:
                 }
             )
             continue
-        if status in {"closed", "deferred"}:
-            continue
         lifecycle = thread_lifecycle(project, thread, current_index)
+        if lifecycle["status"] in {"closed", "deferred"}:
+            continue
         if lifecycle["stale"]:
+            due = lifecycle["due_chapter"]
             issues.append(
                 {
-                    "severity": "medium" if lifecycle["dormancy"] >= 10 else "low",
+                    "severity": "medium" if due or lifecycle["dormancy"] >= 10 else "low",
                     "category": "线索债务",
                     "message": (
+                        f"“{title}”定在第 {due} 章说破，那一章写完了还没有记作回收；"
+                        "看正文有没有给出答案，没有就补上。" if due else
                         f"“{title}”已静默 {lifecycle['dormancy']} 章；"
                         "应推进、给出合理延后原因或在满足条件后回收。"
                     ),

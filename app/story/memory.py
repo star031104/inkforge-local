@@ -67,10 +67,30 @@ def _chapter_number_map(project: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def _bare(text: Any) -> str:
+    return re.sub(r"[\W_]+", "", str(text or "")).casefold()
+
+
+def planned_reveal(project: dict[str, Any], thread: dict[str, Any]) -> int:
+    """The chapter the outline answers this question in, 0 when it is none of the book's mysteries."""
+    master = (project.get("planning") or {}).get("master") or {}
+    answers = master.get("mystery_answers") if isinstance(master, dict) else None
+    asked = _bare(thread.get("title"))
+    return next((
+        int(item.get("reveal_chapter") or 0) for item in answers or []
+        if isinstance(item, dict) and asked and _bare(item.get("question")) == asked
+    ), 0)
+
+
 def thread_lifecycle(
     project: dict[str, Any], thread: dict[str, Any], current_chapter_index: int
 ) -> dict[str, Any]:
-    """Compute deterministic hook pressure for planning and prompt compilation."""
+    """Compute deterministic hook pressure for planning and prompt compilation.
+
+    How long a question may rest is a guess from its window.  A mystery the
+    outline has a chapter for needs none: until then nothing is overdue, and
+    once that chapter is written the question may no longer stand open.
+    """
     chapter_numbers = _chapter_number_map(project)
     current_number = current_chapter_index + 1
     target = max(
@@ -107,12 +127,18 @@ def thread_lifecycle(
         "slow": age >= 8 and progress >= 0.55,
         "endgame": progress >= 0.78,
     }[timing]
-    stale = status not in {"closed", "deferred"} and dormancy >= stale_after
+    # Put off by the author himself, it is his to take up again.
+    due = 0 if status == "closed" or thread.get("deferred_reason") else planned_reveal(project, thread)
+    if due:
+        eligible = current_number >= due
+        if status == ("deferred" if eligible else "ready"):
+            status = "progressing"
+    stale = status not in {"closed", "deferred"} and (current_number > due if due else dormancy >= stale_after)
     if status == "ready":
         action = "eligible_resolve"
     elif stale:
         action = "must_advance"
-    elif status == "progressing" and eligible:
+    elif eligible and (status == "progressing" or due):
         action = "eligible_resolve"
     else:
         action = "hold_or_advance"
@@ -134,6 +160,7 @@ def thread_lifecycle(
         "stale": stale,
         "action": action,
         "pressure": pressure,
+        "due_chapter": due,
     }
 
 
