@@ -336,6 +336,14 @@ def test_the_past_is_a_task_only_of_his_own_chapters_and_no_secret_of_the_plot()
     assert lead_past(_project(3)) is None
 
 
+def test_the_past_is_not_asked_for_again_right_after_it_was():
+    project = _with_past(9, (1,))
+    project["chapters"][5]["plan"] = {"past": past_task(project, 5, {"pov_character": "宋九"})}
+    # He told it in words nobody can look for, or the draft left it out: the next chapters have their own work.
+    assert past_due(project, 5) and past_due(project, 6) is None and past_due(project, 7) is None
+    assert past_due(project, 8)["chapters"] == 7
+
+
 def test_a_reminder_nobody_took_makes_room_for_the_next():
     project = _project(4)
     project["planning"]["master"]["reader_anchors"] = [

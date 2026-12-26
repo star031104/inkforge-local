@@ -137,7 +137,8 @@ def test_every_look_up_is_answered_and_a_later_failure_keeps_what_was_found(monk
         raise Refused("busy")
 
     report = asyncio.run(lookback.run_lookback(project, 2, chat_tools=chat_tools))
-    assert len(report["calls"]) == 5 and "青霜剑" in report["material"] and report["skipped"] == "busy"
+    assert len(report["calls"]) == 5 and report["skipped"] == "busy"
+    assert report["material"].count("沈鸢把青霜剑压在船舷下") == 1, "three searches found the same paragraph"
     # The tools worked, so the next chapter may look back again.
     assert lookback.should_lookback(project, 2, "continue") is True
 

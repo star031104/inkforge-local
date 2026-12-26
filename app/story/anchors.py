@@ -32,7 +32,9 @@ OFFERED_LATELY = 3
 ASKED_AFTER = 5
 ASKED_FROM = 3
 # So many chapters may pass without the lead's own past, and by this one the reader has met it.
+# A chapter that was asked for it and told it in words nobody can look for leaves the next ones in peace.
 PAST_AFTER = 4
+PAST_ASKED = 2
 PAST_BY = 2
 PAST_CHARS = 100
 # Pairs of characters two sentences in a row must share with it when none of its own words is there.
@@ -76,6 +78,12 @@ def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
     return sorted(quiet, key=lambda item: (offered.count(item["text"]), item["last_chapter"]))
 
 
+def _asked(project: dict[str, Any], index: int, key: str, chapters: int) -> str:
+    """The tasks of one kind the plans of the last chapters carried."""
+    plans = [chapter.get("plan") for chapter in project.get("chapters", [])[max(0, index - chapters):index]]
+    return "\n".join(text for plan in plans if isinstance(plan, dict) and (text := str(plan.get(key, "") or "").strip()))
+
+
 def _planned_rows(project: dict[str, Any], first: int, last: int) -> list[dict[str, Any]]:
     """Beats and routes of the chapters ``first`` to ``last``."""
     return [
@@ -101,10 +109,7 @@ def anchor_due(project: dict[str, Any], index: int, planned: str = "") -> dict[s
     rule, and one the next chapters are about to tell for the first time.
     """
     past = lead_past(project) or {"words": []}
-    asked = "\n".join(
-        str(chapter["plan"].get("recall", "")) for chapter in project.get("chapters", [])[max(0, index - ASKED_AFTER):index]
-        if isinstance(chapter.get("plan"), dict)
-    )
+    asked = _asked(project, index, "recall", ASKED_AFTER)
 
     def wanted(item: dict[str, Any]) -> bool:
         words, last = item["words"], item["last_chapter"]
@@ -183,7 +188,7 @@ def past_due(project: dict[str, Any], index: int) -> dict[str, Any] | None:
     What the plot keeps from the reader until a later chapter is never due.
     """
     past = lead_past(project)
-    if past is None or told_in(project, {"line": past["text"]}) > index + 1:
+    if past is None or told_in(project, {"line": past["text"]}) > index + 1 or past["text"] in _asked(project, index, "past", PAST_ASKED):
         return None
     names = cast_names(project)
     last = max((

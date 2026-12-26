@@ -277,5 +277,10 @@ async def run_lookback(
 
 
 def _material(excerpts: list[str]) -> str:
-    material = "\n".join(dict.fromkeys(excerpts))
+    lines: list[str] = []
+    for line in "\n".join(dict.fromkeys(excerpts)).split("\n"):
+        # Two searches often find the same paragraph.
+        if not (line.startswith("[第") and line in lines):
+            lines.append(line)
+    material = "\n".join(lines)
     return material if len(material) <= MAX_MATERIAL_CHARS else material[:MAX_MATERIAL_CHARS].rsplit("\n", 1)[0]

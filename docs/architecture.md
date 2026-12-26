@@ -291,3 +291,6 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 112. 作者最后那个日子之前，要有一章写临到跟前的几天（`app/planning/schedule.py::finale_problems`）：前一章离那天超过五天就退回去改。
 113. 主角在别人的身体里醒来的书，第一章开头一整场写他怎么明白过来（`app/story/anchors.py::_first_shock`）：先看见哪里不对，不肯信，再核一遍，然后才怕。故事开始以前就换了身份的不算。
 114. 模型服务前面的网关等超时（520 到 524）和服务方过载（529）也自动重试（`app/llm/client.py`）。
+115. 只管前几章的“近期焦点”到期整段作废（`app/story/focus.py::active_guidance`）：“前三章只推进三件事：甲；乙；丙。暂不揭示丁。”是一条规矩，过了第三章，后面那几截和“暂不……”也一起不再交给规划和写手；写明了后面章号的、说“之后怎样”的照旧保留，存着的原文不动。开书时模型写的焦点没有注明管哪几章的，自动标上“前三章”（`opening_focus`）。
+116. 主角那件旧事请过一次以后隔两章再请（`app/story/anchors.py::past_due`）：正文换了说法讲过、程序认不出来时，不会一章接一章地催，也不会把别的“读者快忘了”一直挡在后面。
+117. 动笔前回查到的同一段原文只放一次（`app/writing/lookback.py::_material`）。

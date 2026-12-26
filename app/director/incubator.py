@@ -8,6 +8,7 @@ from app.storage.schema.project import ensure_project_defaults
 from app.planning.opening import fixed_dates, merge_book_rules, mystery_threads, with_author_words
 from app.planning.validation import validate_incubator_result
 from app.director.context import DirectorContext
+from app.story.focus import opening_focus
 
 
 def _director_project_from_option(
@@ -22,9 +23,7 @@ def _director_project_from_option(
     project["premise"] = str(option.get("premise", ""))
     project["outline"] = str(option.get("outline", ""))
     project["author_intent"] = str(option.get("author_intent", ""))
-    project["current_focus"] = str(
-        option.get("current_focus") or option.get("first_arc", "")
-    )
+    project["current_focus"] = opening_focus(option.get("current_focus") or option.get("first_arc", ""))
     project["book_rules"] = merge_book_rules(config.get("preferences", ""), option.get("book_rules", []))
     project["production_spec"] = str(config.get("seed", "")).strip()
     narrative = project["narrative"]

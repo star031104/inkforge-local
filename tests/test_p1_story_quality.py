@@ -20,7 +20,7 @@ from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import build_contract, contract_report, render_contract, unfinished_items
 from app.story.chapter_moves import overused_means, render_recent_moves
 from app.story.evidence import resolve_status_quotes
-from app.story.focus import active_guidance, chinese_number
+from app.story.focus import active_guidance, chinese_number, opening_focus
 from app.story.memory import render_thread_agenda, select_thread_agenda
 from app.story.memory_integrity import derive_story_so_far
 from app.story.story_digest import arc_ranges, pending_digests, store_digest, valid_digest
@@ -161,6 +161,28 @@ def test_guidance_for_earlier_chapters_expires():
     assert active_guidance(focus, 2) == focus
     assert active_guidance(focus, 20) == "保持冷峻笔调。前十二章铺垫，之后转入咸阳。"
     assert [chinese_number(text) for text in ("12", "十", "二十三", "一百零三")] == [12, 10, 23, 103]
+
+
+@pytest.mark.parametrize(("focus", "left"), [
+    # One rule in four pieces: the list behind it and what is "not yet" to be told go with it.
+    ("前三章只推进三件事：宋九醒来；廖三上门定下期限；他发现缺页。暂不揭示谁推了他，暂不让他开始量水。", ""),
+    ("开篇三章只推进：醒来以后开始适应潮房；廖三上门。先不写海。保持短句。", "保持短句。"),
+    # What names a later chapter, or says what comes afterwards, still applies.
+    ("前三章只写潮房；第四章起写盐户。暂不写海。", "第四章起写盐户。暂不写海。"),
+    ("前三章写适应，第四章起写县署。", "前三章写适应，第四章起写县署。"),
+    ("前三章以后写县署。保持短句。暂不写海。", "前三章以后写县署。保持短句。暂不写海。"),
+    # A heading covers its paragraph, not the next one.
+    ("前三章：廖三上门。他量水。\n保持短句。", "保持短句。"),
+])
+def test_a_rule_for_the_opening_expires_as_a_whole(focus, left):
+    assert active_guidance(focus, 3) == focus
+    assert active_guidance(focus, 4) == left
+
+
+def test_what_the_model_plans_for_the_opening_is_marked_as_such():
+    assert opening_focus("廖三上门。\n暂不揭示谁推了他。") == "前三章：廖三上门。 暂不揭示谁推了他。"
+    assert active_guidance(opening_focus("廖三上门。\n孟川量水。"), 4) == ""
+    assert opening_focus("开篇三章只推进适应。") == "开篇三章只推进适应。" and opening_focus(None) == ""
 
 
 def test_character_goal_follows_the_story_but_not_backwards():

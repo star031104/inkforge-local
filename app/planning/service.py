@@ -161,12 +161,13 @@ def build_planning_handlers(
         volume, route = find_planning_for_chapter(project, index)
         beat = volume_beat(volume or {}, index + 1)
         local = is_local_endpoint(project.get("settings", {}))
+        focus = active_guidance(project.get("current_focus", ""), index + 1)
         # Whoever the route, the beat or the author names is on stage here, and
         # what they are about decides which memories, threads and facts matter.
         scene_text = "\n".join([
             json.dumps(route or chapter.get("route") or {}, ensure_ascii=False),
             json.dumps(beat, ensure_ascii=False), chapter.get("title", ""),
-            body.instruction, project.get("current_focus", ""), chapter.get("scene_goal", ""), chapter.get("content", "")[-3000:],
+            body.instruction, focus, chapter.get("scene_goal", ""), chapter.get("content", "")[-3000:],
         ])
         # What the reader has to be told, or told again, belongs to a scene of the plan, one thing at a time.
         danger = danger_task(project, index, str((route or {}).get("reader_learns") or beat.get("reader_learns") or ""))
@@ -185,7 +186,6 @@ def build_planning_handlers(
         thread_agenda = render_thread_agenda(
             select_thread_agenda(project, scene_text, index, limit=8), planning=True
         )
-        focus = active_guidance(project.get("current_focus", ""), index + 1)
         dates = countdown_lines(
             chapter.get("story_date") or beat.get("date"), project.get("planning", {}).get("fixed_dates", [])
         )
@@ -198,7 +198,7 @@ def build_planning_handlers(
     【长期作者意图】
     {bounded_excerpt(project.get('author_intent', ''), 2500)}
     【近期焦点】
-    {bounded_excerpt(focus, 2500)}
+    {bounded_excerpt(focus, 2500) or '没有另外写，照本章路线走。'}
     【不可违背规则】
     {bounded_excerpt(project.get('book_rules', ''), 5000)}
     【本章人物（设定与现状；身份、伤残、识字与否、年龄和数字不得改写）】
@@ -250,7 +250,7 @@ def build_planning_handlers(
     当前章路线卡已经人工核对。goal、conflict、must_keep、must_avoid、turning_point、ending_hook
     只能原样服从，不得缩小、改写或用你生成的 exit_state 覆盖；你只补充视角、开篇动作和场景表现。
     【作者本次要求】
-    {body.instruction or '依据近期焦点规划下一步，不抢写后续剧情。'}"""
+    {body.instruction or '依据本章路线和近期焦点规划这一章，不抢写后续剧情。'}"""
         try:
             result, warnings = await structured_completion(
                 project.get("settings", {}),

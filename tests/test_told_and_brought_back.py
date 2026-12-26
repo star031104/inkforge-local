@@ -203,6 +203,11 @@ def test_the_planner_hears_of_it_and_the_plan_carries_it():
     assert "半块木牌" not in plan["reminders"]
     text = render_contract({"plan": plan, "route": {"reader_learns": TOLD}})
     assert f"读者要知道：{TOLD}" in text and "视角人物自己心里可以清楚" in text
+    # What was only meant for the opening no longer holds the sixth chapter back.
+    assert "没有另外写，照本章路线走" in asked[-1]
+    project["current_focus"] = "前三章只推进：廖三上门；宋九醒来。暂不让他开始量水。人物少说话。"
+    planned(project)
+    assert "【近期焦点】\n    人物少说话。\n" in asked[-1] and "暂不让他开始量水" not in asked[-1] and "廖三上门" not in asked[-1]
 
 
 # -- a volume that stands still ---------------------------------------------------
