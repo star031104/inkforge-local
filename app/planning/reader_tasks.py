@@ -21,8 +21,9 @@ from app.planning.danger import danger_passage, greatest_danger, tells
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
 from app.story.anchors import lead_past, touches
-from app.story.calendar import find_dates, parse_story_dates
+from app.story.calendar import days_between, find_dates, parse_story_dates
 from app.story.cast import cast_names
+from app.story.matters import chapter_day
 
 # A clause is on the page when this share of its pairs of characters is; the ones the critics
 # found missing had none to a sixth of them, and most of those they found had a third and more.
@@ -102,12 +103,14 @@ def first_told(project: dict[str, Any], index: int, planned: str, lesson: str = 
     its reader nothing.
     """
     written = [str(chapter.get("content", "") or "") for chapter in project.get("chapters", [])[:index]]
-    elsewhere, names = f"{lesson}\n{danger_passage(project)}", cast_names(project)
+    elsewhere, names, today = f"{lesson}\n{danger_passage(project)}", cast_names(project), chapter_day(project, index)
     for item in project.get("planning", {}).get("fixed_dates", []) or []:
         written_as, event = (str(item.get(key, "") or "").strip() for key in ("date", "event")) if isinstance(item, dict) else ("", "")
         day = next((date for date in parse_story_dates(written_as) if date.exact), None) if event else None
         if day is None or not _names_day(planned, day) or _names_day(elsewhere, day):
             continue
+        if (days_between(today, written_as) or 0) <= 0 and today:
+            continue  # what happens today or happened long ago is told by the chapter itself
         if any(_names_day(text, day) for text in written) or _explains(event, names)("\n".join(written)):
             continue
         return f"{written_as}是什么日子：{event}（书里第一次说到，让读者看明白是谁、为了什么、到那天办不成会怎样）"

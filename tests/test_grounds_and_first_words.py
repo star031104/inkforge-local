@@ -48,6 +48,8 @@ def test_the_first_chapter_that_names_a_day_says_whose_day_it_is():
     assert text.startswith("六月三十是什么日子：廖三来收四十贯赌账（") and "书里第一次说到" in text
     assert first_told(project, 1, "他去塘上看水") == "", "a day nobody speaks of needs no word"
     assert first_told(project, 1, planned, "廖三六月三十来收四十贯") == "", "the route tells it already"
+    project["planning"]["fixed_dates"] += [{"date": "五月初五", "event": "端午赛船"}, {"date": "定波四年八月十七", "event": "宇字塘决口"}]
+    assert first_told(project, 1, "五月初五，他想起定波四年八月十七") == "", "today and long ago are told by the chapter itself"
     project["chapters"][0]["content"] += "到六月三十，这笔账就到期了。"
     assert first_told(project, 1, planned) == ""
 
