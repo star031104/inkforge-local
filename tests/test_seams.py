@@ -1,4 +1,4 @@
-"""What a local correction does to the sentences around it, which nobody touched."""
+"""A chapter read sentence by sentence: the whole first draft, and later the places where a correction meets the rest."""
 from __future__ import annotations
 
 import asyncio
@@ -8,8 +8,11 @@ import pytest
 from app.planning.prompts import CHAPTER_PLAN_PROMPT
 from app.review import focused_critics
 from app.review.chapter_edits import EDIT_SYSTEM
-from app.review.focused_critics import BLOCK_LABELS, beside_changed, removed_units, run_focused_critics
-from app.story.evidence import number_draft
+from app.review.focused_critics import BLOCK_LABELS, beside_changed, run_focused_critics
+from app.review.page_reading import (
+    BY_THE_EDIT, PAGE_CHARS, PROOF, WAS_THERE, Change, changes, page_ranges, proof_findings, was_there,
+)
+from app.story.evidence import number_draft, penalty_total, split_draft_units
 
 CLOUD = {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash"}
 LOCAL = {"base_url": "http://127.0.0.1:8080/v1", "model": "local"}
@@ -18,12 +21,16 @@ TOLD = "老人开口：“我姓周，周守门，守了三十年。”"
 LINES = [*(f"伙计点第{number}盏灯。" for number in range(1, 13)), ASKED, SILENT, *(f"他又数到第{number}级。" for number in range(1, 25))]
 DRAFT = "\n\n".join(LINES)
 MENDED = DRAFT.replace(ASKED, TOLD)
-READER = "改动的地方前后读不读得顺"
+SEAM, PAGE = "改动的地方前后读不读得顺", "一句一句校读"
 BLOCKS = {key: "权威上下文" for key in BLOCK_LABELS if key != "near"}
 UNKNOWN = {"checker": "facts", "severity": "medium", "message": "老人是谁没有写明", "evidence_ids": ["P13-S1"], "authority_evidence": "守门人姓周"}
 BROKEN = {
-    "severity": "medium", "message": "读不通：老人刚报了姓名，下一句又写他没应", "evidence_ids": ["P14-S1"],
+    "severity": "medium", "message": "改坏了：老人刚报了姓名，下一句又写他没应", "evidence_ids": ["P14-S1"],
     "authority_evidence": SILENT, "suggestion": "让伙计叫他一声周老", "transition": "无",
+}
+LAMPS = {
+    "severity": "medium", "message": "读不通：第三盏灯前面已经点过", "evidence_ids": ["P11-S1"], "authority_evidence": "伙计点第3盏灯。",
+    "suggestion": "删掉", "transition": "无",
 }
 
 
@@ -34,40 +41,88 @@ def _clear():
     focused_critics._last_runs.clear()
 
 
-def _read(settings, draft, seam=None):
-    """One audit of ``draft``; ``(result, warnings, what the seam reader was asked)``."""
-    asked: list[str] = []
+def _read(settings, draft, seam=None, page=None, **options):
+    """One audit of ``draft``; ``(result, warnings, what the seam reader was asked, what the page readers were asked)``."""
+    asked: dict[str, list[str]] = {SEAM: [], PAGE: []}
+    answers = {SEAM: seam, PAGE: page}
 
     async def completion(_settings, messages, **_options):
         last = messages[-1]["content"]
-        if READER in last:
-            asked.append(last)
-            if isinstance(seam, Exception):
-                raise seam
-            return {"issues": seam or []}, []
+        for name, answer in answers.items():
+            if name in last:
+                asked[name].append(last)
+                if isinstance(answer, Exception):
+                    raise answer
+                return {"issues": answer or []}, []
         if "修订复核" in last:
             return {"results": [{"id": "I1", "status": "resolved"}]}, []
         return {"issues": [UNKNOWN] if draft == DRAFT and "合并审计" in last else []}, []
 
     result, warnings = asyncio.run(run_focused_critics(
-        settings, BLOCKS, number_draft(draft), completion=completion, audit_key="p:c", draft=draft, budget="merged", escalate_on=(),
+        settings, BLOCKS, number_draft(draft), completion=completion, audit_key="p:c", draft=draft, budget="merged", escalate_on=(), **options,
     ))
-    return result, warnings, asked
+    return result, warnings, asked[SEAM], asked[PAGE]
+
+
+def test_a_draft_is_dealt_out_in_stretches_that_end_with_a_paragraph():
+    assert page_ranges(DRAFT) == [("P1-S1", f"P{len(LINES)}-S1")] and page_ranges("") == []
+    long = "\n\n".join("他把门闩插上，又去看了一回灯。雨还没有停。" * 5 for _number in range(30))
+    ranges, ids = page_ranges(long), [unit_id for unit_id, _start, _sentence in split_draft_units(long)]
+    assert len(ranges) == round(len(long) / PAGE_CHARS) == 3 and ranges[0][0] == ids[0] and ranges[-1][1] == ids[-1]
+    for (_first, last), (following, _end) in zip(ranges, ranges[1:]):
+        assert ids.index(following) == ids.index(last) + 1 and following.endswith("-S1"), "nothing is left out and nobody begins in the middle"
+    assert len(page_ranges(long * 9)) == 6
+
+
+def test_every_stretch_of_a_first_draft_has_a_reader_of_its_own():
+    result, _warnings, seams, [task] = _read(CLOUD, DRAFT, page=[LAMPS])
+    assert not seams and "从 P1-S1 起一句一句往下读" in task and "最多4个" in task
+    found = next(item for item in result["issues"] if item["category"] == PROOF)
+    assert found["severity"] == "medium" and found["checker"] == "near" and {"checker": "pages", "status": "completed", "issues": 1} in result["checkers"]
+    assert result["critic_calls"] == 2
+    assert _read(CLOUD, DRAFT, page=[LAMPS], force_full=True)[3] == [], "what passed its corrections is not read from the start again"
+    assert _read(CLOUD, DRAFT, proof=False)[3] == [] == _read(LOCAL, DRAFT)[3]
+
+
+def test_what_nobody_mended_stays_open_in_the_last_reading():
+    _read(CLOUD, DRAFT, page=[LAMPS])
+    result, _warnings, _seams, pages = _read(CLOUD, DRAFT, force_full=True)
+    assert not pages and [item["message"] for item in result["issues"] if item["category"] == PROOF] == [LAMPS["message"]]
+    other, _warnings, _seams, _pages = _read(CLOUD, MENDED, force_full=True)
+    assert not [item for item in other["issues"] if item["category"] == PROOF], "another draft was not read"
+
+
+def test_a_reader_of_a_page_who_fails_costs_nothing_else():
+    result, warnings, _seams, _pages = _read(CLOUD, DRAFT, page=ValueError("没有写完"))
+    assert [item["message"] for item in result["issues"]] == [UNKNOWN["message"]] and any("校读有一段没有读完" in text for text in warnings)
+    assert _read(CLOUD, MENDED)[0]["audit_mode"] == "verify", "the audit itself was whole"
 
 
 def test_a_correction_is_read_together_with_the_sentences_that_stayed():
-    first, _warnings, asked = _read(CLOUD, DRAFT)
-    assert first["audit_mode"] == "full" and not asked, "nothing was corrected yet"
-    result, _warnings, [task] = _read(CLOUD, MENDED, [BROKEN])
-    assert result["audit_mode"] == "verify" and f"[P13-S1]{TOLD}" in task and SILENT not in task.split("你是头一次")[0]
+    first, _warnings, seams, _pages = _read(CLOUD, DRAFT)
+    assert first["audit_mode"] == "full" and not seams, "nothing was corrected yet"
+    result, _warnings, [task], pages = _read(CLOUD, MENDED, [BROKEN])
+    assert result["audit_mode"] == "verify" and not pages
+    assert f"[P13-S1] 现在写的是：{TOLD}\n  原来写的是：{ASKED}" in task and SILENT not in task.split("你是头一次")[0]
     [issue] = result["issues"]
-    assert issue["checker"] == "near" and issue["severity"] == "medium" and issue["authority_evidence"] == SILENT
+    assert issue["category"] == BY_THE_EDIT and issue["severity"] == "medium" and issue["authority_evidence"] == SILENT
     assert {"checker": "seam", "status": "completed", "issues": 1} in result["checkers"] and result["critic_calls"] == 3
+
+
+def test_a_slip_that_was_there_before_is_mended_and_costs_nothing():
+    _read(CLOUD, DRAFT)
+    old = {**BROKEN, "message": "读不通：前面数到第十二盏，这里又从第一级数起"}
+    result, _warnings, _seams, _pages = _read(CLOUD, MENDED, [old])
+    [issue] = result["issues"]
+    assert issue["severity"] == "low" and issue["category"] == WAS_THERE and was_there(issue) and result["score"] == 100 and result["verdict"] == "pass"
+    assert penalty_total([issue, {**issue, "category": BY_THE_EDIT, "severity": "medium"}]) == 8
+    page, seam = (proof_findings({"issues": [{"message": "又说一遍：两句都说灯灭了", "severity": "medium"}, "坏的"]}, checker="near", seam=seam) for seam in (False, True))
+    assert [item["severity"] for item in [*page, *seam]] == ["low", "low"] and [item["category"] for item in [*page, *seam]] == [PROOF, BY_THE_EDIT]
 
 
 def test_only_what_stands_beside_a_correction_counts():
     _read(CLOUD, DRAFT)
-    result, _warnings, _asked = _read(CLOUD, MENDED, [{**BROKEN, "evidence_ids": ["P30-S1"]}])
+    result = _read(CLOUD, MENDED, [{**BROKEN, "evidence_ids": ["P30-S1"]}])[0]
     assert result["issues"] == []
     order = [f"P1-S{number}" for number in range(1, 31)]
     assert beside_changed({"evidence_ids": ["P1-S18"]}, order, {"P1-S13"}) and not beside_changed({"evidence_ids": ["P1-S19"]}, order, {"P1-S13"})
@@ -76,21 +131,21 @@ def test_only_what_stands_beside_a_correction_counts():
 
 def test_a_sentence_taken_out_leaves_a_seam_too():
     without = "\n\n".join(line for line in LINES if line != ASKED)
-    assert removed_units(DRAFT, without) == [("P13-S1", ASKED)]
-    assert removed_units(DRAFT, MENDED) == [] == removed_units(DRAFT, "") and removed_units("一。二。三。", "一。二。") == [("P1-S2", "三。")]
+    assert changes(DRAFT, without) == [Change(("P13-S1",), "", ASKED)] and changes(DRAFT, MENDED) == [Change(("P13-S1",), TOLD, ASKED)]
+    assert changes(DRAFT, "") == [] == changes(DRAFT, DRAFT) and changes("一。二。三。", "一。二。") == [Change(("P1-S2",), "", "三。")]
     _read(CLOUD, DRAFT)
-    _result, _warnings, [task] = _read(CLOUD, without)
-    assert f"[P13-S1]的前面删去了：{ASKED}" in task
+    _result, _warnings, [task], _pages = _read(CLOUD, without)
+    assert f"[P13-S1] 的前面删去了：{ASKED}" in task
 
 
 def test_the_audit_stands_without_this_reader():
     _read(CLOUD, DRAFT)
-    result, warnings, _asked = _read(CLOUD, MENDED, ValueError("没有写完"))
-    assert result["audit_mode"] == "verify" and result["verdict"] == "pass" and any("改动前后的通读未完成" in text for text in warnings)
+    result, warnings, _seams, _pages = _read(CLOUD, MENDED, ValueError("没有写完"))
+    assert result["audit_mode"] == "verify" and result["verdict"] == "pass" and any("校读有一段没有读完" in text for text in warnings)
     focused_critics._last_runs.clear()
     _read(LOCAL, DRAFT)
-    result, _warnings, asked = _read(LOCAL, MENDED, [BROKEN])
-    assert not asked and result["issues"] == [], "a local model answers one call after the other"
+    result, _warnings, seams, _pages = _read(LOCAL, MENDED, [BROKEN])
+    assert not seams and result["issues"] == [], "a local model answers one call after the other"
 
 
 def test_nobody_stands_up_and_tells_who_he_is():

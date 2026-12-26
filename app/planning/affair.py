@@ -14,6 +14,8 @@ The bible copies it and only decides in which chapter it comes out.
 """
 from __future__ import annotations
 
+import re
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -29,9 +31,11 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 PAST_LENGTH = (60, 500)
 MOST_ANSWERS, SAME_QUESTION = 6, 0.5
+# The world entry that tells why people who see an error every day have never spoken of it.
+SILENCE, SILENCE_LENGTH = "为什么一向没有人说破", (20, 200)
 _TEXT, _LINES = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
 AFFAIR_SCHEMA = object_schema(
-    {"past": _TEXT, "answers": ANSWERS_SCHEMA["properties"]["answers"], "signs": _LINES, "choice": _TEXT, "dropped": _LINES},
+    {"past": _TEXT, "answers": ANSWERS_SCHEMA["properties"]["answers"], "signs": _LINES, "choice": _TEXT, "silence": _TEXT, "dropped": _LINES},
     ["past", "answers"],
 )
 
@@ -50,7 +54,7 @@ def _lines(value: Any, most: int, size: int) -> list[str]:
 
 
 async def design_affair(project: dict[str, Any], completion: Completion) -> tuple[dict[str, Any], list[str]]:
-    """``(affair, notes)``: ``past``, ``answers``, ``signs``, ``choice``, ``fates``, ``doers`` and whom the author clears; ``{}`` when there is none.
+    """``(affair, notes)``: ``past``, ``answers``, ``signs``, ``choice``, ``silence``, ``fates``, ``doers`` and whom the author clears; ``{}`` when there is none.
 
     Never stops the run: without it the bible finds its own answers, as before.
     """
@@ -110,12 +114,33 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
             for number, item in enumerate(asked, start=1)
         ],
         "signs": _lines(result.get("signs"), 8, 80), "choice": str(result.get("choice", "") or "").strip()[:160], "cleared": cleared,
-        "fates": [text for text in ends.values() if text], "doers": doers,
+        "silence": _unnamed(str(result.get("silence", "") or ""), doers), "fates": [text for text in ends.values() if text], "doers": doers,
     }
     dropped = _lines(result.get("dropped"), 2, 80)
     return affair, [
         *notes, f"谜底已经先单独想好：{affair['past'][:160]}", *(f"没有用的另一种解释：{line}" for line in dropped),
     ]
+
+
+def _unnamed(text: str, doers: list[list[str]]) -> str:
+    """The sentences that name nobody who is to be found out: every chapter's writer reads this."""
+    names = [name for group in doers for name in group]
+    return "".join(line for line in re.findall(r"[^。！？]+[。！？]?", text.strip()) if not any(name in line for name in names)).strip()
+
+
+def silence_entry(affair: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The world entry with what people say and do about an error they meet every day; ``None`` when there is no such error.
+
+    Asked for among the first entries of the world book it was left out every
+    time: nobody had thought about the matter yet when those were written.
+    """
+    text = str((affair or {}).get("silence", "") or "")[:SILENCE_LENGTH[1]]
+    if len(text) < SILENCE_LENGTH[0]:
+        return None
+    return {
+        "id": str(uuid.uuid4()), "title": SILENCE, "category": "人情与规矩", "keys": [], "content": text,
+        "canon": "hard", "constant": True, "enabled": True, "order": 6, "source": "affair",
+    }
 
 
 def affair_text(affair: dict[str, Any] | None) -> str:

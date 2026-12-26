@@ -20,8 +20,8 @@ from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
 from app.planning.reveals import reveal_chapter
-from app.planning.schedule import span_days
-from app.story.calendar import days_between, find_dates, later_day, parse_story_dates
+from app.planning.schedule import climax_chapter, day_in_volume, last_fixed_day, span_days
+from app.story.calendar import StoryDate, days_between, find_dates, parse_story_dates
 from app.story.cast import names_of
 from app.story.core_facts import authors_words
 from app.story.evidence import verify_quote
@@ -38,6 +38,8 @@ PERSON = {"state": "开书时", "knowledge": "知道", "hard_limits": "不会做
 PERSON_CHARS, PEOPLE_CHARS = 110, 4000
 # Volumes read in one call; more of them would no longer be read line by line.
 AT_ONCE, ROUNDS = 4, 3
+# A day that was reckoned from the number of a chapter is right by a week or so.
+ABOUT_DAYS = 8
 # 已在第24章被扣问: the list of answers counts in chapters, the story does not.
 _CHAPTER = re.compile(r"[在到于]?第\s*[\d零一二三四五六七八九十百]+\s*章(?:里|中|以?前|以?后|时|才|便|就)?")
 _BEGINS = re.compile(r"^[，,、；;：:。\s]+")
@@ -103,23 +105,67 @@ def spans(volumes: list[dict[str, Any]]) -> list[tuple[int, int]]:
     return found
 
 
-def _about(chapter: int, volumes: list[dict[str, Any]], places: list[tuple[int, int]]) -> str:
-    """（大约七月廿六）: where a chapter lies when the days of its volume are spread evenly; volumes count in days."""
+def _about(chapter: int, volumes: list[dict[str, Any]], places: list[tuple[int, int]], climax: tuple[int, str]) -> str:
+    """七月廿六: where a chapter lies in the days of its volume; the volumes count in days."""
     for volume, (start, end) in zip(volumes, places):
-        text = str(volume.get("time_span", "") or "")
-        dates = [text[first:last] for date, first, last in find_dates(text) if date.exact]
-        if start <= chapter <= end and len(dates) > 1 and (days := days_between(dates[0], dates[-1])):
-            day = later_day(dates[0], round(days * (chapter - start) / max(1, end - start)))
-            return f"（大约{day}）" if day else ""
+        if start <= chapter <= end:
+            return day_in_volume(volume.get("time_span"), start, end, chapter, climax)
     return ""
 
 
-def _schedule(answers: Any, total: int, volumes: list[dict[str, Any]], places: list[tuple[int, int]]) -> str:
-    return "\n".join(
-        f"- 第 {(chapter := reveal_chapter(item, total))} 章{_about(chapter, volumes, places)}才揭开：{item['question']}答案：{item['truth']}"
-        + (f"怎样揭开：{item['reveal']}" if item.get("reveal") else "")
-        for item in answers or [] if isinstance(item, dict) and item.get("question") and item.get("truth")
-    )
+def _exact_days(text: str) -> list[tuple[StoryDate, str]]:
+    return [(date, text[first:last]) for date, first, last in find_dates(text) if date.exact]
+
+
+def _kept_day(change: dict[str, str], estimates: list[str]) -> dict[str, str]:
+    """The change without a day that rests on nothing but where a chapter lies.
+
+    大约八月十六 stood beside chapter twenty-eight, and the confession after the
+    flood of 八月十八, planned for 八月二十, was moved in front of the flood.
+    """
+    guessed = {(date.month, date.day) for text in estimates for date, _written in _exact_days(text)}
+    old, after = _exact_days(change["before"]), change["after"]
+    for date, written in _exact_days(after):
+        if (date.month, date.day) not in guessed or any((date.month, date.day) == (day.month, day.day) for day, _text in old):
+            continue
+        near = next((text for _day, text in old if abs(days_between(text, written) or 0) <= ABOUT_DAYS), "")
+        if near:
+            after = after.replace(written, near, 1)
+        elif not old and after.startswith(written):
+            after = after[len(written):].lstrip("，,、 ")
+    return {**change, "after": after}
+
+
+def _moved_days(volumes: list[dict[str, Any]], changes: list[dict[str, str]], names: list[str]) -> list[dict[str, Any]]:
+    """What a volume forbids is not read with the rest: it goes on naming the day something was moved away from."""
+    volumes = list(volumes)
+    for change in changes:
+        old, new = _exact_days(change["before"]), _exact_days(change["after"])
+        who = [name for name in names if name in change["before"]]
+        index = int(change["code"].split(".")[0]) - 1
+        lines = volumes[index].get("must_avoid")
+        if len(old) != 1 or len(new) != 1 or old[0][1] == new[0][1] or not isinstance(lines, list):
+            continue
+        volumes[index] = {**volumes[index], "must_avoid": [
+            str(line).replace(old[0][1], new[0][1]) if any(name in str(line) for name in who) else line for line in lines
+        ]}
+    return volumes
+
+
+def _schedule(answers: Any, total: int, volumes: list[dict[str, Any]], places: list[tuple[int, int]], big_day: str) -> tuple[str, list[str]]:
+    """The answers with the chapter each comes out in, and the days those chapters are thought to fall on."""
+    lines, days = [], []
+    for item in answers or []:
+        if not isinstance(item, dict) or not item.get("question") or not item.get("truth"):
+            continue
+        chapter = reveal_chapter(item, total)
+        day = _about(chapter, volumes, places, (climax_chapter(total), big_day))
+        days += [day] if day else []
+        lines.append(
+            f"- 第 {chapter} 章{f'（大约{day}）' if day else ''}才揭开：{item['question']}答案：{item['truth']}"
+            + (f"怎样揭开：{item['reveal']}" if item.get("reveal") else "")
+        )
+    return "\n".join(lines), days
 
 
 def _corrected(changed: list[dict[str, str]]) -> str:
@@ -155,7 +201,9 @@ async def agree_volumes(
     total = max((end for _start, end in places), default=0)
     if not total:
         return volumes, ["分卷规划没有连起来核对：不知道每一卷有几章"] if volumes else []
-    schedule, people = _schedule(bible.get("mystery_answers"), total, volumes, places), _people(project)
+    big_day = last_fixed_day(project.get("planning", {}).get("fixed_dates"))
+    schedule, estimates = _schedule(bible.get("mystery_answers"), total, volumes, places, big_day)
+    people, names = _people(project), [name for card in project.get("characters", []) or [] if isinstance(card, dict) for name in names_of(card)]
     reasons = "\n".join(f"- {line}" for line in bible.get("reasons") or [])
     settled = "\n\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
@@ -190,13 +238,14 @@ async def agree_volumes(
                 notes.append(f"分卷规划没有连起来核对：{str(exc)[:120]}")
                 break
             found = [
-                item for item in accepted_conflicts(result, rows, f"{settled}\n{listed}", author=authors_words(project))
+                kept for item in accepted_conflicts(result, rows, f"{settled}\n{listed}", author=authors_words(project))
                 # A line is no proof against itself.
                 if not verify_quote(item["before"], item["fact"], 0.9)["verified"]
+                and (kept := _kept_day(item, estimates))["after"] != item["before"]
             ]
             if not found:
                 break
-            volumes = _rewritten(volumes, found)
+            volumes = _moved_days(_rewritten(volumes, found), found, names)
             changed += found
     if changed:
         notes.insert(0, f"分卷规划有 {len(changed)} 处漏了底或自相矛盾，已改正：" + "；".join(

@@ -35,6 +35,9 @@ PENALTIES = {"high": 18, "medium": 8, "low": 3}
 # category count less, and low-severity notes are capped.
 REPEAT_WEIGHTS = (1.0, 0.5, 0.25)
 LOW_PENALTY_CAP = 9
+# A slip that every earlier reading passed over and that came to light beside a correction: it is mended,
+# and costs nothing, or a draft that somebody corrected would score below the one with the mistake in it.
+SEEN_LATE = "校读/原来就有的"
 # Critics sometimes report a finding and then conclude in their own reason
 # that nothing is wrong.  Such findings are kept as notes, not as errors.
 SELF_CLEARED_MARKERS = (
@@ -164,6 +167,8 @@ def penalty_total(issues: list[Any], weights: dict[str, Any] | None = None) -> i
         severity = str(item.get("severity", "medium")).lower()
         base = penalties.get(severity, penalties["medium"])
         category = issue_category(item)
+        if category == SEEN_LATE:
+            continue
         if category in multipliers:
             base *= multipliers[category]
         index = seen.get(category, 0)

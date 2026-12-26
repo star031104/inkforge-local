@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 
-from app.planning.affair import affair_text, design_affair, with_affair
+from app.planning.affair import SILENCE, affair_text, design_affair, silence_entry, with_affair
 from app.planning.answers import settle_answers, told_by_another, two_doers
+from app.planning.prompts import DIRECTOR_AFFAIR_PROMPT
 from app.planning.reveals import schedule_text
 
 SPEC = (
@@ -78,6 +79,16 @@ def test_the_bible_keeps_only_the_chapters_of_its_own_answers():
     assert own["question"] == "裴让之是来做什么的？", "a question of its own stays"
     assert with_affair(bible, affair)["signs"] == DESIGNED["signs"], "for the cards"
     assert with_affair(bible, {"cleared": {}}) is bible and affair_text({"cleared": {}}) == ""
+
+
+def test_why_nobody_ever_spoke_of_an_error_everybody_meets():
+    told = "塘工见水比鼓早，只当敲鼓的打了瞌睡；报上去的人挨过板子，说是妄议官历，后来就没有人再报。冯七见了也不说。"
+    affair = asyncio.run(design_affair(PROJECT, _model({**DESIGNED, "silence": told}, [], [])))[0]
+    entry = silence_entry(affair)
+    assert entry["title"] == SILENCE and entry["constant"] and entry["canon"] == "hard" and entry["enabled"]
+    assert entry["content"].endswith("后来就没有人再报。"), "who is to be found out is not named to the writer of every chapter"
+    assert silence_entry(asyncio.run(design_affair(PROJECT, _model(DESIGNED, [], [])))[0]) is None is silence_entry({}) is silence_entry({"silence": "没有。"})
+    assert "为什么一向没有说出来" in DIRECTOR_AFFAIR_PROMPT and "差多少、错在哪里不写" in DIRECTOR_AFFAIR_PROMPT
 
 
 def test_an_affair_that_accuses_the_wronged_is_sent_back():

@@ -10,6 +10,10 @@ these points left than before.
 
 The small slips the critics quoted go with them: 每页一行 and, two lines on,
 今日这一页记了两行.  Each costs hardly a point and is seen by every reader.
+
+Whoever reads the lines around a correction finds slips that were there before
+it.  They never speak against the correction, and are what the second pass is
+for when nothing else is left.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ from typing import Any
 from app.review.chapter_edits import ChapterEdit
 from app.review.editorial_policy import _refinement_candidate_passes, accepted_contradictions
 from app.review.local_quality import TOLD_AGAIN
+from app.review.page_reading import was_there
 from app.story.chapter_contract import unfinished_items
 from app.story.echoes import PLAYED_TWICE
 from app.story.evidence import CONTRADICTION_CHECKERS
@@ -79,15 +84,16 @@ async def correct_passed_draft(
     corrected: list[dict[str, Any]] = []
     for number in range(ROUNDS):
         points, slips = _points(best["audit"]), small_slips(best["audit"])
-        if not points and (number or not slips):
+        if not points and not (slips if number == 0 else [item for item in slips if was_there(item)]):
             break
         mended = await mend(best["draft"], best["audit"])
         if not mended.changed:
             break
         candidate = await read(mended.draft)
         left, small = _points(candidate["audit"]), small_slips(candidate["audit"])
+        known = {item.get("issue_id") for item in slips}
         if (
-            not _improved(points, left, len(slips), len(small))
+            not _improved(points, left, len(slips), len([item for item in small if not was_there(item) or item.get("issue_id") in known]))
             or len(accepted_contradictions(candidate["audit"])) > len(accepted_contradictions(best["audit"]))
             or not _refinement_candidate_passes(candidate["audit"], candidate["contract"], threshold)
         ):

@@ -80,8 +80,8 @@ def test_one_reading_that_reasons_stands_for_all_five():
         ))
         return len(asked)
 
-    assert calls(CLOUD) == 1 and asked == ["think_checks"]
-    assert calls(plain) == calls(LOCAL) == 6
+    assert calls(CLOUD) == 2 and asked == ["think_checks"] * 2, "beside it one goes through the page"
+    assert calls(plain) == 7 and calls(LOCAL) == 6
 
 
 def test_a_revision_is_verified_and_its_new_lines_read_at_the_same_time():
@@ -96,8 +96,9 @@ def test_a_revision_is_verified_and_its_new_lines_read_at_the_same_time():
             state["most"] = max(state["most"], state["open"])
             await asyncio.sleep(0.01)
             state["open"] -= 1
-            verify = "上一轮问题清单" in messages[-1]["content"]
-            return ({"results": [{"id": "I1", "status": "resolved"}]} if verify else {"issues": [slip] if state["most"] == 1 else []}), []
+            verify, checks = ("上一轮问题清单" in messages[-1]["content"]), ("一句一句校读" not in messages[-1]["content"])
+            seen = checks and "宋九蹲在滩边量水" in messages[1]["content"]
+            return ({"results": [{"id": "I1", "status": "resolved"}]} if verify else {"issues": [slip] if seen else []}), []
 
         def audit(text: str, settings=settings, completion=completion) -> dict:
             return asyncio.run(run_focused_critics(

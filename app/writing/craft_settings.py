@@ -28,6 +28,8 @@ Keys (settings):
     plan_facts              bool  – compare each chapter plan with what already happened and correct
                                     lines that contradict it (default True)
     critic_second_look      bool  – a second reading of serious findings before they count (default True)
+    proof_pages             bool  – a first draft, and the lines around every correction, are read sentence by
+                                    sentence too; cloud endpoints, not with the light budget (default True)
     think_checks            bool  – let DeepSeek and GLM reason before they answer a check that
                                     compares many lines; prose is never affected (default True)
     think_plans             bool  – the same before the story bible, a volume's synopsis, its beat sheet, a
@@ -69,6 +71,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "plan_review": True,
     "plan_facts": True,
     "critic_second_look": True,
+    "proof_pages": True,
     "think_checks": True,
     "think_plans": True,
     "think_prose": True,

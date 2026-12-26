@@ -15,7 +15,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.planning.retelling import retold
-from app.story.calendar import days_outside, exact_day, gap_days, later_day, leading_date, parse_story_dates, runs_backwards
+from app.story.calendar import (
+    days_between, days_outside, exact_day, find_dates, gap_days, later_day, leading_date, parse_story_dates, runs_backwards,
+)
 
 MIN_CHAPTERS = 6
 # Chapters a last volume keeps for what the climax costs.
@@ -82,6 +84,34 @@ def chapter_days(fixed: list[dict[str, Any]] | None, total: int) -> str:
     climax, step = climax_chapter(total), max(ROW_CHAPTERS, total // 8)
     rows = [1, *range(step, climax - 1, step), climax]
     return "；".join(f"第{chapter}章 {day}" for chapter in rows if (day := day_of_chapter(fixed, total, chapter)))
+
+
+def last_fixed_day(fixed: list[dict[str, Any]] | None) -> str:
+    """The latest of the author's exact days, which is where the book comes to its height; ``""`` when there is none."""
+    days = [(date, str(item["date"])) for item in fixed or [] if (date := next(iter(parse_story_dates(item.get("date"))), None)) and date.exact]
+    return max(days, key=lambda day: gap_days(days[0][0], day[0]) or 0)[1] if days else ""
+
+
+def day_in_volume(time_span: Any, start: int, end: int, chapter: int, climax: tuple[int, str] = (0, "")) -> str:
+    """The day a chapter of a volume falls on when its days are spread evenly before the book's climax, and evenly after it.
+
+    Without the climax in between, chapter twenty-eight of thirty lay two days
+    before the flood of chapter twenty-seven, and a reading that went by that
+    day had the culprit confess before anybody had drowned.
+    """
+    text = str(time_span or "")
+    days = [text[first:last] for date, first, last in find_dates(text) if date.exact]
+    if not start <= chapter <= end or len(days) < 2:
+        return ""
+    marks = [(start, days[0]), (end, days[-1])]
+    height, day = climax
+    whole, before = days_between(days[0], days[-1]), days_between(days[0], day) if day else None
+    if start < height < end and whole and before and 0 < before <= whole:
+        marks.insert(1, (height, day))
+    for (left, first), (right, last) in zip(marks, marks[1:]):
+        if left <= chapter <= right and (between := days_between(first, last)) is not None:
+            return later_day(first, round(between * (chapter - left) / max(1, right - left)))
+    return ""
 
 
 def span_days(time_span: Any) -> str:

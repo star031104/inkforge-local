@@ -52,7 +52,7 @@ def test_only_a_fact_the_draft_tells_differently_is_a_finding():
         {"id": "F4", "status": "broken"}, "坏数据",
     ]
     result, asked = _audit([{"fact_status": states, "issues": []}])
-    assert len(asked) == 1 and asked[0]["max_tokens"] == 1600 + 4 * 50
+    assert len(asked) == 2 and asked[0]["max_tokens"] == 1600 + 4 * 50, "the facts, and the page itself"
     issue, = result["issues"]
     assert issue["checker"] == "facts" and issue["severity"] == "medium" and issue["evidence_ids"] == ["P1-S1"]
     assert issue["authority_evidence"] == "旧簿十七册锁在箱里" and "匣里躺着九册" in issue["message"]

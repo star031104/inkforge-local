@@ -21,6 +21,7 @@ from typing import Any
 from app.llm.errors import recoverable_model_error
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
+from app.review.page_reading import PROOF
 from app.story.chapter_contract import unfinished_items
 from app.story.evidence import number_draft, split_draft_units
 from app.story.fact_slips import SLIPS
@@ -122,8 +123,14 @@ def _circles(item: dict[str, Any]) -> bool:
 
 
 def needs_new_text(audit: dict[str, Any]) -> bool:
-    """Whether so much is wrong that mending would leave little of the chapter."""
-    return sum(_worth_mending(own, item) and _severity(item) != "low" for own, item in _rows(audit)) > MAX_FINDINGS
+    """Whether so much is wrong that mending would leave little of the chapter.
+
+    What the proof-readers found is one sentence each, however many there are.
+    """
+    return sum(
+        _worth_mending(own, item) and _severity(item) != "low" and not str(item.get("category", "")).startswith(PROOF)
+        for own, item in _rows(audit)
+    ) > MAX_FINDINGS
 
 
 def _places(draft: str, units: list[tuple[str, int, str]], item: dict[str, Any]) -> list[str]:

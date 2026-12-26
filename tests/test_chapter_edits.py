@@ -20,6 +20,7 @@ from app.review.chapter_edits import (
     needs_new_text,
 )
 from app.review.focused_critics import plan_verification, remember_run, run_focused_critics
+from app.review.page_reading import BY_THE_EDIT, PROOF, WAS_THERE
 from app.story.evidence import number_draft, split_draft_units
 from app.story.fact_slips import SLIPS
 
@@ -167,6 +168,8 @@ def test_an_unclosed_quotation_is_located_by_the_program():
 def test_only_a_chapter_wrong_nearly_everywhere_is_written_again():
     assert not needs_new_text(_audit(*(_finding(str(n), "P1-S1") for n in range(MAX_FINDINGS))))
     assert needs_new_text(_audit(*(_finding(str(n), "P1-S1") for n in range(MAX_FINDINGS + 1))))
+    small = [{**_finding(str(n), "P1-S1"), "category": PROOF} for n in range(MAX_FINDINGS + 1)]
+    assert not needs_new_text(_audit(*small)), "a proof-reader's remark is one sentence, however many there are"
 
 
 # --- one call for the whole chapter -------------------------------------------------
@@ -259,6 +262,41 @@ def test_an_unwritten_task_of_a_passed_chapter_is_added(status, kept):
 
     chosen, corrected, left = asyncio.run(correct_passed_draft(best, 85, mend=mend, read=read))
     assert ("老梁" in chosen["draft"]) is kept and bool(corrected) is kept and bool(left) is not kept
+
+
+def _slip(name: str, category: str = "校读") -> dict:
+    return {**_finding(f"读不通：{name}", "P2-S1", severity="low"), "checker": "near", "category": category, "issue_id": name}
+
+
+def _correct(best: dict, *readings: dict) -> tuple[dict, list, list, int]:
+    """``readings`` are the audits of the drafts one correction after the other brings."""
+    read_so_far: list[str] = []
+
+    async def mend(text, _audit_found):
+        return ChapterEdit(f"{text}改{len(read_so_far) + 1}。", 1)
+
+    async def read(text):
+        read_so_far.append(text)
+        return {**readings[len(read_so_far) - 1], "draft": text}
+
+    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 85, mend=mend, read=read))
+    return chosen, corrected, left, len(read_so_far)
+
+
+def _with(*slips: dict) -> dict:
+    return {"draft": DRAFT, "audit": {**_audit(*slips), "score": 95, "verdict": "pass"}, "contract": {"passed": True}}
+
+
+def test_slips_that_were_there_before_never_speak_against_a_correction():
+    old, seen = _slip("a"), [_slip("b", WAS_THERE), _slip("c", WAS_THERE)]
+    chosen, corrected, left, rounds = _correct(_with(old), _with(*seen), _with())
+    assert chosen["draft"].endswith("改2。") and [item["issue_id"] for item in corrected] == ["a", "b", "c"] and left == [] and rounds == 2
+    chosen, corrected, _left, rounds = _correct(_with(old), _with(*seen), _with(*seen))
+    assert chosen["draft"].endswith("改1。") and rounds == 2, "the second one mended nothing"
+    chosen, _corrected, _left, rounds = _correct(_with(old), _with(_slip("d", BY_THE_EDIT)))
+    assert chosen["draft"] == DRAFT and rounds == 1, "one slip in the place of another is no correction"
+    chosen, _corrected, _left, rounds = _correct(_with(old, _slip("e")), _with(_slip("e")), _with())
+    assert chosen["draft"].endswith("改1。") and rounds == 1, "what an earlier reading had seen and one pass left alone is no reason for a second"
 
 
 # --- checking a corrected draft ------------------------------------------------------------

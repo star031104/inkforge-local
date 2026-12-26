@@ -17,7 +17,6 @@ import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from functools import partial
 from typing import Any
 
@@ -26,6 +25,7 @@ from app.llm.json_schemas import _ISSUE, object_schema
 from app.llm.providers import settings_for_workload
 from app.llm.structured_output import CHECK, reasons_first
 from app.llm.together import all_answers, is_roomy
+from app.review.page_reading import PROOF, Change, changes, page_messages, page_ranges, proof_findings, seam_messages
 from app.review.same_findings import merge_same
 from app.review.second_look import second_look
 from app.story.evidence import (
@@ -113,24 +113,17 @@ ALL_CHECKERS: tuple[Checker, ...] = (*CHECKERS, DEBATE_CHECKER)
 # asked on its own, beside the others: ledgers hold what somebody thought worth
 # writing down, the reader remembers the page.
 NEAR_CHECKER = Checker(
-    "near", "接不接得上、读不读得通",
-    "下面是读者刚读完的原文，接着就读这一份草稿。你是记性最好的那种读者，只找三类问题，先报要紧的。\n"
+    "near", "和前两章接不接",
+    "下面是读者刚读完的原文，接着就读这一份草稿。你是记性最好的那种读者，只找两类问题，先报要紧的。\n"
     "一类是接不上：东西在谁手里、放在哪里、坏没坏、有几件；人在哪里、谁在场、谁已经走了；哪只手伤了、好到哪一步；"
     "哪句话是谁说的、哪件事是谁做的；说定的话、约好的日子、欠的数目；谁已经知道、谁还不知道；彼此怎么称呼。"
     "原文写得清清楚楚，草稿写成另一样，中间又没有交代怎么变的，报 medium，authority_evidence 抄原文里的那一句。\n"
     "一类是又来一遍：原文里演过、讲过、算过的事，草稿又从头来一遍（回忆、解释、算账、盘问、劝说），读者没有得到一点新东西，"
     "报 medium，message 以“又来一遍”开头；同一个比喻、同一句话、同一个手势又拿来写同样的意思，报 low。"
     "authority_evidence 抄原文里的那一句，evidence_ids 列出草稿里重复的几句，suggestion 写删成半句，或者换成什么。\n"
-    "只提到一句、接着用它往前走一步，不算又来一遍；一个人的口头禅、手艺上的动作、天天要做的活，不算重复。\n"
-    "一类是读不通：不看原文，照字面从头往下读，读到这里要停下来倒回去看。只算这几种：照字面的意思和本稿别处相反（受了伤写成没有了，放下了又写还拿着）；"
-    "分不清是谁在说话、说的是谁，或者说话的人把别人管的事、做的事认成自己的；一段工夫里时间走得不一样（只过了一小会儿，日头却走了半天）；"
-    "手里的东西、身上的动作接不上（一只手同时做两件事，交出去的东西又从自己怀里拿出来）；他这么做的理由和他刚想的、刚说的正相反。"
-    "报 medium，message 以“读不通”开头，写明会读成什么、本来想说什么，authority_evidence 抄本稿里和它对不上的那一句。"
-    "含蓄、省略、留白、有意不说破，都不算读不通。",
+    "只提到一句、接着用它往前走一步，不算又来一遍；一个人的口头禅、手艺上的动作、天天要做的活，不算重复。",
     ("near",),
 )
-# A book's first chapter has nothing in front of it and is read through all the same.
-NOTHING_BEFORE = "（这是全书第一章，前面没有原文：前两类都不用查，只查读不通的地方。）"
 
 
 def active_checkers(blocks: dict[str, str]) -> tuple[Checker, ...]:
@@ -439,19 +432,6 @@ def changed_units(old: str, new: str) -> list[tuple[str, str]]:
     ]
 
 
-def removed_units(old: str, new: str) -> list[tuple[str, str]]:
-    """``(evidence_id, text)``: what was taken out of ``old``, and the sentence of ``new`` that now stands there."""
-    before = [sentence for _id, _start, sentence in split_draft_units(old)]
-    now = [(unit_id, _compact_sentence(sentence)) for unit_id, _start, sentence in split_draft_units(new)]
-    if not now:
-        return []
-    matcher = SequenceMatcher(None, [_compact_sentence(sentence) for sentence in before], [text for _id, text in now], autojunk=False)
-    return [
-        (now[min(there, len(now) - 1)][0], "".join(before[start:end]).strip())
-        for tag, start, end, there, _to in matcher.get_opcodes() if tag == "delete"
-    ]
-
-
 def _revision_changes(
     previous: dict[str, Any] | None, draft: str, blocks: dict[str, str] | None
 ) -> list[tuple[str, str]] | None:
@@ -619,21 +599,8 @@ DELTA_TASK = """【本轮为修订稿增量审计（合并审计各类别，仅�
 """
 _DELTA_CHANGED_CAP = 3000
 
-# “崔老？” became an old man telling his name, and the next line, which nobody had touched, still had him
-# neither nod nor deny it.  The checkers above look for what is wrong; this one reads across the seam.
-SEAM_TASK = """【本轮只负责：改动的地方前后读不读得顺】
-这份草稿刚做过局部修改。下面列出改过的、新加的几句，和删去的地方，其余的字都没有动：
-{changed}
-你是头一次读到这一章的读者。从每一处改动的前五句读到后五句，只报改动带出来的毛病，别处的一律不管：
-- 后面没有动的句子接不住改过的话：问话改成了答话，后一句还在等他回答；东西已经交出去，后一句还拿在手里；刚说了他是谁，后一句又写他没有应；话里的“这个”“他”现在指到别处去了。
-- 人说了他不会说的话：话少的人忽然自己报姓名、报来历，有事瞒着的人自己说破，对着熟人介绍大家早就知道的事。
-- 旁边已经写着的，改过的句子又说一遍；同一个名字、同一个字眼连着出现，读着绊脚。
-- 删去的那几句里有后文还要用的东西：后一句接的是删掉的那句话，读者不知道他在回答谁、说的是什么。
-报 medium，message 以“读不通”开头，写明会读成什么。evidence_ids 先写改过的那一句（删去的写它后面那一句），再写和它接不上的那一句；authority_evidence 抄和它接不上的那一句；suggestion 写怎么改动最小就能接上。
-只是换一种写法会更好，不算毛病。最多3个，没有就返回空数组。"""
 # How far from a corrected sentence a finding about its seam may point.
 SEAM_REACH = 5
-REMOVED_CHARS = 160
 
 
 _TASK_LINE = re.compile(r"^(C\d+) (.+)$", re.MULTILINE)
@@ -710,21 +677,6 @@ def delta_messages(
     body = messages[-1]["content"].replace("【本轮为合并审计，负责以下全部类别】", "【负责类别】", 1)
     messages[-1] = {"role": "user", "content": DELTA_TASK.format(changed=listing) + body}
     return messages
-
-
-def seam_messages(
-    numbered_draft: str, changed: list[tuple[str, str]], removed: list[tuple[str, str]] | None = None
-) -> list[dict[str, str]]:
-    """One reader for the places where corrected sentences meet the ones that stayed (same cached prefix)."""
-    listing = "\n".join([
-        *(f"[{unit_id}]{sentence}" for unit_id, sentence in changed),
-        *(f"[{unit_id}]的前面删去了：{text[:REMOVED_CHARS]}" for unit_id, text in removed or []),
-    ])
-    return [
-        {"role": "system", "content": CHECKER_SYSTEM},
-        {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
-        {"role": "user", "content": SEAM_TASK.format(changed=_bounded(listing, _DELTA_CHANGED_CAP))},
-    ]
 
 
 def _validate_verification(result: dict[str, Any]) -> None:
@@ -1211,8 +1163,12 @@ async def _full_audit(
     draft: str,
     budget: str,
     escalate_on: tuple[str, ...],
+    pages: bool = True,
 ) -> dict[str, Any]:
-    """The checkers over the whole draft and, beside them, the reader who has the last chapters in mind."""
+    """The checkers over the whole draft and, beside them, those who read it as readers do.
+
+    One has the last chapters in mind, the others go through the page itself.
+    """
     jobs = [partial(
         _check_families, settings, blocks, numbered_draft, completion=completion, prepare=prepare, draft=draft,
         budget=budget, escalate_on=escalate_on,
@@ -1222,6 +1178,8 @@ async def _full_audit(
             _run_checkers, {**settings, "_critic_budget": "near"}, blocks, numbered_draft, completion=completion, prepare=prepare,
             only={NEAR_CHECKER.key},
         ))
+    if pages and draft and is_roomy(settings):
+        jobs.append(partial(_read_pages, settings, numbered_draft, draft, completion=completion, prepare=prepare))
     full, *beside = await all_answers(settings, jobs)
     for near in beside:
         # The run is whole without this reading, so a failed one is told and no reason to audit all over again.
@@ -1315,31 +1273,46 @@ async def _verify_prior(
     return verdicts, [f"修订复核：{item}" for item in call_warnings]
 
 
-async def _read_seams(
-    settings: dict[str, Any],
-    numbered_draft: str,
-    changed: list[tuple[str, str]],
-    removed: list[tuple[str, str]],
-    *,
-    completion: Completion,
-    prepare: Prepare,
+async def _proof(
+    settings: dict[str, Any], messages: list[dict[str, str]], *, budget: str, completion: Completion, prepare: Prepare,
 ) -> dict[str, Any]:
-    """What the corrections broke around them; a reading that fails is told and costs nothing else."""
-    messages = seam_messages(numbered_draft, changed, removed)
+    """One proof-reader's remarks; a reading that fails is told and costs nothing else."""
     answer = (await _ask_checkers(
-        {**settings, "_critic_budget": "seam"}, [(NEAR_CHECKER, prepare(messages) if prepare is not None else messages)], completion,
+        {**settings, "_critic_budget": budget}, [(NEAR_CHECKER, prepare(messages) if prepare is not None else messages)], completion,
     ))[0]
     if isinstance(answer, NoAnswer):
-        return {"issues": [], "warnings": [f"改动前后的通读未完成：{answer.reason}"], "status": "failed"}
+        return {"issues": [], "warnings": [f"{PROOF}有一段没有读完：{answer.reason}"], "status": "failed"}
     result, call_warnings = answer
     return {
-        "issues": [
-            {**issue, "checker": NEAR_CHECKER.key, "category": f"{NEAR_CHECKER.label}/改动带出来的"}
-            for issue in result.get("issues", [])[:3] if isinstance(issue, dict)
-        ],
-        "warnings": [f"改动前后的通读：{item}" for item in call_warnings],
-        "status": "completed",
+        "issues": proof_findings(result, checker=NEAR_CHECKER.key, seam=budget == "seam"),
+        "warnings": [f"{PROOF}：{item}" for item in call_warnings], "status": "completed",
     }
+
+
+async def _read_pages(
+    settings: dict[str, Any], numbered_draft: str, draft: str, *, completion: Completion, prepare: Prepare,
+) -> dict[str, Any]:
+    """The whole draft sentence by sentence, every stretch by a reader of its own."""
+    read = await all_answers(settings, [
+        partial(
+            _proof, settings, page_messages(CHECKER_SYSTEM, numbered_draft, first, last), budget="pages", completion=completion, prepare=prepare,
+        )
+        for first, last in page_ranges(draft) if f"[{first}]" in numbered_draft
+    ])
+    issues = [issue for page in read for issue in page["issues"]]
+    return {
+        "issues": issues, "warnings": [text for page in read for text in page["warnings"]], "ran": len(read),
+        "report": [{"checker": "pages", "status": "failed" if any(page["status"] == "failed" for page in read) else "completed", "issues": len(issues)}],
+    }
+
+
+def _open_slips(previous: dict[str, Any] | None, draft: str, again: bool) -> list[dict[str, Any]]:
+    """What the proof-readers found in this very draft and nobody has mended: they do not read it a second time."""
+    if not again or not previous or previous.get("draft_hash") != hashlib.sha256(draft.encode("utf-8")).hexdigest():
+        return []
+    order = _unit_ids(draft)
+    still = (carry_prior_issue(issue, None, draft, order) for issue in previous.get("issues", []) if str(issue.get("category", "")).startswith(PROOF))
+    return [issue for issue in still if issue]
 
 
 async def _verify_audit(
@@ -1351,6 +1324,7 @@ async def _verify_audit(
     completion: Completion,
     prepare: Prepare,
     draft: str,
+    proof: bool = True,
 ) -> dict[str, Any] | None:
     """Verification of prior issues + check of changed sentences; ``None`` → full audit."""
     prior = plan["previous"].get("issues", [])
@@ -1370,9 +1344,11 @@ async def _verify_audit(
             _run_merged, {**settings, "_critic_budget": "verify"}, blocks, numbered_draft, completion=completion, prepare=prepare,
             messages=delta_messages(blocks, numbered_draft, changed, roomy=is_roomy(settings)),
         )
-    removed = removed_units(plan["previous"]["draft"], draft) if is_roomy(settings) else []
-    if is_roomy(settings) and (changed or removed):
-        jobs["seam"] = partial(_read_seams, settings, numbered_draft, changed, removed, completion=completion, prepare=prepare)
+    made: list[Change] = changes(plan["previous"]["draft"], draft) if proof and is_roomy(settings) else []
+    if made:
+        jobs["seam"] = partial(
+            _proof, settings, seam_messages(CHECKER_SYSTEM, numbered_draft, made), budget="seam", completion=completion, prepare=prepare,
+        )
     answers = dict(zip(jobs, await all_answers(settings, list(jobs.values())), strict=True))
     calls = len(jobs)
     if "verify" in answers:
@@ -1408,10 +1384,10 @@ async def _verify_audit(
     if "seam" in answers:
         seam = answers["seam"]
         warnings.extend(seam["warnings"])
-        places = {unit_id for unit_id, _text in [*changed, *removed]}
-        broken = [item for item in seam["issues"] if beside_changed(item, order, places)]
-        new_issues.extend(broken)
-        report.append({"checker": "seam", "status": seam["status"], "issues": len(broken)})
+        places = {unit_id for change in made for unit_id in change.ids}
+        beside = [item for item in seam["issues"] if beside_changed(item, order, places)]
+        new_issues.extend(beside)
+        report.append({"checker": "seam", "status": seam["status"], "issues": len(beside)})
     if dropped:
         warnings.append(f"增量审计有 {dropped} 条问题的证据不在改动句内，已忽略")
     return {
@@ -1467,6 +1443,7 @@ async def run_focused_critics(
     escalate_on: tuple[str, ...] = ("high", "medium"),
     force_full: bool = False,
     recheck: bool = False,
+    proof: bool = True,
 ) -> tuple[dict[str, Any], list[str]]:
     """Run the category checkers and merge into the audit format.
 
@@ -1477,6 +1454,8 @@ async def run_focused_critics(
     ``plan_verification``): ``audit_mode`` in the result says which happened.
     ``force_full`` always reads the whole draft again.  ``recheck`` has every
     serious finding judged a second time before it counts (``second_look``).
+    ``proof`` has a first draft and the places of every correction read sentence
+    by sentence as well (``page_reading``), where the endpoint answers at once.
     """
     async def confirmed(found: list[dict[str, Any]]) -> dict[str, Any]:
         if not recheck or not draft:
@@ -1495,7 +1474,7 @@ async def run_focused_critics(
     if plan is not None:
         try:
             verified = await _verify_audit(
-                settings, blocks, numbered_draft, plan, completion=completion, prepare=prepare, draft=draft,
+                settings, blocks, numbered_draft, plan, completion=completion, prepare=prepare, draft=draft, proof=proof,
             )
         except Exception as exc:  # noqa: BLE001 - a failed verification falls back to a full audit
             from app.llm.errors import recoverable_model_error
@@ -1533,10 +1512,11 @@ async def run_focused_critics(
             }, weights=weights), warnings
     full = await _full_audit(
         settings, blocks, numbered_draft, completion=completion, prepare=prepare, draft=draft,
-        budget=budget, escalate_on=escalate_on,
+        # Every reading finds other slips: what passed its corrections is not proof-read from the start again.
+        budget=budget, escalate_on=escalate_on, pages=proof and not force_full,
     )
     warnings.extend(full["warnings"])
-    found = merge_same(full["issues"], _unit_ids(draft)) if draft else full["issues"]
+    found = merge_same([*full["issues"], *_open_slips(previous, draft, force_full)], _unit_ids(draft)) if draft else full["issues"]
     next_issue = assign_issue_ids(found, next_issue)
     looked = await confirmed(found)
     issues = looked["kept"]

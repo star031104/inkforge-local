@@ -150,7 +150,7 @@ def strangers_line(project: dict[str, Any]) -> str:
         return ""
     return (
         f"{names_of(lead_of(project))[0]}头一次见到的人，叙述里先写看得见的样子（年纪、衣着、手上的东西），"
-        "等有人叫出名字、本人报了名，或者他从字据、腰牌上看见了，后面才用名字。"
+        "等有人叫出名字、被人问起报了名，或者他从字据、腰牌上看见了，后面才用名字。"
     )
 
 

@@ -5,6 +5,7 @@ from typing import Any
 
 from app.storage.schema.project import ensure_project_defaults
 from app.core.clock import utc_now
+from app.planning.affair import SILENCE, silence_entry
 from app.planning.validation import (
     _director_volume_specs,
     validate_director_volume_expansion,
@@ -64,6 +65,9 @@ def install(ctx: DirectorContext) -> None:
                 task["affair"] = affair
                 for note in affair_notes:
                     _director_event(task, note)
+                if (silence := silence_entry(affair)) and not any(item.get("title") == SILENCE for item in project.get("world_entries") or []):
+                    project = store.save(project["id"], {**project, "world_entries": [*(project.get("world_entries") or []), silence]}, reason="director-affair")
+                    _director_event(task, f"写进世界书：{SILENCE}。{silence['content'][:80]}", "success")
             task["master_step"] = "bible"
             task = _save_director_task(task, "全书规划 1/3：正在建立故事圣经")
             bible, bible_warnings = await director_master_bible(
