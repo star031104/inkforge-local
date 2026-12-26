@@ -57,7 +57,7 @@ from app.writing.dialogue_rehearsal import rehearse_dialogue, should_rehearse
 from app.writing.lookback import run_lookback, should_lookback
 from app.llm.client import chat_with_tools
 from app.review.chapter_edits import ChapterEdit, edit_chapter
-from app.story.chapter_contract import plan_itself, render_contract
+from app.story.chapter_contract import build_contract, plan_itself, render_contract
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
 from app.llm.errors import bounded_excerpt, planning_exception_detail
@@ -883,13 +883,11 @@ def install(ctx: DirectorContext) -> None:
             task.update(saved)
         if len(candidates) == 1:
             return candidates[0]
-        route = chapter.get("route", {}) if isinstance(chapter.get("route"), dict) else {}
-        plan = chapter.get("plan", {}) if isinstance(chapter.get("plan"), dict) else {}
-        brief = "\n".join(
-            f"{label}：{route.get(key) or plan.get(key)}"
-            for key, label in (("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "收束"))
-            if route.get(key) or plan.get(key)
-        )
+        contract = build_contract(chapter)
+        brief = "\n".join([
+            *(f"{item['kind']}：{item['text']}" for item in contract["tasks"]),
+            *([f"阻力：{contract['conflict']}"] if contract["conflict"] else []),
+        ])
         selection = await select_best_candidate(
             candidates,
             project=project,

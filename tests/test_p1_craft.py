@@ -498,7 +498,9 @@ def test_director_best_of_n_selects_judged_winner(monkeypatch, tmp_path):
     monkeypatch.setattr(container, "_launch_director", lambda _task_id: None)
     project = _planned_project(store)
     project["settings"].update(candidate_count=2, rolling_replan=False, dialogue_rehearsal="off")
+    project["planning"]["volumes"][0]["chapters"][0]["reader_learns"] = "信是十年前寄出的"
     project = store.save(project["id"], project, reason="fixture-settings")
+    judged = []
 
     body = "\n\n".join(
         f"雨水沿着第{i}扇旧窗滑下，许澄核对纸纹、墨迹和日期，线索因此向码头推进。" for i in range(1, 36)
@@ -514,6 +516,7 @@ def test_director_best_of_n_selects_judged_winner(monkeypatch, tmp_path):
     async def fake_structured(settings, messages, **kwargs):
         user = messages[-1]["content"]
         if "【候选A】" in user:
+            judged.append(user)
             a = user.split("【候选A】")[1].split("【候选B】")[0]
             return {"winner": "A" if "灯芯" in a else "B", "reasons": ["开场更具体"]}, []
         if "目标句" in user:
@@ -554,3 +557,4 @@ def test_director_best_of_n_selects_judged_winner(monkeypatch, tmp_path):
     assert chapter["content"].startswith("灯芯爆了一下。")
     messages = [event.get("message", "") for event in task.get("events", [])]
     assert any("候选稿比较完成" in item for item in messages)
+    assert "读者要知道：信是十年前寄出的" in judged[0], "a draft that leaves it out is the worse one"
