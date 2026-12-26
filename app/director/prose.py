@@ -41,6 +41,7 @@ from app.writing.prose import (
 from app.story.history import render_story_date
 from app.story.retrieval import render_memories, retrieve_memories
 from app.story.names_apart import keep_apart
+from app.story.told_often import told_often
 from app.writing.context_builder import build_prompt
 from app.llm.budget import estimate_tokens
 from app.story.epistemics import render_epistemic_context
@@ -83,7 +84,16 @@ def time_passed(scenes: list[dict[str, str]], number: int) -> str:
     )
 
 
-def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: int) -> str:
+def already_told(written: str) -> str:
+    """A word on what the scenes before this one have said more than once."""
+    runs = told_often(written)[:6]
+    return (
+        f"上文已经说过不止一遍、读者都记得的：{'、'.join(f'“{run[:20]}”' for run in runs)}。"
+        "这一场不再报一遍，也不让谁在心里再过一遍；用得上，就直接拿它去做事。"
+    ) if runs else ""
+
+
+def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: int, written: str = "") -> str:
     """What to write now, and where to stop."""
     lines = [
         instruction,
@@ -96,6 +106,7 @@ def scene_instruction(instruction: str, scenes: list[dict[str, str]], number: in
             "不换个说法再来一遍；走开的人已经不在场，放下的东西已经不在手里。"
             "这一场计划里如果有一件上文已经写了，跳过它往下写。第一句写新的动作或话，不把上文最后一句换个说法再写一遍。"
         )
+        lines.append(already_told(written))
     if passed := time_passed(scenes, number):
         lines.append(passed)
     if number < len(scenes):
@@ -644,7 +655,7 @@ def install(ctx: DirectorContext) -> None:
             request = {
                 "project": working, "chapter_id": chapter["id"],
                 "mode": "continue" if written else "instruction",
-                "instruction": scene_instruction(instruction, scenes, number),
+                "instruction": scene_instruction(instruction, scenes, number, written),
                 "selection": "", "target_words": share,
                 "_rehearsal_material": rehearsal,
                 "_lookback_material": lookback,

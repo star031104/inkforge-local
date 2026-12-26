@@ -24,6 +24,7 @@ from app.llm.structured_output import CHECK
 from app.story.chapter_contract import unfinished_items
 from app.story.evidence import number_draft, split_draft_units
 from app.story.fact_slips import SLIPS
+from app.story.told_often import CIRCLING
 from app.writing.prose import _sanitize_generated_prose
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -106,7 +107,15 @@ def _worth_mending(own: bool, item: dict[str, Any]) -> bool:
     if _severity(item) in {"high", "medium"}:
         return own or bool(item.get("evidence_verified"))
     # Small remarks of the program are about habits, not about one sentence.
-    return bool(item.get("source") == SLIPS or (not own and item.get("evidence_verified") and not item.get("needs_review")))
+    return bool(
+        item.get("source") == SLIPS or _circles(item)
+        or (not own and item.get("evidence_verified") and not item.get("needs_review"))
+    )
+
+
+def _circles(item: dict[str, Any]) -> bool:
+    """A chapter that reports the same things over and over.  It costs hardly a point, but it wants mending."""
+    return item.get("category") == CIRCLING
 
 
 def needs_new_text(audit: dict[str, Any]) -> bool:
@@ -144,7 +153,7 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
     units = split_draft_units(draft)
     found = [
         {
-            "severity": "medium" if _severity(item) not in _WEIGHT else _severity(item),
+            "severity": "medium" if _circles(item) or _severity(item) not in _WEIGHT else _severity(item),
             "category": str(item.get("category") or "问题"), "message": str(item.get("message", "")).strip(),
             "suggestion": str(item.get("suggestion", "") or "").strip(),
             "authority": str(item.get("authority_evidence", "") or "").strip(),

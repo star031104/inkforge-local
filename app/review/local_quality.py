@@ -8,6 +8,7 @@ from typing import Any
 
 from app.writing.style_engine import style_stats
 from app.review.manuscript_quality import cross_chapter_reuse, jargon_hits
+from app.story.told_often import CIRCLING, IN_CIRCLES, sentences_with, told_often
 
 
 META_PREFIXES = (
@@ -236,6 +237,20 @@ def local_quality_check(
                     "evidence": [first, second],
                 }
             )
+
+    if len(runs := told_often(draft)) >= IN_CIRCLES:
+        issues.append(
+            {
+                "severity": "low",
+                "category": CIRCLING,
+                "message": "这几样在本章里来回说：" + "、".join(f"“{run[:24]}”" for run in runs[:8]),
+                "suggestion": (
+                    "每样留下最要紧的一遍，别处的复述、回想、心里再过一遍都删掉，或者并成一个动作。"
+                    "一问一答要么都留，要么都删；只有这一处写到的原因、规矩、期限，不能跟着删掉。"
+                ),
+                "evidence": [{"quote": sentence[:80]} for sentence in sentences_with(draft, runs)[:12]],
+            }
+        )
 
     last_sentence = next(
         (
