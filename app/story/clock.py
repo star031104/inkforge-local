@@ -7,11 +7,11 @@ Every time is read as a short span of minutes, so only clear mistakes are named.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from app.story.day_count import han_number
+from app.story.day_count import han_number, read_number
 
 _HOURS = "子丑寅卯辰巳午未申酉戌亥"
 _COUNT = {"初": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -24,11 +24,18 @@ _CLOCK = re.compile(
     rf"|(?<![\u3400-\u9fff])(?P<alone>[{_HOURS}])(?P<alone_half>初|正)(?=时分|前后|到|至|[，。、；：！？”」』]|$)"
 )
 _MAYBE = re.compile(rf"[{_HOURS}](?:时|初|正)")
+# A count is read whole or not at all: 早十一刻 taken for 一刻 made a mistake of the very figure a book was about.
+_NUMERAL = r"\d零一二两三四五六七八九十百"
 _LENGTH = re.compile(
     r"(?P<about>将近|不到|不足|近|快)?"
-    r"(?:(?P<part>大半|小半|半)个?|(?P<count>[一二两三四五六七八九十])个?(?P<half>半)?(?P<many>多)?)"
-    r"(?P<unit>时辰|刻)钟?(?P<more>半|多|有余|出头|开外)?"
+    rf"(?:(?P<part>大半|小半|半)个?|(?<![{_NUMERAL}])(?P<count>[{_NUMERAL}]{{1,4}})个?(?P<half>半)?(?P<many>多)?)"
+    r"(?P<unit>时辰|刻)钟?(?P<more>半|多|有余|出头|开外)?(?:(?<=时辰)[零又加]?(?P<rest>[一二两三四五六七])刻)?"
 )
+# 三四刻, 十一二刻: one or the other.
+_EITHER = re.compile(r"(?P<ten>十?)(?P<low>[一二两三四五六七八九])(?P<high>[一二两三四五六七八九])")
+# 差十一刻，一个半时辰 and 一个多时辰（十一刻） say one length twice.
+_AGAIN = re.compile(r"[，,（(]?(?P<word>也就是|就是|便是|即是|即|折合|折成|合成|合|等于)?(?P<loose>大约|约莫|约|差不多|大致|几乎)?(?:有|是|整|足)?")
+_AFTER_IT = re.compile(r"(?P<loose>上下|左右|光景)?(?:[，。、；：！？!?）)”」』]|$)")
 _APART = re.compile(r"(?:早|晚|迟|差|提前|提早|推迟|推后|延后|相隔|相距|隔)(?:了|着|出|开|来|到|整整|足足|约莫|大约|约|上|有|去|过){0,2}$")
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
 _COMPARED = re.compile(r"早|晚|迟|差|先|后|提前|推")
@@ -98,13 +105,24 @@ def _length(match: re.Match[str], over: float = 0.75) -> tuple[int, int]:
     if match["part"]:
         low, high = {"半": (0.5, 0.5), "大半": (0.55, 0.95), "小半": (0.2, 0.5)}[match["part"]]
     else:
-        low = high = _COUNT[match["count"]] + (0.5 if match["half"] or match["more"] == "半" else 0)
+        half = 0.5 if match["half"] or match["more"] == "半" else 0
+        low, high = (count + half for count in _counted(match["count"]))
     if match["many"] or match["more"] in {"多", "有余", "出头", "开外"}:
         # One and a bit is never just one: a table that made 八刻 of 一个多时辰 put the whole plan right by it.
-        low, high = low + 0.125, high + over
+        low, high = low + 0.125, high + (9 if match["many"] and match["count"].endswith("十") else over)
     if match["about"]:
         low -= 0.4
-    return int(low * unit), int(high * unit)
+    rest = _COUNT[match["rest"]] * 15 if match["rest"] else 0
+    return int(low * unit) + rest, int(high * unit) + rest
+
+
+def _counted(said: str) -> tuple[int, int]:
+    either = _EITHER.fullmatch(said)
+    if not either:
+        return read_number(said), read_number(said)
+    ten = 10 if either["ten"] else 0
+    low, high = sorted((ten + _COUNT[either["low"]], ten + _COUNT[either["high"]]))
+    return low, high
 
 
 def _gap(left: ClockTime, right: ClockTime) -> tuple[int, int]:
@@ -123,6 +141,24 @@ def length_label(minutes: int) -> str:
         return "约半个时辰" if quarters == 4 else f"约{digits[quarters]}刻"
     halves = round(minutes / 60)
     return f"约{digits[halves // 2]}个{'半' if halves % 2 else ''}时辰"
+
+
+def in_hours(quarters: int) -> str:
+    """Eleven quarters as 一个时辰零三刻, the whole of it; told 约一个半时辰, the hero reckoned 十一刻，一个半时辰."""
+    hours, rest = divmod(quarters, 8)
+    return f"{_number(hours)}个时辰{f'零{_number(rest)}刻' if rest else ''}" if hours else "半个时辰" if rest == 4 else ""
+
+
+def _number(value: int) -> str:
+    return "两" if value == 2 else han_number(value)
+
+
+def _apart(left: ClockTime, right: ClockTime, minutes: int) -> str:
+    """How far two times lie apart: in quarters where both are given to the quarter, about so much otherwise."""
+    if any(time.end - time.start != 15 for time in (left, right)):
+        return length_label(minutes)
+    quarters, hours = minutes // 15, in_hours(minutes // 15)
+    return hours if quarters >= 16 else f"{_number(quarters)}刻" + (f"（{hours}）" if quarters >= 8 else "")
 
 
 def _middle(gap: tuple[int, int]) -> int:
@@ -147,17 +183,38 @@ def clock_slips(text: Any) -> list[dict[str, str]]:
         stated = [_length(match) for match in lengths]
         if any(low - SLACK <= gap[1] and gap[0] <= high + SLACK for low, high in stated):
             continue
+        right = _apart(*times, _middle(gap))
         slips.append({
-            "quote": sentence, "said": lengths[0][0], "right": length_label(_middle(gap)),
-            "times": f"{times[0].text}到{times[1].text}",
+            "quote": sentence, "said": lengths[0][0], "right": right, "fact": f"{times[0].text}到{times[1].text}相差{right}",
         })
-    return slips
+    return slips + [slip for sentence in sentences for slip in _said_twice(sentence)]
+
+
+def _said_twice(sentence: str) -> Iterator[dict[str, str]]:
+    """One length given in quarters and in hours that do not come to the same: 差十一刻，一个半时辰."""
+    taken = [(start, end) for _time, start, end in clock_times(sentence)]
+    lengths = [
+        match for match in _LENGTH.finditer(sentence) if all(match.end() <= start or match.start() >= end for start, end in taken)
+    ]
+    for first, second in zip(lengths, lengths[1:]):
+        again, after = _AGAIN.fullmatch(sentence, first.end(), second.start()), _AFTER_IT.match(sentence, second.end())
+        if first["unit"] == second["unit"] or not again or not after:
+            continue
+        if not (again["word"] or again[0][:1] in {"（", "("} or _APART.search(sentence[:first.start()])):
+            continue
+        quarters, hours = (first, second) if first["unit"] == "刻" else (second, first)
+        (low, high), (least, most) = _length(quarters), _length(hours)
+        slack = 15 if again["loose"] or after["loose"] else 0
+        count = low // 15
+        if low != high or low % 15 or (least - slack <= low <= most + slack) or not (right := in_hours(count)):
+            continue
+        yield {"quote": sentence, "said": hours[0], "right": right, "fact": f"{quarters[0]}合{right}"}
 
 
 def clock_problems(texts: Iterable[Any]) -> list[str]:
     """The slips of planned lines, in words the planner can act on."""
     return [
-        f"“{item['quote'][:50]}”里的差数算错了：{item['times']}相差{item['right']}，改差数，或者改其中一个时刻"
+        f"“{item['quote'][:50]}”里的差数算错了：{item['fact']}，改差数，或者改其中一个时刻"
         for item in (slip for text in texts for slip in clock_slips(text))
     ][:4]
 
@@ -175,12 +232,7 @@ def _order(left: ClockTime, right: ClockTime) -> str:
     else:
         ahead = (right.start - left.start) % 1440
     minutes = min(ahead, 1440 - ahead)
-    if minutes < 15:
-        return ""
-    length, quarters = length_label(minutes), minutes // 15
-    if all(time.end - time.start == 15 for time in (left, right)):
-        length = f"{'两' if quarters == 2 else han_number(quarters)}刻" + (f"（{length}）" if quarters >= 7 else "")
-    return f"{left.text}比{right.text}{'早' if ahead <= 720 else '晚'}{length}"
+    return f"{left.text}比{right.text}{'早' if ahead <= 720 else '晚'}{_apart(left, right, minutes)}" if minutes >= 15 else ""
 
 
 def clock_notes(*texts: Any, limit: int = 3) -> list[str]:
@@ -305,10 +357,6 @@ def clock_shifts(text: Any) -> list[ClockShift]:
     return found
 
 
-# 一个时辰零三刻: what stands behind the full hours.
-_REST = re.compile(r"[零又加]?(?P<rest>[一二两三四五六七])刻")
-
-
 def loses_shift(before: Any, after: Any, shifts: Iterable[ClockShift]) -> bool:
     """Whether a rewrite puts another distance where the line had the author's own: 早一个多时辰 turned into 早一个时辰.
 
@@ -319,12 +367,8 @@ def loses_shift(before: Any, after: Any, shifts: Iterable[ClockShift]) -> bool:
     for shift in shifts:
         if shift.said not in old or shift.said in new:
             continue
-        for match in _stated(new):
-            low, high = _length(match)
-            rest = _REST.match(new, match.end()) if match["unit"] == "时辰" else None
-            more = _COUNT[rest["rest"]] * 15 if rest else 0
-            if not shift.low <= low + more <= high + more <= shift.high:
-                return True
+        if any(not shift.low <= low <= high <= shift.high for low, high in map(_length, _stated(new))):
+            return True
         for time in _exact_times(new):
             away = (shift.time.start - time.start if shift.early else time.start - shift.time.start) % 1440
             if time.text not in known and 0 < away < ANOTHER_TURN and not shift.low <= away <= shift.high:

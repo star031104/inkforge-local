@@ -107,7 +107,7 @@ def test_the_check_of_the_books_reads_the_chapter_and_not_its_plan():
 # -- how far apart two times are ----------------------------------------------------
 
 def test_times_given_to_the_quarter_are_so_many_quarters_apart():
-    assert clock_notes("五年记午时二刻，官历未时三刻") == ["午时二刻比未时三刻早九刻（约一个时辰）"]
+    assert clock_notes("五年记午时二刻，官历未时三刻") == ["午时二刻比未时三刻早九刻（一个时辰零一刻）"]
     assert clock_notes("酉时一刻到，酉时三刻走") == ["酉时一刻比酉时三刻早两刻"]
     # The two the text compares come before the others it names.
-    assert clock_notes("辰时五刻开场。午时二刻比未时三刻早了多少，他算不出。", limit=1) == ["午时二刻比未时三刻早九刻（约一个时辰）"]
+    assert clock_notes("辰时五刻开场。午时二刻比未时三刻早了多少，他算不出。", limit=1) == ["午时二刻比未时三刻早九刻（一个时辰零一刻）"]

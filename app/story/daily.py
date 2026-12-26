@@ -16,7 +16,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 from app.story.calendar import days_between, find_dates, later_day, parse_story_dates
-from app.story.clock import _HOURS, ClockShift, clock_times
+from app.story.clock import _HOURS, ClockShift, clock_times, in_hours
 from app.story.day_count import han_number, read_number
 
 QUARTER, DAY = 15, 1440
@@ -397,8 +397,7 @@ def _quarters(value: int, unit: str) -> str:
     said = f"{_count(value)}{unit}"
     if unit != "刻" or value < 9:
         return said
-    hours, rest = divmod(value, 8)
-    return f"{said}，合{_count(hours)}个时辰{f'零{_count(rest)}刻' if rest else ''}"
+    return f"{said}，合{in_hours(value)}"
 
 
 def _minutes(match: re.Match[str], today: str, moved: int = 0) -> list[int]:

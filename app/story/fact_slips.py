@@ -132,9 +132,9 @@ def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[di
     issues += [
         {
             "severity": "medium", "category": "时刻算错",
-            "message": f"{item['times']}相差{item['right']}，正文写成“{item['said']}”",
-            "suggestion": f"差数改成{item['right'].removeprefix('约')}上下，或者改其中一个时刻；全书只用一个说法。",
-            "evidence": [item["quote"]], "authority_evidence": f"{item['times']}相差{item['right']}",
+            "message": f"{item['fact']}，正文写成“{item['said']}”",
+            "suggestion": f"差数改成{item['right'].removeprefix('约')}{'上下' if item['right'].startswith('约') else ''}，或者改其中一个时刻；全书只用一个说法。",
+            "evidence": [item["quote"]], "authority_evidence": item["fact"],
             "source": SLIPS,
         }
         for item in clock_slips(draft)[:3]
@@ -179,7 +179,7 @@ def slip_lines(project: dict[str, Any], index: int, text: str) -> list[str]:
         f"{item['name']}的官职是{item['office']}，称呼是“{item['right']}”，不是“{item['wrong']}”"
         for item in office_slips(project, text, _settled(project, index))
     ]
-    lines += [f"{item['times']}相差{item['right']}，不是{item['said']}" for item in clock_slips(text)[:3]]
+    lines += [f"{item['fact']}，不是{item['said']}" for item in clock_slips(text)[:3]]
     return lines + [
         f"比{item['time']}{item['distance']}，就是{item['right']}，不是{item['said']}" for item in _shift_slips(project, text)
     ]

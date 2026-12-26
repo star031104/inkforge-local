@@ -63,6 +63,7 @@ def test_the_entry_of_another_year_may_not_give_another_distance_either():
     for right in (
         "三年八月十七，簿上比官历早了一个时辰。", "四年八月十七那一行，官历偏晚一个多时辰。",  # the same said from the other side
         "三年八月十七，午时二刻；五年八月十七，比三年早一刻。",  # one year against another
+        "六年八月十八，报潮栏记的比官历早十一刻。", "六年八月十八，簿上比官历早了一个时辰零三刻。",  # to the quarter
         "三年八月十七，他早半个时辰就到了塘上。", "旧簿记着当日比官历早近半个时辰，疑心今年八月十八也会早。",  # a man; another day
     ):
         assert shift_slips(right, shifts) == [], right

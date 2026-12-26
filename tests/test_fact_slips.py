@@ -60,12 +60,40 @@ def test_a_wrong_distance_between_two_hours_is_named():
     # The distance is not the one between the two times of the sentence before.
     assert not clock_slips("卯时三刻涨，辰时二刻平。官颁是卯时初、辰时正。差了一个时辰上下。")
     assert not clock_slips("官历写卯时初。鼓在卯时三刻敲的，比昨日早了一个时辰。")
-    assert clock_slips("官历写卯时初，鼓在卯时三刻敲。两者差了一个时辰。")[0]["right"] == "约三刻"
+    assert clock_slips("官历写卯时初，鼓在卯时三刻敲。两者差了一个时辰。")[0]["right"] == "三刻"
     # What a day adds is not how far the two times are apart.
     assert not clock_slips("亥时初，水尺二尺，由五月初三戌时二刻，按潮每日迟约三刻推两日")
     assert not clock_slips("初三是戌时二刻，初五是亥时初，一天迟三刻。")
-    assert clock_slips("官历写卯时初。鼓在卯时三刻敲的，晚了两个时辰。")[0]["right"] == "约三刻"
+    assert clock_slips("官历写卯时初。鼓在卯时三刻敲的，晚了两个时辰。")[0]["right"] == "三刻"
     assert clock_notes("辰时末刻封册", "八月十八未时三刻大潮") == ["辰时末刻比未时三刻早约两个半时辰"]
+
+
+def test_a_length_is_read_to_its_last_quarter():
+    """早十一刻 was taken for 一刻, and the program told the plan that the book's own figure was wrong."""
+    for right in (
+        "未时三刻，午时初刻，差十一刻。", "未时三刻，午时初刻，差一个时辰零三刻。", "未时三刻，午时初刻，差一个多时辰。",
+        "午时初刻，午时三刻，差两三刻。", "申时六刻，卯时初刻，差四十六刻。", "申时六刻，卯时初刻，差五个时辰零六刻。",
+    ):
+        assert clock_slips(right) == [], right
+    for wrong, right in (
+        ("未时三刻，午时初刻，差二十一刻。", "十一刻（一个时辰零三刻）"), ("午时初刻，未时三刻，差两个时辰零三刻。", "十一刻（一个时辰零三刻）"),
+        ("申时六刻，卯时初刻，差六十六刻。", "五个时辰零六刻"), ("午时初刻，午时两刻，差了十二刻。", "两刻"),
+    ):
+        assert [item["right"] for item in clock_slips(wrong)] == [right], wrong
+    assert clock_notes("午时初刻", "未时三刻") == ["午时初刻比未时三刻早十一刻（一个时辰零三刻）"]
+
+
+def test_one_length_said_twice_comes_to_the_same():
+    """Told 十一刻（约一个半时辰）, the hero reckoned 差十一刻，一个半时辰 beside a table that says 一个时辰零三刻."""
+    for wrong in ("差十一刻，一个半时辰。", "早来一个半时辰（十一刻），谁也没说。", "记的是十一刻，也就是一个半时辰。"):
+        assert [(item["said"], item["fact"]) for item in clock_slips(wrong)] == [("一个半时辰", "十一刻合一个时辰零三刻")], wrong
+    for right in (
+        "差十一刻，合一个时辰零三刻。", "差十一刻，约一个半时辰。", "早了一个多时辰（十一刻）。", "差八刻，一个时辰。", "差四刻，半个时辰。",
+        "一昼夜十二时辰，九十六刻。", "等了两刻，半个时辰，一个时辰。", "差两刻，一个时辰以后再来。", "他走了三刻，一个时辰的路才走一半。",
+    ):
+        assert clock_slips(right) == [], right
+    issue, = check_fact_slips(_project(), 3, "差十一刻，一个半时辰。")
+    assert "十一刻合一个时辰零三刻，正文写成“一个半时辰”" in issue["message"] and "差数改成一个时辰零三刻，" in issue["suggestion"]
 
 
 def test_everyday_words_are_not_read_as_hours():
