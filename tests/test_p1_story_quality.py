@@ -334,7 +334,8 @@ def test_a_scene_goes_on_from_the_last_line_and_leaves_the_next_scene_alone():
 
 @pytest.mark.parametrize(("setting", "address", "by_scene"), [
     (None, "https://api.example.com/v1", True), (None, "http://127.0.0.1:8080/v1", False),
-    (False, "https://api.example.com/v1", False), ("always", "http://127.0.0.1:8080/v1", True),
+    ("off", "https://api.example.com/v1", False), ("always", "http://127.0.0.1:8080/v1", True),
+    (False, "https://api.example.com/v1", True), (True, "http://127.0.0.1:8080/v1", True),  # stored by the old switch
 ])
 def test_scenes_are_written_one_by_one_where_the_model_is_remote(setting, address, by_scene):
     settings = {"base_url": address} if setting is None else {"base_url": address, "scene_writing": setting}

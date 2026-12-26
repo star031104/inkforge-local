@@ -116,9 +116,9 @@ def craft_setting(
         text = str(value or "").strip().lower()
         return text if text in {"auto", "always", "off"} else "auto"
     if key == "scene_writing":
-        # A switch until v0.38: true and false in older books keep their meaning.
-        text = {"true": "always", "false": "off"}.get(str(value).strip().lower(), str(value).strip().lower())
-        return text if text in {"auto", "always", "off"} else "auto"
+        # It was a switch once.  Every save of the settings stored its untouched "false", so that says nothing.
+        text = str(value).strip().lower()
+        return {"true": "always"}.get(text, text if text in {"always", "off"} else "auto")
     if key == "critic_budget":
         text = str(value or "").strip().lower()
         return text if text in {"auto", "full", "light"} else "auto"
