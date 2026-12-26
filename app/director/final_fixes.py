@@ -4,8 +4,9 @@ A chapter passes on its score, so one wrong fact among good pages used to be
 locked in, stored in memory and repeated by every later chapter, and a task of
 its contract that was never written stayed unwritten.  A chapter that reports
 the same few things over and over passes as well, and tires the reader.  Such
-a chapter is corrected in place once; the corrected draft counts only when it
-still passes and has fewer of these points left than before.
+a chapter is corrected in place, and once more for what that pass left or
+broke; a corrected draft counts only when it still passes and has fewer of
+these points left than before.
 
 The small slips the critics quoted go with them: 每页一行 and, two lines on,
 今日这一页记了两行.  Each costs hardly a point and is seen by every reader.
@@ -24,6 +25,9 @@ from app.story.evidence import CONTRADICTION_CHECKERS
 from app.story.told_often import CIRCLING
 
 Candidate = dict[str, Any]
+
+# The first pass may break something itself: 断口毛糙, and two sentences on, put in by it, 断口齐整.
+ROUNDS = 2
 
 
 def _missing(audit: dict[str, Any]) -> list[dict[str, Any]]:
@@ -72,22 +76,26 @@ async def correct_passed_draft(
     read: Callable[[str], Awaitable[Candidate]],
 ) -> tuple[Candidate, list[dict[str, Any]], list[dict[str, Any]]]:
     """``(draft to keep, points corrected, points left)``."""
-    points, slips = _points(best["audit"]), small_slips(best["audit"])
-    if not points and not slips:
-        return best, [], []
-    mended = await mend(best["draft"], best["audit"])
-    if not mended.changed:
-        return best, [], points
-    candidate = await read(mended.draft)
-    left, small = _points(candidate["audit"]), small_slips(candidate["audit"])
-    if (
-        not _improved(points, left, len(slips), len(small))
-        or len(accepted_contradictions(candidate["audit"])) > len(accepted_contradictions(best["audit"]))
-        or not _refinement_candidate_passes(candidate["audit"], candidate["contract"], threshold)
-    ):
-        return best, [], points
-    remaining = {item.get("issue_id") for item in [*left, *small]}
-    return candidate, [item for item in [*points, *slips] if item.get("issue_id") not in remaining], left
+    corrected: list[dict[str, Any]] = []
+    for number in range(ROUNDS):
+        points, slips = _points(best["audit"]), small_slips(best["audit"])
+        if not points and (number or not slips):
+            break
+        mended = await mend(best["draft"], best["audit"])
+        if not mended.changed:
+            break
+        candidate = await read(mended.draft)
+        left, small = _points(candidate["audit"]), small_slips(candidate["audit"])
+        if (
+            not _improved(points, left, len(slips), len(small))
+            or len(accepted_contradictions(candidate["audit"])) > len(accepted_contradictions(best["audit"]))
+            or not _refinement_candidate_passes(candidate["audit"], candidate["contract"], threshold)
+        ):
+            break
+        remaining = {item.get("issue_id") for item in [*left, *small]}
+        corrected += [item for item in [*points, *slips] if item.get("issue_id") not in remaining]
+        best = candidate
+    return best, corrected, _points(best["audit"])
 
 
 def correction_event(number: int, corrected: list[dict[str, Any]], left: list[dict[str, Any]]) -> tuple[str, str]:

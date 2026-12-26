@@ -37,6 +37,8 @@ ECHO = 12
 ECHO_WINDOW = 400
 CONTRACT_CHARS = 2400
 _WEIGHT = {"high": "重", "medium": "中", "low": "轻"}
+# What is missing is put in at one place; the others the model lists are no mistakes.
+UNWRITTEN = "还没写到位"
 _ID = re.compile(r"P(\d+)\s*-\s*S(\d+)", re.IGNORECASE)
 _MARKER = re.compile(r"[\[【]?P\d+\s*-\s*S\d+[\]】]?", re.IGNORECASE)
 _SPACE = re.compile(r"\s+")
@@ -60,7 +62,7 @@ EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的
 2. 一处改了，后面受它牵连的句子一起改。东西换了样子，人换了位置，某句话没有说过，后文就不能再照原来的写。
 3. 用最少的改动。能换几个字就不重写整句，能删一句就不补一段。
 4. 给了“以此为准”的，正文和它不合的说法一律照它改正，写得像本来就是这样，不解释，不补来历。
-5. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。
+5. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。要补人物明白、断定一件事的，写出他当场看见、摸到、听见的是哪一样，读者看得出他怎样想到这里；凭的东西不够，就写他起了疑心，不写成断定。
 6. 这一章要做到的事不能改没；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
 7. 标着“轻”的问题，如果改起来要牵动好几处，就不改。
 每处改动写成 edits 里的一条。from 和 to 是要换掉的第一句和最后一句的编号，只换一句就写同一个编号；text 是换上去的完整文字。
@@ -162,7 +164,7 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
         for own, item in _rows(audit) if _worth_mending(own, item)
     ]
     found += [
-        {"severity": "medium", "category": "还没写到位", "message": line, "suggestion": "", "authority": "", "ids": []}
+        {"severity": "medium", "category": UNWRITTEN, "message": line, "suggestion": "", "authority": "", "ids": []}
         for line in unfinished_items(audit.get("contract_report"))
     ]
     found.sort(key=lambda row: list(_WEIGHT).index(row["severity"]))
@@ -367,7 +369,9 @@ async def edit_chapter(
         for number, row in enumerate(findings, start=1):
             if row["severity"] == "low" or number in reasons:
                 continue
-            missed = [unit_id for unit_id in _listed_places(result, number) if order.get(unit_id, -1) not in touched]
+            missed = [] if row["category"] == UNWRITTEN else [
+                unit_id for unit_id in _listed_places(result, number) if order.get(unit_id, -1) not in touched
+            ]
             if number not in done:
                 problems.append(f"第 {number} 条问题既没有改动，也没有写进 left")
             elif missed:

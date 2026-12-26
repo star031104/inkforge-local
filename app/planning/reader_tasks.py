@@ -21,6 +21,7 @@ from app.planning.danger import danger_passage, greatest_danger, tells
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
 from app.story.anchors import lead_past, touches
+from app.story.calendar import find_dates, parse_story_dates
 from app.story.cast import cast_names
 
 # A clause is on the page when this share of its pairs of characters is; the ones the critics
@@ -32,6 +33,10 @@ FEWEST_PAIRS = 4
 # What a scene has to make clear besides its own business needs lines of its own.
 ROOM_PER_TASK, MOST_ROOM = 0.25, 1.5
 FEWEST_CHARS = 320
+# The first word about a day has explained it when it names whose day it is and this share of what happens on it.
+EXPLAINED = 0.3
+# 昨夜又量了一道, 第三夜, 断了一夜: a word about the days nobody saw.
+_BETWEEN = re.compile(r"[昨前][天日夜晚]|[这那][几两三][天日夜晚]|第[一二三四五六七八九十百零\d]+[天日夜晚]|[夜天日]{2}|连着|照旧|照样|断了|落下")
 _BRACKETS = re.compile(r"（[^（）]*）|\([^()]*\)")
 
 
@@ -70,6 +75,45 @@ def _named(text: str, there: Callable[[str], bool]) -> ReaderTask:
     return ReaderTask(text, there, lambda beat: float(there(beat)))
 
 
+def _chore(line: str, what: str, asked: str) -> ReaderTask:
+    """Work or a deadline the days since the last chapter have passed over."""
+    words = _chinese_bigrams(what)
+
+    def near(text: str) -> float:
+        return len(words & _chinese_bigrams(text)) / max(1, len(words))
+
+    return ReaderTask(line, lambda text: near(text) >= TOLD and bool(_BETWEEN.search(text) or "已经过了" in asked), near)
+
+
+def _names_day(text: Any, day: Any) -> bool:
+    return any(date.exact and (date.month, date.day) == (day.month, day.day) for date, _start, _end in find_dates(text))
+
+
+def _explains(event: str, names: set[str]) -> Callable[[str], bool]:
+    people, words = [name for name in names if name in event], _chinese_bigrams(event)
+    return lambda text: all(name in text for name in people) and len(words & _chinese_bigrams(text)) >= EXPLAINED * len(words)
+
+
+def first_told(project: dict[str, Any], index: int, planned: str, lesson: str = "") -> str:
+    """The day chapter ``index + 1`` is the first to speak of, and what the reader has to be told about it.
+
+    Everybody in the book knows what 六月三十 is.  A first chapter that closes
+    on 六月三十，四十贯，还剩五十七天 and never says who wants the money tells
+    its reader nothing.
+    """
+    written = [str(chapter.get("content", "") or "") for chapter in project.get("chapters", [])[:index]]
+    elsewhere, names = f"{lesson}\n{danger_passage(project)}", cast_names(project)
+    for item in project.get("planning", {}).get("fixed_dates", []) or []:
+        written_as, event = (str(item.get(key, "") or "").strip() for key in ("date", "event")) if isinstance(item, dict) else ("", "")
+        day = next((date for date in parse_story_dates(written_as) if date.exact), None) if event else None
+        if day is None or not _names_day(planned, day) or _names_day(elsewhere, day):
+            continue
+        if any(_names_day(text, day) for text in written) or _explains(event, names)("\n".join(written)):
+            continue
+        return f"{written_as}是什么日子：{event}（书里第一次说到，让读者看明白是谁、为了什么、到那天办不成会怎样）"
+    return ""
+
+
 def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -> list[ReaderTask]:
     """What chapter ``index + 1`` has to make its reader understand, thing by thing."""
     plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
@@ -91,6 +135,12 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
             f"他想起自己的旧事：{past['text']}（一两句念头或一个动作，因此多犹豫一下，或者反而快一步）",
             lambda text: touches(text, past, names),
         ))
+    if explain := str(plan.get("explain", "") or ""):
+        event = explain.partition("：")[2].partition("（")[0]
+        tasks.append(_named(explain, _explains(event, names)))
+    for line in plan.get("owed") or []:
+        what, _colon, asked = str(line).partition("：")
+        tasks.append(_chore(str(line), what, asked))
     recall = str(plan.get("recall", "") or "")
     for anchor in project.get("planning", {}).get("master", {}).get("reader_anchors", []) if recall else []:
         words = [word for word in anchor["words"] if word not in names]

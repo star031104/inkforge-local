@@ -41,6 +41,11 @@ LINES = 12
 QUIET_CHAPTERS = 10
 MAX_DAYS = 400
 RECENT_CHAPTERS = 5
+# After so many days there is at least one night nobody has written about.
+SKIPPED = 2
+MAX_UNSAID = 2
+# A chapter that was asked for a word and did not give it leaves the next ones in peace.
+ASKED_LATELY = 2
 
 
 def _integer(value: Any) -> int:
@@ -152,7 +157,9 @@ def _count_text(item: dict[str, Any], today: str) -> str:
         return ""
     if passed is None or passed <= 0:
         return f"数到第 {count}"
-    return f"{item.get('date')}数到第 {count}，照每天都算，今天是第 {count + passed}"
+    return f"{item.get('date')}数到第 {count}，照每天都算，今天是第 {count + passed}" + (
+        "；中间隔着的几天正文没有交代，本章要带一句" if passed >= SKIPPED else ""
+    )
 
 
 def _daily_text(item: dict[str, Any], today: str) -> str:
@@ -160,7 +167,7 @@ def _daily_text(item: dict[str, Any], today: str) -> str:
     passed = days_between(item.get("date"), today) or 0
     progress = str(item.get("progress", "") or "")
     each = _EACH.search(f"{item.get('what')} {progress}")
-    if passed < 2 or not each or running_count(item):
+    if passed < SKIPPED or not each or running_count(item):
         return ""
     unit = "夜" if re.search("[夜晚]", each[0]) else "天"
     done = _TIMES.search(progress)
@@ -169,6 +176,36 @@ def _daily_text(item: dict[str, Any], today: str) -> str:
         f"从{item['date']}到今天过了 {passed} 天，中间这几{unit}做没做，正文没有交代：本章要带一句，"
         f"是照做了{most}，还是断了、为什么"
     )
+
+
+def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
+    """What the days since the last chapter owe the reader a word about.
+
+    A deadline that fell on a day nobody wrote about, and work of ``who`` for
+    every night when nights have passed: 一夜一道，不会错, said on the third
+    night by a man who stayed in his room and had measured once.
+    """
+    today = chapter_day(project, index)
+    asked = [
+        line for chapter in project.get("chapters", [])[max(0, index - ASKED_LATELY):index]
+        if isinstance(chapter.get("plan"), dict) for line in chapter["plan"].get("owed") or []
+    ]
+    lines = []
+    for item in open_matters(project, index):
+        what, due = str(item.get("what", "") or ""), str(item.get("due", "") or "")
+        seen, count = str(item.get("date", "") or ""), running_count(item)
+        if not what or any(line.startswith(what) for line in asked):
+            continue
+        passed, gap = days_between(seen, today) or 0, days_between(today, due) if due else None
+        if gap is not None and gap < 0:
+            if (days_between(seen, due) or 0) > 0:
+                lines.append(f"{what}：{due}已经过了，那天的结果还没有交代，写明是办成了、宽限了，还是误了")
+        elif passed >= SKIPPED and (count or _EACH.search(what)) and any(name in str(item.get("who", "") or "") for name in who):
+            lines.append(
+                f"{what}：上一次写到是{seen}" + (f"（第 {count}），照每天都做，今天是第 {count + passed}" if count else "")
+                + "；中间几天照做了还是断了，今天做到哪一步，写明白"
+            )
+    return lines[:MAX_UNSAID]
 
 
 def matter_line(item: dict[str, Any], today: str) -> str:

@@ -16,10 +16,13 @@ _DIGITS = {
     "六": 6, "七": 7, "八": 8, "九": 9,
 }
 _NUM = r"(?:\d{1,4}|[零〇一二三四五六七八九十百廿卅]{1,5})"
+_MONTH = r"(?:正|腊|冬|十[一二]?|[一二三四五六七八九]|\d{1,2})"
+# Only as much as names a day: 六月三十四十贯 is a day and a sum of money.
+_DAY = r"(?:\d{1,2}|初[一二三四五六七八九十]|(?:二十|廿|十)[一二三四五六七八九]?|(?:三十|卅)一?|[一二三四五六七八九])"
 _DATE = re.compile(
     rf"(?:(?P<era>[\u3400-\u9fff]{{2}})?(?P<year>元|{_NUM})年)?\s*"
-    rf"(?P<leap>闰)?(?P<month>正|腊|冬|{_NUM})月(?!\s*(?:后|前|内|来|间|里))\s*"
-    rf"(?:(?P<day>初?{_NUM})(?:日|号)?|(?P<part>月初|上旬|中旬|下旬|月中|月底|末|初|中|底))?"
+    rf"(?P<leap>闰)?(?P<month>{_MONTH})月(?!\s*(?:后|前|内|来|间|里))\s*"
+    rf"(?:(?P<day>初?{_DAY})(?:日|号)?|(?P<part>月初|上旬|中旬|下旬|月中|月底|末|初|中|底))?"
 )
 _ISO = re.compile(r"(?P<year>\d{4})[-/.](?P<month>\d{1,2})[-/.](?P<day>\d{1,2})")
 _MONTHS = {"正": 1, "冬": 11, "腊": 12}
@@ -93,6 +96,9 @@ def find_dates(text: Any) -> list[tuple[StoryDate, int, int]]:
         day = _number(written)
         part = (match.group("part") or "").removeprefix("月")[:1]
         exact = 1 <= day <= 31
+        # 八九月 is a time of year; in 廖三六月三十来 the first numeral belongs to a man's name.
+        if not exact and not year_text and source[max(0, match.start("month") - 1):match.start("month")] in _DIGITS:
+            continue
         if not exact:
             day = _PARTS.get(part, 15)
         first, last = (day, day) if exact else _PART_DAYS.get(part, (1, 30))

@@ -63,6 +63,7 @@ _KEPT_AWAY = re.compile(
     r"死|身亡|丧命|断气|咽气|下葬|出殡|昏迷|失踪|逃走|逃离|被抓|被捕|押[进在走到送往回]|关[进在]|下狱|收监|入狱|锁在"
     r"|出城|离城|出海|回乡|动身|启程|上路|调走|搬走|搬离|人不在|不在(?:家|城|场|此地|本地)|(?:还没|没有|尚未|未)回来?|才回"
 )
+_CERTAIN = re.compile(r"明白|断定|认定|料定|意识到|认出|看出|看破|识破|确认|坐实|想通|醒悟|知道")
 # These come from the chapter route, which the author may have locked.
 ROUTE_FIELDS = ("goal", "conflict", "turning_point", "ending_hook", "must_keep", "must_avoid")
 
@@ -71,7 +72,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 1. 东西：计划让人交出、取走、打开、归还或拿到一件东西，而事实写明它已经不在此人手里、在别的地方，或者要先做某件事才拿得到；要交出、凑齐的钱和数目，已有的加上本章得到的不够数（写明差的从谁那里来，或者改成交不齐时怎么办）。
 2. 做过的事：计划把前面已经发生的事当作头一回再安排一遍（再交一次、再发现一次、再揭穿一次、再定一次期限）。
 3. 底和设定：计划把“不能写反的底”写反了（谁早谁晚、谁对谁错、差多少、一个数字指的是什么人、哪一年的什么事），把早先一件事的数目、死伤、留下的东西当成眼下这件事的，让人物做设定写明做不到的事，或者改了设定里的身份、数字、物件的来历和含义。
-4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事。
+4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事；人物在这一章断定了一件事，前文和这一章都没有写他凭什么（这时 fact 抄计划里离它最近、他确实看见或拿到的那一句；改成写明他当场看见、听见、摸到的哪一样，凭的东西不够就改成起了疑心）。
 5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上；两章之间已经到期的事，计划当作还没有到期，或者没有交代那天的结果；新定的期限落在后面两章之间没人写的日子。本章日期以程序给的为准，不要改早也不要改晚。
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
 7. 两场一样：后一场查到、说破、争定的，前一场的结果里已经有了。把后一场改成承接前一场结果的下一步：人物拿着已经知道的去做一件新的事，碰上新的阻力。这时 code 写后一场的编号，fact 抄前一场的原话。
@@ -86,7 +87,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 没有冲突就返回空数组，最多 8 条。
 再替写正文的人把数目定下来。先在计划里找出只说有数、没说是多少的地方：抄下、翻到、念出、报出、数出、比对、量得、开价、讲定。写手到了那里只能现编，编出来就和前面打架。照输入里已有的数目把它们推算好，写进 figures，最多 4 个：
 - what 写是什么的数目，带上哪年哪天、谁的、哪里的，不超过30字；value 写定下来的数目，不超过15字，要写得出口（一个时刻、一笔钱、几个人），几份记录各有各的数就分开列；sum 写它从哪个已有的数目推出来，带上那个数目，不超过40字。
-- 设定里说某件事比记载早、晚、多、少的，旧记录和实测的数都要落在那个范围里，年年略有出入。
+- 设定里说某件事比记载早、晚、多、少的，旧记录和实测的数都要落在那个范围里，年年略有出入。记载、报上去的数和实际的数本来就差着一截：拿这一边推那一边，先照输入写的早晚、多少把这一截加上或减去，写进 sum；不能把一边的数直接当成另一边的。
 - 前文或计划已经写明是多少的，离某天还有几天、两个数差多少这种一算就有的，不列。几条之间也要合得上，也要合常理。没有就返回空数组。
 只输出 JSON：{"conflicts":[{"code":"","quote":"","fact":"","rewrite":""}],"figures":[{"what":"","value":"","sum":""}]}"""
 
@@ -188,6 +189,15 @@ def _repeated_scenes(result: Any, rows: list[tuple[str, str, str]]) -> list[dict
     return found
 
 
+def _groundless(result: Any, rows: list[tuple[str, str, str]]) -> list[dict[str, str]]:
+    """Lines in which somebody is certain of what nothing shows him; what proves them stands in the plan itself.
+
+    He feels half a tally in his coat and knows that he was pushed off the
+    tower.  The reader sees no way from the one to the other.
+    """
+    return accepted_conflicts(result, [row for row in rows if _CERTAIN.search(row[2])], "\n".join(text for _code, _label, text in rows))
+
+
 def _untaught(lesson: str, settled: str, conflicts: list[dict[str, str]]) -> list[dict[str, str]]:
     """Corrections that keep somebody silent about his own secret in the very chapter that lets the reader learn it.
 
@@ -263,6 +273,8 @@ async def check_plan_facts(
     conflicts = accepted_conflicts(result, rows, settled)
     taken = {item["code"] for item in conflicts}
     conflicts += [item for item in _repeated_scenes(result, rows) if item["code"] not in taken]
+    taken = {item["code"] for item in conflicts}
+    conflicts += [item for item in _groundless(result, rows) if item["code"] not in taken]
     kept_silent = _untaught(lesson, settled, conflicts)
     conflicts = [item for item in conflicts if item not in kept_silent]
     needed = _without_cause(project, conflicts)

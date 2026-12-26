@@ -81,9 +81,12 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     task("目标", core["goal"])
     task("读者要知道", str(route.get("reader_learns", "") or "").strip())
     task("读者要知道", str(plan.get("danger", "") or "").strip())
+    task("读者要知道", str(plan.get("explain", "") or "").strip())
     task("关键选择", str(plan.get("key_choice", "") or "").strip())
     task("人物心里", str(plan.get("past", "") or "").strip())
     task("读者快忘了", str(plan.get("recall", "") or "").strip())
+    for line in _strings(plan.get("owed"), 2):
+        task("还没有交代", line)
     task("转折", core["turning_point"])
     task("章末结果", core["ending_hook"])
     for action in _strings(plan.get("thread_actions"), 3):

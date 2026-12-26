@@ -83,19 +83,28 @@ def day_slips(text: Any, today: Any) -> list[dict[str, str]]:
     if not now:
         return []
     slips = []
+
+    def fits(stated: re.Match[str], gap: int) -> bool:
+        loose = max(3, gap // 5) if stated["more"] or re.search(r"约|不到|不足|近", stated[0]) else 0
+        return abs(read_number(stated["count"]) - gap) <= SLACK + gap // 30 + loose
+
     for found in _SENTENCE.finditer(str(text or "")):
         sentence = found[0].strip()
-        for date, start, end in find_dates(sentence):
+        dates = find_dates(sentence)
+        for date, start, end in dates:
             stated = _stated(sentence, end, sentence[:start]) if date.exact else None
             gap = gap_days(now[-1], date) if stated else None
             if stated is None or gap is None or gap < 0 or (date.year is not None and now[-1].year is None):
                 continue
             if gap == 0 and not _TOWARDS.search(sentence[:start]):
                 continue  # the day of the chapter itself: the number leads to some other day
-            said = read_number(stated["count"])
-            room = SLACK + gap // 30 + (max(3, gap // 5) if stated["more"] or re.search(r"约|不到|不足|近", stated[0]) else 0)
-            if not said or abs(said - gap) <= room:
+            if not read_number(stated["count"]) or fits(stated, gap):
                 continue
+            # 六月三十收四十贯，距五月初三五十七天 counts from one named day to the other, not from today.
+            between = [abs(way) for other, _start, _end in dates if other.exact and (way := gap_days(other, date))]
+            if any(fits(stated, way) for way in between):
+                continue
+            gap = gap or next(iter(between), 0)
             slips.append({
                 "quote": sentence, "said": f"{stated['count']}{stated['unit']}", "right": f"{han_number(gap)}{stated['unit']}",
                 "day": sentence[start:end], "whole": sentence[start: end + stated.end("unit")],
@@ -104,9 +113,13 @@ def day_slips(text: Any, today: Any) -> list[dict[str, str]]:
 
 
 def correct_day_counts(text: str, today: Any) -> str:
-    """``text`` with every wrong distance replaced by the right one."""
+    """``text`` with every wrong distance replaced by the right one.
+
+    Nobody writes 离五月初三还有零天: what a count to the day itself was meant to say is not for the program to guess.
+    """
     for item in day_slips(text, today):
-        text = text.replace(item["whole"], item["whole"][: -len(item["said"])] + item["right"], 1)
+        if not item["right"].startswith(_DIGITS[0]):
+            text = text.replace(item["whole"], item["whole"][: -len(item["said"])] + item["right"], 1)
     return text
 
 
