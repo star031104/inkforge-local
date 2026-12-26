@@ -14,6 +14,8 @@ against the correction.
 """
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from difflib import SequenceMatcher
 from typing import Any, NamedTuple
 
@@ -63,6 +65,9 @@ SEAM_TASK = """【本轮只负责：改动的地方前后读不读得顺】
 - 改过的句子把旁边已经写着的又说一遍：报 low，message 以“{again}”开头。
 {not_these}
 evidence_ids 先写改过的那一句（删去的写它后面那一句），再写和它对不上的那一句；authority_evidence 抄和它对不上的那一句；suggestion 写怎么改动最小。最多{most}个，没有就返回空数组。"""
+
+
+_NAMED = re.compile(r"P(\d+)-S(\d+)")
 
 
 class Change(NamedTuple):
@@ -140,6 +145,30 @@ def taken_back(old: str, new: str, ids: set[str]) -> str:
             (left, right), (first, last) = cut(new, now, start, end), cut(old, before, was, gone)
             draft = draft[:left] + old[first:last] + draft[right:]
     return draft.strip()
+
+
+def as_it_was(old: str, new: str, ids: Iterable[str], issue: dict[str, Any]) -> list[str]:
+    """Where the sentences ``ids`` an issue quotes stand in ``old``, when neither they nor those beside them were touched.
+
+    So with every other sentence it names.  Empty as soon as one of them is
+    new, or what they are said to clash with came in with a correction.
+    """
+    before, now = split_draft_units(old), split_draft_units(new)
+    clash = str(issue.get("authority_evidence", "") or "").strip()
+    if clash and clash in new and clash not in old:
+        return []
+    known = {unit_id for unit_id, *_rest in now}
+    named = {f"P{paragraph}-S{sentence}" for paragraph, sentence in _NAMED.findall(f"{issue.get('message')}{clash}")} & known
+    matcher = SequenceMatcher(None, *(["".join(sentence.split()) for *_place, sentence in units] for units in (before, now)), autojunk=False)
+    # The place in ``old`` of every sentence that has kept both its neighbours.
+    kept = {
+        now[block.b + step][0]: before[block.a + step][0]
+        for block in matcher.get_matching_blocks() for step in range(block.size)
+        if (step or not block.a and not block.b)
+        and (step + 1 < block.size or block.a + block.size == len(before) and block.b + block.size == len(now))
+    }
+    ids = list(ids)
+    return [kept[unit_id] for unit_id in ids] if ids and named | set(ids) <= kept.keys() else []
 
 
 def _shown(change: Change) -> str:

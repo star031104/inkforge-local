@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.director.draft_choice import what_went_wrong
-from app.director.final_fixes import correct_passed_draft
+from app.director.final_fixes import _in_both, correct_passed_draft
 from app.review import focused_critics
 from app.review.chapter_edits import (
     MAX_FINDINGS,
@@ -295,7 +295,7 @@ def test_slips_that_were_there_before_never_speak_against_a_correction():
     assert chosen["draft"].endswith("改1。") and rounds == 2, "the second one mended nothing"
     chosen, _corrected, _left, rounds = _correct(_with(old), _with(_slip("d", BY_THE_EDIT)))
     assert chosen["draft"] == DRAFT and rounds == 1, "one slip in the place of another is no correction"
-    broken = {**_finding("改坏了：下一句还在等他回答", "P2-S1"), "checker": "near", "category": BY_THE_EDIT, "issue_id": "x"}
+    broken = {**_finding("改坏了：下一句还在等他回答", "P5-S3"), "checker": "near", "category": BY_THE_EDIT, "issue_id": "x"}
     chosen, corrected, _left, rounds = _correct(_with(old, _slip("e")), _with(broken), _with())
     assert chosen["draft"].endswith("改1。改2。") and [item["issue_id"] for item in corrected] == ["a", "e"] and rounds == 2, "what it broke is mended first"
     chosen, corrected, _left, rounds = _correct(_with(old), _with(broken), _with(broken), _with(broken))
@@ -326,9 +326,46 @@ def test_the_place_a_correction_broke_goes_back_alone():
     assert len(asked) == 2 and read_so_far == [right, chosen["draft"]], "nothing came of the second attempt"
     assert "他一声也没有吭。" in chosen["draft"] and "他摘下白灯，换上红灯。" in chosen["draft"]
     assert [item["issue_id"] for item in corrected] == ["a"]
-    # What was wrong all along is no break, and then nothing is put back.
-    _right, _asked, read_so_far, (chosen, corrected, _left) = _corrected_and_read(lambda text: [] if text == DRAFT else [_finding("灯不对", "P5-S1")])
-    assert chosen["draft"] == DRAFT and corrected == [] and len(read_so_far) == 1
+    # Whoever finds it: what a rewritten line gets wrong came in with it, and what the old one got wrong did not.
+    _right, _asked, read_so_far, (chosen, corrected, left) = _corrected_and_read(lambda _text: [_finding("灯不对", "P5-S1")])
+    assert "他一声也没有吭。" in chosen["draft"] and "他摘下白灯，换上红灯。" in chosen["draft"] and len(read_so_far) == 2
+    assert [item["issue_id"] for item in corrected] == ["a", "b"] and [item["message"] for item in left] == ["灯不对"]
+
+
+# One line goes from fifteen to sixteen and back; the reader of the change thinks the old line newly broken.
+COUNTED = """连测定的是十五日，今天第十一回，还差五天。他把香插好。
+
+鼓响三通，一通接一通。风还在响。
+
+第十一笔，他记在心里。潮退下去了。"""
+SIXTEEN, SHORTER = ("连测定的是十五日", "连测定的是十六日"), ("鼓响三通，一通接一通。", "鼓响三通。")
+
+
+def test_what_an_untouched_line_gets_wrong_is_no_ground_to_lose_the_other_corrections():
+    task = {"id": "C3", "kind": "读者要知道", "text": "潮来的时候人还在塘上"}
+    first = COUNTED.replace(*SIXTEEN).replace(*SHORTER) + "人正站满塘。"
+    second = first.replace(*reversed(SIXTEEN))
+    texts, seen = iter([first, second, second.replace("第十一笔", "第十一回")]), []
+    changed = {**_finding("十五日写成了十六日", "P1-S1", severity="high"), "issue_id": "I7"}
+    count = {**_finding("改坏了：十一加五是十六，和十五日对不上", "P1-S1", "P3-S1"), "checker": "near", "category": BY_THE_EDIT, "issue_id": "I10"}
+    best = {**_with(_slip("a")), "draft": COUNTED}
+    best["audit"]["contract_report"] = [{**task, "status": "partial"}]
+
+    async def mend(_text, _found):
+        return ChapterEdit(next(texts), 1)
+
+    async def read(text):
+        seen.append(text)
+        return {**_with(changed if "十六日" in text else count), "draft": text}
+
+    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 85, mend=mend, read=read))
+    assert chosen["draft"] == second and seen[:2] == [first, second]
+    assert len(corrected) == 2 and [item["issue_id"] for item in left] == ["I10"], "still named, and nothing else is lost over it"
+    assert _in_both(best, {**_with(count), "draft": second}, count)
+    # Not when the line beside it was rewritten, or when it clashes with what a correction brought in.
+    assert not _in_both(best, {**_with(count), "draft": second.replace("他把香插好。", "他插香。")}, count)
+    assert not _in_both(best, {**_with(count), "draft": second}, {**count, "authority_evidence": "人正站满塘。"})
+    assert not _in_both(best, {**_with(count), "draft": second}, {**count, "message": "和 P2-S1 对不上"})
 
 
 # --- checking a corrected draft ------------------------------------------------------------

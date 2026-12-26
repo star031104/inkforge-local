@@ -17,6 +17,11 @@ for when nothing else is left.  What the correction broke itself does speak
 against it, and is mended before the whole pass is thrown away: five places put
 right are worth the sixth.  A place that still will not come right goes back to
 what it was, alone.
+
+What a finding says of sentences no correction has touched is true of the draft
+from before as well, whoever reports it and however heavy he thinks it.  Of
+seven corrections, one line went from 十五日 to 十六日 and back; the reader of
+that change thought the old line newly broken, and all seven were lost.
 """
 from __future__ import annotations
 
@@ -26,7 +31,7 @@ from typing import Any
 from app.review.chapter_edits import ChapterEdit, places_of
 from app.review.editorial_policy import _refinement_candidate_passes, accepted_contradictions
 from app.review.local_quality import TOLD_AGAIN
-from app.review.page_reading import by_the_edit, taken_back, was_there
+from app.review.page_reading import as_it_was, by_the_edit, taken_back, was_there
 from app.story.chapter_contract import unfinished_items
 from app.story.echoes import PLAYED_TWICE
 from app.story.evidence import CONTRADICTION_CHECKERS, split_draft_units
@@ -71,14 +76,34 @@ def small_slips(audit: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _in_both(best: Candidate, candidate: Candidate, item: dict[str, Any]) -> bool:
+    """Whether a finding is about sentences that stand in the draft it is measured against just the same, unweighed there."""
+    draft, before = candidate["draft"], best["draft"]
+    old_ids = as_it_was(before, draft, places_of(draft, split_draft_units(draft), item), item)
+    weighed = {unit_id for known in _points(best["audit"]) for unit_id in places_of(before, split_draft_units(before), known)}
+    return bool(old_ids) and not weighed & set(old_ids)
+
+
+def _brought(best: Candidate, candidate: Candidate) -> list[dict[str, Any]]:
+    """What speaks against a correction: real contradictions and breaks that came in with it."""
+    contradictions = accepted_contradictions(candidate["audit"])
+    known = {item.get("issue_id") for item in _points(best["audit"])}
+    return [
+        item for item in [*contradictions, *(item for item in by_the_edit(candidate["audit"]) if item not in contradictions)]
+        if item.get("issue_id") not in known and not _in_both(best, candidate, item)
+    ]
+
+
 def _improved(best: Candidate, candidate: Candidate, threshold: int) -> bool:
     """Fewer real points, or as many as before and fewer small slips; and nothing that weighs more than what is gone."""
     points, slips = _points(best["audit"]), small_slips(best["audit"])
-    left, known = _points(candidate["audit"]), {item.get("issue_id") for item in slips}
+    left = [item for item in _points(candidate["audit"]) if not _in_both(best, candidate, item)]
+    contradictions = [item for item in accepted_contradictions(candidate["audit"]) if not _in_both(best, candidate, item)]
+    known = {item.get("issue_id") for item in slips}
     small = [item for item in small_slips(candidate["audit"]) if not was_there(item) or item.get("issue_id") in known]
     return (
         (len(left) < len(points) or (len(left) == len(points) and len(small) < len(slips)))
-        and len(accepted_contradictions(candidate["audit"])) <= len(accepted_contradictions(best["audit"]))
+        and len(contradictions) <= len(accepted_contradictions(best["audit"]))
         and _refinement_candidate_passes(candidate["audit"], candidate["contract"], threshold)
     )
 
@@ -87,7 +112,7 @@ def _without_the_break(first: Candidate, spoiled: Candidate) -> str:
     """The corrected draft with only the places put back that its corrections broke."""
     draft = spoiled["draft"]
     units = split_draft_units(draft)
-    broken = [item for item in by_the_edit(spoiled["audit"]) if str(item.get("severity", "")).lower() != "low"]
+    broken = [item for item in _brought(first, spoiled) if str(item.get("severity", "")).lower() != "low"]
     return taken_back(first["draft"], draft, {unit_id for item in broken for unit_id in places_of(draft, units, item)})
 
 
@@ -124,7 +149,7 @@ async def correct_passed_draft(
         candidate = await read(mended.draft)
         kept = keep(candidate)
         at_work = candidate
-        if not kept and not by_the_edit(candidate["audit"]):
+        if not kept and not _brought(best, candidate):
             break
     # What would not come right goes back to what it was, and the other corrections stay.
     whole = _without_the_break(first, at_work)
