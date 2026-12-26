@@ -84,7 +84,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
         "stake": str(plan.get("stake", "") or "").strip(),
         "grounds": _strings(plan.get("grounds"), 6),
         "keep": keep,
-        "facts": [item for item in _strings(plan.get("hard_facts"), 8) if item not in keep],
+        "facts": [item for item in _strings(plan.get("hard_facts"), 10) if item not in keep],
         "figures": _strings(plan.get("figures"), 4),
         "marks": _strings(plan.get("marks"), 5),
         "knowledge": _strings(plan.get("knowledge_limits"), 4),

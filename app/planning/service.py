@@ -321,7 +321,7 @@ def build_planning_handlers(
             sums = clock_notes(planned, fixed, limit=2) if clock_times(planned) else []
             author = project.get("production_spec", "") or project.get("premise", "")
             sums += [
-                shift.note for shift in clock_shifts(author)
+                shift.entries for shift in clock_shifts(author)
                 if shift.time.text in planned or any(word in planned for word in shift.matter)
             ]
             return {

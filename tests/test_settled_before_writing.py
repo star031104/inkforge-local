@@ -32,6 +32,10 @@ def test_the_other_time_is_worked_out_from_the_one_the_author_names():
     assert (shift.time.text, shift.early, shift.day, shift.matter) == ("未时三刻", True, "八月十八", {"大潮"})
     assert shifted_notes(AUTHOR) == ["比未时三刻早一个时辰是午时三刻，早两个时辰是巳时三刻"]
     assert clock_shifts("大潮未时三刻到。") == [] and clock_shifts("真的早一个多时辰。") == []
+    # The writer who copies an old table hears where every entry of that day belongs.
+    assert shift.entries.endswith("；早一个多时辰就是在午时三刻到巳时三刻之间，八月十八前后真的时刻，往年记下的、这一回量到的，都写在这中间")
+    spans = {said: clock_shifts(f"官历写大潮未时三刻到，真的大潮{said}。")[0].span for said in ("早了两个时辰", "晚了半个时辰", "晚了两个多时辰")}
+    assert spans == {"早了两个时辰": "巳时三刻前后", "晚了半个时辰": "未时三刻到申时三刻之间", "晚了两个多时辰": "酉时三刻到戌时三刻之间"}
 
 
 def test_an_old_entry_that_fits_neither_time_is_a_slip():
@@ -61,7 +65,7 @@ def _checked(plan: dict, answer: dict, **extra) -> dict:
     project = {**_project(), **extra}
 
     async def completion(_settings, messages, **kwargs):
-        assert "figures" in kwargs["schema"]["properties"] and "先算好" in messages[0]["content"]
+        assert "figures" in kwargs["schema"]["properties"] and "把数目定下来" in messages[0]["content"]
         return answer, []
 
     return asyncio.run(check_plan_facts(project, 4, plan, completion))

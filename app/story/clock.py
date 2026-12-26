@@ -213,6 +213,19 @@ class ClockShift:
         steps = (f"{'早' if self.early else '晚'}{word}个时辰是{self.at(count)}" for count, word in ((1, "一"), (2, "两")))
         return f"比{self.time.text}{'，'.join(steps)}"
 
+    @property
+    def span(self) -> str:
+        """Between which full hours the other time lies: 早一个多时辰 of 未时三刻 is 午时三刻到巳时三刻之间."""
+        first, last = self.low // 120, -(-self.high // 120)
+        return f"{self.at(first)}前后" if first == last else f"{self.at(first)}到{self.at(last)}之间"
+
+    @property
+    def entries(self) -> str:
+        """The note for a writer who is about to copy such a time out of an old table or to measure one."""
+        day = f"{self.day}前后" if self.day else "那一天"
+        said = f"{'早' if self.early else '晚'}{self.said}"
+        return f"{self.note}；{said}就是在{self.span}，{day}真的时刻，往年记下的、这一回量到的，都写在这中间"
+
     def fits(self, time: ClockTime) -> bool:
         """Whether ``time`` can be one of the two, or belongs to another turn of the day altogether."""
         away = (time.start + time.end - self.time.start - self.time.end) // 2 % 1440
@@ -303,6 +316,6 @@ def shift_slips(text: Any, shifts: Iterable[ClockShift]) -> list[dict[str, str]]
                 if time.exact and (named or entry) and not shift.fits(time):
                     slips.setdefault(sentence, {
                         "quote": sentence, "said": time.text, "time": shift.time.text,
-                        "right": f"{shift.at(1)}到{shift.at(2)}之间", "distance": f"{'早' if shift.early else '晚'}{shift.said}",
+                        "right": shift.span, "distance": f"{'早' if shift.early else '晚'}{shift.said}",
                     })
     return list(slips.values())
