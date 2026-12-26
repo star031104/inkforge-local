@@ -35,6 +35,7 @@ SURNAMES = set(
 )
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
 QUOTES = 6
+LINE_CHARS = 80
 SLIPS = "fact_slips"
 
 
@@ -174,12 +175,17 @@ def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[di
 
 
 def slip_lines(project: dict[str, Any], index: int, text: str) -> list[str]:
-    """The same slips in a plan that is not written yet, stated as facts."""
-    lines = [
-        f"{item['name']}的官职是{item['office']}，称呼是“{item['right']}”，不是“{item['wrong']}”"
+    """The same slips in a plan that is not written yet, stated as facts, each with the line it stands in.
+
+    Told only that a figure is wrong, the model left the line that had it and
+    took the figure out of two others.
+    """
+    slips = [
+        (f"{item['name']}的官职是{item['office']}，称呼是“{item['right']}”，不是“{item['wrong']}”", item["quotes"][0])
         for item in office_slips(project, text, _settled(project, index))
     ]
-    lines += [f"{item['fact']}，不是{item['said']}" for item in clock_slips(text)[:3]]
-    return lines + [
-        f"比{item['time']}{item['distance']}，就是{item['right']}，不是{item['said']}" for item in _shift_slips(project, text)
+    slips += [(f"{item['fact']}，不是{item['said']}", item["quote"]) for item in clock_slips(text)[:3]]
+    slips += [
+        (f"比{item['time']}{item['distance']}，就是{item['right']}，不是{item['said']}", item["quote"]) for item in _shift_slips(project, text)
     ]
+    return [f"{fact}（写错的是这一行：{line[:LINE_CHARS]}）" for fact, line in slips]

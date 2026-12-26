@@ -74,7 +74,9 @@ def test_the_slip_reaches_the_plan_and_the_audit():
     project["production_spec"] = AUTHOR
     found, = check_fact_slips(project, 4, "三年八月十七，辰时二刻。")
     assert found["category"] == "时刻算错" and "午时三刻到巳时三刻之间" in found["suggestion"]
-    assert slip_lines(project, 4, "三年八月十七，辰时二刻。") == ["比未时三刻早一个多时辰，就是午时三刻到巳时三刻之间，不是辰时二刻"]
+    line, = slip_lines(project, 4, "[goal] 目标：他翻旧簿\n[fact1] 三年八月十七，辰时二刻。")
+    assert line.startswith("比未时三刻早一个多时辰，就是午时三刻到巳时三刻之间，不是辰时二刻")
+    assert line.endswith("（写错的是这一行：[fact1] 三年八月十七，辰时二刻。）"), "or another line is put right in its place"
 
 
 # -- the plan is settled before the chapter is written ----------------------

@@ -204,7 +204,7 @@ def _said_twice(sentence: str) -> Iterator[dict[str, str]]:
             continue
         quarters, hours = (first, second) if first["unit"] == "刻" else (second, first)
         (low, high), (least, most) = _length(quarters), _length(hours)
-        slack = 15 if again["loose"] or after["loose"] else 0
+        slack = 30 if again["loose"] or after["loose"] else 0
         count = low // 15
         if low != high or low % 15 or (least - slack <= low <= most + slack) or not (right := in_hours(count)):
             continue
