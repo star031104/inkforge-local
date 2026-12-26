@@ -11,6 +11,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from app.story.day_count import han_number
+
 _HOURS = "子丑寅卯辰巳午未申酉戌亥"
 _COUNT = {"初": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 # 孩子正要 and 中午初次 are no clock times: without 时 or 刻 a boundary is needed on both sides.
@@ -164,22 +166,31 @@ def _order(left: ClockTime, right: ClockTime) -> str:
     """``辰时末刻比未时三刻早约两个半时辰``, the short way round the day.
 
     A bare 卯时 is taken from its first minute, as in 历上写卯时，鼓在卯时三刻.
+    Two times given to the quarter are so many quarters apart and no more:
+    told 约一个时辰 of 午时二刻 and 未时三刻, the plan wrote 十刻 and the reader
+    who counted them was asked to put his right nine back.
     """
     if left.exact and right.exact:
         ahead = (right.start + right.end - left.start - left.end) // 2 % 1440
     else:
         ahead = (right.start - left.start) % 1440
     minutes = min(ahead, 1440 - ahead)
-    return f"{left.text}比{right.text}{'早' if ahead <= 720 else '晚'}{length_label(minutes)}" if minutes >= 15 else ""
+    if minutes < 15:
+        return ""
+    length, quarters = length_label(minutes), minutes // 15
+    if all(time.end - time.start == 15 for time in (left, right)):
+        length = f"{'两' if quarters == 2 else han_number(quarters)}刻" + (f"（{length}）" if quarters >= 7 else "")
+    return f"{left.text}比{right.text}{'早' if ahead <= 720 else '晚'}{length}"
 
 
 def clock_notes(*texts: Any, limit: int = 3) -> list[str]:
-    """Which of the exact times named in ``texts`` is the earlier one, and by how much."""
+    """Which of the exact times named in ``texts`` is the earlier one, and by how much; those the text compares come first."""
     times = list({
         time.text: time for text in texts for time, _start, _end in clock_times(text) if time.exact
     }.values())
     notes = [_order(left, right) for position, left in enumerate(times) for right in times[position + 1:]]
-    return [note for note in notes if note][:limit]
+    compared = [note for note in clock_orders("\n".join(map(str, texts))) if note in notes]
+    return list(dict.fromkeys([*compared, *filter(None, notes)]))[:limit]
 
 
 def clock_orders(text: Any, limit: int = 5) -> list[str]:

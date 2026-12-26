@@ -12,7 +12,7 @@ from app.review import focused_critics
 from app.review.chapter_edits import EDIT_SYSTEM
 from app.review.focused_critics import BLOCK_LABELS, beside_changed, run_focused_critics
 from app.review.page_reading import (
-    BY_THE_EDIT, PAGE_CHARS, PROOF, WAS_THERE, Change, changes, page_ranges, proof_findings, was_there,
+    BY_THE_EDIT, PAGE_CHARS, PROOF, WAS_THERE, Change, by_the_edit, changes, page_ranges, proof_findings, taken_back, was_there,
 )
 from app.story.evidence import bind_evidence, number_draft, penalty_total, split_draft_units
 
@@ -162,3 +162,29 @@ def test_whoever_writes_a_scene_first_thinks_of_who_holds_what():
 def test_nobody_stands_up_and_tells_who_he_is():
     assert "不让他自己站出来报姓名、报来历" in EDIT_SYSTEM and "前后各三句连起来读一遍" in EDIT_SYSTEM
     assert "离开以前要写到这件事怎么样了" in CHAPTER_PLAN_PROMPT and "还不知道信不信得过的人" in CHAPTER_PLAN_PROMPT
+
+
+def test_one_correction_is_taken_back_and_the_others_stay():
+    old = "他把门闩插上。\n\n雨还没有停。他去看了一回灯。\n\n“谁？”外头没有人应。"
+    new = "他把门闩插上，又推了推。\n\n雨停了。他去看了一回灯。\n\n“谁？”老周应了一声。"
+    ids = {sentence: unit_id for unit_id, _start, sentence in split_draft_units(new)}
+    [broken] = [unit_id for sentence, unit_id in ids.items() if "雨停了" in sentence]
+    assert taken_back(old, new, {broken}) == new.replace("雨停了。", "雨还没有停。")
+    assert taken_back(old, new, set()) == new and taken_back(old, new, set(ids.values())) == old
+    # A sentence put in goes, one taken out comes back, each with the space it had.
+    added = old.replace("雨还没有停。", "雨还没有停。风也大了。")
+    [place] = [unit_id for unit_id, _start, sentence in split_draft_units(added) if "风也大了" in sentence]
+    assert taken_back(old, added, {place}) == old
+    cut = old.replace("雨还没有停。", "")
+    [beside] = [unit_id for unit_id, _start, sentence in split_draft_units(cut) if "看了一回灯" in sentence]
+    assert taken_back(old, cut, {beside}) == old
+
+
+def test_a_break_two_readers_saw_is_still_the_correction_s():
+    seam = {**BROKEN, "checker": "facts", "category": "事实细节", "also_found_by": ["人物", BY_THE_EDIT]}
+    assert by_the_edit({"issues": [UNKNOWN, seam, "坏"]}) == [seam] and by_the_edit({"issues": [UNKNOWN]}) == [] and by_the_edit({}) == []
+
+
+def test_whose_head_the_page_is_in_is_read_for_as_well():
+    _result, _warnings, _seam, [asked] = _read(CLOUD, DRAFT)
+    assert "忽然写出了别人心里怎么想" in asked

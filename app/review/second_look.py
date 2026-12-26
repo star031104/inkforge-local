@@ -256,9 +256,13 @@ async def second_look(
             })
             continue
         confirmed = {**issue, "second_look": CONFIRMED, "second_look_note": check}
-        authority = str(verdict.get("authority", "") or "").strip()
-        found = verify_quote(sources, authority, AUTHORITY_MATCH) if len(authority) >= MIN_AUTHORITY else {}
-        if found.get("verified"):
+        # “他只写抱灯上台，全文没有取纸卷的句子” is his reason and no quotation: then the one the finding came with counts.
+        cited = [str(row.get(key, "") or "").strip() for row, key in ((verdict, "authority"), (issue, "authority_evidence"))]
+        found = next((
+            located for text in cited if len(text) >= MIN_AUTHORITY
+            and (located := verify_quote(sources, text, AUTHORITY_MATCH, aside=True))["verified"]
+        ), {})
+        if found:
             confirmed["authority_evidence"] = found["quote"]
             if _against_the_ground(found["quote"], blocks) and str(issue.get("severity", "")).lower() == "medium":
                 confirmed.update(original_severity="medium", severity="high", note="和全书的底相反，由中升为高")

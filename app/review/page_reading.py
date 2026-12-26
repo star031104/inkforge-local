@@ -27,11 +27,14 @@ PAGE_CHARS = 1000
 MOST_PAGES = 6
 PAGE_FINDINGS, SEAM_FINDINGS = 5, 3
 CHANGE_CHARS, CHANGES_CHARS = 320, 4000
+# So much a sentence keeps of the one it took the place of.
+SAME_SENTENCE = 0.4
 
 _KINDS = """- 东西：在谁手里、放在哪里、有几件、是什么样子，和前面写的不一样，中间又没有写怎么变的；交出去的又从自己身上拿出来，没有拿起过的忽然在手里；
 - 人：站着还是坐着、在哪一头、谁在场、谁已经走了、哪只手拿着什么，前后接不上；做过的动作又做一遍（折过的又折，坐下了又坐下）；
 - 话：答的不是问的那一句；刚听过、刚说过的事，又像头一回知道；说自己没有说过、没有做过，前面明明写了；人说了他不会说的话：话少的人忽然自己报姓名、报来历，瞒着的事自己说破；
 - 看和听：天黑没有灯、隔着墙、背对着、离得远，却看清了细小的东西，听清了低声的话；
+- 谁的心里：这一章一直跟着一个人写，忽然写出了别人心里怎么想，或者只有别人自己才知道、当场没有说出口也看不出来的事；
 - 数：日子、时辰、数目、第几回，和本章别处写的对不上，照写的算一遍算不出来；
 - 意思：分不清“他”是谁、话是谁说的；照字面读，会读成相反的意思。"""
 _NOT_THESE = """叙述里的名字和旁人嘴里的叫法可以不同，那是书里安排好的；含蓄、省略、留白、有意不说破，往下两三句自己就说清楚了的，都不算毛病。换一种写法会更好，也不算。"""
@@ -84,22 +87,57 @@ def page_ranges(draft: str) -> list[tuple[str, str]]:
     return found
 
 
+def _made(before: list[tuple[str, int, str]], now: list[tuple[str, int, str]]) -> list[tuple[int, int, int, int]]:
+    """``(from, to)`` of the sentences that went and ``(from, to)`` of those in their place, correction by correction."""
+    matcher = SequenceMatcher(None, *(["".join(sentence.split()) for *_place, sentence in units] for units in (before, now)), autojunk=False)
+    return [tuple(row[1:]) for row in matcher.get_opcodes() if row[0] != "equal"]
+
+
 def changes(old: str, new: str) -> list[Change]:
     """What a revision did, place by place."""
-    before = [sentence for _id, _start, sentence in split_draft_units(old)]
-    now = [(unit_id, sentence) for unit_id, _start, sentence in split_draft_units(new)]
+    before, now = split_draft_units(old), split_draft_units(new)
     if not now:
         return []
-    matcher = SequenceMatcher(
-        None, ["".join(sentence.split()) for sentence in before], ["".join(sentence.split()) for _id, sentence in now], autojunk=False,
-    )
+
+    def read(units: list[tuple[str, int, str]]) -> str:
+        return "".join(sentence for *_place, sentence in units).strip()
+
     return [
-        Change(
-            tuple(unit_id for unit_id, _sentence in now[start:end]) or (now[min(start, len(now) - 1)][0],),
-            "".join(sentence for _id, sentence in now[start:end]).strip(), "".join(before[was:gone]).strip(),
-        )
-        for tag, was, gone, start, end in matcher.get_opcodes() if tag != "equal"
+        Change(tuple(unit_id for unit_id, *_rest in now[start:end]) or (now[min(start, len(now) - 1)][0],), read(now[start:end]), read(before[was:gone]))
+        for was, gone, start, end in _made(before, now)
     ]
+
+
+def _one_by_one(
+    before: list[tuple[str, int, str]], now: list[tuple[str, int, str]], made: list[tuple[int, int, int, int]],
+) -> list[tuple[int, int, int, int]]:
+    """Neighbouring sentences that were each put in other words are so many corrections, not one."""
+    found = []
+    for was, gone, start, end in made:
+        pairs = [(place, place + 1, start + place - was, start + place - was + 1) for place in range(was, gone)]
+        alike = gone - was == end - start and all(
+            SequenceMatcher(None, before[place][2], now[later][2], autojunk=False).ratio() >= SAME_SENTENCE for place, _next, later, _end in pairs
+        )
+        found += pairs if alike else [(was, gone, start, end)]
+    return found
+
+
+def taken_back(old: str, new: str, ids: set[str]) -> str:
+    """``new`` with every correction undone that put in one of the sentences ``ids``, or took one out beside it."""
+    before, now = split_draft_units(old), split_draft_units(new)
+
+    def cut(text: str, units: list[tuple[str, int, str]], first: int, last: int) -> tuple[int, int]:
+        """Where these sentences stand, with the space behind them."""
+        left, right = (units[place][1] if place < len(units) else len(text) for place in (first, last))
+        return left, right
+
+    draft = new
+    for was, gone, start, end in reversed(_one_by_one(before, now, _made(before, now))):
+        beside = now[start:end] or now[max(0, start - 1):start + 1]
+        if any(unit_id in ids for unit_id, *_rest in beside):
+            (left, right), (first, last) = cut(new, now, start, end), cut(old, before, was, gone)
+            draft = draft[:left] + old[first:last] + draft[right:]
+    return draft.strip()
 
 
 def _shown(change: Change) -> str:
@@ -153,6 +191,13 @@ def was_there(issue: dict[str, Any]) -> bool:
     return issue.get("category") == WAS_THERE
 
 
-def by_the_edit(audit: dict[str, Any]) -> bool:
-    """Whether a correction broke something beside it."""
-    return any(isinstance(item, dict) and item.get("category") == BY_THE_EDIT for item in audit.get("issues") or [])
+def by_the_edit(audit: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a correction broke, or said again, beside it.
+
+    Another reader may report the same place, and then only one of the two
+    reports stays.  Whoever's it is, the break came in with the correction.
+    """
+    return [
+        item for item in audit.get("issues") or []
+        if isinstance(item, dict) and BY_THE_EDIT in (item.get("category"), *(item.get("also_found_by") or []))
+    ]

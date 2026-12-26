@@ -133,7 +133,7 @@ def needs_new_text(audit: dict[str, Any]) -> bool:
     ) > MAX_FINDINGS
 
 
-def _places(draft: str, units: list[tuple[str, int, str]], item: dict[str, Any]) -> list[str]:
+def places_of(draft: str, units: list[tuple[str, int, str]], item: dict[str, Any]) -> list[str]:
     """Ids of the sentences a finding quotes."""
     known = {unit_id for unit_id, _start, _sentence in units}
     found: list[str] = []
@@ -167,7 +167,7 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
             "category": str(item.get("category") or "问题"), "message": str(item.get("message", "")).strip(),
             "suggestion": str(item.get("suggestion", "") or "").strip(),
             "authority": str(item.get("authority_evidence", "") or "").strip(),
-            "ids": _places(draft, units, item),
+            "ids": places_of(draft, units, item),
         }
         for own, item in _rows(audit) if _worth_mending(own, item)
     ]

@@ -22,6 +22,8 @@ _STAGE = (
 _MARK = re.compile(r"疤|痣|胎记|刺字|烙印|茧|盲|瞎|独眼|缺|断|瘸|跛|驼|六指|哑|聋|左撇子")
 # What a page writes behind a surname instead of the name: 裴大人, 崔伯, 周婶.
 _ADDRESS = "大人|老爷|[大二三四五六七八九][爷娘哥嫂姐叔]|先生|姑娘|娘子|夫人|小姐|太太|公子|师[傅父]|掌柜|东家|大夫|[爷公伯叔婶嫂娘姑哥姐兄弟妹婆妈头老]"
+# So much of what the page says about 崔爷爷 stands on the card of the one 崔 there is.
+SAME_LOOK = 0.3
 # Where an extraction names people: part of the result, fields with one name, fields with a list.
 _PEOPLE = (
     ("character_updates", ("name",), ()),
@@ -123,9 +125,34 @@ def card_name(names: dict[str, str], written: Any) -> str:
     return meant.pop() if len(meant) == 1 else ""
 
 
+def _pairs(*texts: Any) -> set[str]:
+    runs = re.findall(r"[\u3400-\u9fff]+", "，".join(str(text or "") for text in texts))
+    return {run[place:place + 2] for run in runs for place in range(len(run) - 1)}
+
+
+def _is_card(person: dict[str, Any], item: dict[str, Any]) -> bool:
+    """Whether somebody noted as having no card is this person under a surname and a title.
+
+    The boy calls the keeper 崔爷爷, no card says so, and the keeper was entered
+    a second time.  钟伯 may be the father of 钟四娘: what the page says about
+    him has to be what the card says.
+    """
+    name, written = (names_of(person) or [""])[0], str(item.get("name", "") or "").strip()
+    if len(name) < 2 or not re.fullmatch(f"[老小阿]?{re.escape(name[0])}(?:{_ADDRESS}){{1,2}}", written):
+        return False
+    said = _pairs(item.get("who"), item.get("look"))
+    return len(said & _pairs(person.get("role"), person.get("description"), person.get("appearance"))) >= SAME_LOOK * max(1, len(said))
+
+
 def use_card_names(project: dict[str, Any], result: dict[str, Any]) -> None:
     """Lead every person an extraction names back to the card, in place."""
-    names = card_names(project)
+    names, cast = card_names(project), [item for item in project.get("characters", []) or [] if names_of(item)]
+    met = result.get("minor_people") if isinstance(result.get("minor_people"), list) else []
+    for item in [item for item in met if isinstance(item, dict)]:
+        if len(known := [person for person in cast if _is_card(person, item)]) == 1:
+            names.setdefault(str(item["name"]).strip().casefold(), names_of(known[0])[0])
+    if met:
+        result["minor_people"] = [item for item in met if not isinstance(item, dict) or not card_name(names, item.get("name"))]
     for part, single, several in _PEOPLE:
         for item in result.get(part) if isinstance(result.get(part), list) else []:
             if not isinstance(item, dict):

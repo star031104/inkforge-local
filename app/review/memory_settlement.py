@@ -59,7 +59,7 @@ def _verified_evidence(content: str, value: Any) -> tuple[str, bool]:
         return "", False
     if _memory_key(evidence) in _memory_key(content):
         return evidence, True
-    located = verify_quote(content, evidence)
+    located = verify_quote(content, evidence, aside=True)
     if located.get("verified"):
         return str(located.get("quote", evidence))[:240], True
     return evidence, False

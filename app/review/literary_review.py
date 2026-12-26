@@ -81,7 +81,7 @@ async def review_chapter(
     for item in result.get("notes", []) if isinstance(result.get("notes"), list) else []:
         if not isinstance(item, dict):
             continue
-        evidence = verify_quote(text, item.get("quote"))
+        evidence = verify_quote(text, item.get("quote"), aside=True)
         advice = str(item.get("next_time", "") or "").strip()[:160]
         if evidence["verified"] and advice:
             notes.append({

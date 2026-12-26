@@ -304,6 +304,33 @@ def test_slips_that_were_there_before_never_speak_against_a_correction():
     assert chosen["draft"].endswith("改1。") and rounds == 1, "what an earlier reading had seen and one pass left alone is no reason for a second"
 
 
+def _corrected_and_read(broken, *, again=None):
+    """Two slips put right in one pass; ``broken`` says which finding the reader of a draft brings, ``again`` how the draft is mended."""
+    right = DRAFT.replace("他一声也不吭。", "他一声也没有吭。").replace("他摘下白灯，换上红灯。", "他换上红灯，白灯还挂着。")
+    asked, read_so_far = [], []
+
+    async def mend(text, found):
+        asked.append([item["message"] for item in found["issues"]])
+        return ChapterEdit(right, 1) if text == DRAFT else ChapterEdit(again or text, int(bool(again)))
+
+    async def read(text):
+        read_so_far.append(text)
+        return {**_with(*broken(text)), "draft": text}
+
+    return right, asked, read_so_far, asyncio.run(correct_passed_draft(_with(_slip("a"), _slip("b")), 85, mend=mend, read=read))
+
+
+def test_the_place_a_correction_broke_goes_back_alone():
+    both = {**_finding("改坏了：红灯挂上了，白灯怎么还在", "P5-S1"), "category": "事实细节", "also_found_by": [BY_THE_EDIT], "issue_id": "x"}
+    right, asked, read_so_far, (chosen, corrected, _left) = _corrected_and_read(lambda text: [both] if "白灯还挂着" in text else [_slip("b")])
+    assert len(asked) == 2 and read_so_far == [right, chosen["draft"]], "nothing came of the second attempt"
+    assert "他一声也没有吭。" in chosen["draft"] and "他摘下白灯，换上红灯。" in chosen["draft"]
+    assert [item["issue_id"] for item in corrected] == ["a"]
+    # What was wrong all along is no break, and then nothing is put back.
+    _right, _asked, read_so_far, (chosen, corrected, _left) = _corrected_and_read(lambda text: [] if text == DRAFT else [_finding("灯不对", "P5-S1")])
+    assert chosen["draft"] == DRAFT and corrected == [] and len(read_so_far) == 1
+
+
 # --- checking a corrected draft ------------------------------------------------------------
 
 BLOCKS = {

@@ -190,6 +190,9 @@ _SENTENCE_SPLIT = re.compile(r"(?<=[。！？!?…])(?![”’」』）)\"'…�
 _LONG_SENTENCE = 120
 _CLAUSE_SPLIT = re.compile(r"(?<=[；;])")
 _ID_RE = re.compile(r"P(\d+)\s*-\s*S(\d+)", re.IGNORECASE)
+# The pieces of a speech, and how much may stand between two of them: he folds the sheet, he looks up.
+_PIECE = re.compile(r"[^\s，。！？；：、…—“”‘’「」『』!?;:,.\"']+")
+ASIDE, SPOKEN = 90, 6
 
 
 def _compact(value: Any) -> str:
@@ -358,12 +361,46 @@ def fuzzy_locate(text: str, quote: str, threshold: float = FUZZY_THRESHOLD) -> t
     return str(text)[start:end], start, round(ratio, 3)
 
 
-def verify_quote(text: str, quote: Any, threshold: float = FUZZY_THRESHOLD) -> dict[str, Any]:
-    """Verify a single quotation; the returned quote is the original draft span."""
+def _around_an_aside(text: str, quote: str) -> tuple[str, int]:
+    """``(span, start)`` of a speech the page interrupts and the quotation does not.
+
+    “一百一十八个结。”她把绳子放平，“一个结一条命。” is quoted without the hand
+    on the rope.  Every piece has to stand there word for word, in its order and
+    close behind the one before.  Of 1257 quotations an extraction gave as its
+    evidence 55 were not found, nearly all for this, and the line that mattered
+    most in the chapter was left out of the books.
+    """
+    pieces = [piece.casefold() for piece in _PIECE.findall(quote)]
+    if len(pieces) < 2 or sum(map(len, pieces)) < SPOKEN:
+        return "", -1
+    compact, positions = _compact_map(text)
+    first = compact.find(pieces[0])
+    while first >= 0:
+        end = first + len(pieces[0])
+        for piece in pieces[1:]:
+            found = compact.find(piece, end, end + ASIDE + len(piece))
+            if found < 0:
+                break
+            end = found + len(piece)
+        else:
+            return str(text)[positions[first]:positions[end - 1] + 1], positions[first]
+        first = compact.find(pieces[0], first + 1)
+    return "", -1
+
+
+def verify_quote(text: str, quote: Any, threshold: float = FUZZY_THRESHOLD, *, aside: bool = False) -> dict[str, Any]:
+    """Verify a single quotation; the returned quote is the original draft span.
+
+    ``aside`` is for quotations from a page: there a speech may be interrupted.
+    """
     raw = str(quote or "").strip()
     if not raw:
         return {"quote": "", "verified": False, "start": -1, "match": "none", "ratio": 0.0}
     span, start, ratio = fuzzy_locate(text, raw, threshold)
+    if not span and aside:
+        span, start = _around_an_aside(text, raw)
+        if span:
+            return {"quote": span[:240], "verified": True, "start": start, "match": "aside", "ratio": 1.0, "model_quote": raw[:240]}
     if span:
         item = {"quote": span[:240], "verified": True, "start": start,
                 "match": "exact" if ratio >= 1.0 else "fuzzy", "ratio": ratio}
@@ -421,7 +458,7 @@ def _verify_at(text: str, quote: str, start: int) -> dict[str, Any]:
     """A quotation at the place named for it: a sentence that stands there twice has two places."""
     if start > 0 and text.startswith(quote, start):
         return {"quote": quote[:240], "verified": True, "start": start, "match": "exact", "ratio": 1.0}
-    return verify_quote(text, quote)
+    return verify_quote(text, quote, aside=True)
 
 
 def bind_evidence(

@@ -50,6 +50,8 @@ _BRACKETS = re.compile(r"（[^（）]*）|\([^()]*\)")
 # Whoever comes on stage for the first time is made known to the reader, not only named.
 INTRODUCED = 3
 FIRST_SEEN = "书里头一次写到"
+# 崔守拙头一次和孟川碰面，…: somebody who keeps something about the lead to himself.
+FIRST_MEETING = "头一次和"
 BESIDE, KNOWN_BY = 160, 2
 # So often in the narration of one chapter, and he was there.
 THERE = 3
@@ -173,7 +175,7 @@ def _office(person: dict[str, Any]) -> str:
     ), "")
 
 
-def _met(project: dict[str, Any], index: int) -> set[str]:
+def met_before(project: dict[str, Any], index: int) -> set[str]:
     """Card names of everybody who has been on stage before chapter ``index + 1``."""
     names = {
         str(name) for item in project.get("memory", {}).get("timeline", []) or []
@@ -192,7 +194,7 @@ def first_seen(project: dict[str, Any], index: int, plan: dict[str, Any]) -> lis
     孟川抬头看了一眼，是廖三: the reader is given a name and has to guess who
     the man is, and the lead, who has never seen him, knows it too.
     """
-    lead, met = lead_of(project), _met(project, index)
+    lead, met = lead_of(project), met_before(project, index)
     stage = on_stage(project, {"plan": plan}) - met - {names_of(lead)[0] if lead else ""}
     text = "\n".join(scene_beat(scene) for scene in normalize_scenes(plan.get("scenes")))
     people = [person for person in project.get("characters", []) or [] if (names_of(person) or [""])[0] in stage]
@@ -300,6 +302,18 @@ def scene_lengths(
     return [max(FEWEST_CHARS, round(target * weight / sum(weights))) for weight in weights]
 
 
+def _let_slip(project: dict[str, Any], chapter: dict[str, Any], scenes: list[dict[str, str]], number: int) -> list[str]:
+    """What people with something to hide let slip in scene ``number``, the first one they are in."""
+    plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
+    cast = {names[0]: names for person in project.get("characters", []) or [] if (names := names_of(person))}
+    beats, found = [scene_beat(scene) for scene in scenes], []
+    for line in map(str, plan.get("unspoken") or []):
+        names = cast.get(line.partition(FIRST_MEETING)[0], [])
+        if number == next((place for place, beat in enumerate(beats, start=1) if any(name in beat for name in names)), 1):
+            found.append(line)
+    return found
+
+
 def reader_note(
     project: dict[str, Any], index: int, chapter: dict[str, Any], scenes: list[dict[str, str]], number: int, written: str = "",
 ) -> str:
@@ -307,6 +321,7 @@ def reader_note(
     lines = []
     if number == 1 and (shock := _wakes_as_another(index, chapter)):
         lines.append(f"这一场要做到：{shock}。")
+    lines += [f"这一场里要让人看见的：{line}。" for line in _let_slip(project, chapter, scenes, number)]
     left = [task for task in reader_tasks(project, index, chapter) if not task.told(written)]
     placed = [_scene_of(task, scenes) for task in left]
     own = scenes[number - 1].get("tells", "")

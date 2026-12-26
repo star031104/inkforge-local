@@ -161,8 +161,18 @@ def apply_matter_updates(
     return warnings
 
 
+def _untold(seen: str, due: str) -> bool:
+    """Whether the page left an open matter before its day was over.
+
+    “今日抄齐，戌时我来收”: the chapter closed on that line, the next began five
+    days later, and nobody ever learned what happened at 戌时.
+    """
+    left = days_between(seen, due)
+    return left is not None and left >= 0
+
+
 def _due_text(due: str, today: str, seen: str = "") -> str:
-    """``seen`` is the day the matter was last on the page: a day nobody has written about needs a word."""
+    """``seen`` is the day the matter was last on the page: a day nobody has written to its end needs a word."""
     gap = days_between(today, due) if due else None
     if not due:
         return ""
@@ -170,7 +180,7 @@ def _due_text(due: str, today: str, seen: str = "") -> str:
         return f"{due}到期"
     if gap >= 0:
         return f"{due}到期，{distance_label(gap)}"
-    unwritten = (days_between(seen, due) or 0) > 0
+    unwritten = _untold(seen, due)
     return f"{due}到期，已经过期 {-gap} 天" + ("；那天的结果正文还没有交代，本章要带一句：办成了、宽限了，还是误了" if unwritten else "")
 
 
@@ -218,7 +228,7 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
         times = [place for place, lines in enumerate(asked) if any(line.startswith(f"{what}：") and day in line for line in lines)]
         return len(times) >= ASKED_AT_MOST or bool(times and index - times[-1] <= ASKED_LATELY)
 
-    lines = []
+    lines, told = [], set()
     for item in open_matters(project, index):
         what, due = str(item.get("what", "") or ""), str(item.get("due", "") or "")
         seen, count = str(item.get("date", "") or ""), running_count(item)
@@ -226,7 +236,10 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
         if not what:
             continue
         if gap is not None and gap < 0:
-            if (days_between(seen, due) or 0) > 0 and not tired(what, due):
+            # Two things one man owes another on one day have one outcome.
+            between = (due, str(item.get("who", "") or ""), str(item.get("to", "") or ""))
+            if _untold(seen, due) and not tired(what, due) and between not in told:
+                told.add(between)
                 lines.append(f"{what}：{due}已经过了，那天的结果还没有交代，写明是办成了、宽限了，还是误了")
         elif (
             passed >= SKIPPED and (count or _EACH.search(what)) and not tired(what, seen)

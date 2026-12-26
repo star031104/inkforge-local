@@ -92,6 +92,8 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     task("读者要知道", str(plan.get("explain", "") or "").strip())
     for line in _strings(plan.get("introduce"), 3):
         task("读者要知道", line)
+    for line in _strings(plan.get("unspoken"), 2):
+        task("不说破", line)
     task("关键选择", str(plan.get("key_choice", "") or "").strip())
     task("人物心里", str(plan.get("past", "") or "").strip())
     task("读者快忘了", str(plan.get("recall", "") or "").strip())
@@ -151,6 +153,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
         "说明：章末结果里写明的动作，在最后一场发生就是正确交付，即使“不能发生”里限制了它的提前出现。"
         "章末结果里说它意味着什么、心里压着什么、手里还剩什么的半句，只说明停在什么处境：当场的事写出来就算完成，不用旁白再讲一遍。"
         "“读者要知道”写明的事一定要让读者明白；“不能发生”里若像是不许写它，指的是不许说给别的人物听、不许提前成真，视角人物自己心里可以清楚。"
+        "“不说破”写明的那个动作、那半句话，正文里要看得见；缘故不写，也不让在场的人想明白。"
         "合同只规定结果，怎样写到这个结果由正文决定。"
     )
     return "\n".join(lines)

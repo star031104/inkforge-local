@@ -144,6 +144,7 @@ async def rehearse_dialogue(
     if not cast:
         return report
     beat = scene_beat(chapter)
+    unspoken = (chapter.get("plan") or {}).get("unspoken") if isinstance(chapter.get("plan"), dict) else []
     knows = {
         str(character.get("name", "")).strip(): render_epistemic_context(view, index, beat, {str(character.get("name", "")).strip()})
         for character in cast
@@ -162,7 +163,9 @@ async def rehearse_dialogue(
             f"【此刻状态】{_text(character.get('state'))}；位置：{_text(character.get('location'))}\n"
             + (f"【声纹样本】\n" + "\n".join(f"- {item}" for item in samples) + "\n" if samples else "")
             + f"【你确实知道的事（截至本章开始）】\n{knows[name]}\n"
-            f"【即将发生的场景】\n{beat or '按本章路线推进。'}"
+            # The sign the plan chose for him; without it he meets the man as he would meet a stranger.
+            + "".join(f"【这一场你会露出来的一点，写进 actions】\n{line}\n" for line in map(str, unspoken or []) if line.startswith(name))
+            + f"【即将发生的场景】\n{beat or '按本章路线推进。'}"
         )
         try:
             return await completion(

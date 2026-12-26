@@ -328,8 +328,12 @@ def test_second_look_dismisses_kept_and_unanswered_findings():
 
 
 def test_contradiction_confirmed_without_any_source_is_left_to_the_author():
-    outcome, _calls = _look([_issue(1)], [{"id": "I1", "verdict": "keep", "authority": "知府昨日已经罢官"}])
+    nowhere = {"id": "I1", "verdict": "keep", "authority": "知府昨日已经罢官"}
+    outcome, _calls = _look([_issue(1, authority_evidence="钥匙上月就交给了知府的师爷")], [nowhere])
     assert outcome["kept"][0]["severity"] == "medium" and outcome["kept"][0]["needs_review"]
+    # “正文只写他进了门，没有写钥匙” is a reason; the line the finding itself was held against is still there.
+    [kept] = _look([_issue(1)], [nowhere])[0]["kept"]
+    assert kept["severity"] == "high" and not kept.get("needs_review") and kept["authority_evidence"] == "潮房钥匙一直在宋九手里"
     # A point-of-view slip has no authority line to quote.
     outcome, _calls = _look([_issue(1, checker="pov")], [{"id": "I1", "verdict": "keep"}])
     assert outcome["kept"][0]["severity"] == "high"

@@ -45,6 +45,7 @@ THINK_TOKENS = 12000
 MIN_SECONDS = 60.0
 
 _WORDS = re.compile(r"\W+")
+_PLAN_LINE = re.compile(r"^本章计划：.*\n", re.MULTILINE)
 _NOBODY = re.compile("没有人|无人|没人|不在")
 
 _TEXT = {"type": "string"}
@@ -69,7 +70,7 @@ MEMORY_CHECK_TASK = """【当前阶段：核对已经记下的内容】
 1. 记错了人：甲说的话、做的事、得知的消息记到了乙头上。
 2. 记错了东西：一部分记成全部，归还的记成拿走，拿走的记成还在；在谁手里、放在哪里、一共几件，和正文章末的情形不一样。
 3. 记错了数目、日子、第几夜、时辰、先后、左右。
-4. 把打算、猜测、问话、谎话记成已经发生的事，把没有做成的记成做成了。
+4. 把打算、猜测、问话、谎话记成已经发生的事，把没有做成的记成做成了。摘要和经过里的每一句，都要在正文里指得出是哪几句写的；正文只写他做了什么，记录却替他添上用意、名目（替人担下、当众认错、答应下来），指不出来就是记错。
 5. 两条记录互相打架：回到正文看哪一条对，错的那条算记错。
 下面这些不算记错：只是说法不同；写得不全；正文没有提到、但和正文也不冲突的旧情况。“审校确认本章写错的地方”已经给出正确说法的，以正确说法为准。
 每挑出一条写四样：n 是编号；why 说明错在哪，不超过 40 字；quote 是最能说明它记错的一句正文，逐字照抄 8 到 60 字；now 是照正文改好的这一条，只写冒号后面的内容，只改错的地方，长短和原来差不多；这一条整个不成立、没有可以改成的说法，now 就留空，它会被删掉。“在谁手里”只写人名，章末没有人拿着，now 也留空。
@@ -167,7 +168,7 @@ def _whole_number(value: Any) -> int:
 def _quoted(content: str, value: Any) -> str:
     """The sentence of the chapter meant by ``value``; empty when it has none like it."""
     written = str(value or "").strip()
-    found = verify_quote(content, written, QUOTE_MATCH) if len(written) >= MIN_QUOTE else {}
+    found = verify_quote(content, written, QUOTE_MATCH, aside=True) if len(written) >= MIN_QUOTE else {}
     return str(found.get("quote", "")) if found.get("verified") else ""
 
 
@@ -289,8 +290,8 @@ async def check_memory(
 ) -> dict[str, Any]:
     """Correct an extraction in place and return it, with what was changed under ``memory_check``.
 
-    ``shared_context`` is the message every stage began with, so that an
-    endpoint reads the chapter from its cache.
+    ``shared_context`` is the message every stage began with: the protocol,
+    the plan and the chapter.
     """
     unnamed = {
         str(item.get("name", "")) for item in project.get("characters", []) or []
@@ -310,7 +311,8 @@ async def check_memory(
                 project.get("settings", {}) if settings is None else settings,
                 [
                     {"role": "system", "content": MEMORY_STAGE_SYSTEM_PROMPT},
-                    {"role": "user", "content": shared_context},
+                    # The plan says what was meant to happen; next to it a line taken from it looks right.
+                    {"role": "user", "content": _PLAN_LINE.sub("", shared_context)},
                     {"role": "user", "content": f"{task}\n【已经记下的内容】\n{written}"},
                 ],
                 temperature=0.1,

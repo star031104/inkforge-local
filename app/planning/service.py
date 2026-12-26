@@ -66,6 +66,7 @@ from app.planning.price import render_owed
 from app.planning.reader_tasks import first_seen, first_told, known_before
 from app.planning.route_validation import volume_beat
 from app.planning.scenes import normalize_scenes, scene_beat
+from app.planning.unspoken import meeting_note, unspoken_lines
 from app.planning.written import standing, volume_text
 from app.planning.genre_profiles import (
     batch_slot_roles,
@@ -263,6 +264,7 @@ def build_planning_handlers(
     {literary_advice(project, index) or '（暂无）'}
     【前面几章付出的代价、落下的把柄（该有人来讨、来用；已经有了下文的不再提）】
     {render_owed(project, index) or '（暂无）'}
+    {meeting_note(project, index, scene_text)}
     【参考写法（只用于安排场面）】
     {(render_structure_hints(project) if craft_setting(project, 'craft_study', body.config) else '') or '（未启用）'}
     【相关记忆】
@@ -388,6 +390,7 @@ def build_planning_handlers(
                 **plan, "hard_facts": list(dict.fromkeys([*sums, *plan["hard_facts"]])),
                 "grounds": chapter_core_facts(project, scene_text + planned, index + 1),
                 "marks": fixed_marks(project, {"plan": plan}), "introduce": first_seen(project, index, plan),
+                "unspoken": unspoken_lines(project, index, plan, result.get("unspoken")),
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
             }
         except Exception as exc:

@@ -720,7 +720,7 @@ def beside_changed(issue: dict[str, Any], order: list[str], changed_ids: set[str
 def _locate_quotes(draft: str, quotes: list[str]) -> list[str]:
     units = split_draft_units(draft)
     for quote in quotes:
-        found = verify_quote(draft, quote)
+        found = verify_quote(draft, quote, aside=True)
         if found.get("verified"):
             start = int(found.get("start", 0))
             unit_id = next((uid for uid, ustart, _s in reversed(units) if ustart <= start), "")

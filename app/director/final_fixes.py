@@ -15,20 +15,21 @@ Whoever reads the lines around a correction finds slips that were there before
 it.  They never speak against the correction, and are what the second pass is
 for when nothing else is left.  What the correction broke itself does speak
 against it, and is mended before the whole pass is thrown away: five places put
-right are worth the sixth.
+right are worth the sixth.  A place that still will not come right goes back to
+what it was, alone.
 """
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.review.chapter_edits import ChapterEdit
+from app.review.chapter_edits import ChapterEdit, places_of
 from app.review.editorial_policy import _refinement_candidate_passes, accepted_contradictions
 from app.review.local_quality import TOLD_AGAIN
-from app.review.page_reading import by_the_edit, was_there
+from app.review.page_reading import by_the_edit, taken_back, was_there
 from app.story.chapter_contract import unfinished_items
 from app.story.echoes import PLAYED_TWICE
-from app.story.evidence import CONTRADICTION_CHECKERS
+from app.story.evidence import CONTRADICTION_CHECKERS, split_draft_units
 from app.story.told_often import CIRCLING
 
 Candidate = dict[str, Any]
@@ -82,6 +83,14 @@ def _improved(best: Candidate, candidate: Candidate, threshold: int) -> bool:
     )
 
 
+def _without_the_break(first: Candidate, spoiled: Candidate) -> str:
+    """The corrected draft with only the places put back that its corrections broke."""
+    draft = spoiled["draft"]
+    units = split_draft_units(draft)
+    broken = [item for item in by_the_edit(spoiled["audit"]) if str(item.get("severity", "")).lower() != "low"]
+    return taken_back(first["draft"], draft, {unit_id for item in broken for unit_id in places_of(draft, units, item)})
+
+
 async def correct_passed_draft(
     best: Candidate,
     threshold: int,
@@ -91,7 +100,20 @@ async def correct_passed_draft(
 ) -> tuple[Candidate, list[dict[str, Any]], list[dict[str, Any]]]:
     """``(draft to keep, points corrected, points left)``."""
     corrected: list[dict[str, Any]] = []
-    at_work = best
+    first = at_work = best
+
+    def keep(candidate: Candidate) -> bool:
+        nonlocal best, corrected
+        if not _improved(best, candidate, threshold):
+            return False
+        remaining = {item.get("issue_id") for item in [*_points(candidate["audit"]), *small_slips(candidate["audit"])]}
+        corrected += [
+            item for item in [*_points(best["audit"]), *small_slips(best["audit"])]
+            if item.get("issue_id") not in remaining and item not in by_the_edit(best["audit"])
+        ]
+        best = candidate
+        return True
+
     for number in range(ROUNDS):
         points, slips = _points(at_work["audit"]), small_slips(at_work["audit"])
         if not points and not (slips if number == 0 else [item for item in slips if was_there(item)]):
@@ -100,15 +122,14 @@ async def correct_passed_draft(
         if not mended.changed:
             break
         candidate = await read(mended.draft)
-        if _improved(best, candidate, threshold):
-            remaining = {item.get("issue_id") for item in [*_points(candidate["audit"]), *small_slips(candidate["audit"])]}
-            corrected += [
-                item for item in [*_points(best["audit"]), *small_slips(best["audit"])] if item.get("issue_id") not in remaining
-            ]
-            best = candidate
-        elif not by_the_edit(candidate["audit"]):
-            break
+        kept = keep(candidate)
         at_work = candidate
+        if not kept and not by_the_edit(candidate["audit"]):
+            break
+    # What would not come right goes back to what it was, and the other corrections stay.
+    whole = _without_the_break(first, at_work)
+    if whole not in {at_work["draft"], best["draft"], first["draft"]}:
+        keep(await read(whole))
     return best, corrected, _points(best["audit"])
 
 

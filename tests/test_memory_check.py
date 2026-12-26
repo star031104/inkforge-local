@@ -59,7 +59,7 @@ def number_of(result: dict, words: str) -> int:
     return next(place for place, line in enumerate(ledger_lines(result), start=1) if words in f"{line.label}：{line.text}")
 
 
-def run(answer, result: dict | None = None, **options) -> tuple[dict, list[dict]]:
+def run(answer, result: dict | None = None, shared: str = "SHARED", **options) -> tuple[dict, list[dict]]:
     result = result if result is not None else extraction()
     calls: list[dict] = []
 
@@ -69,7 +69,7 @@ def run(answer, result: dict | None = None, **options) -> tuple[dict, list[dict]
             raise answer
         return answer(result) if callable(answer) else answer, []
 
-    asyncio.run(check_memory(project(), CONTENT, "SHARED", result, completion=fake, **options))
+    asyncio.run(check_memory(project(), CONTENT, shared, result, completion=fake, **options))
     return result, calls
 
 
