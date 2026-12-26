@@ -12,18 +12,19 @@ stand before the writer in every chapter.
 """
 from __future__ import annotations
 
-import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.planning.answers import settle_answers, unnamed_people
+from app.planning.comparisons import SENTENCES, closing_words, stands_for, wanted_lines
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.danger import with_danger
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
 from app.planning.validation import _chinese_bigrams
-from app.story.core_facts import core_facts, is_hidden, render_core_facts
+from app.story.core_facts import render_core_facts
 from app.story.evidence import verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -33,29 +34,8 @@ LIST_FIELDS = ("stakes_ladder", "major_character_arcs", "subplots", "historical_
 # Written from the seed by the first step, never by the author of a book that has one.
 PROJECT_FIELDS = ("premise", "author_intent")
 MAX_FACTS = 8
-MAX_WANTED = 4
 CHECK_ROUNDS = 2
 QUOTE_MATCH = 0.75
-# How much of an author's clause a fact must repeat to stand for it.
-COVERED = 0.5
-_SENTENCE = re.compile(r"[^。！？；\n]+[。！？；]?")
-_CLAUSE = re.compile(r"[^，。！？；：\n]+")
-_NUMBER = "[\\d零一二两三四五六七八九十百千半几多整]"
-# 真正的大潮会早来一个多时辰, 晚了二十分钟, 一个结是一条命: turned around, they spoil the book.
-_DIRECTION = re.compile(
-    r"(?:真正|实际|其实)[^，。！？；：\n]{0,12}?(?P<real>早|晚|多|少|高|低|先|后)"
-    rf"|(?P<time>早|晚|提前|推迟)(?:来|到|了|出)?{_NUMBER}"
-    r"|比[^，。！？；：\n]{1,14}?(?P<than>早|晚|多|少|高|低|大|小|长|短)"
-    r"|一个[^，。！？；：\n]{1,4}就?是(?P<each>一[条个户年天人])"
-)
-
-# 迟报二十分钟 says the same as 晚了二十分钟.
-_SAME_WAY = (("早", "提前"), ("晚", "迟", "推迟"))
-
-# 不得提前写出 is how a ban begins, not a word about the tide; what he may not say to others stays banned.
-_AHEAD = re.compile(r"(?:提前|过早)(?=[写揭说透兑让完出发知交给把将有公表解讲])")
-_SAID_ALOUD = re.compile(r"(?:让|叫|使|由)[^，。；！？\n]{0,16}(?:说出|说破|说起|公开|告诉|告知|当众|当场|惊动|透露|声张|承认|交给)")
-THOUGHTS = "（主角心里的推算和担心可以写，读者早就知道；只是还没有证实，也没有当众说破）"
 
 _TEXT = {"type": "string"}
 CORE_FACTS_SCHEMA = object_schema({
@@ -68,80 +48,6 @@ CORE_FACTS_SCHEMA = object_schema({
 })
 
 
-def direction_lines(author: str) -> list[tuple[str, str, str]]:
-    """``(sentence, clause, direction)`` for the comparisons the author states."""
-    found = []
-    for sentence in _SENTENCE.findall(author):
-        for clause in _CLAUSE.findall(sentence):
-            if match := _DIRECTION.search(clause):
-                word = next(value for value in match.groupdict().values() if value)
-                found.append((sentence.strip(), clause.strip(), word))
-    return found
-
-
-def _stands_for(line: str, clause: str, direction: str) -> bool:
-    wanted = _chinese_bigrams(clause)
-    said = next((words for words in _SAME_WAY if direction in words), (direction,))
-    return any(word in line for word in said) and len(wanted & _chinese_bigrams(line)) >= COVERED * len(wanted)
-
-
-def wanted_lines(project: dict[str, Any], author: str) -> list[tuple[str, str, str]]:
-    """The author's comparisons a book must not turn around, those of its last fixed day first."""
-    day = _closing_words(project)
-    lines = {clause: (sentence, clause, word) for sentence, clause, word in direction_lines(author)}
-    return sorted(lines.values(), key=lambda row: not day & _chinese_bigrams(row[1]))[:MAX_WANTED]
-
-
-def _closing_words(project: dict[str, Any]) -> set[str]:
-    fixed = project.get("planning", {}).get("fixed_dates", [])
-    return _chinese_bigrams(str(fixed[-1].get("event", ""))) if fixed else set()
-
-
-def greatest_danger(project: dict[str, Any]) -> tuple[str, str, str]:
-    """``(line, clause, direction)`` of what the author says about the day everything runs towards.
-
-    Empty when there is no such day, no such line, or when the reader is only
-    to find out later.
-    """
-    day = _closing_words(project)
-    return next((
-        (str(item["line"]), clause, word)
-        for item in core_facts(project) if not is_hidden(project, item, 1)
-        for _sentence, clause, word in direction_lines(str(item["line"])) if day & _chinese_bigrams(clause)
-    ), ("", "", ""))
-
-
-def with_danger(project: dict[str, Any], bible: dict[str, Any]) -> list[dict[str, Any]]:
-    """The reader's anchors with the greatest danger first; its day alone does not say what goes wrong on it."""
-    anchors = [item for item in bible.get("reader_anchors") or [] if isinstance(item, dict)]
-    line, clause, direction = greatest_danger({**project, "planning": {**project.get("planning", {}), "master": bible}})
-    if not line or any(_stands_for(str(item.get("text", "")), clause, direction) for item in anchors):
-        return anchors
-    how_much = clause.partition(direction)[2].lstrip("来到了出")
-    mark = how_much if 2 <= len(how_much) <= 12 else clause[-12:]
-    return [{"text": line, "words": [mark]}, *anchors]
-
-
-def let_him_think(lines: list[str], project: dict[str, Any]) -> list[str]:
-    """Bans of a plan that would also keep the greatest danger from the reader, told where they end.
-
-    不得提前写出大潮提前的推算 is meant for the day it comes true.  A writer
-    who takes it at its word lets the lead measure the water for twenty
-    chapters without a reason.
-    """
-    _line, _clause, direction = greatest_danger(project)
-    if not direction:
-        return lines
-    day = _closing_words(project)
-    said = next((words for words in _SAME_WAY if direction in words), (direction,))
-
-    def muzzles(text: str) -> bool:
-        bare = _AHEAD.sub("", text)
-        return any(word in bare for word in said) and bool(day & _chinese_bigrams(bare)) and not _SAID_ALOUD.search(bare)
-
-    return [f"{text.rstrip('。')}{THOUGHTS}" if THOUGHTS not in text and muzzles(text) else text for text in lines]
-
-
 def with_wanted(
     project: dict[str, Any], facts: list[dict[str, Any]], wanted: list[tuple[str, str, str]]
 ) -> list[dict[str, Any]]:
@@ -149,13 +55,13 @@ def with_wanted(
     secrets = "".join(str(item.get("secrets", "") or "") for item in project.get("characters", []) if isinstance(item, dict))
     missing = [
         {"line": (sentence if len(sentence) <= 80 else clause).rstrip("。；！？"), "wrong": "", "secret": clause in secrets}
-        for sentence, clause, word in wanted if not any(_stands_for(item["line"], clause, word) for item in facts)
+        for sentence, clause, word in wanted if not any(stands_for(item["line"], clause, word) for item in facts)
     ]
-    day = _closing_words(project)
+    day = closing_words(project)
     of_day = [clause_word for clause_word in wanted if day & _chinese_bigrams(clause_word[1])]
     return sorted(
         [*missing, *facts],
-        key=lambda item: not any(_stands_for(item["line"], clause, word) for _sentence, clause, word in of_day),
+        key=lambda item: not any(stands_for(item["line"], clause, word) for _sentence, clause, word in of_day),
     )[:MAX_FACTS]
 
 
@@ -186,7 +92,7 @@ def bible_rows(bible: dict[str, Any]) -> list[tuple[str, str, str]]:
     rows = [
         (f"{key}.{number}", key, part.strip())
         for key in TEXT_FIELDS
-        for number, part in enumerate(_SENTENCE.findall(str(bible.get(key, "") or "")), start=1) if part.strip()
+        for number, part in enumerate(SENTENCES.findall(str(bible.get(key, "") or "")), start=1) if part.strip()
     ]
     rows += [
         (f"{key}.{number}", key, str(item).strip())
@@ -209,13 +115,13 @@ def project_rows(project: dict[str, Any], bible: dict[str, Any]) -> list[tuple[s
     return [
         (f"{key}.{number}", key, part.strip())
         for key in PROJECT_FIELDS
-        for number, part in enumerate(_SENTENCE.findall(str(own.get(key) or project.get(key, "") or "")), start=1)
+        for number, part in enumerate(SENTENCES.findall(str(own.get(key) or project.get(key, "") or "")), start=1)
         if part.strip() and part.strip() not in seed
     ]
 
 
 def _with_sentence(text: Any, position: int, sentence: str) -> str:
-    pieces = _SENTENCE.findall(str(text or ""))
+    pieces = SENTENCES.findall(str(text or ""))
     end = pieces[position].strip()[-1:]
     pieces[position] = sentence if sentence[-1:] in "。！？；" else sentence + (end if end in "。！？；" else "。")
     return "".join(pieces)
@@ -261,7 +167,7 @@ async def settle_core_facts(
 
     def validate(result: dict[str, Any]) -> None:
         usable[:] = usable_core_facts(result, author, answers)
-        lost = [clause for _s, clause, word in wanted if not any(_stands_for(item["line"], clause, word) for item in usable)]
+        lost = [clause for _s, clause, word in wanted if not any(stands_for(item["line"], clause, word) for item in usable)]
         if lost:
             raise ValueError(f"facts 里还缺这几句，方向和数字照作者的写：{'；'.join(lost)}")
 

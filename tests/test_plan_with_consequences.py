@@ -8,7 +8,7 @@ import pytest
 from app.planning.beat_review import _hollow_duties
 from app.planning.beats import volume_aims, volume_duties
 from app.planning.causes import _check, absences
-from app.planning.core_facts import THOUGHTS, greatest_danger, let_him_think, with_danger
+from app.planning.danger import THOUGHTS, greatest_danger, let_him_think, with_danger
 from app.planning.doubts import beat_rows
 from app.planning.milestones import GOAL_DUTY, tells_goal, unplaced_goals
 from app.planning.read_through import Reading, read_routes, read_through

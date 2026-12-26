@@ -71,8 +71,10 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
 
     task("目标", core["goal"])
     task("读者要知道", str(route.get("reader_learns", "") or "").strip())
+    task("读者要知道", str(plan.get("danger", "") or "").strip())
     task("关键选择", str(plan.get("key_choice", "") or "").strip())
     task("人物心里", str(plan.get("past", "") or "").strip())
+    task("读者快忘了", str(plan.get("recall", "") or "").strip())
     task("转折", core["turning_point"])
     task("章末结果", core["ending_hook"])
     for action in _strings(plan.get("thread_actions"), 3):
@@ -125,6 +127,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
         return ""
     lines.append(
         "说明：章末结果里写明的动作，在最后一场发生就是正确交付，即使“不能发生”里限制了它的提前出现。"
+        "“读者要知道”写明的事一定要让读者明白；“不能发生”里若像是不许写它，指的是不许说给别的人物听、不许提前成真，视角人物自己心里可以清楚。"
         "合同只规定结果，怎样写到这个结果由正文决定。"
     )
     return "\n".join(lines)

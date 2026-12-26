@@ -4,7 +4,10 @@ A long book drifts into its current errand, and ten chapters can pass without
 a word about who the hero really is or what is coming.  The story bible names
 a few anchors with the words that mark them on the page.  An anchor that has
 been quiet for a while is handed to the planner and the writer as something to
-bring back in a line or two; it never blocks a chapter.
+bring back in a line or two.  An offer alone is not taken: in forty-three
+chapters of three drafts it was left out thirty times, nine times in a row for
+the danger the whole book runs towards.  So the one that has been away longest
+becomes a task of the chapter, one at a time.
 
 What the lead carries with him from before the first page is more than that.
 The man who once reported twenty minutes too late was, in five drafts of ten
@@ -19,12 +22,15 @@ from typing import Any
 from app.story.cast import cast_names, names_of
 from app.story.core_facts import told_in
 from app.story.fact_slips import SURNAMES
-from app.story.lead_names import lead_of, narrated_name, told_by_him
+from app.story.lead_names import former_name, lead_of, narrated_name, told_by_him
 
 STALE_AFTER = 3
 MAX_REMINDERS = 2
 # An anchor offered in one of the chapters just before makes room for the next.
 OFFERED_LATELY = 3
+# Away for so long, an anchor is asked for and no longer offered; one no page has mentioned waits for the opening to pass.
+ASKED_AFTER = 5
+ASKED_FROM = 3
 # So many chapters may pass without the lead's own past, and by this one the reader has met it.
 PAST_AFTER = 4
 PAST_BY = 2
@@ -35,6 +41,7 @@ _LONG_AGO = re.compile(r"[一二两三四五六七八九十几百0-9]+多?(?:年
 _OWN_WORDS = re.compile(
     r"[零一二两三四五六七八九十百千半几0-9]+多?(?:年前|个月前|分钟|小时|秒)" + rf"|[老小阿][{''.join(sorted(SURNAMES))}]"
 )
+_WAKES = re.compile(r"醒来|醒过来|醒了|睁开眼|睁眼|穿越|穿到|重生|附身|夺舍")
 _SENTENCES = re.compile(r"[^。！？!?\n]+")
 
 
@@ -65,19 +72,76 @@ def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
             default=0,
         )
         if last == 0 or index - last >= STALE_AFTER:
-            quiet.append({"text": anchor["text"], "last_chapter": last})
+            quiet.append({"text": anchor["text"], "last_chapter": last, "words": words})
     return sorted(quiet, key=lambda item: (offered.count(item["text"]), item["last_chapter"]))
 
 
-def reminders(project: dict[str, Any], index: int) -> list[str]:
-    return [item["text"] for item in quiet_anchors(project, index)[:MAX_REMINDERS]]
+def _planned_rows(project: dict[str, Any], first: int, last: int) -> list[dict[str, Any]]:
+    """Beats and routes of the chapters ``first`` to ``last``."""
+    return [
+        row for volume in project.get("planning", {}).get("volumes", []) if isinstance(volume, dict)
+        for key in ("beats", "chapters") for row in volume.get(key) or []
+        if isinstance(row, dict) and first <= int(row.get("number", 0) or 0) <= last
+    ]
 
 
-def render_quiet_anchors(project: dict[str, Any], index: int) -> str:
-    return "\n".join(
-        f"- {item['text']}（" + (f"第{item['last_chapter']}章以后没再提" if item["last_chapter"] else "正文还没写到过") + "）"
-        for item in quiet_anchors(project, index)[:MAX_REMINDERS]
+def _coming(project: dict[str, Any], index: int) -> str:
+    """What the next chapters are planned to tell."""
+    return "。".join(
+        str(value) for row in _planned_rows(project, index + 2, index + 1 + ASKED_AFTER)
+        for key in ("event", "reader_learns", "goal", "turning_point", "ending_hook", "must_keep", "duties") if (value := row.get(key))
     )
+
+
+def anchor_due(project: dict[str, Any], index: int, planned: str = "") -> dict[str, Any] | None:
+    """The anchor chapter ``index + 1`` has to bring back, the one that has been away longest.
+
+    ``planned`` is what the chapter does anyway: an anchor that stands in it
+    comes back by itself.  So does the lead's own past, which has its own
+    rule, and one the next chapters are about to tell for the first time.
+    """
+    past = lead_past(project) or {"words": []}
+    asked = "\n".join(
+        str(chapter["plan"].get("recall", "")) for chapter in project.get("chapters", [])[max(0, index - ASKED_AFTER):index]
+        if isinstance(chapter.get("plan"), dict)
+    )
+
+    def wanted(item: dict[str, Any]) -> bool:
+        words, last = item["words"], item["last_chapter"]
+        if item["text"] in asked or any(word in planned for word in words) or set(words) & set(past["words"]):
+            return False
+        if last:
+            return index - last >= ASKED_AFTER
+        return (
+            index >= ASKED_FROM and told_in(project, {"line": item["text"]}) <= index + 1
+            and not any(word in _coming(project, index) for word in words)
+        )
+
+    return next(iter(sorted(filter(wanted, quiet_anchors(project, index)), key=lambda item: item["last_chapter"])), None)
+
+
+def _away(item: dict[str, Any]) -> str:
+    return f"第{item['last_chapter']}章以后没再提" if item["last_chapter"] else "正文还没写到过"
+
+
+def anchor_task(item: dict[str, Any] | None) -> str:
+    """The same as a task of the chapter's contract."""
+    return (
+        f"{item['text']}（{_away(item)}；用一个动作、一样东西或一句话带到，要正好碍着或帮上眼前这件事，不讲来历；"
+        "照它今天的样子写，已经了结的就写它留下了什么）" if item else ""
+    )
+
+
+def reminders(project: dict[str, Any], index: int, asked: dict[str, Any] | None = None) -> list[str]:
+    left = [item["text"] for item in quiet_anchors(project, index) if not asked or item["text"] != asked["text"]]
+    return left[:MAX_REMINDERS]
+
+
+def render_quiet_anchors(project: dict[str, Any], index: int, asked: dict[str, Any] | None = None) -> str:
+    lines = [f"- 【本章必须碰到，排进其中一场】{asked['text']}（{_away(asked)}）"] if asked else []
+    offered = set(reminders(project, index, asked))
+    lines += [f"- {item['text']}（{_away(item)}）" for item in quiet_anchors(project, index) if item["text"] in offered]
+    return "\n".join(lines)
 
 
 def _pairs(text: str) -> set[str]:
@@ -131,8 +195,19 @@ def past_due(project: dict[str, Any], index: int) -> dict[str, Any] | None:
     return {"text": past["text"], "chapters": away} if waited else None
 
 
+def _first_shock(project: dict[str, Any]) -> str:
+    """Waking up in the life of somebody else is the scene such a book is opened for; two drafts passed it in a clause."""
+    name = former_name(project)
+    rows = _planned_rows(project, 1, 1) if name else []
+    if not any(_WAKES.search(str(row.get(key, "") or "")) for row in rows for key in ("scene", "event", "goal", "conflict", "turning_point")):
+        return ""
+    return f"他第一次明白自己成了{name}：先看见、摸到哪里不对，不肯信，拿手边的东西再核一遍，然后才怕；第一个怕的是什么要写出来"
+
+
 def past_note(project: dict[str, Any], index: int) -> str:
     """For the planner of a chapter: what to let the lead run into."""
+    if index == 0 and (shock := _first_shock(project)):
+        return f"{shock}。\n开头一场就写这件事，写够一整场，不要用一两句交代过去；这一场的 want 是弄清自己在哪里、成了谁。"
     due = past_due(project, index)
     if due is None:
         return ""
@@ -145,9 +220,12 @@ def past_note(project: dict[str, Any], index: int) -> str:
 
 def past_task(project: dict[str, Any], index: int, plan: dict[str, Any]) -> str:
     """The same as a task of the chapter's contract, when the chapter is told by him."""
-    due = past_due(project, index)
-    lead = lead_of(project)
-    if due is None or not told_by_him(project, {"plan": plan}, names_of(lead)):
+    due, lead = past_due(project, index), lead_of(project)
+    if not told_by_him(project, {"plan": plan}, names_of(lead)):
+        return ""
+    if index == 0 and (shock := _first_shock(project)):
+        return f"{shock}；占住开头一整场，写在他的动作和念头里，不用旁白一两句带过"
+    if due is None:
         return ""
     name = narrated_name(project, index) or names_of(lead)[0]
     return (

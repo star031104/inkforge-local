@@ -25,7 +25,7 @@ from app.planning.beat_review import owed_route_cut
 from app.planning.carried import ROUTE_TOLD, carry_over
 from app.planning.causes import find_loose_ends
 from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts
-from app.planning.core_facts import let_him_think
+from app.planning.danger import keep_told, let_him_think
 from app.planning.doubts import (
     BEAT_FIELDS,
     LEARNS,
@@ -424,7 +424,9 @@ async def read_routes(
         ) if part),
         earlier=tuple(earlier), kept=kept, past=dated_before(project, volume),
     )
+    before = items
     items, notes = await read_through(project, items, reading, completion)
+    items = keep_told(project, items, before)
     read = {int(item["number"]): item for item in items}
     settled = [
         {**rename(beat, reading.renamed), **{key: read[number][key] for key, _label in BEAT_FIELDS if read[number][key]}}

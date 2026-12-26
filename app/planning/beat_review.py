@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from app.planning.danger import OPENING_CHAPTERS, tell_danger, untold
 from app.planning.milestones import GOAL_DUTY, tells_goal
 from app.planning.retelling import retold, same_scene
 from app.planning.reveals import leaks
@@ -24,6 +25,7 @@ from app.planning.schedule import (
     settle_dates,
     take_fixed_day,
 )
+from app.planning.stalemates import split_events, stalemates
 from app.planning.validation import _chinese_bigrams
 from app.story.calendar import days_outside, parse_story_dates, runs_backwards
 from app.story.chapter_moves import SEATED_KINDS, about_records
@@ -33,7 +35,6 @@ from app.story.memory import lexical_similarity
 SAME_IN_VOLUME = 0.55
 SAME_AS_EARLIER = 0.5
 MAX_DUTIES = 2
-OPENING_CHAPTERS = 3
 CLIMAX_FROM, CLIMAX_TO = 0.6, 0.88
 # A correction may drop this much of what a chapter owes, no more, or it counts as many faults.
 OWED_KEPT = 0.75
@@ -147,6 +148,11 @@ def _hollow_duties(beats: list[dict[str, Any]], duties: list[dict[str, str]], na
         placed = [item for item in beats if duty["code"] in item["covers"]]
         if duty["kind"] == "R" and placed and min(item["number"] for item in placed) > OPENING_CHAPTERS:
             problems.append(f"{duty['code']} 排到了第 {placed[0]['number']} 章：读者最晚第 {OPENING_CHAPTERS} 章就要知道，挪到前面，写进 reader_learns")
+        elif untold(beats, duty):
+            problems.append(
+                f"第 1-{OPENING_CHAPTERS} 章的 reader_learns 没有一章写明全书最大的危险差多少、谁会在那里："
+                f"在 covers 写了 {duty['code']} 的那一章照作者的话写进去（{duty['part'][:90]}）"
+            )
         told = "。".join(str(item.get(key, "")) for item in placed for key in ("event", "gain", "reader_learns"))
         if duty["kind"] == "G" and placed and not tells_goal(told, duty["part"], names):
             problems.append(
@@ -190,12 +196,14 @@ def _spent_endings(
 def review_beats(
     beats: list[dict[str, Any]], duties: list[dict[str, str]], *,
     span: tuple[int, int], final: bool, before: str = "", earlier: list[str] | None = None,
-    names: Iterable[str] = (), known: set[str] | None = None,
+    names: Iterable[str] = (), known: set[str] | None = None, people: Iterable[str] = (),
     scenes: Iterable[tuple[int, str]] = (), finale: Finale | None = None,
 ) -> list[str]:
     """What is wrong with a sheet, in words the planner can act on.
 
-    ``scenes`` are chapters outside this sheet as ``(number, scene and event)``.
+    ``names`` are the character pairs of all names, ``people`` the names of the
+    cast without the lead, ``scenes`` chapters outside this sheet as
+    ``(number, scene and event)``.
     """
     problems: list[str] = []
     empty = [str(item["number"]) for item in beats if len(item["event"]) < 10]
@@ -251,6 +259,7 @@ def review_beats(
     problems += _staging_problems(beats) + _losing_streaks(beats)
     problems += _early_answers(beats, duties, known or set()) + _moved_reveals(beats, duties)
     problems += _hollow_duties(beats, duties, set(names))
+    problems += stalemates(beats, people) + split_events(beats, duties, set(names))
     problems += clock_problems(item["event"] for item in beats)
     start, end = span
     if finale:
@@ -405,6 +414,7 @@ def complete_beats(
                 wanted = int(duty["chapter"])
             target = _give_turn(beats, turns, duty, wanted) if duty["kind"] == "T" else _slot(beats, wanted)
         target["covers"].append(duty["code"])
+    tell_danger(beats, duties)
     return beats
 
 

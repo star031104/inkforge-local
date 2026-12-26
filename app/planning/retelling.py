@@ -16,6 +16,7 @@ from app.planning.validation import _chinese_bigrams
 CLAUSE_WORDS, CLAUSE_SHARE = 5, 0.7
 SENTENCE_WORDS, SENTENCE_SHARE = 8, 0.55
 SCENE_WORDS, SCENE_SHARE = 14, 0.28
+MATTER_WORDS, MATTER_SHARE = 9, 0.25
 _NUMERAL = re.compile(r"[零一二两三四五六七八九十百千万半]")
 _SENTENCE = re.compile(r"[^。；！？\n]+")
 _CLAUSE = re.compile(r"[^，、：:。；！？\n]+")
@@ -75,6 +76,13 @@ def same_scene(left: str, right: str, ignore: set[str]) -> bool:
     first, second = _words(left, ignore), _words(right, ignore)
     shared = len(first & second)
     return shared >= SCENE_WORDS and shared >= SCENE_SHARE * min(len(first), len(second))
+
+
+def one_matter(left: str, right: str, ignore: set[str]) -> bool:
+    """Whether two items of a plan, an answer and a turning point, are about the same event."""
+    first, second = _words(left, ignore), _words(right, ignore)
+    shared = len(first & second)
+    return shared >= MATTER_WORDS and shared >= MATTER_SHARE * min(len(first), len(second))
 
 
 def repeat_notes(found: list[str], limit: int = 8) -> list[str]:

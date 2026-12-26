@@ -11,7 +11,7 @@ from typing import Any, Callable
 from app.core.routing import RouteTable, ServiceError
 
 from app.storage.schema.project import ensure_project_defaults
-from app.story.anchors import past_note, past_task, reminders, render_quiet_anchors
+from app.story.anchors import anchor_due, anchor_task, past_due, past_note, past_task, reminders, render_quiet_anchors
 from app.story.authority_text import (
     render_injuries,
     render_lore,
@@ -46,6 +46,7 @@ from app.planning.beats import (
     told_before,
 )
 from app.planning.core_facts import settle_bible
+from app.planning.danger import danger_task
 from app.planning.opening import author_block
 from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan, normalize_scenes, scene_beat
@@ -167,6 +168,9 @@ def build_planning_handlers(
             json.dumps(beat, ensure_ascii=False), chapter.get("title", ""),
             body.instruction, project.get("current_focus", ""), chapter.get("scene_goal", ""), chapter.get("content", "")[-3000:],
         ])
+        # What the reader has to be told, or told again, belongs to a scene of the plan, one thing at a time.
+        danger = danger_task(project, index, str((route or {}).get("reader_learns") or beat.get("reader_learns") or ""))
+        asked = None if danger or past_due(project, index) else anchor_due(project, index, scene_text)
         earlier = project.get("chapters", [])[: max(0, index - 4)]
         previous = project.get("chapters", [])[len(earlier) : index]
         recap = render_story_digest({**project, "chapters": earlier}, 1500 if local else 4000)
@@ -209,13 +213,13 @@ def build_planning_handlers(
     {epistemic}
     【分层规划】
     {bounded_excerpt(render_planning_context(project, index), 8000)}
-    {chapter_beat_text(project, volume or {}, index + 1)}
+    {chapter_beat_text(project, volume or {}, index + 1)}{f"{chr(10)}    【本章还要让读者弄明白】{chr(10)}    {danger}" if danger else ''}
     【故事日历】
     本章日期：{chapter.get('story_date') or beat.get('date') or '承接上一章'}{"；" + "；".join(dates) if dates else ''}
     【日子、期限和没办完的事（天数由程序按日期算好；写到还剩几天、第几夜、抄到哪里时照它，不要自己另算）】
     {render_reckoning(project, index, scene_text) or '没有。'}
     【读者快忘了的事】
-    {render_quiet_anchors(project, index) or '没有。'}
+    {render_quiet_anchors(project, index, asked) or '没有。'}
     【主角心里那件旧事】
     {past_note(project, index) or '这几章碰到过，本章不必特意写。'}
     【更早的章节（已经发生，不要重演，也不要写得和它相反）】
@@ -309,7 +313,7 @@ def build_planning_handlers(
                 "hard_facts": _joined_items(result.get("hard_facts"), 6),
                 "knowledge_limits": _joined_items(result.get("knowledge_limits"), 4),
                 "may_defer": _joined_items(result.get("may_defer"), 3),
-                "reminders": reminders(project, index),
+                "reminders": reminders(project, index, asked),
                 "emotional_turn": str(result.get("emotional_turn", "")),
                 "thread_actions": thread_actions,
                 "exit_state": str(route_value("ending_hook", result.get("exit_state", ""))),
@@ -345,12 +349,15 @@ def build_planning_handlers(
                 "marks": fixed_marks(project, {"plan": plan}),
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
                 "past": past_task(project, index, plan),
+                "danger": danger,
+                "recall": anchor_task(asked),
             }
         except Exception as exc:
             if recoverable_model_error(exc):
-                return fallback_chapter_plan(
-                    project, index, chapter, planning_exception_detail(exc)
-                )
+                return {
+                    **fallback_chapter_plan(project, index, chapter, planning_exception_detail(exc)),
+                    "danger": danger, "recall": anchor_task(asked),
+                }
             raise ServiceError(
                 502, f"章节规划失败：{planning_exception_detail(exc)}"
             ) from exc

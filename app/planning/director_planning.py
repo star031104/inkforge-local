@@ -67,7 +67,8 @@ from app.planning.beats import (
     told_before,
     volume_ledger,
 )
-from app.planning.core_facts import let_him_think, settle_bible
+from app.planning.core_facts import settle_bible
+from app.planning.danger import let_him_think
 from app.planning.opening import author_anchors, author_block, create_opening_steps
 from app.planning.read_through import read_routes
 from app.planning.retelling import trim_retelling, without_retelling

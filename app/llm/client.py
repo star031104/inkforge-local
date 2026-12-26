@@ -29,7 +29,8 @@ from app.llm.providers import (
 )
 
 
-RETRYABLE_HTTP_STATUSES = {408, 425, 429, 500, 502, 503, 504}
+# 520-524 are a proxy in front of the provider that waited in vain, 529 is a provider at its limit.
+RETRYABLE_HTTP_STATUSES = {408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529}
 # After a structured answer is complete, read at most this much more of the
 # stream to collect the provider's final ``usage`` chunk.
 USAGE_DRAIN_EVENTS = 48

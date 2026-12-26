@@ -30,7 +30,7 @@ from app.planning.beat_review import (
     still_won,
 )
 from app.planning.incidents import imagine_incidents
-from app.planning.core_facts import greatest_danger
+from app.planning.danger import danger_duty, tell_danger
 from app.planning.doubts import beat_rows
 from app.planning.milestones import GOAL_DUTY, unplaced_goals
 from app.planning.opening import author_block
@@ -270,12 +270,9 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
 
     if start == 1:
         lead = (project.get("characters") or [{}])[0]
-        secret, (danger, _clause, _word) = str(lead.get("secrets", "")).strip(), greatest_danger(project)
-        add("R", [
-            f"第1-2章就让读者明白（书中旁人不知道）：{secret[:180]}" if secret else "",
-            "第1-3章就让读者明白全书最大的危险，往后每一章才有分量（主角知道几分、有没有把握，照作者原文；旁人还不知道）："
-            f"{danger}" if danger else "",
-        ])
+        secret, danger = str(lead.get("secrets", "")).strip(), danger_duty(project)
+        add("R", [f"第1-2章就让读者明白（书中旁人不知道）：{secret[:180]}" if secret else ""])
+        duties += [{"code": f"R{len(duties) + 1}", "kind": "R", **danger}] if danger else []
     add("T", [str(item) for item in volume.get("turning_points", [])])
     add("S", [str(item) for item in volume.get("subplots", [])][:6])
     duties.extend(_mystery_duties(project, start, end, last=index == total - 1))
@@ -504,6 +501,7 @@ async def plan_volume_beats(
     duties = volume_duties(project, volume)
     finale = volume_finale(project, volume)
     names, known = character_name_bigrams(project), known_words(project)
+    others = [name for item in project.get("characters", [])[1:] if isinstance(item, dict) for name in _names(item)]
     earlier = [
         text for item in earlier_volumes(project, volume)
         for number in range(_span(item)[0], _span(item)[1] + 1) if (text := _chapter_event(item, number))
@@ -545,7 +543,7 @@ async def plan_volume_beats(
             warnings.extend(notes)
             beats = normalize_beats(result, numbers, codes)
             problems = review_beats(
-                beats, share, earlier=told, known=known,
+                beats, share, earlier=told, known=known, people=others,
                 scenes=[*scenes, *((item["number"], staged(item)) for item in done)], **checks,
             )
             if best is None or badness(problems) < badness(found):
@@ -568,7 +566,7 @@ async def plan_volume_beats(
         rows=lambda rows: beat_rows(rows, {item["code"]: item["text"] for item in duties if item["kind"] in "TEG"}),
         faults=lambda rows: len(review_beats(
             rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
-            scenes=scenes, finale=finale,
+            people=others, scenes=scenes, finale=finale,
         )) + owed_cut(rows, laid, duties, peak),
         before="\n".join(part for part in (
             told_before(project, volume, 6000), standing(project, end + 1, volume_text(volume)),
@@ -577,6 +575,7 @@ async def plan_volume_beats(
         earlier=tuple(scenes), kept=bound, past=dated_before(project, volume), aims=volume_aims(volume),
     ), completion)
     warnings += notes
+    tell_danger(done, duties)
     settle_climax(done, span=(start, end), final=final, finale=finale)
     fixed = project.get("planning", {}).get("fixed_dates", [])
     carry_year(done, _year_prefix(before, volume.get("time_span"), *(item.get("date") for item in fixed)))

@@ -9,18 +9,17 @@ import pytest
 from app.planning.answers import settle_answers, titles, unnamed_people, with_fates
 from app.planning.beat_review import complete_beats, owed_cut, owed_route_cut, review_beats
 from app.planning.beats import volume_duties
+from app.planning.comparisons import direction_lines, wanted_lines
 from app.planning.conflicts import accepted_conflicts
 from app.planning.sides import cleared_people
 from app.planning.core_facts import (
     bible_rows,
-    direction_lines,
     project_rows,
     rewrite_bible,
     settle_bible,
     settle_core_facts,
     usable_core_facts,
     with_wanted,
-    wanted_lines,
 )
 from app.planning.doubts import beat_rows, by_chapter, program_doubts, route_rows
 from app.planning.model import normalize_master_plan

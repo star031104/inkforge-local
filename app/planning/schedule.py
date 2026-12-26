@@ -23,6 +23,8 @@ ENDING_SHARE = 0.2
 # The last fixed day closes the book only when it comes this late in the volume.
 CLOSING_SHARE = 0.6
 TURN_SLACK = 2
+# Days that may lie between the last fixed day and the chapter right before it.
+EVE_DAYS = 5
 # Lines an ending is cut into when the steps before the beat sheet have to leave it alone.
 CONSEQUENCES = 6
 # 交出旧潮簿 is four words long, and three of them are enough to know it by.
@@ -160,6 +162,13 @@ def finale_problems(beats: list[Beat], finale: Finale) -> list[str]:
         )
     elif on_day[0] < finale.climax - 1:
         problems.append(f"{finale.date}（{finale.event}）排得太早，应该在第 {finale.climax} 章")
+    before = [item for item in beats if item["number"] < on_day[0] and parse_story_dates(item["date"])]
+    away = abs(days_outside(before[-1]["date"], finale.date) or 0) if before else 0
+    if away > EVE_DAYS:
+        problems.append(
+            f"第 {before[-1]['number']} 章（{before[-1]['date']}）到{finale.date}隔了 {away} 天，没有一章写临到跟前的几天："
+            f"把它的日子挪到{finale.date}之前的一到三天，写事情已经逼到眼前：谁在准备，谁还不肯信，主角还差什么"
+        )
     return problems
 
 

@@ -1,0 +1,284 @@
+"""The danger is told early with its measure, what fades is asked for, and no volume stands still."""
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+import pytest
+
+from app.llm import client as llama_client
+from app.planning.beat_review import complete_beats, review_beats
+from app.planning.beats import volume_duties
+from app.planning.danger import (
+    danger_passage,
+    danger_task,
+    greatest_danger,
+    keep_told,
+    let_him_think,
+    tell_danger,
+    tells,
+    with_danger,
+)
+from app.planning.schedule import Finale, finale_problems
+from app.planning.service import build_planning_handlers
+from app.planning.stalemates import split_events, stalemates
+from app.story.anchors import anchor_due, anchor_task, past_note, past_task, reminders, render_quiet_anchors
+from app.story.chapter_contract import build_contract, render_contract
+from app.writing.requests import ChapterActionRequest
+from tests.test_plan_facts_and_second_look import _plan, _project
+from tests.test_transport import transport  # noqa: F401
+
+AUTHOR = """【核心事件】官颁潮历写着八月十八大潮未时三刻到。那天知府要在天字塘办祭潮大典，三千民夫和满城百姓都会站在塘上。宋九拿旧潮簿一推，真正的大潮会早来一个多时辰，正好赶在人最多的时候。他没有仪器，必须连续实测十五天才敢说准。
+【主要人物】钟四娘不识字，记事靠绳结。"""
+# The model's own words for it: another name for the same water.
+FACT = {"line": "官颁潮历写未时三刻到，真潮比它早来一个多时辰。", "wrong": "真潮比官历晚", "secret": True}
+CLAUSE, WAY = "真正的大潮会早来一个多时辰", "早"
+PASSAGE = (
+    "官颁潮历写着八月十八大潮未时三刻到。那天知府要在天字塘办祭潮大典，三千民夫和满城百姓都会站在塘上。"
+    "宋九拿旧潮簿一推，真正的大潮会早来一个多时辰，正好赶在人最多的时候。"
+)
+TOLD = "官历写八月十八大潮未时三刻到，他推出来会早一个多时辰，那时三千人都在塘上"
+
+
+def _tide(count: int = 6, *, routes: dict[int, str] | None = None, told: dict[int, str] | None = None) -> dict:
+    project = _project(count)
+    project["production_spec"] = AUTHOR
+    project["planning"]["master"] |= {
+        "core_facts": [dict(FACT)],
+        "mystery_answers": [{"question": "谁推的宋九", "truth": "闸官冯七", "reveal": "", "reveal_chapter": 9}],
+    }
+    project["planning"] |= {
+        "fixed_dates": [{"date": "五月初三", "event": "开头"}, {"date": "八月十八", "event": "大潮与祭潮大典"}],
+        "volumes": [{
+            "id": "v1", "number": 1, "title": "上", "chapter_start": 1, "chapter_end": 12, "turning_points": [], "beats": [],
+            "chapters": [{"number": number, "reader_learns": text} for number, text in (routes or {}).items()],
+        }],
+    }
+    for number, text in (told or {}).items():
+        project["chapters"][number - 1]["content"] += text
+    return project
+
+
+def _beats(*lessons: str, covers: int = 0) -> list[dict]:
+    return [
+        {"number": number, "date": f"五月{'初'}{'三四五六七八'[number - 1]}", "scene": "塘上正在下雨", "event": f"他在塘上做第{number}件要紧的事情",
+         "method": f"办法{number}", "covers": ["R1"] if number == covers else [], "gain": "", "reader_learns": lesson, "climax": False}
+        for number, lesson in enumerate(lessons, start=1)
+    ]
+
+
+# -- the greatest danger ------------------------------------------------------
+
+def test_the_danger_is_known_by_the_author_s_clause_and_told_in_his_words():
+    project = _tide()
+    assert greatest_danger(project) == (FACT["line"], CLAUSE, WAY)
+    assert danger_passage(project) == PASSAGE, "when it is, who stands there, and how far off the books are"
+    assert greatest_danger({**project, "production_spec": "宋九在潮房抄历。"}) == ("", "", ""), "the author has to have said so"
+    # An anchor in other words that gives the same distance is enough.
+    master = project["planning"]["master"]
+    assert with_danger(project, {**master, "reader_anchors": [{"text": "官历写未时三刻，他推可能早一个多时辰", "words": ["一个多时辰"]}]})[0]["words"] == ["一个多时辰"]
+    assert with_danger(project, {**master, "reader_anchors": []}) == [{"text": FACT["line"], "words": ["一个多时辰"]}]
+    assert let_him_think(["不得提前写出大潮早到的推算"], project)[0].endswith("说破）")
+
+
+def test_only_the_distance_tells_it():
+    for right in (TOLD, "真正的大潮比官历早了一个时辰还多。", "大潮要提前一个多时辰。"):
+        assert tells(right, CLAUSE, WAY), right
+    for wrong in ("今年八月十八大潮也会早。", "他早上抄了一个多时辰的潮历。", "他一早等到一个多时辰以后", "弄清八月十八大潮是否早到", ""):
+        assert not tells(wrong, CLAUSE, WAY), wrong
+    day = {"大潮", "祭潮"}
+    assert tells("八月十八那天的大潮。他又算了一遍，早一个多时辰。", CLAUSE, WAY, day) and not tells("他早到了一个多时辰。", CLAUSE, WAY, day)
+
+
+def test_a_sheet_without_it_is_sent_back_and_mended_by_code():
+    project = _tide()
+    duties = volume_duties(project, project["planning"]["volumes"][0])
+    duty = next(item for item in duties if item["kind"] == "R" and item.get("clause"))
+    assert PASSAGE in duty["text"] and "差多少、那天谁会在那里" in duty["text"]
+    checks = {"span": (1, 12), "final": False}
+    vague = _beats("他是现代人宋九", "他疑心大潮会早到", "他欠着四十贯钱", covers=0)
+    vague[1]["covers"] = [duty["code"]]
+    problem = next(text for text in review_beats(vague, [duty], **checks) if "全书最大的危险" in text)
+    assert duty["code"] in problem and "官颁潮历写着八月十八大潮未时三刻到" in problem
+    clear = _beats("他是现代人宋九", TOLD, "他欠着四十贯钱")
+    clear[1]["covers"] = [duty["code"]]
+    assert not [text for text in review_beats(clear, [duty], **checks) if "全书最大的危险" in text]
+    mended = complete_beats(vague, [duty], **checks)
+    assert mended[1]["reader_learns"] == f"他疑心大潮会早到；{PASSAGE}" and mended[0]["reader_learns"] == "他是现代人宋九"
+    # Nobody has taken it on: the second chapter; no room for the author's sentences: the short line.
+    crowded = _beats("他是现代人宋九", "他" * 100, "他欠着四十贯钱")
+    tell_danger(crowded, [duty])
+    assert crowded[1]["reader_learns"] == "他" * 100 + "；" + FACT["line"]
+
+
+def test_a_correction_may_not_take_it_out_again():
+    project = _tide()
+    before = [{"number": 1, "reader_learns": "他是谁"}, {"number": 2, "reader_learns": TOLD}]
+    after = [{"number": 1, "reader_learns": "他从哪里来"}, {"number": 2, "reader_learns": "大潮也许会早到"}]
+    assert keep_told(project, after, before) == [after[0], before[1]]
+    moved = [{"number": 1, "reader_learns": TOLD}, {"number": 2, "reader_learns": "他欠着钱"}]
+    assert keep_told(project, moved, before) == moved
+
+
+def test_a_chapter_gets_it_as_a_task_as_long_as_no_page_has_told_it():
+    assert danger_task(_tide(), 0) == ""
+    task = danger_task(_tide(), 1)
+    assert PASSAGE in task and "谁会在那里" in task
+    assert danger_task(_tide(), 1, TOLD) == "", "the route tells it already"
+    assert danger_task(_tide(routes={3: TOLD}), 1) == "" and danger_task(_tide(routes={3: TOLD}), 2) == task
+    assert danger_task(_tide(told={2: "他算过，八月十八的大潮要早一个多时辰。"}), 3) == ""
+    project = _tide()
+    project["chapters"][1]["plan"] = {"danger": task}
+    assert danger_task(project, 3) == "" and danger_task(project, 4) == task
+    project["chapters"][4]["plan"] = {"danger": task}
+    assert danger_task(project, 7) == "", "twice is enough"
+
+
+# -- what the reader is about to forget ------------------------------------------
+
+def _anchored(count: int, *anchors: tuple[str, str, tuple[int, ...]]) -> dict:
+    project = _project(count)
+    project["planning"]["master"]["reader_anchors"] = [{"text": text, "words": [word]} for text, word, _told in anchors]
+    for _text, word, told in anchors:
+        for number in told:
+            project["chapters"][number - 1]["content"] += f"他想起{word}。"
+    return project
+
+
+def test_what_has_been_away_longest_is_asked_for_and_no_longer_offered():
+    project = _anchored(8, ("衣里半块木牌", "宇十七", (2,)), ("四十贯的债", "四十贯", (1,)), ("左眼看不见的老人", "左眼", (8,)))
+    due = anchor_due(project, 8)
+    assert due["text"] == "四十贯的债" and reminders(project, 8, due) == ["衣里半块木牌"]
+    assert render_quiet_anchors(project, 8, due).splitlines()[0] == "- 【本章必须碰到，排进其中一场】四十贯的债（第1章以后没再提）"
+    # What the chapter does anyway comes back by itself.
+    assert anchor_due(project, 8, "廖三来讨四十贯")["text"] == "衣里半块木牌"
+    # Asked for lately and told in words nobody can look for: the next one.
+    project["chapters"][6]["plan"] = {"recall": anchor_task(due)}
+    assert anchor_due(project, 8)["text"] == "衣里半块木牌"
+    assert anchor_due(_anchored(5, ("四十贯的债", "四十贯", (1,))), 5) is None, "four chapters are not long"
+    contract = build_contract({"plan": {**_plan(), "recall": anchor_task(due)}, "route": {}})
+    told, = [item["text"] for item in contract["tasks"] if item["kind"] == "读者快忘了"]
+    assert told.startswith("四十贯的债（第1章以后没再提") and "已经了结的就写它留下了什么" in told
+    assert anchor_task(None) == "" and anchor_due(project, 0) is None
+
+
+def test_what_no_page_has_told_waits_for_the_chapter_that_will():
+    project = _anchored(6, ("半块木牌", "宇十七", ()))
+    assert anchor_due(project, 2) is None and anchor_due(project, 3)["last_chapter"] == 0
+    project["planning"]["volumes"] = [{"chapters": [{"number": 6, "goal": "钟四娘认出宇十七"}], "beats": []}]
+    assert anchor_due(project, 3) is None and anchor_due(project, 6) is not None
+    # The lead's own past has a rule of its own.
+    project["characters"][0] |= {"importance": "main", "secrets": "六年前他晚了二十分钟，老梁没能撤下来。"}
+    project["planning"]["master"]["reader_anchors"] = [{"text": "老梁的事", "words": ["老梁"]}]
+    assert anchor_due(project, 6) is None
+
+
+def test_the_planner_hears_of_it_and_the_plan_carries_it():
+    project = _tide(5)
+    project["planning"]["volumes"][0]["chapters"] = []
+    asked = []
+
+    def planned(book: dict, fails: bool = False) -> dict:
+        async def completion(_settings, messages, **_options):
+            asked.append(str(messages[-1]["content"]))
+            if fails:
+                raise ValueError("模型没有回答")
+            return _plan(chapter_type="setup"), []
+
+        handlers = build_planning_handlers(
+            find_chapter_callback=lambda _book, _id: (5, _book["chapters"][5]),
+            indexed_retrieval_callback=lambda *_args: [], structured_completion_callback=completion,
+        )
+        return asyncio.run(handlers.chapter_plan(ChapterActionRequest(project=book, chapter_id="next", instruction="", config={
+            "plan_review": False, "plan_facts": False,
+        })))
+
+    plan = planned(project)
+    assert plan["danger"].startswith("全书最大的危险") and plan["recall"] == "" and f"【本章还要让读者弄明白】\n    {plan['danger']}" in asked[-1]
+    assert planned(project, fails=True)["danger"] == plan["danger"]
+    project["chapters"][3]["content"] += TOLD + "。"
+    project["planning"]["master"]["reader_anchors"] = [{"text": "半块木牌", "words": ["宇十七"]}]
+    plan = planned(project)
+    assert plan["danger"] == "" and plan["recall"].startswith("半块木牌") and "【本章必须碰到，排进其中一场】半块木牌" in asked[-1]
+    assert "半块木牌" not in plan["reminders"]
+    text = render_contract({"plan": plan, "route": {"reader_learns": TOLD}})
+    assert f"读者要知道：{TOLD}" in text and "视角人物自己心里可以清楚" in text
+
+
+# -- a volume that stands still ---------------------------------------------------
+
+def _sheet(*events: str) -> list[dict]:
+    return [{"number": number, "event": text, "reader_learns": "", "covers": []} for number, text in enumerate(events, start=1)]
+
+
+def test_one_demand_may_not_fill_a_volume():
+    still = _sheet(
+        "钟四娘要他先给手印一个说法才肯合作", "宋九在滩上量水", "钟四娘仍以手印为条件", "钟四娘还是要手印的说法，不肯交出木牌", "他摸黑上台",
+        "钟四娘不松口，手印的事没有说法就不谈",
+    )
+    problem, = stalemates(still, ["钟四娘", "韩敬斋"])
+    assert problem.startswith("第 1、3、4、6 章都停在钟四娘为“手印”不肯让步") and "最多留 3 章" in problem
+    assert stalemates(still[:5], ["钟四娘"]) == [] and stalemates(still, []) == []
+    moving = _sheet("钟四娘要他先给手印一个说法", "钟四娘当众按下新的手印", "韩敬斋不肯停工", "钟四娘拒收银子", "廖三仍来讨债")
+    assert stalemates(moving, ["钟四娘", "韩敬斋", "廖三"]) == []
+
+
+def test_an_answer_and_the_turn_it_brings_are_one_scene():
+    duties = [
+        {"code": "M1", "kind": "M", "question": "另外半块木牌在谁手里", "revealed": "yes", "text": "",
+         "truth": "钟四娘从死去兄弟的衣里拆出木牌，约他上望潮台问旧事，两半对上断口"},
+        {"code": "T1", "kind": "T", "text": "夜里钟四娘约他上望潮台，他拿出半块木牌，和她手里的对上断口"},
+        {"code": "T2", "kind": "T", "text": "塘脚渗水，他带人堵住"},
+    ]
+    beats = _sheet("甲", "乙", "丙", "丁", "戊")
+    beats[1]["covers"], beats[2]["covers"], beats[3]["covers"] = ["M1"], ["T1"], ["T2"]
+    problem, = split_events(beats, duties, set())
+    assert problem.startswith("第 2 章揭开的谜团") and "M1 和 T1 排进同一章" in problem
+    beats[2]["covers"], beats[1]["covers"] = [], ["M1", "T1"]
+    assert split_events(beats, duties, set()) == [], "one chapter is where they belong"
+    beats[1]["covers"], beats[4]["covers"] = ["M1"], ["T1"]
+    assert split_events(beats, duties, set()) == [], "far apart it is a consequence"
+
+
+# -- a proxy that waited in vain ---------------------------------------------------
+
+@pytest.mark.parametrize("status", [524, 529])
+def test_a_gateway_timeout_is_tried_again(transport, monkeypatch, status):  # noqa: F811
+    requests = []
+
+    async def at_once(_seconds):
+        return None
+    monkeypatch.setattr(llama_client.asyncio, "sleep", at_once)
+
+    def handler(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(status)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "雨停了。"}, "finish_reason": "stop"}]})
+    transport(handler)
+    settings = {"model": "test", "base_url": "http://model.test/v1"}
+    assert asyncio.run(llama_client.chat_once(settings, [{"role": "user", "content": "写一句"}])) == "雨停了。" and len(requests) == 2
+
+
+# -- the first page and the last days before the end ---------------------------------
+
+def test_waking_up_as_somebody_else_fills_the_first_scene():
+    project = _project(1)
+    project["production_spec"] = "现代人孟川醒来时成了潮房的书手宋九，人人当他是混日子的。"
+    project["characters"][0] |= {"name": "孟川", "aliases": ["宋九"], "importance": "main"}
+    project["planning"]["volumes"] = [{"beats": [], "chapters": [{"number": 1, "goal": "宋九在潮房醒来，用左手记下第一组潮时"}]}]
+    note, task = past_note(project, 0), past_task(project, 0, {"pov_character": "宋九"})
+    assert note.startswith("他第一次明白自己成了宋九") and "写够一整场" in note and "第一个怕的是什么" in task
+    assert past_task(project, 0, {"pov_character": "廖三"}) == "" and past_note(project, 1) == ""
+    project["planning"]["volumes"][0]["chapters"][0]["goal"] = "宋九来潮房已经三个月，今天换了新上司"
+    assert past_note(project, 0) == past_task(project, 0, {}) == "", "it happened before the book begins"
+
+
+def test_the_last_days_before_the_end_have_a_chapter():
+    finale = Finale(date="定波七年八月十八", event="大潮", climax=5, after=(6, 7))
+    dates = ["七月初一", "七月十九", "七月廿九", "八月初五", "八月十八", "八月二十", "八月廿三"]
+    beats = [{"number": number, "date": f"定波七年{day}", "event": "", "covers": []} for number, day in enumerate(dates, start=1)]
+    problem, = finale_problems(beats, finale)
+    assert "第 4 章（定波七年八月初五）到定波七年八月十八隔了 13 天" in problem
+    beats[3]["date"] = "定波七年八月十五"
+    assert finale_problems(beats, finale) == []
