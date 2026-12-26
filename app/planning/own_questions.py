@@ -42,13 +42,12 @@ _WHO_DID = re.compile(r"(?<![在替给向跟和同为对帮])(?:谁|什么人|�
 _WARNED = re.compile(r"(?:劝|说服|说动)[^。；]{0,16}?(?<![没不])[避躲]")
 # It came or stayed away, early or late.  当场照做, 事后交水痕, 宁白停半日 and 后来 say nothing of the kind.
 _CAME = re.compile(r"(?<![后原从本以将])来|(?<![收拿得等])到|[早晚迟]了|比[^，。；]*[早晚]|准[了时]|漫|淹|塌|响|落空|果然|(?<![宁愿可肯])白[忙停等]")
-# A paper that has lost a part, and the words for how much of it could be read.
-_REMNANT = re.compile(r"残(?:页|迹|文|字|卷|片|稿|信|图|本|册|简|章|篇|墨)|半(?:张|封|卷|幅)|断简")
-_MADE_OUT = re.compile(r"认出|认得出|辨出|辨得出|看得出|看得清|读出|只剩|只有|不全")
+# A paper that has lost a part: 收尸页残迹, 半张药方.  半张脸 and the ink left in a brush are none.
+_REMNANT = re.compile(r"残(?:页|迹|文|字|卷|片|稿|信|图|本|册|简|章|篇|契|经|谱)|半(?:张|幅|封)[^，。；、]{0,2}[图画契信方]|断简")
 # 三十一个名字, 三十一人: what he reads off it is counted or named.
 _READ_OFF = re.compile(r"名字|姓名|名单|[十百千][一二三四五六七八九十百]*(?:人|个|户|名|结)")
 _SENTENCE = re.compile(r"[^，；;。！？\n]+")
-QUOTE, TORN, FORETOLD = 40, 60, 2
+QUOTE, TORN, FORETOLD = 40, 110, 2
 
 
 def _row(items: list[dict[str, Any]], number: int) -> dict[str, Any]:
@@ -68,7 +67,7 @@ def awaited(items: list[dict[str, Any]], finale: Finale) -> Question | None:
     return _about(
         row, "awaited",
         f"{finale.date}（{finale.event}）是全书一直在等的那一天：它当场来了没有？来的那一刻在场的人看见了什么，跟主角事先说的是不是一回事？"
-        "原来不肯的人，又是当场亲眼看见了什么才改的主意？",
+        "原来不肯的人，又是当场亲眼看见了什么才改的主意？从他改主意到它来，还剩多少时候，写到的那些事来得及做完吗？",
         "只讲大家怎么准备、怎么争、怎么避开，还不算讲完：读者等的是它到来的那一刻，和主角攒了一整本书的本事当场派上用场。"
         "靠别人替他说话、靠一张从前的纸，证明不了眼前的事。“事件”里已经写了的，settled 照抄写到它到来的那半句；没有写，就写进这一章的“事件”",
     ) if row else None
@@ -138,38 +137,49 @@ def foretold(items: list[dict[str, Any]], day: str = "") -> list[Question]:
     return found[:FORETOLD]
 
 
-def _torn(text: Any, *patterns: re.Pattern[str]) -> str:
-    """A text from the clause on that speaks of a remnant and of whatever else is asked for; ``""`` when there is none."""
+def _torn(text: Any, most: int = TORN) -> str:
+    """A text from the clause on that speaks of a remnant, up to where a clause ends; ``""`` when none does."""
     whole = str(text or "")
-    start = next((clause.start() for clause in _SENTENCE.finditer(whole) if all(pattern.search(clause[0]) for pattern in patterns)), None)
-    return "" if start is None else whole[start:start + TORN].strip().rstrip("，；。")
+    start = next((clause.start() for clause in _SENTENCE.finditer(whole) if _REMNANT.search(clause[0])), None)
+    if start is None:
+        return ""
+    said = whole[start:start + most]
+    return (said if start + most >= len(whole) else said[:max(said.rfind(mark) for mark in "，；。") + 1] or said).strip().rstrip("，；。")
+
+
+def _shared(left: str, right: str) -> int:
+    """How many pairs of neighbouring characters of one text stand in the other as well."""
+    return sum(left[index:index + 2] in right for index in range(len(left) - 1))
 
 
 def remnant(items: list[dict[str, Any]], before: list[str], after: list[str]) -> Question | None:
     """What exactly could be read of a torn paper on which something great depends afterwards.
 
-    Asked in the chapter that makes it out when anything later leans on it.
-    When a volume ``before`` made it out, it is asked in the first chapter that
-    reads names or a number off it, or else in the first that uses it.
+    Asked where it first turns up when anything later leans on it.  When that
+    was in a volume ``before``, it is asked in the first chapter that reads
+    names or a number off it, or else in the first that uses it.  The words
+    for how little could be read are not looked for: the answer of the first
+    volume had put 只余 and 不能定数 in the place of 只认出 and 不全, and the
+    second was not asked.
     """
     rows = [item for item in items if _REMNANT.search(str(item.get("event", "") or ""))]
-    for index, item in enumerate(rows):
-        if not (found := _torn(item["event"], _REMNANT, _MADE_OUT)):
-            continue
-        later = next((clause for text in [*(row["event"] for row in rows[index + 1:]), *after] if (clause := _torn(text, _REMNANT))), "")
+    if not rows:
+        return None
+    row = next((item for item in rows if _READ_OFF.search(_torn(item["event"], TORN // 2))), rows[0])
+    used = _torn(row["event"], TORN // 2)
+    # Of two torn papers, the one that is told in the same words as this one.
+    earlier = max((found for text in before if (found := _torn(text))), key=lambda found: _shared(used, found), default="")
+    if not earlier:
+        later = next((found for text in [*(item["event"] for item in rows[1:]), *after] if (found := _torn(text, TORN // 2))), "")
         return _about(
-            item, "remnant",
-            f"“{found}”：当场认出来的，到底是哪几个字、几行、几个名字、什么数目？剩下的只有这一点，凭什么断定它是什么？"
+            rows[0], "remnant",
+            f"“{_torn(rows[0]['event'])}”：当场认出来的，到底是哪几个字、几行、几个名字、什么数目？剩下的只有这一点，凭什么断定它是什么？"
             f"后面要靠它办成大事（“{later}”），到时候拿得出来的，只能是这一章认出来的这些，够不够用？",
             "读者记得它残成什么样，后面忽然念得出整份，就不信了。剩下来的是哪一块、为什么正好剩下、上面认得出什么，写进这一章的“事件”，半句就够",
         ) if later else None
-    earlier = next((clause for text in reversed(before) if (clause := _torn(text, _REMNANT, _MADE_OUT))), "")
-    if not rows or not earlier:
-        return None
-    row = next((item for item in rows if _READ_OFF.search(_torn(item["event"], _REMNANT))), rows[0])
     return _about(
         row, "remnant",
-        f"“{_torn(row['event'], _REMNANT)}”：这样东西得来的时候写的是“{earlier}”。这一章用上的名字、数目、字句，那时候认出来了没有？没有，就是谁在什么时候、怎么补上的？",
+        f"“{used}”：这样东西得来的时候写的是“{earlier}”。这一章用上的名字、数目、字句，那时候认出来了没有？没有，就是谁在什么时候、怎么补上的？",
         "读者记得它得来的时候残成什么样。补得出来路的，在用上它的这一行添半句；补不出来，就只让他用那时认出来的那些，后面靠着它的行也跟着改；"
         "那时已经写明认出来了的，settled 照抄那半句", here=False,
     )

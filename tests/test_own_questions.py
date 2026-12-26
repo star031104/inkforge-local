@@ -137,7 +137,7 @@ def test_a_torn_paper_yields_later_what_could_be_read_of_it():
     turn = "八月初五，宋九把收尸页残迹摆到钟四娘面前，对出实死一百一十八人"
     question = remnant([STUBS, other], [], ["八月初二，塘脚塌了", turn])
     assert question["code"] == question["within"] == "12.event"
-    assert question["ask"].startswith("“只认出收尸点数页残迹，数目不全，当场写出残文”：当场认出来的，到底是哪几个字")
+    assert question["ask"].startswith(f"“{STUBS['event']}”：当场认出来的，到底是哪几个字")
     assert "（“宋九把收尸页残迹摆到钟四娘面前，对出实死一百一十八人”）" in question["ask"]
     assert "钟四娘听他逐字念残页前半" in remnant([STUBS, NAMES], [], [])["ask"], "a later chapter of the same volume"
     assert remnant([STUBS, other], [], ["八月初二，塘脚塌了"]) is None, "nothing leans on it"
@@ -145,8 +145,25 @@ def test_a_torn_paper_yields_later_what_could_be_read_of_it():
     assert remnant([copied, other], [STUBS["event"]], [])["code"] == "17.event"
     used = remnant([copied, NAMES, {**NAMES, "number": 20}], ["书手夺笔", STUBS["event"]], [])
     assert used["code"] == "19.event" and "within" not in used
-    assert used["ask"].startswith("“钟四娘听他逐字念残页前半，三十一个名字，一个结一个结对上”：这样东西得来的时候写的是“只认出收尸点数页残迹，数目不全")
+    assert used["ask"].startswith(f"“钟四娘听他逐字念残页前半，三十一个名字，一个结一个结对上”：这样东西得来的时候写的是“{STUBS['event']}”")
     assert remnant([other], [STUBS["event"]], [turn]) is remnant([NAMES], ["书手夺笔"], []) is remnant([], [], []) is None
+
+
+def test_the_earlier_volume_is_understood_in_any_words():
+    """只余 and 不能定数 had taken the place of 只认出 and 不全, and the next volume was not asked."""
+    said = "宋九从纸茬对出收尸页残迹（十一行姓字，七姓四名半边）；数目只余‘三’‘十’，不能定数"
+    letter = "廖三捡到半封密信，信上没有落款"
+    for before in ([said, letter], [letter, said]):
+        assert f"得来的时候写的是“{said}”" in remnant([NAMES], before, [])["ask"], "the one of the same name"
+    ask = remnant([NAMES], [f"{said}。{'他吹灯以前，又把日子数了一回，' * 12}"], [])["ask"]
+    assert f"“{said}。他吹灯以前，" in ask and "他吹灯以前”。这一章用上的名字" in ask, "a long one ends where a clause ends"
+
+
+def test_not_everything_torn_or_half_is_a_paper():
+    for event in ("墨污半页，他换纸重抄", "灯下只看得清他半张脸", "他蘸着残墨记了一笔", "残雪未化，路断了半里"):
+        assert remnant([NAMES], [event], []) is remnant([_beat(12, "七月二十", event)], [], [NAMES["event"]]) is None
+    for event in ("他拾起半张药方", "壁上只剩半幅旧画", "盒里压着几页残稿"):
+        assert remnant([NAMES], [event], [])["code"] == "19.event"
 
 
 def test_the_volumes_around_are_looked_at():
