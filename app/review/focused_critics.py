@@ -12,7 +12,6 @@ with prefix caching reuse it across the checkers.
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import re
 from collections import OrderedDict
@@ -23,8 +22,9 @@ from typing import Any
 
 from app.llm.budget import estimate_tokens
 from app.llm.json_schemas import _ISSUE, object_schema
-from app.llm.providers import is_local_endpoint, settings_for_workload
+from app.llm.providers import settings_for_workload
 from app.llm.structured_output import CHECK, reasons_first
+from app.llm.together import all_answers, is_roomy
 from app.review.same_findings import merge_same
 from app.review.second_look import second_look
 from app.story.evidence import (
@@ -927,29 +927,11 @@ def changed_callbacks(result: dict[str, Any], blocks: dict[str, str]) -> list[di
     return found
 
 
-def _roomy(settings: dict[str, Any]) -> bool:
-    return bool(settings.get("base_url")) and not is_local_endpoint(settings)
-
-
 @dataclass(frozen=True)
 class NoAnswer:
     """A checker whose call failed for good although the endpoint works."""
 
     reason: str
-
-
-async def _all_answers(settings: dict[str, Any], jobs: list[Callable[[], Awaitable[Any]]]) -> list[Any]:
-    """Every result in order: a cloud endpoint is asked all at once, a local model has one slot.
-
-    An error goes on only when all calls have ended, so none is left running behind it.
-    """
-    if not _roomy(settings):
-        return [await job() for job in jobs]
-    answers = await asyncio.gather(*(job() for job in jobs), return_exceptions=True)
-    for answer in answers:
-        if isinstance(answer, BaseException):
-            raise answer
-    return answers
 
 
 async def _ask_checkers(
@@ -986,7 +968,7 @@ async def _ask_checkers(
             return NoAnswer(str(exc))
 
     first = [await ask(*job) for job in jobs[:1]]
-    return first + await _all_answers(settings, [partial(ask, *job) for job in jobs[1:]])
+    return first + await all_answers(settings, [partial(ask, *job) for job in jobs[1:]])
 
 
 async def _run_checkers(
@@ -1004,7 +986,7 @@ async def _run_checkers(
         states[checker.key] = {"checker": checker.key, "status": "skipped"}
         if only is not None and checker.key not in only:
             states[checker.key] = {"checker": checker.key, "status": "carried", "issues": 0}
-        elif (messages := checker_messages(checker, blocks, numbered_draft, roomy=_roomy(settings))) is not None:
+        elif (messages := checker_messages(checker, blocks, numbered_draft, roomy=is_roomy(settings))) is not None:
             jobs.append((checker, prepare(messages) if prepare is not None else messages))
     issues: list[dict[str, Any]] = []
     warnings: list[str] = []
@@ -1055,7 +1037,7 @@ async def _run_merged(
     prepare: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None,
     messages: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    messages = messages or merged_messages(blocks, numbered_draft, roomy=_roomy(settings))
+    messages = messages or merged_messages(blocks, numbered_draft, roomy=is_roomy(settings))
     if prepare is not None:
         messages = prepare(messages)
     labels = {checker.key: checker.label for checker in active_checkers(blocks)}
@@ -1181,7 +1163,7 @@ async def _full_audit(
             _run_checkers, {**settings, "_critic_budget": "near"}, blocks, numbered_draft, completion=completion, prepare=prepare,
             only={NEAR_CHECKER.key},
         ))
-    full, *beside = await _all_answers(settings, jobs)
+    full, *beside = await all_answers(settings, jobs)
     for near in beside:
         # The run is whole without this reading, so a failed one is told and no reason to audit all over again.
         full = {
@@ -1300,9 +1282,9 @@ async def _verify_audit(
     if changed:
         jobs.append(partial(
             _run_merged, {**settings, "_critic_budget": "verify"}, blocks, numbered_draft, completion=completion, prepare=prepare,
-            messages=delta_messages(blocks, numbered_draft, changed, roomy=_roomy(settings)),
+            messages=delta_messages(blocks, numbered_draft, changed, roomy=is_roomy(settings)),
         ))
-    answers = await _all_answers(settings, jobs)
+    answers = await all_answers(settings, jobs)
     calls = len(jobs)
     if prior or tasks:
         verdicts, call_warnings = answers[0]

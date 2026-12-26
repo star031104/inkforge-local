@@ -243,6 +243,24 @@ def test_rehearsal_cast_and_secret_guard(tmp_path):
     assert not leaked_secret("粮册上的数字不对", ["李斯暗中与赵高结盟谋夺兵符"], "粮册")
 
 
+def test_a_cloud_model_plays_everybody_at_once_and_one_who_fails_leaves_the_others(tmp_path):
+    project = rehearsal_project(tmp_path)
+    waiting, most = 0, 0
+
+    async def completion(settings, messages, **kwargs):
+        nonlocal waiting, most
+        waiting += 1
+        most = max(most, waiting)
+        await asyncio.sleep(0)
+        waiting -= 1
+        if "【你是】周砚" in messages[-1]["content"]:
+            raise ValueError("没有回答")
+        return {"intent": "拖延", "lines": ["此事改日再议。"], "actions": []}, []
+
+    report = run(rehearse_dialogue(project, 1, {"base_url": "https://api.example.com/v1"}, completion))
+    assert most == 2 and report["cast"] == ["李斯"] and any("周砚" in item for item in report["warnings"])
+
+
 def test_rehearse_dialogue_isolates_knowledge_and_drops_leaks(tmp_path):
     project = rehearsal_project(tmp_path)
     prompts = []

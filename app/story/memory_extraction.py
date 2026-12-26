@@ -25,6 +25,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from app.llm.budget import ContextBudgetError
@@ -36,6 +37,7 @@ from app.story.core_facts import render_core_facts
 from app.story.continuity_state import render_continuity_state
 from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
+from app.llm.together import all_answers
 from app.story.matters import chapter_day, render_matters, unchanged
 from app.story.memory import normalize_thread_status
 from app.story.minor_people import render_minor_people
@@ -343,16 +345,16 @@ async def extract_staged_memory(
     def remaining() -> float | None:
         return None if deadline is None else deadline - time.monotonic()
 
-    for stage in stages:
+    async def run(stage: MemoryStage) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
+        """``(fields, warnings, report)`` of one stage; raises only when a required stage is lost."""
         caps = dict(stage.caps)
         attempts = 0
         last_error: Exception | None = None
         left = remaining()
         if left is not None and left < MIN_STAGE_SECONDS and not stage.required:
-            report.append({"stage": stage.name, "status": "skipped", "attempts": 0,
-                           "error": "time_budget_exhausted"})
-            warnings.append(f"{stage.label}因记忆提取时间预算用尽而跳过，本阶段暂不更新")
-            continue
+            return {}, [f"{stage.label}因记忆提取时间预算用尽而跳过，本阶段暂不更新"], {
+                "stage": stage.name, "status": "skipped", "attempts": 0, "error": "time_budget_exhausted",
+            }
         while attempts < 3:
             left = remaining()
             if left is not None and left <= 0 and attempts:
@@ -389,7 +391,7 @@ async def extract_staged_memory(
                     schema=memory_stage_schema(stage.fields),
                 )
                 # structured_completion retries internally; bound the whole call.
-                result, stage_warnings = (
+                result, noted = (
                     await pending if left is None else await asyncio.wait_for(pending, call_timeout)
                 )
             except (ContextBudgetError, ModelContentFilteredError) as exc:
@@ -406,25 +408,34 @@ async def extract_staged_memory(
                     break
                 caps = _halved(caps)
                 continue
-            merged.update(_trim_to_caps(stage, result, caps))
-            warnings.extend(f"{stage.label}：{item}" for item in stage_warnings)
+            told = [f"{stage.label}：{item}" for item in noted]
             if attempts > 1:
-                warnings.append(
+                told.append(
                     f"{stage.label}首次输出未闭合，已按减半条目上限重新提取（上限 {caps}）"
                 )
-            report.append({"stage": stage.name, "status": "completed", "attempts": attempts, "caps": caps})
-            last_error = None
-            break
-        if last_error is not None:
-            report.append({
-                "stage": stage.name, "status": "failed", "attempts": attempts,
-                "error": planning_exception_detail(last_error),
-            })
-            if stage.required:
-                raise last_error
-            warnings.append(
-                f"{stage.label}提取失败，本阶段暂不更新：{planning_exception_detail(last_error)}"
-            )
+            return _trim_to_caps(stage, result, caps), told, {
+                "stage": stage.name, "status": "completed", "attempts": attempts, "caps": caps,
+            }
+        if stage.required and last_error is not None:
+            raise last_error
+        detail = planning_exception_detail(last_error) if last_error is not None else ""
+        return {}, [f"{stage.label}提取失败，本阶段暂不更新：{detail}"], {
+            "stage": stage.name, "status": "failed", "attempts": attempts, "error": detail,
+        }
+
+    def keep(answer: tuple[dict[str, Any], list[str], dict[str, Any]]) -> None:
+        fields, noted, entry = answer
+        merged.update(fields)
+        warnings.extend(noted)
+        report.append(entry)
+
+    # The required stage comes first: the others read what it settled, and the
+    # chapter text is in the endpoint's cache by then.  They do not read each other.
+    first = [stage for stage in stages if stage.required]
+    for stage in first:
+        keep(await run(stage))
+    for answer in await all_answers(settings, [partial(run, stage) for stage in stages if stage not in first]):
+        keep(answer)
     for key in ARRAY_FIELDS:
         if not isinstance(merged.get(key), list):
             merged[key] = []

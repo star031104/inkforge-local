@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from app.llm.json_schemas import REHEARSAL_SCHEMA
+from app.llm.together import all_answers
 from app.story.authority_text import people_named
 from app.story.cast import names_of, on_stage
 from app.story.epistemics import render_epistemic_context
@@ -142,14 +144,14 @@ async def rehearse_dialogue(
     if not cast:
         return report
     beat = scene_beat(chapter)
-    blocks: list[str] = []
-    for character in cast:
+    knows = {
+        str(character.get("name", "")).strip(): render_epistemic_context(view, index, beat, {str(character.get("name", "")).strip()})
+        for character in cast
+    }
+
+    async def ask(character: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        """What one person would say and do, asked without the others in the room."""
         name = str(character.get("name", "")).strip()
-        knowledge = render_epistemic_context(view, index, beat, {name})
-        allowed = "\n".join([
-            knowledge, beat, _text(character.get("personality")), _text(character.get("role")),
-            _text(character.get("knowledge_baseline", character.get("knowledge"))),
-        ])
         samples = _voice_samples(view, name)
         others = "、".join(names_of(character)[1:4])
         user = (
@@ -159,11 +161,11 @@ async def rehearse_dialogue(
             f"【绝不会做的事】{_text(character.get('hard_limits'))}\n"
             f"【此刻状态】{_text(character.get('state'))}；位置：{_text(character.get('location'))}\n"
             + (f"【声纹样本】\n" + "\n".join(f"- {item}" for item in samples) + "\n" if samples else "")
-            + f"【你确实知道的事（截至本章开始）】\n{knowledge}\n"
+            + f"【你确实知道的事（截至本章开始）】\n{knows[name]}\n"
             f"【即将发生的场景】\n{beat or '按本章路线推进。'}"
         )
         try:
-            result, warnings = await completion(
+            return await completion(
                 settings,
                 [{"role": "system", "content": REHEARSAL_SYSTEM}, {"role": "user", "content": user}],
                 temperature=0.85,
@@ -172,10 +174,18 @@ async def rehearse_dialogue(
                 workload="writing",
                 schema=REHEARSAL_SCHEMA,
             )
-            report["warnings"].extend(warnings)
         except Exception as exc:  # noqa: BLE001 - rehearsal is optional
-            report["warnings"].append(f"{name} 的对白排演失败：{exc}")
-            continue
+            return {}, [f"{name} 的对白排演失败：{exc}"]
+
+    blocks: list[str] = []
+    answers = await all_answers(settings, [partial(ask, character) for character in cast])
+    for character, (result, warnings) in zip(cast, answers, strict=True):
+        report["warnings"].extend(warnings)
+        name = str(character.get("name", "")).strip()
+        allowed = "\n".join([
+            knows[name], beat, _text(character.get("personality")), _text(character.get("role")),
+            _text(character.get("knowledge_baseline", character.get("knowledge"))),
+        ])
         forbidden = forbidden_facts(view, name)
         lines = []
         for line in result.get("lines", []) if isinstance(result.get("lines"), list) else []:
