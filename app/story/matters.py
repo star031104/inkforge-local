@@ -44,8 +44,8 @@ RECENT_CHAPTERS = 5
 # After so many days there is at least one night nobody has written about.
 SKIPPED = 2
 MAX_UNSAID = 2
-# A chapter that was asked for a word and did not give it leaves the next ones in peace.
-ASKED_LATELY = 2
+# A chapter that was asked for a word and did not give it leaves the next ones in peace, and nobody asks a third time.
+ASKED_LATELY, ASKED_AT_MOST = 2, 2
 
 
 def _integer(value: Any) -> int:
@@ -186,26 +186,33 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
     night by a man who stayed in his room and had measured once.
     """
     today = chapter_day(project, index)
-    asked = [
-        line for chapter in project.get("chapters", [])[max(0, index - ASKED_LATELY):index]
-        if isinstance(chapter.get("plan"), dict) for line in chapter["plan"].get("owed") or []
-    ]
+    plans = [chapter.get("plan") for chapter in project.get("chapters", [])[:index]]
+    asked = [(plan.get("owed") or []) if isinstance(plan, dict) else [] for plan in plans]
+
+    def tired(what: str, day: str) -> bool:
+        """Whether chapters were asked for a word about this very day before."""
+        times = [place for place, lines in enumerate(asked) if any(line.startswith(f"{what}：") and day in line for line in lines)]
+        return len(times) >= ASKED_AT_MOST or bool(times and index - times[-1] <= ASKED_LATELY)
+
     lines = []
     for item in open_matters(project, index):
         what, due = str(item.get("what", "") or ""), str(item.get("due", "") or "")
         seen, count = str(item.get("date", "") or ""), running_count(item)
-        if not what or any(line.startswith(what) for line in asked):
-            continue
         passed, gap = days_between(seen, today) or 0, days_between(today, due) if due else None
+        if not what:
+            continue
         if gap is not None and gap < 0:
-            if (days_between(seen, due) or 0) > 0:
+            if (days_between(seen, due) or 0) > 0 and not tired(what, due):
                 lines.append(f"{what}：{due}已经过了，那天的结果还没有交代，写明是办成了、宽限了，还是误了")
-        elif passed >= SKIPPED and (count or _EACH.search(what)) and any(name in str(item.get("who", "") or "") for name in who):
+        elif (
+            passed >= SKIPPED and (count or _EACH.search(what)) and not tired(what, seen)
+            and any(name in str(item.get("who", "") or "") for name in who)
+        ):
             lines.append(
                 f"{what}：上一次写到是{seen}" + (f"（第 {count}），照每天都做，今天是第 {count + passed}" if count else "")
                 + "；中间几天照做了还是断了，今天做到哪一步，写明白"
             )
-    return lines[:MAX_UNSAID]
+    return list(dict.fromkeys(lines))[:MAX_UNSAID]
 
 
 def matter_line(item: dict[str, Any], today: str) -> str:

@@ -83,6 +83,23 @@ def test_nights_that_passed_unseen_and_days_that_fell_due_want_a_word():
     assert unsaid(project, 1, {"孟川"}) == []
 
 
+def test_nobody_asks_a_third_time_about_the_same_day():
+    project = _dated(9, "定波七年六月初一")
+    twice = [_matter(), _matter(code="K2")]
+    project["memory"]["matters"] = twice
+    late, = unsaid(project, 9, {"孟川"})
+    for chapters, asked in (((8,), []), ((2,), [late]), ((2, 5), [])):
+        for number, chapter in enumerate(project["chapters"][:9]):
+            chapter["plan"]["owed"] = [late] if number in chapters else []
+        assert unsaid(project, 9, {"孟川"}) == asked, chapters
+    # The nights after a chapter that did say something are a new matter.
+    project["chapters"][9]["story_date"] = "定波七年五月十二"
+    twice[0] |= {"date": "定波七年五月初八", "count": 6, "progress": "第六夜"}
+    project["memory"]["matters"] = twice[:1]
+    line, = unsaid(project, 9, {"孟川"})
+    assert "上一次写到是定波七年五月初八（第 6）" in line and "今天是第 10" in line
+
+
 def test_the_nights_are_a_task_with_a_scene_of_their_own():
     project = _dated()
     project["memory"]["matters"] = [_matter()]
