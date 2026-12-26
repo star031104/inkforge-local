@@ -130,6 +130,7 @@ def test_stop_receipt_with_unfinished_sentence_continues_without_splitting_it():
     ("“你去。“我不去。”宋九说。", "“你去。”“我不去。”宋九说。"),
     ("他把灯放下。\n“明天再说。\n", "他把灯放下。\n“明天再说。”\n"),
     ("“头一件，换灯。\n“第二件，数台阶。”", "“头一件，换灯。”\n“第二件，数台阶。”"),
+    ("“你去。”他说，”我不去。”", "“你去。”他说，“我不去。”"),
     # A speech of two paragraphs, a quotation inside a speech, and a line that was cut off stay as they are.
     ("“头一件，换灯。\n第二件，数台阶。”", "“头一件，换灯。\n第二件，数台阶。”"),
     ("“他说“不去”，我就走了。”", "“他说“不去”，我就走了。”"),

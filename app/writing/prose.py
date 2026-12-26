@@ -51,9 +51,18 @@ def _prose_looks_truncated(text: str) -> bool:
 
 
 def close_quotes(text: str) -> str:
-    """Put back the closing mark a finished speech has lost: “你去。“我不去。” is two speeches."""
+    """Put back the closing mark a finished speech has lost: “你去。“我不去。” is two speeches.
+
+    A mark that only points the wrong way, as in “你去。”他说，”我不去。”, is turned round.
+    """
     lines = re.sub(r"(“[^“”\n]*[。！？!?…—，])(?=“)", r"\1”", str(text or "")).split("\n")
     for place, line in enumerate(lines):
+        marks = [match.start() for match in re.finditer("[“”]", line)]
+        if marks and len(marks) % 2 == 0 and line.count("“") != line.count("”") and line[marks[0]] == "“" and line[marks[-1]] == "”":
+            pointed = list(line)
+            for number, mark in enumerate(marks):
+                pointed[mark] = "”" if number % 2 else "“"
+            line = lines[place] = "".join(pointed)
         if line.count("“") != line.count("”") + 1 or line.rstrip()[-1:] not in tuple("。！？!?…"):
             continue
         # A speech of several paragraphs is closed in a later one.
