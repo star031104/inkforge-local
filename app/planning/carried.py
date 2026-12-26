@@ -54,14 +54,20 @@ def lost_clauses(event: str, told: str, people: Iterable[list[str]], limit: int 
 def carry_over(
     routes: list[dict[str, Any]], beats: list[dict[str, Any]], people: Iterable[list[str]], kept: Iterable[int] = (),
 ) -> list[dict[str, Any]]:
-    """The routes with what they lost of their beats among the things they have to tell."""
+    """The routes with what they lost of their beats among the things they have to tell.
+
+    What an earlier look put there is worked out anew: the beat may have changed since.
+    """
     events = {int(item["number"]): str(item.get("event", "") or "") for item in beats}
     people, kept = list(people), set(kept)
     carried = []
     for route in routes:
-        keep = [str(text) for text in route.get("must_keep") or []]
-        told = "。".join([*(str(route.get(key, "") or "") for key in ROUTE_TOLD), *keep])
         number = int(route["number"])
-        lost = [] if number in kept or not told.strip("。") else lost_clauses(events.get(number, ""), told, people)
-        carried.append({**route, "must_keep": [*keep, STILL_OWED + "；".join(lost)]} if lost else route)
+        keep = [str(text) for text in route.get("must_keep") or [] if not str(text).startswith(STILL_OWED)]
+        told = "。".join([*(str(route.get(key, "") or "") for key in ROUTE_TOLD), *keep])
+        if number in kept or not told.strip("。"):
+            carried.append(route)
+            continue
+        lost = lost_clauses(events.get(number, ""), told, people)
+        carried.append({**route, "must_keep": [*keep, STILL_OWED + "；".join(lost)] if lost else keep})
     return carried

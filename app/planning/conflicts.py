@@ -23,6 +23,8 @@ MIN_FACT = 6
 KEEPS_REST = 0.35
 REPEATS_QUOTE = 0.35
 MIN_REST = 8
+# A missing step or the outcome of a deadline is a sentence more, but a line stays a line.
+SENTENCE, LONGEST_LINE = 120, 320
 # 第12章事件（定波七年六月初五）：… is how a line was shown, not part of its text.
 _LABEL = re.compile(r"^第\s*\d+\s*(?:章|场)[^，。；！？：:（(]{0,6}(?:[（(][^）)]*[）)])?\s*[：:]\s*")
 _CODE = re.compile(r"^\[[A-Za-z0-9_.]+\]\s*")
@@ -68,8 +70,8 @@ def _whole_line(text: str, quote: str, rewrite: str) -> str:
     return f"{before}{rewrite.rstrip('。；，')}{quote[-1] if quote[-1] in '。；，' else ''}{after}"
 
 
-def accepted_conflicts(raw: Any, rows: list[tuple[str, str, str]], settled: str) -> list[dict[str, str]]:
-    """Conflicts whose two quotes exist and whose rewrite is a usable line."""
+def accepted_conflicts(raw: Any, rows: list[tuple[str, str, str]], settled: str, room: int = 0) -> list[dict[str, str]]:
+    """Conflicts whose two quotes exist and whose rewrite is a usable line; ``room`` is what a short line may grow by."""
     by_code = {code: (label, text) for code, label, text in rows}
     accepted: list[dict[str, str]] = []
     for item in raw.get("conflicts", []) if isinstance(raw, dict) and isinstance(raw.get("conflicts"), list) else []:
@@ -84,7 +86,8 @@ def accepted_conflicts(raw: Any, rows: list[tuple[str, str, str]], settled: str)
         if rewrite:
             rewrite = _whole_line(text, verify_quote(text, quote, QUOTE_MATCH)["quote"], rewrite)
         fact = str(item.get("fact", "") or "").strip().lstrip("- ")
-        if not 4 <= len(rewrite) <= max(60, int(len(text) * 1.8)) or rewrite == text:
+        longest = max(60, int(len(text) * 1.8), min(len(text) + room, LONGEST_LINE))
+        if not 4 <= len(rewrite) <= longest or rewrite == text:
             continue
         found = verify_quote(settled, fact, QUOTE_MATCH)
         if len(fact) < MIN_FACT or not found["verified"]:

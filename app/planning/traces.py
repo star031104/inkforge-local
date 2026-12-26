@@ -16,7 +16,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts
 from app.planning.doubts import Row, by_chapter
 from app.planning.prompts import DIRECTOR_TRACE_PROMPT
 
@@ -103,5 +103,5 @@ async def find_breaks(
         temperature=0.1, max_tokens=5000, timeout_seconds=240, workload="planning", schema=TRACE_SCHEMA,
         validate=_check, think=CHECK, think_tokens=LONG_READ_TOKENS,
     )
-    clashes = accepted_conflicts(result, rows, f"{settled}\n{listed}")
+    clashes = accepted_conflicts(result, rows, f"{settled}\n{listed}", SENTENCE)
     return clashes, one_name(result.get("same_person"), rows, settled, carded)

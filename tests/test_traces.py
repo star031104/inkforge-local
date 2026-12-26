@@ -6,6 +6,7 @@ import asyncio
 import pytest
 
 from app.planning.carried import STILL_OWED, carry_over, lost_clauses
+from app.planning.conflicts import SENTENCE, accepted_conflicts
 from app.planning.doubts import beat_rows, program_doubts, route_rows
 from app.planning.read_through import Reading, read_routes, read_through
 from app.planning.traces import _check, one_name, rename
@@ -71,8 +72,10 @@ def test_a_route_gets_back_what_it_lost_of_its_beat():
     routes = [_route(1, goal=told, must_keep=["牌是木头的"]), _route(2, goal="廖三收清余账"), _route(3, goal="宋九量水")]
     first, second, third = carry_over(routes, beats, PEOPLE, kept={3})
     assert first["must_keep"] == ["牌是木头的", f"{STILL_OWED}豆子数台阶挂灯；廖三收清余账；宋九取出早先从封存前旧簿夹层取回的半块牌"]
-    assert second is routes[1] and third is routes[2], "complete, or written already"
+    assert second == routes[1] and third is routes[2], "complete, or written already"
     assert carry_over([first], beats, PEOPLE) == [first], "asked once"
+    changed = [{"number": 1, "event": "裴让之封册上奏；宋九取出半块牌，与闸官对牌"}]
+    assert carry_over([first], changed, PEOPLE)[0]["must_keep"] == ["牌是木头的"], "the beat has moved on"
 
 
 # -- the same thing, the same name -------------------------------------------
@@ -142,6 +145,40 @@ def test_the_missing_step_is_put_in_and_the_second_name_goes():
     assert "【各人的底线，和开书时知道的事】\n- 廖三｜绝不会做：说哪天来就哪天来；知道：宋九欠四十贯\n" in asked[0]
 
 
+def test_a_missing_step_may_make_a_line_a_sentence_longer():
+    rows = beat_rows([{"number": 7, "event": "裴让之逐册贴封，只点数，不翻内页，宋九照封册簿记下编号"}], {})
+    fact = "宋九把半块牌藏进旧簿夹层，回了值房"
+    clash = {"code": "7.event", "quote": "宋九照封册簿记下编号", "fact": fact}
+    longer = "裴让之逐册贴封，只点数，不翻内页；宋九趁他点数别册的空当，从旧簿夹层里把半块刻着字的木牌摸出来，塞回衣夹层，照封册簿记下编号"
+    assert accepted_conflicts({"conflicts": [{**clash, "rewrite": longer}]}, rows, fact, SENTENCE)[0]["after"] == longer
+    assert accepted_conflicts({"conflicts": [{**clash, "rewrite": longer * 3}]}, rows, fact, SENTENCE) == [], "a line stays a line"
+
+
+def test_a_clash_in_a_line_that_was_just_rewritten_is_looked_at_again():
+    beats = [
+        {"number": 1, "event": "廖三在赌坊门口逼宋九还债，宋九说再等三天"}, {"number": 2, "event": "豆子摸黑上台挂灯，崔守拙在下面数台阶"},
+        {"number": 3, "event": "廖三在赌坊门口逼宋九还债，宋九说再等三天，廖三走了"},
+    ]
+    doubts: list[str] = []
+    new = "渡船翻在闸口，廖三下水拖人，宋九撑竹篙把他勾上岸"
+
+    async def model(_settings, messages, **options):
+        fields = options["schema"]["properties"]
+        if "traces" in fields:
+            return {"traces": [{"what": "债", "path": "第1章：欠着", "broken": "无"}], "conflicts": []}, []
+        if "pairs" in fields:
+            same = {"both": "廖三在赌坊门口逼债", "same": True, "chapter": 3, "rewrite": {"event": new}}
+            return {"pairs": [{"number": number, **same} for number in range(1, 13)]}, []
+        doubts.append(messages[1]["content"])
+        clash = {"code": "3.event", "quote": "宋九说再等三天，廖三走了", "fact": "豆子摸黑上台挂灯", "rewrite": "廖三第二回来，宋九当场交出两贯"}
+        return {"checked": [{"number": number, "real": False} for number in range(1, 9)], "conflicts": [clash] if len(doubts) == 1 else []}, []
+
+    reading = Reading(what="第 1 卷的节拍表", rows=lambda rows: beat_rows(rows, {}), faults=lambda rows: 0)
+    fixed, _notes = asyncio.run(read_through(_project(), beats, reading, model))
+    assert fixed[2]["event"] == new
+    assert "[3.event] 和“豆子摸黑上台挂灯”打架，本来要改成“廖三第二回来，宋九当场交出两贯”" in doubts[1]
+
+
 def test_a_break_that_is_seen_has_to_be_mended():
     seen = {"what": "余账", "path": "第1章：定了八月十五；第3章：没写", "broken": "到期那天没有结果"}
     with pytest.raises(ValueError, match="余账 断在哪里"):
@@ -149,6 +186,22 @@ def test_a_break_that_is_seen_has_to_be_mended():
     with pytest.raises(ValueError, match="traces 是空的"):
         _check({"traces": [], "conflicts": []})
     _check({"traces": [{**seen, "broken": "无。"}], "conflicts": []})
+
+
+def test_a_sentence_put_into_the_beat_reaches_the_route():
+    volume = {"number": 1, "chapter_start": 1, "chapter_end": 2, "beats": [
+        {"number": 1, "event": "韩敬斋要宋九写疏散条陈"}, {"number": 2, "event": "盐户在塘埂堵住钟四娘"},
+    ]}
+    routes = [_route(1, goal="韩敬斋要宋九写疏散条陈"), _route(2, goal="盐户在塘埂堵住钟四娘", must_keep=["绳结是命"])]
+    first = {"traces": [{"what": "条陈", "path": "第1章：要写；第2章：没写", "broken": "没有下文"}], "conflicts": [{
+        "code": "2.event", "quote": "盐户在塘埂堵住钟四娘", "fact": "韩敬斋要宋九写疏散条陈",
+        "rewrite": "宋九递上的疏散条陈被府衙压下未批；盐户在塘埂堵住钟四娘",
+    }]}
+    project = _project()
+    project["planning"]["volumes"] = [volume]
+    fixed, beats, _notes = asyncio.run(read_routes(project, volume, routes, _answer([], first)))
+    assert beats[1]["event"].startswith("宋九递上的疏散条陈被府衙压下未批")
+    assert fixed[1]["must_keep"] == ["绳结是命", f"{STILL_OWED}宋九递上的疏散条陈被府衙压下未批"]
 
 
 def test_routes_and_their_beats_take_the_same_name():

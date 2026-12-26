@@ -22,7 +22,7 @@ from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.beat_review import owed_route_cut
 from app.planning.carried import ROUTE_TOLD, carry_over
-from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts
 from app.planning.doubts import (
     BEAT_FIELDS,
     ROUTE_LISTS,
@@ -141,7 +141,7 @@ async def find_clashes(
         temperature=0.1, max_tokens=3000, timeout_seconds=240, workload="planning", schema=READ_SCHEMA,
         validate=validate, think=CHECK, think_tokens=LONG_READ_TOKENS,
     )
-    return accepted_conflicts(result, rows, f"{settled}\n{listed}")
+    return accepted_conflicts(result, rows, f"{settled}\n{listed}", SENTENCE)
 
 
 def _lines(rows: Iterable[Row]) -> dict[int, dict[str, str]]:
@@ -210,13 +210,20 @@ def _tell_apart(
 def _correct(
     items: list[dict[str, Any]], reading: Reading, clashes: list[dict[str, str]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
-    """``(items, taken, open)``: ``open`` are the clashes whose rewrite cost the chapter what it is there for."""
+    """``(items, taken, open)``: ``open`` are the clashes that still want an answer.
+
+    Either the rewrite cost the chapter what it is there for, or the line was rewritten a moment ago.
+    """
     taken: list[dict[str, str]] = []
     left: list[str] = []
     for change in clashes:
         number, key = change["code"].split(".")
         if _lines(reading.rows(items)).get(int(number), {}).get(key) != change["before"]:
-            continue  # rewritten a moment ago
+            left.append(
+                f"[{change['code']}] 和“{change['fact'][:60]}”打架，本来要改成“{change['after'][:120]}”，"
+                "这一行刚好换了写法：看新的写法还打不打架，还打架就照这个意思再改一次"
+            )
+            continue
         trial = with_line(items, change["code"], change["after"])
         if reading.faults(trial) > reading.faults(items):
             left.append(
@@ -243,16 +250,18 @@ def _one_name(
     return items, taken
 
 
-async def _breaks(
-    project: dict[str, Any], rows: list[Row], reading: Reading, completion: Completion, last: bool
-) -> tuple[list[dict[str, str]], dict[str, str]]:
-    """The steps missing on the way of a thing, a promise or a secret; the extra reading at the end leaves them out."""
-    if last:
-        return [], {}
-    return await find_breaks(
+async def _follow(
+    project: dict[str, Any], items: list[dict[str, Any]], reading: Reading, completion: Completion
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
+    """``(items, taken, open)`` after following every thing, promise and secret through the plan as it now stands."""
+    rows = [row for row in reading.rows(items) if chapter_of(row[0]) not in reading.kept]
+    mended, renamed = await find_breaks(
         project.get("settings", {}), rows, settled=_context(project, reading.before), listed=_listed(rows),
         carded=[name for person in people_of(project) for name in person], completion=completion,
     )
+    items, taken, left = _correct(items, reading, mended)
+    items, named = _one_name(items, reading, renamed)
+    return items, taken + named, left
 
 
 async def read_through(
@@ -281,25 +290,30 @@ async def read_through(
         if not rows:
             break
         dates = {int(item["number"]): str(item.get("date") or item.get("story_date") or "") for item in items}
-        twins, clashes, breaks = await asyncio.gather(
+        twins, clashes = await asyncio.gather(
             find_repeats(project, every, reading, judged, again, completion),
             find_clashes(
                 project, rows, before=reading.before, completion=completion,
                 doubts=program_doubts(rows, dates, fixed, names, project, reading.past) + left,
             ),
-            _breaks(project, rows, reading, completion, turn == ROUNDS),
             return_exceptions=True,
         )
-        for failed in (twins, clashes, breaks):
+        for failed in (twins, clashes):
             if isinstance(failed, asyncio.CancelledError):
                 raise failed
             if isinstance(failed, BaseException):
                 notes.append(f"{reading.what}没有通读完，照原计划继续：{planning_exception_detail(failed)[:120]}")
         items, taken, again = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
-        mended, renamed = breaks if isinstance(breaks, tuple) else ([], {})
-        items, corrected, left = _correct(items, reading, [*(clashes if isinstance(clashes, list) else []), *mended])
-        items, named = _one_name(items, reading, renamed)
-        taken += corrected + named
+        items, corrected, left = _correct(items, reading, clashes if isinstance(clashes, list) else [])
+        taken += corrected
+        if turn < ROUNDS:  # after the clashes, so that one gap is not closed in two places
+            try:
+                items, mended, open_steps = await _follow(project, items, reading, completion)
+            except Exception as exc:  # noqa: BLE001 - the plan stays as it is
+                notes.append(f"{reading.what}没有跟完线，照原计划继续：{planning_exception_detail(exc)[:120]}")
+            else:
+                taken += mended
+                left += open_steps
         changes += taken
         if not taken and not again and not left:
             break
@@ -390,4 +404,4 @@ async def read_routes(
         if (number := int(beat["number"])) in read and number not in kept else beat
         for beat in volume.get("beats") or []
     ]
-    return plain(items), settled, notes
+    return carry_over(plain(items), settled, people_of(project), kept), settled, notes
