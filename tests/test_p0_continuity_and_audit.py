@@ -173,6 +173,29 @@ def test_a_later_volume_is_read_next_to_the_written_text_before_its_first_chapte
     assert task["opened_volumes"] == ["v2"] and any("改正 1 处" in str(event.get("message")) for event in task["events"])
 
 
+def test_a_pause_while_a_volume_is_being_read_does_not_skip_the_reading(book, monkeypatch):
+    store, project, _replanned, _seen = book
+    project["planning"]["volumes"] = [
+        {"id": f"v{n}", "number": n, "title": f"第{n}卷", "chapter_start": first, "chapter_end": last,
+         "chapters": [_route(k, f"找到第{k}张潮汐表") for k in range(first, last + 1)]} for n, first, last in ((1, 1, 2), (2, 3, 3))
+    ]
+    project = store.save(project["id"], project, reason="volumes")
+    read = []
+
+    async def paused_once(_project, volume, routes):
+        read.append(volume["id"])
+        if len(read) == 1:
+            raise director_runtime.TaskStoppedError("任务已暂停")
+        return routes, [], []
+
+    monkeypatch.setattr(container, "director_read_routes", paused_once)
+    task = _run(store, project)
+    assert not task.get("opened_volumes") and not store.get(project["id"])["chapters"][2]["content"]
+    store.save_director_task(task["id"], {**task, "status": "queued"})
+    asyncio.run(container._run_auto_director(task["id"]))
+    assert read == ["v2", "v2"] and store.get(project["id"])["chapters"][2]["content"]
+
+
 def test_an_older_plan_gets_its_table_of_measures_before_the_next_chapter(book, monkeypatch):
     store, project, _replanned, _seen = book
     asked = []
