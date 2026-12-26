@@ -15,6 +15,7 @@ from app.story.lead_names import naming_line
 from app.story.chapter_contract import contract_threads, render_contract
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
+    last_lines,
     previous_closing_state,
     previous_ending_text,
 )
@@ -182,7 +183,13 @@ def _chapter_boundary_contract(project: dict[str, Any], current_index: int) -> s
     ending_rule = (
         "结尾必须落在本章选择已经造成的新状态上；钩子来自后果、期限、发现或关系变化，"
         "不得凭空闯入陌生人/新消息，也不得用泛泛感叹代替变化。"
+        "章末结果写出来就停笔，停在一句话、一个决定或一个发现上；后面不再补收拾东西、关窗、熄灯、听脚步、看天色、摸信物这样的尾巴。"
     )
+    if endings := last_lines(project, current_index):
+        ending_rule += (
+            "前几章最后一句：" + "；".join(f"第{chapter}章「{line}」" for chapter, line in endings)
+            + "。这一章换一种停法，不再用同样的动作和东西。"
+        )
     if final_chapter:
         ending_rule = (
             "这是计划终章：回答核心问题，兑现主要因果与人物选择，呈现代价后的稳定状态；"
@@ -207,6 +214,8 @@ def _craft_brief(project: dict[str, Any], current_index: int) -> str:
         f"本章功能：{chapter_type}；视角过滤器：{pov}；情绪转向：{emotional_turn}\n"
         "文笔执行：每段只承担一个主要动作（行动、观察、判断、对话或余波）；"
         "关键选择前放慢并给出可触摸的证据，过场压缩；抽象判断后立刻用动作、物件、空间距离或话语反应落地。\n"
+        "人物心里：每一场至少有一处让读者知道视角人物此刻怕什么、盼什么，或者忽然明白了什么，照他自己的口气写一两句，再写动作；"
+        "落到他头上的事越大，在他心里停得越久，不用一句话带过。\n"
         "对白执行：每个说话者都有当场目的；重要对白至少包含一次回避、试探、误解、交换或拒绝，"
         "不要让人物轮流解释设定。叙述不得替人物总结尚未做出的选择。\n"
         "细节执行：优先选择会被人物使用、误读、损坏或付出代价的细节；"

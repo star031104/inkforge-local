@@ -13,6 +13,7 @@ from app.planning.rolling_replan import rolling_replan
 from app.planning.route_validation import _audit_route_checkpoint_prefix, route_issues
 from app.review.focused_critics import changed_callbacks
 from app.storage.schema.project import ensure_project_defaults
+from app.story.chapter_boundary import last_lines
 from app.story.core_facts import chapter_core_facts, core_facts, render_core_facts
 from app.story.lead_names import former_name, identity_fact, keep_name, narrated_name, naming_line, other_names
 from app.story.recalls import past_days, render_recalls
@@ -178,6 +179,19 @@ def test_a_day_the_book_has_told_of_counts_as_a_callback():
     assert past_days(project, 1) == {"五月初二"}
     notes = render_recalls(project, 1, "宋九坐下磨墨。\n\n五月初二赵五推来的那份回执还压在砚台底下。\n\n他抬头看了看天。")
     assert notes.startswith("R1 [") and "第1章原文" in notes and "五月初二赵五推来" in notes
+
+
+# -- how a chapter ends -------------------------------------------------------------
+
+def test_the_writer_sees_how_the_last_chapters_ended():
+    project = _planned()
+    project["chapters"][0]["content"] = "他把纸折好。“六月三十。”赵五说。\n\n他起身关了窗，灯还亮着，一寸没挪。"
+    project["chapters"][1]["content"] = "塘埂上没有人。“你查你的，我要我的数。”"
+    assert last_lines(project, 2) == [(1, "他起身关了窗，灯还亮着，一寸没挪。"), (2, "“你查你的，我要我的数。”")]
+    assert last_lines(project, 0) == [] and last_lines(project, 1, chars=5) == [(1, "一寸没挪。")]
+    text = "\n".join(item["content"] for item in build_prompt(project, {"mode": "draft", "chapter_id": "c3"}).messages)
+    assert "第1章「他起身关了窗，灯还亮着，一寸没挪。」；第2章「“你查你的，我要我的数。”」。这一章换一种停法" in text
+    assert "章末结果写出来就停笔" in text and "人物心里：" in text
 
 
 # -- a lead with two names --------------------------------------------------------

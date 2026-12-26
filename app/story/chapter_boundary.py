@@ -52,3 +52,13 @@ def previous_closing_state(project: dict[str, Any], index: int) -> str:
     if planned and str(previous.get("content", "")).strip():
         return f"{planned}（仅为原计划，与上一章真实结尾不一致时以真实结尾为准）"
     return planned
+
+
+def last_lines(project: dict[str, Any], index: int, back: int = 3, chars: int = 44) -> list[tuple[int, str]]:
+    """``(chapter number, its last sentence)`` of the chapters just before this one, the oldest first."""
+    rows = []
+    for number, chapter in list(enumerate(project.get("chapters", [])[:max(0, index)], start=1))[-back:]:
+        text = str(chapter.get("content", "") or "").strip()
+        if sentences := [item.strip() for item in re.findall(r"[^。！？!?\n]+[。！？!?”’」』]*", text) if item.strip()]:
+            rows.append((number, sentences[-1][-chars:]))
+    return rows
