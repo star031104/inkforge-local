@@ -111,6 +111,13 @@ def _said_again(written: str, scene: str) -> int:
     return len(echoes_of(written, scene))
 
 
+# Half of what a proof-reader finds is a thing in the wrong hand: pressed under a page here, taken out of a sleeve there.
+HANDS_NOTE = (
+    "动笔前先想清楚：这会儿谁站在哪里，谁手里拿着什么，要用的东西放在哪里。用不着的收起、放下就不写；写了就算数，下回用到时从那里拿。"
+    "写到数目、时辰，先和上文写过的对一遍、算一遍。"
+)
+
+
 def scene_instruction(
     instruction: str, scenes: list[dict[str, str]], number: int, written: str = "", reader: str = "",
     plan: dict[str, Any] | None = None,
@@ -120,6 +127,7 @@ def scene_instruction(
         instruction,
         f"本章分场写作，现在只写第 {number}/{len(scenes)} 场：{scene_beat({**scenes[number - 1], 'tells': ''})}",
         "这一场必须让读者看到人物怎样选择，以及选择带来的结果；不要用概述带过。",
+        HANDS_NOTE,
         main_note(scenes, plan or {}, number),
         price_note(scenes[number - 1]),
         reader,

@@ -13,7 +13,9 @@ The small slips the critics quoted go with them: 每页一行 and, two lines on,
 
 Whoever reads the lines around a correction finds slips that were there before
 it.  They never speak against the correction, and are what the second pass is
-for when nothing else is left.
+for when nothing else is left.  What the correction broke itself does speak
+against it, and is mended before the whole pass is thrown away: five places put
+right are worth the sixth.
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from typing import Any
 from app.review.chapter_edits import ChapterEdit
 from app.review.editorial_policy import _refinement_candidate_passes, accepted_contradictions
 from app.review.local_quality import TOLD_AGAIN
-from app.review.page_reading import was_there
+from app.review.page_reading import by_the_edit, was_there
 from app.story.chapter_contract import unfinished_items
 from app.story.echoes import PLAYED_TWICE
 from app.story.evidence import CONTRADICTION_CHECKERS
@@ -31,8 +33,8 @@ from app.story.told_often import CIRCLING
 
 Candidate = dict[str, Any]
 
-# The first pass may break something itself: 断口毛糙, and two sentences on, put in by it, 断口齐整.
-ROUNDS = 2
+# A pass may break something itself: 断口毛糙, and two sentences on, put in by it, 断口齐整.
+ROUNDS = 3
 
 
 def _missing(audit: dict[str, Any]) -> list[dict[str, Any]]:
@@ -68,9 +70,16 @@ def small_slips(audit: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _improved(points: list[dict[str, Any]], left: list[dict[str, Any]], before: int, after: int) -> bool:
-    """Fewer real points; or as many as before, and fewer small slips."""
-    return len(left) < len(points) or (len(left) == len(points) and after < before)
+def _improved(best: Candidate, candidate: Candidate, threshold: int) -> bool:
+    """Fewer real points, or as many as before and fewer small slips; and nothing that weighs more than what is gone."""
+    points, slips = _points(best["audit"]), small_slips(best["audit"])
+    left, known = _points(candidate["audit"]), {item.get("issue_id") for item in slips}
+    small = [item for item in small_slips(candidate["audit"]) if not was_there(item) or item.get("issue_id") in known]
+    return (
+        (len(left) < len(points) or (len(left) == len(points) and len(small) < len(slips)))
+        and len(accepted_contradictions(candidate["audit"])) <= len(accepted_contradictions(best["audit"]))
+        and _refinement_candidate_passes(candidate["audit"], candidate["contract"], threshold)
+    )
 
 
 async def correct_passed_draft(
@@ -82,25 +91,24 @@ async def correct_passed_draft(
 ) -> tuple[Candidate, list[dict[str, Any]], list[dict[str, Any]]]:
     """``(draft to keep, points corrected, points left)``."""
     corrected: list[dict[str, Any]] = []
+    at_work = best
     for number in range(ROUNDS):
-        points, slips = _points(best["audit"]), small_slips(best["audit"])
+        points, slips = _points(at_work["audit"]), small_slips(at_work["audit"])
         if not points and not (slips if number == 0 else [item for item in slips if was_there(item)]):
             break
-        mended = await mend(best["draft"], best["audit"])
+        mended = await mend(at_work["draft"], at_work["audit"])
         if not mended.changed:
             break
         candidate = await read(mended.draft)
-        left, small = _points(candidate["audit"]), small_slips(candidate["audit"])
-        known = {item.get("issue_id") for item in slips}
-        if (
-            not _improved(points, left, len(slips), len([item for item in small if not was_there(item) or item.get("issue_id") in known]))
-            or len(accepted_contradictions(candidate["audit"])) > len(accepted_contradictions(best["audit"]))
-            or not _refinement_candidate_passes(candidate["audit"], candidate["contract"], threshold)
-        ):
+        if _improved(best, candidate, threshold):
+            remaining = {item.get("issue_id") for item in [*_points(candidate["audit"]), *small_slips(candidate["audit"])]}
+            corrected += [
+                item for item in [*_points(best["audit"]), *small_slips(best["audit"])] if item.get("issue_id") not in remaining
+            ]
+            best = candidate
+        elif not by_the_edit(candidate["audit"]):
             break
-        remaining = {item.get("issue_id") for item in [*left, *small]}
-        corrected += [item for item in [*points, *slips] if item.get("issue_id") not in remaining]
-        best = candidate
+        at_work = candidate
     return best, corrected, _points(best["audit"])
 
 

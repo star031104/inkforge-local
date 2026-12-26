@@ -5,6 +5,8 @@ import asyncio
 
 import pytest
 
+from app.director.final_fixes import small_slips
+from app.director.prose import HANDS_NOTE, scene_instruction
 from app.planning.prompts import CHAPTER_PLAN_PROMPT
 from app.review import focused_critics
 from app.review.chapter_edits import EDIT_SYSTEM
@@ -12,7 +14,7 @@ from app.review.focused_critics import BLOCK_LABELS, beside_changed, run_focused
 from app.review.page_reading import (
     BY_THE_EDIT, PAGE_CHARS, PROOF, WAS_THERE, Change, changes, page_ranges, proof_findings, was_there,
 )
-from app.story.evidence import number_draft, penalty_total, split_draft_units
+from app.story.evidence import bind_evidence, number_draft, penalty_total, split_draft_units
 
 CLOUD = {"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash"}
 LOCAL = {"base_url": "http://127.0.0.1:8080/v1", "model": "local"}
@@ -76,9 +78,11 @@ def test_a_draft_is_dealt_out_in_stretches_that_end_with_a_paragraph():
 
 def test_every_stretch_of_a_first_draft_has_a_reader_of_its_own():
     result, _warnings, seams, [task] = _read(CLOUD, DRAFT, page=[LAMPS])
-    assert not seams and "从 P1-S1 起一句一句往下读" in task and "最多4个" in task
+    assert not seams and "从 P1-S1 起一句一句往下读" in task and "最多5个" in task
     found = next(item for item in result["issues"] if item["category"] == PROOF)
-    assert found["severity"] == "medium" and found["checker"] == "near" and {"checker": "pages", "status": "completed", "issues": 1} in result["checkers"]
+    assert found["severity"] == "low" and found["checker"] == "near" and {"checker": "pages", "status": "completed", "issues": 1} in result["checkers"]
+    [slip] = small_slips({"issues": [bind_evidence(DRAFT, found)]})
+    assert slip["message"] == LAMPS["message"], "it is mended like a proof, whether the chapter passes or not"
     assert result["critic_calls"] == 2
     assert _read(CLOUD, DRAFT, page=[LAMPS], force_full=True)[3] == [], "what passed its corrections is not read from the start again"
     assert _read(CLOUD, DRAFT, proof=False)[3] == [] == _read(LOCAL, DRAFT)[3]
@@ -146,6 +150,13 @@ def test_the_audit_stands_without_this_reader():
     _read(LOCAL, DRAFT)
     result, _warnings, seams, _pages = _read(LOCAL, MENDED, [BROKEN])
     assert not seams and result["issues"] == [], "a local model answers one call after the other"
+
+
+def test_whoever_writes_a_scene_first_thinks_of_who_holds_what():
+    scenes = [{"purpose": f"第{number}场", "conflict": "对方不肯", "outcome": "他拿到了钥匙"} for number in (1, 2)]
+    for number in (1, 2):
+        assert HANDS_NOTE in scene_instruction("写这一章。", scenes, number, "他把钥匙挂回墙上。")
+    assert "用不着的收起、放下就不写" in HANDS_NOTE, "it is no call for more handling of things"
 
 
 def test_nobody_stands_up_and_tells_who_he_is():

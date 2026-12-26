@@ -4,9 +4,13 @@ The critics hold a draft against the facts of the book.  None of them noticed a
 broken edge that is rough in one sentence and smooth in the next, or a slip of
 paper that goes into a sleeve and two lines on lies in the box.  This reader has
 nothing but the page, and answers for one stretch of it only, which is why he
-finds such things.  After a correction he reads the places where the corrected
-sentences meet the ones nobody touched: “崔老？” had become an old man telling
-his name, and the next line still had him neither nod nor deny it.
+finds such things.  What he marks is mended like a proof and never decides
+whether a chapter passes: a good chapter has five such places as well.
+
+After a correction he reads the places where the corrected sentences meet the
+ones nobody touched: “崔老？” had become an old man telling his name, and the
+next line still had him neither nod nor deny it.  That weighs, for it speaks
+against the correction.
 """
 from __future__ import annotations
 
@@ -21,13 +25,14 @@ BY_THE_EDIT, WAS_THERE = f"{PROOF}/改动带出来的", SEEN_LATE
 # A stretch one reader answers for, and how many readers a very long chapter gets.
 PAGE_CHARS = 1000
 MOST_PAGES = 6
-PAGE_FINDINGS, SEAM_FINDINGS = 4, 3
+PAGE_FINDINGS, SEAM_FINDINGS = 5, 3
 CHANGE_CHARS, CHANGES_CHARS = 320, 4000
 
 _KINDS = """- 东西：在谁手里、放在哪里、有几件、是什么样子，和前面写的不一样，中间又没有写怎么变的；交出去的又从自己身上拿出来，没有拿起过的忽然在手里；
 - 人：站着还是坐着、在哪一头、谁在场、谁已经走了、哪只手拿着什么，前后接不上；做过的动作又做一遍（折过的又折，坐下了又坐下）；
 - 话：答的不是问的那一句；刚听过、刚说过的事，又像头一回知道；说自己没有说过、没有做过，前面明明写了；人说了他不会说的话：话少的人忽然自己报姓名、报来历，瞒着的事自己说破；
-- 数：日子、时辰、数目、第几回，和本章别处写的对不上；
+- 看和听：天黑没有灯、隔着墙、背对着、离得远，却看清了细小的东西，听清了低声的话；
+- 数：日子、时辰、数目、第几回，和本章别处写的对不上，照写的算一遍算不出来；
 - 意思：分不清“他”是谁、话是谁说的；照字面读，会读成相反的意思。"""
 _NOT_THESE = """叙述里的名字和旁人嘴里的叫法可以不同，那是书里安排好的；含蓄、省略、留白、有意不说破，往下两三句自己就说清楚了的，都不算毛病。换一种写法会更好，也不算。"""
 
@@ -35,9 +40,9 @@ PAGE_TASK = """【本轮只负责：一句一句校读】
 你是头一次读到这一章的读者。这一回只校读 {first} 到 {last} 这一段，别的段落有别人在读；它前面的文字你刚读完，拿来对照。
 从 {first} 起一句一句往下读，每读到一样东西、一个动作、一句话、一个数，就和前面写过的对一对，只报这几种毛病：
 {kinds}
-报 medium，message 以“{misread}”开头，写明会读成什么。
-挨着的两三句把同一件事、同一句话又说一遍的，报 low，message 以“{again}”开头。
-{not_these}
+message 以“{misread}”开头，写明会读成什么。
+挨着的两三句把同一件事、同一句话又说一遍的，message 以“{again}”开头。
+severity 都写 low。{not_these}
 evidence_ids 先写这一段里的那一句，再写和它对不上的那一句；authority_evidence 抄和它对不上的那一句；suggestion 写怎么改动最小。最多{most}个，没有就返回空数组。"""
 
 SEAM_TASK = """【本轮只负责：改动的地方前后读不读得顺】
@@ -128,17 +133,17 @@ def seam_messages(system: str, numbered_draft: str, made: list[Change]) -> list[
 
 
 def proof_findings(result: dict[str, Any], *, checker: str, seam: bool = False) -> list[dict[str, Any]]:
-    """His remarks in the shape of findings.  What a correction did not bring in never speaks against it."""
+    """His remarks in the shape of findings.  Only what a correction broke weighs more than a slip."""
     found = []
     for issue in result.get("issues", [])[:SEAM_FINDINGS if seam else PAGE_FINDINGS]:
         if not isinstance(issue, dict):
             continue
         message = str(issue.get("message", "")).strip()
-        small = message.startswith(SAID_AGAIN)
         there = seam and message.startswith(MISREAD)
+        broken = seam and not there and not message.startswith(SAID_AGAIN)
         found.append({
             **issue, "checker": checker, "category": WAS_THERE if there else BY_THE_EDIT if seam else PROOF,
-            "severity": "low" if small or there else issue.get("severity", "medium"),
+            "severity": "medium" if broken else "low",
         })
     return found
 
@@ -146,3 +151,8 @@ def proof_findings(result: dict[str, Any], *, checker: str, seam: bool = False) 
 def was_there(issue: dict[str, Any]) -> bool:
     """A slip that only came to light because somebody read around a correction."""
     return issue.get("category") == WAS_THERE
+
+
+def by_the_edit(audit: dict[str, Any]) -> bool:
+    """Whether a correction broke something beside it."""
+    return any(isinstance(item, dict) and item.get("category") == BY_THE_EDIT for item in audit.get("issues") or [])
