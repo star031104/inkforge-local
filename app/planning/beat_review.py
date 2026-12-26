@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from app.planning.danger import OPENING_CHAPTERS, tell_danger, untold
+from app.planning.first_page import both_ends, mend_both_ends
 from app.planning.long_work import CHAPTERS as WORK_CHAPTERS, early_money, thin_work
 from app.planning.milestones import GOAL_DUTY, tells_goal
 from app.planning.retelling import retold, same_scene
@@ -345,6 +346,7 @@ def review_beats(
         climax = [item["number"] for item in beats if item["climax"]]
         if beats[-1]["number"] >= low and (not climax or not low <= climax[0] <= high):
             problems.append(f"高潮要放在第 {low}-{high} 章之间，后面留出结局和各人的代价，不能堆在最后一章")
+    problems += both_ends(beats, duties, last=end, final=final)
     opening = [item for item in beats if start == 1 and item["number"] <= OPENING_CHAPTERS]
     unexplained = [str(item["number"]) for item in opening if len(item["reader_learns"]) < 8]
     if unexplained:
@@ -513,6 +515,7 @@ def complete_beats(
                 wanted = int(duty["chapter"])
             target = _give_turn(beats, turns, duty, wanted) if duty["kind"] == "T" else _slot(beats, wanted)
         target["covers"].append(duty["code"])
+    mend_both_ends(beats, duties, last=end, final=final)
     tell_danger(beats, duties)
     return beats
 

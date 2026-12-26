@@ -29,11 +29,13 @@ from app.planning.beat_review import (
     staged,
     still_won,
 )
+from app.planning.chapter_questions import question_chapters
 from app.planning.incidents import imagine_incidents
 from app.planning.danger import danger_duty, tell_danger
 from app.planning.doubts import beat_rows
 from app.planning.ending import settle_ending
 from app.planning.long_work import work_duties, work_step
+from app.planning.first_page import opening_duty
 from app.planning.milestones import GOAL_DUTY, unplaced_goals
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
@@ -292,6 +294,7 @@ def volume_duties(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[
         secret, danger = str(lead.get("secrets", "")).strip(), danger_duty(project)
         add("R", [f"第1-2章就让读者明白（书中旁人不知道）：{secret[:180]}" if secret else ""])
         duties += [{"code": f"R{len(duties) + 1}", "kind": "R", **danger}] if danger else []
+        duties += [{"code": f"R{len(duties) + 1}", "kind": "R", **first}] if (first := opening_duty(project)) else []
     add("T", [str(item) for item in volume.get("turning_points", [])])
     add("S", [str(item) for item in volume.get("subplots", [])][:6])
     duties.extend(_mystery_duties(project, start, end, last=index == total - 1))
@@ -515,33 +518,80 @@ def beats_context(
 第 {numbers[0]}-{numbers[-1]} 章，共 {len(numbers)} 行{f'。前面各章已经排好：{chr(10)}{earlier_rows}' if done else ''}"""
 
 
+def _checked_against(project: dict[str, Any], volume: dict[str, Any]) -> dict[str, Any]:
+    """What a sheet is held against: the volumes ahead, the names, the author's last day."""
+    index, total = _position(project, volume)
+    ahead = earlier_volumes(project, volume)
+    return {
+        "span": _span(volume), "final": index == total - 1, "before": _last_day(ahead), "finale": volume_finale(project, volume),
+        "names": character_name_bigrams(project), "known": known_words(project),
+        "people": [name for item in project.get("characters", [])[1:] if isinstance(item, dict) for name in _names(item)],
+        "earlier": [
+            text for item in ahead for number in range(_span(item)[0], _span(item)[1] + 1) if (text := _chapter_event(item, number))
+        ],
+        "scenes": [(int(row["number"]), staged(row)) for item in ahead for row in item.get("beats", [])],
+    }
+
+
+def sheet_reading(
+    project: dict[str, Any], volume: dict[str, Any], laid: list[dict[str, Any]], duties: list[dict[str, str]],
+    kept: frozenset[int] = frozenset(),
+) -> tuple[dict[str, Any], Reading]:
+    """``(project, reading)`` for whoever reads a laid out sheet: every answer in its chapter, and what no correction may take away."""
+    against = _checked_against(project, volume)
+    (start, end), finale = against["span"], against["finale"]
+    peak = finale.climax if finale else next((item["number"] for item in laid if item["climax"]), 0)
+    sheet = with_reveals(project, {
+        duty["question"]: max(numbers) for duty in duties if duty["kind"] == "M" and duty["revealed"]
+        if (numbers := [item["number"] for item in laid if duty["code"] in item["covers"]])
+    })
+
+    def complaints(rows: list[dict[str, Any]]) -> list[str]:
+        return review_beats(rows, duties, **against)
+
+    return sheet, Reading(
+        what=f"第 {_position(project, volume)[0] + 1} 卷的节拍表",
+        rows=lambda rows: beat_rows(rows, {item["code"]: item.get("short") or item["text"] for item in duties if item["kind"] in "TEGW"}),
+        faults=lambda rows: len(complaints(rows)) + owed_cut(rows, laid, duties, peak), complaints=complaints,
+        before="\n".join(part for part in (
+            told_before(project, volume, 6000), standing(project, end + 1, volume_text(volume)),
+            *(f"第{item['number']}章（已经写定）：{item['event']}" for item in laid if item["number"] in kept),
+        ) if part),
+        earlier=tuple(against["scenes"]), kept=kept, past=dated_before(project, volume), aims=volume_aims(volume),
+        secrets=still_secret(sheet, start, end),
+    )
+
+
+def closed_sheet(
+    project: dict[str, Any], volume: dict[str, Any], beats: list[dict[str, Any]], duties: list[dict[str, str]]
+) -> list[dict[str, Any]]:
+    """A sheet nobody has anything to add to, as the volume keeps it."""
+    against = _checked_against(project, volume)
+    tell_danger(beats, duties)
+    settle_climax(beats, span=against["span"], final=against["final"], finale=against["finale"])
+    fixed = project.get("planning", {}).get("fixed_dates", [])
+    carry_year(beats, _year_prefix(against["before"], volume.get("time_span"), *(item.get("date") for item in fixed)))
+    return saved_beats(beats, duties)
+
+
 async def plan_volume_beats(
     project: dict[str, Any], volume: dict[str, Any], completion: Completion
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """``(beats, warnings)``; never raises for a bad model reply."""
     settings = project.get("settings", {})
     start, end = _span(volume)
-    index, total = _position(project, volume)
-    final = index == total - 1
     size = LOCAL_BATCH if is_local_endpoint(settings) else CLOUD_BATCH
     chapters = list(range(start, end + 1))
     groups = [chapters[offset: offset + size] for offset in range(0, len(chapters), size)]
-    finale = volume_finale(project, volume)
+    against = _checked_against(project, volume)
+    finale = against["finale"]
     volume["turning_points"] = one_day_each(volume.get("turning_points") or [])
-    if final:
+    if against["final"]:
         settle_ending(project, volume, finale.after[0] if finale else end)
     duties = volume_duties(project, volume)
-    names, known = character_name_bigrams(project), known_words(project)
-    others = [name for item in project.get("characters", [])[1:] if isinstance(item, dict) for name in _names(item)]
-    earlier = [
-        text for item in earlier_volumes(project, volume)
-        for number in range(_span(item)[0], _span(item)[1] + 1) if (text := _chapter_event(item, number))
-    ]
-    scenes = [(int(row["number"]), staged(row)) for item in earlier_volumes(project, volume) for row in item.get("beats", [])]
-    before = _last_day(earlier_volumes(project, volume))
     done: list[dict[str, Any]] = []
     settled = {number: text for number in chapters if (text := settled_event(project, volume, number))}
-    incidents, warnings = await imagine_incidents(project, volume, [*earlier, *settled.values()], completion)
+    incidents, warnings = await imagine_incidents(project, volume, [*against["earlier"], *settled.values()], completion)
     rounds = LOCAL_ROUNDS if is_local_endpoint(settings) else CLOUD_ROUNDS
     for batch, numbers in enumerate(groups):
         share = _share(duties, batch, len(groups))
@@ -550,9 +600,9 @@ async def plan_volume_beats(
             {"role": "system", "content": DIRECTOR_VOLUME_BEATS_PROMPT},
             {"role": "user", "content": beats_context(project, volume, share, numbers, done, incidents)},
         ]
-        last_date = next((item["date"] for item in reversed(done) if item["date"]), before)
-        checks = {"span": (start, end), "final": final, "before": last_date, "names": names, "finale": finale}
-        told = earlier + [item["event"] for item in done]
+        last_date = next((item["date"] for item in reversed(done) if item["date"]), against["before"])
+        checks = {key: against[key] for key in ("span", "final", "names", "finale")} | {"before": last_date}
+        told = against["earlier"] + [item["event"] for item in done]
         best: list[dict[str, Any]] | None = None
         found: list[str] = []
         for attempt in range(rounds):
@@ -574,8 +624,8 @@ async def plan_volume_beats(
             warnings.extend(notes)
             beats = normalize_beats(result, numbers, codes)
             problems = review_beats(
-                beats, share, earlier=told, known=known, people=others,
-                scenes=[*scenes, *((item["number"], staged(item)) for item in done)], **checks,
+                beats, share, earlier=told, known=against["known"], people=against["people"],
+                scenes=[*against["scenes"], *((item["number"], staged(item)) for item in done)], **checks,
             )
             if best is None or badness(problems) < badness(found):
                 best, found = beats, problems
@@ -590,37 +640,10 @@ async def plan_volume_beats(
         done.extend(rows)
     for item in done:
         item["event"] = settled.get(item["number"]) or item["event"]
-    bound = frozenset(settled)
-    laid, peak = done, finale.climax if finale else next((item["number"] for item in done if item["climax"]), 0)
-    placed = {
-        duty["question"]: max(numbers) for duty in duties if duty["kind"] == "M" and duty["revealed"]
-        if (numbers := [item["number"] for item in done if duty["code"] in item["covers"]])
-    }
-    sheet = with_reveals(project, placed)
-
-    def complaints(rows: list[dict[str, Any]]) -> list[str]:
-        return review_beats(
-            rows, duties, span=(start, end), final=final, before=before, earlier=earlier, names=names, known=known,
-            people=others, scenes=scenes, finale=finale,
-        )
-
-    done, notes = await read_through(sheet, done, Reading(
-        what=f"第 {index + 1} 卷的节拍表",
-        rows=lambda rows: beat_rows(rows, {item["code"]: item.get("short") or item["text"] for item in duties if item["kind"] in "TEGW"}),
-        faults=lambda rows: len(complaints(rows)) + owed_cut(rows, laid, duties, peak), complaints=complaints,
-        before="\n".join(part for part in (
-            told_before(project, volume, 6000), standing(project, end + 1, volume_text(volume)),
-            *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),
-        ) if part),
-        earlier=tuple(scenes), kept=bound, past=dated_before(project, volume), aims=volume_aims(volume),
-        secrets=still_secret(sheet, start, end),
-    ), completion)
-    warnings += notes
-    tell_danger(done, duties)
-    settle_climax(done, span=(start, end), final=final, finale=finale)
-    fixed = project.get("planning", {}).get("fixed_dates", [])
-    carry_year(done, _year_prefix(before, volume.get("time_span"), *(item.get("date") for item in fixed)))
-    return saved_beats(done, duties), warnings
+    sheet, reading = sheet_reading(project, volume, done, duties, frozenset(settled))
+    done, notes = await read_through(sheet, done, reading, completion)
+    done, answered = await question_chapters(sheet, done, reading, completion)
+    return closed_sheet(project, volume, done, duties), [*warnings, *notes, *answered]
 
 
 def _validate_shape(numbers: list[int]) -> Callable[[dict[str, Any]], None]:

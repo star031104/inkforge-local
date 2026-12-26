@@ -64,11 +64,15 @@ def _no_reading_beside_the_steps(monkeypatch):
     async def no_questions(_project, bible, volumes):
         return bible, volumes, []
 
+    async def no_listener(_project, items, _reading, _completion):
+        return items, []
+
     monkeypatch.setattr(container, "director_scales", no_table)
     monkeypatch.setattr(container, "director_affair", no_affair)
     monkeypatch.setattr(container, "director_card_answers", no_cards)
     monkeypatch.setattr(container, "director_agree_volumes", same_volumes)
     monkeypatch.setattr(container, "director_question_plan", no_questions)
+    monkeypatch.setattr("app.planning.beats.question_chapters", no_listener)
     yield
 
 

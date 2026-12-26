@@ -116,7 +116,7 @@ def early_figures(bible: dict[str, Any], volumes: list[dict[str, Any]]) -> list[
     return found[:MORE]
 
 
-def usable_questions(raw: Any, rows: list[tuple[str, str, str]]) -> list[dict[str, str]]:
+def usable_questions(raw: Any, rows: list[tuple[str, str, str]], most: int = QUESTIONS) -> list[dict[str, str]]:
     """Questions that point at a line of the plan and say what is wrong with it."""
     by_code, asked = {code: text for code, _label, text in rows}, []
     for item in raw.get("questions", []) if isinstance(raw, dict) and isinstance(raw.get("questions"), list) else []:
@@ -126,7 +126,23 @@ def usable_questions(raw: Any, rows: list[tuple[str, str, str]]) -> list[dict[st
         code = str(item.get("code", "") or "").strip().strip("[]")
         if len(ask) >= 8 and any(verify_quote(text, quote, 0.75)["verified"] for other, text in by_code.items() if other == code or code not in by_code):
             asked.append({"code": code, "quote": quote, "ask": ask, "why": why})
-    return asked[:QUESTIONS]
+    return asked[:most]
+
+
+def listed_questions(questions: list[dict[str, str]]) -> str:
+    """The questions as the author gets them, numbered from one."""
+    return "\n".join(
+        f"{number}. {item['ask']}（引出它的是 [{item['code']}]“{item['quote']}”；{item['why']}）" for number, item in enumerate(questions, start=1)
+    )
+
+
+def numbered_answers(raw: Any, questions: list[dict[str, str]]) -> list[tuple[dict[str, str], dict[str, Any]]]:
+    """Every answer next to the question it names."""
+    answers = raw.get("answers") if isinstance(raw, dict) else None
+    return [
+        (questions[item["number"] - 1], item) for item in (answers if isinstance(answers, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("number"), int) and 1 <= item["number"] <= len(questions)
+    ]
 
 
 def _whole(edit: dict[str, Any], by_code: dict[str, str]) -> dict[str, Any]:
@@ -147,6 +163,17 @@ def _place(code: str) -> tuple[str, int]:
     return volume, BEST_PLACE.index(key) if volume and key in BEST_PLACE else len(BEST_PLACE)
 
 
+def added_words(edit: dict[str, str]) -> set[str]:
+    return _chinese_bigrams(edit["after"]) - _chinese_bigrams(edit["before"])
+
+
+def only_repeats(edit: dict[str, str], others: list[set[str]]) -> bool:
+    """Whether an edit keeps its line and adds to it nothing but what one of the ``others`` has been given already."""
+    before, added = _chinese_bigrams(edit["before"]), added_words(edit)
+    keeps = len(before & _chinese_bigrams(edit["after"])) >= KEPT * len(before)
+    return bool(added) and keeps and any(words and len(added & words) >= SAID * min(len(added), len(words)) for words in others)
+
+
 def said_once(edits: list[dict[str, str]]) -> list[dict[str, str]]:
     """The edits without those that only write the same reason into one more line of a volume.
 
@@ -156,23 +183,26 @@ def said_once(edits: list[dict[str, str]]) -> list[dict[str, str]]:
     told: dict[str, list[set[str]]] = {}
     kept = []
     for edit in sorted(edits, key=lambda item: (not _place(item["code"])[0], _place(item["code"])[1])):
-        before, after = _chinese_bigrams(edit["before"]), _chinese_bigrams(edit["after"])
-        volume, added = _place(edit["code"])[0], after - before
-        others = told.get(volume, []) if volume else [words for lines in told.values() for words in lines]
-        if len(before & after) >= KEPT * len(before) and any(len(added & words) >= SAID * min(len(added), len(words)) for words in others):
+        volume = _place(edit["code"])[0]
+        if only_repeats(edit, told.get(volume, []) if volume else [words for lines in told.values() for words in lines]):
             continue
-        told.setdefault(volume, []).append(added)
+        told.setdefault(volume, []).append(added_words(edit))
         kept.append(edit)
     return [edit for edit in edits if edit in kept]
 
 
-def usable_edits(answer: Any, question: dict[str, str], rows: list[tuple[str, str, str]], settled: str, author: str) -> list[dict[str, str]]:
-    """The rewritten lines of one answer, each with a line that exists and a quote from it, and one reason written once."""
+def answering_edits(answer: Any, question: dict[str, str], rows: list[tuple[str, str, str]], settled: str, author: str) -> list[dict[str, str]]:
+    """The rewritten lines of one answer, each with a line that exists and a quote from it."""
     edits, by_code = answer.get("edits") if isinstance(answer, dict) else None, {code: text for code, _label, text in rows}
     # What made him ask is proof enough, and the line it stands in is never too short to be one.
     fact = by_code.get(question["code"], question["quote"])
     raw = {"conflicts": [{**_whole(item, by_code), "fact": fact} for item in edits or [] if isinstance(item, dict)]}
-    return said_once(accepted_conflicts(raw, rows, settled, room=ROOM, author=author))
+    return accepted_conflicts(raw, rows, settled, room=ROOM, author=author)
+
+
+def usable_edits(answer: Any, question: dict[str, str], rows: list[tuple[str, str, str]], settled: str, author: str) -> list[dict[str, str]]:
+    """The same with one reason written once."""
+    return said_once(answering_edits(answer, question, rows, settled, author))
 
 
 def _apply(
@@ -212,10 +242,9 @@ async def question_plan(
             questions = [*early_figures(bible, volumes), *usable_questions(raw, rows)]
             if not questions:
                 break
-            listed = "\n".join(f"{number}. {item['ask']}（引出它的是 [{item['code']}]“{item['quote']}”；{item['why']}）" for number, item in enumerate(questions, start=1))
             raw, _warnings = await completion(
                 settings,
-                [{"role": "system", "content": DIRECTOR_PLAN_ANSWERS_PROMPT}, {"role": "user", "content": f"{settled}\n\n{told}\n\n【听众的追问】\n{listed}"}],
+                [{"role": "system", "content": DIRECTOR_PLAN_ANSWERS_PROMPT}, {"role": "user", "content": f"{settled}\n\n{told}\n\n【听众的追问】\n{listed_questions(questions)}"}],
                 temperature=0.4, max_tokens=5000, timeout_seconds=300, workload="planning", schema=ANSWERS_SCHEMA,
                 think=CHECK, think_tokens=LONG_READ_TOKENS,
             )
@@ -223,11 +252,8 @@ async def question_plan(
             notes.append(f"没有人把大纲从头听一遍：{str(exc)[:120]}")
             break
         changes: dict[str, dict[str, str]] = {}
-        for answer in raw.get("answers", []) if isinstance(raw.get("answers"), list) else []:
-            number = answer.get("number") if isinstance(answer, dict) else None
-            if not isinstance(number, int) or not 1 <= number <= len(questions):
-                continue
-            question, reply = questions[number - 1], str(answer.get("answer", "") or "").strip()
+        for question, answer in numbered_answers(raw, questions):
+            reply = str(answer.get("answer", "") or "").strip()
             edits = [item for item in usable_edits(answer, question, rows, f"{settled}\n{told}", author) if item["code"] not in changes]
             before.append(f"问：{question['ask']}" + (f"答：{reply}" if reply else ""))
             if edits:

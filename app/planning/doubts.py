@@ -27,7 +27,9 @@ Row = tuple[str, str, str]
 
 # The beat a route was made from is read along with it, or the two would part.
 LEARNS = ("reader_learns", "读者弄明白")
-BEAT_FIELDS = (("scene", "现场"), ("event", "要发生的事"), LEARNS)
+# 误差收到两刻 stayed behind when the event had been put right: what nobody is shown nobody corrects.
+GAIN = ("gain", "主角当场办成")
+BEAT_FIELDS = (("scene", "现场"), ("event", "要发生的事"), GAIN, LEARNS)
 ROUTE_FIELDS = (("title", "章名"), ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末"))
 ROUTE_LISTS = (("keep", "must_keep", "必须保持"), ("avoid", "must_avoid", "不能写"))
 MAX_DOUBTS = 16
@@ -57,7 +59,7 @@ def beat_rows(beats: list[dict[str, Any]], turns: dict[str, str]) -> list[Row]:
         about = "；".join(part for part in (item.get("date", ""), f"这一章必须写成：{bound}" if bound else "") if part)
         rows += [
             (f"{item['number']}.{key}", f"第{item['number']}章{label}{f'（{note}）' if note else ''}", str(item[key]))
-            for key, label, note in (("scene", "现场", ""), ("event", "事件", about), (*LEARNS, ""))
+            for key, label, note in (("scene", "现场", ""), ("event", "事件", about), (*GAIN, ""), (*LEARNS, ""))
             if str(item.get(key, "") or "").strip()
         ]
     return rows

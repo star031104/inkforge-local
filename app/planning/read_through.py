@@ -122,7 +122,7 @@ def _limits(project: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _context(project: dict[str, Any], before: str, secrets: Iterable[dict[str, Any]] = ()) -> str:
+def reading_context(project: dict[str, Any], before: str, secrets: Iterable[dict[str, Any]] = ()) -> str:
     limits = _limits(project)
     return "\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
@@ -133,7 +133,7 @@ def _context(project: dict[str, Any], before: str, secrets: Iterable[dict[str, A
     ) if part)
 
 
-def _listed(rows: Iterable[Row]) -> str:
+def listed_rows(rows: Iterable[Row]) -> str:
     return "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
 
 
@@ -142,8 +142,8 @@ async def find_clashes(
     secrets: Iterable[dict[str, Any]] = (),
 ) -> list[dict[str, str]]:
     """The accepted rewrites of one reading.  Raises what the model call raises."""
-    settled = _context(project, before, secrets)
-    listed = _listed(rows)
+    settled = reading_context(project, before, secrets)
+    listed = listed_rows(rows)
     numbered = "\n".join(f"{number}. {text}" for number, text in enumerate(doubts, start=1))
 
     def validate(result: dict[str, Any]) -> None:
@@ -188,10 +188,10 @@ async def find_repeats(
 
     def shown(number: int) -> str:
         own = [row for row in rows if chapter_of(row[0]) == number and not forbids(row[0])]
-        return _listed(own) if number in free else f"第{number}章（不能改）：{texts[number]}"
+        return listed_rows(own) if number in free else f"第{number}章（不能改）：{texts[number]}"
 
     found = await judge_pairs(
-        project.get("settings", {}), f"{_context(project, reading.before, reading.secrets)}\n\n【这一卷的计划（还没有动笔）】\n{_listed(rows)}",
+        project.get("settings", {}), f"{reading_context(project, reading.before, reading.secrets)}\n\n【这一卷的计划（还没有动笔）】\n{listed_rows(rows)}",
         pairs, lines, shown, free, again, completion,
     )
     done.update(pairs)
@@ -249,7 +249,7 @@ def _objection(items: list[dict[str, Any]], trial: list[dict[str, Any]], reading
     return f"照它改了，{new[0][:OBJECTION]}"
 
 
-def _correct(
+def correct_lines(
     items: list[dict[str, Any]], reading: Reading, clashes: list[dict[str, str]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
     """``(items, taken, open)``: ``open`` are the clashes that still want an answer.
@@ -302,7 +302,7 @@ async def _follow(
     second one, whose repairs hold the plot together.
     """
     rows = [row for row in reading.rows(items) if chapter_of(row[0]) not in reading.kept]
-    settings, settled, listed = project.get("settings", {}), _context(project, reading.before, reading.secrets), _listed(rows)
+    settings, settled, listed = project.get("settings", {}), reading_context(project, reading.before, reading.secrets), listed_rows(rows)
     people = people_of(project)
     readers = [find_breaks(
         settings, rows, settled=settled, listed=listed, carded=[name for person in people for name in person], completion=completion,
@@ -322,8 +322,8 @@ async def _follow(
             notes.append(f"{reading.what}{what}，照原计划继续：{planning_exception_detail(failed)[:120]}")
     mended, renamed = found[0] if isinstance(found[0], tuple) else ([], {})
     joined = found[1] if len(found) > 1 and isinstance(found[1], list) else []
-    items, taken, left = _correct(items, reading, joined)
-    items, more, still = _correct(items, reading, mended)
+    items, taken, left = correct_lines(items, reading, joined)
+    items, more, still = correct_lines(items, reading, mended)
     items, named = _one_name(items, reading, renamed)
     return items, [*taken, *more, *named], [*left, *still], notes
 
@@ -368,7 +368,7 @@ async def read_through(
             if isinstance(failed, BaseException):
                 notes.append(f"{reading.what}没有通读完，照原计划继续：{planning_exception_detail(failed)[:120]}")
         items, taken, again = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
-        items, corrected, left = _correct(items, reading, clashes if isinstance(clashes, list) else [])
+        items, corrected, left = correct_lines(items, reading, clashes if isinstance(clashes, list) else [])
         taken += corrected
         if turn < ROUNDS:  # after the clashes, so that one gap is not closed in two places
             items, mended, open_steps, missed = await _follow(project, items, reading, completion)

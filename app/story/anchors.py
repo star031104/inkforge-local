@@ -21,8 +21,9 @@ from typing import Any
 
 from app.story.cast import cast_names, names_of
 from app.story.core_facts import told_in
+from app.story.crossing import begins_with_it
 from app.story.fact_slips import SURNAMES
-from app.story.lead_names import former_name, lead_of, narrated_name, told_by_him
+from app.story.lead_names import lead_of, narrated_name, told_by_him
 
 STALE_AFTER = 3
 MAX_REMINDERS = 2
@@ -43,7 +44,6 @@ _LONG_AGO = re.compile(r"[一二两三四五六七八九十几百0-9]+多?(?:年
 _OWN_WORDS = re.compile(
     r"[零一二两三四五六七八九十百千半几0-9]+多?(?:年前|个月前|分钟|小时|秒)" + rf"|[老小阿][{''.join(sorted(SURNAMES))}]"
 )
-_WAKES = re.compile(r"醒来|醒过来|醒了|睁开眼|睁眼|穿越|穿到|重生|附身|夺舍")
 _SENTENCES = re.compile(r"[^。！？!?\n]+")
 
 
@@ -201,11 +201,17 @@ def past_due(project: dict[str, Any], index: int) -> dict[str, Any] | None:
 
 
 def _first_shock(project: dict[str, Any]) -> str:
-    """Waking up in the life of somebody else is the scene such a book is opened for; two drafts passed it in a clause."""
-    name = former_name(project)
-    rows = _planned_rows(project, 1, 1) if name else []
-    if not any(_WAKES.search(str(row.get(key, "") or "")) for row in rows for key in ("scene", "event", "goal", "conflict", "turning_point")):
+    """Waking up in the life of somebody else is the scene such a book is opened for; two drafts passed it in a clause.
+
+    Where the plan of the first chapter does not speak of it at all, the
+    author still does.
+    """
+    rows = _planned_rows(project, 1, 1)
+    told = [str(row.get(key, "") or "") for row in rows for key in ("scene", "event", "goal", "conflict", "turning_point")]
+    crossed = begins_with_it(project, told)
+    if not crossed:
         return ""
+    name = crossed["name"]
     return (
         f"他第一次明白自己成了{name}：先看见、摸到哪里不对，不肯信，拿手边的东西再核一遍，然后才怕；"
         "睁眼以前最后记得的是什么、眼下是什么年月什么地方、还回不回得去，他都要想到，第一个怕的是什么要写出来；"

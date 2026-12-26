@@ -8,7 +8,7 @@ import pytest
 from app.planning import prompts
 from app.planning.beat_review import CUT, by_words_only, complete_beats, review_beats
 from app.planning.beats import normalize_beats, volume_duties
-from app.planning.read_through import INSISTED, Reading, _correct
+from app.planning.read_through import INSISTED, Reading, correct_lines
 from app.planning.schedule import Finale, date_problems, fixed_day_of, misdated, one_day_each
 from app.planning.validation import character_name_bigrams
 
@@ -88,7 +88,7 @@ def _insist(reading: Reading, times: int = INSISTED) -> tuple[list[str], list[st
     """``(the event in the end, what the readers were told)`` after so many readers wanted the same line changed."""
     items, told = [_beat(27, "定波七年八月十八", EMPTY)], []
     for _reader in range(times):
-        items, _taken, left = _correct(items, reading, [{"code": "27.event", "before": items[0]["event"], "after": TOLD, "fact": "确认午时初刻报潮撤典"}])
+        items, _taken, left = correct_lines(items, reading, [{"code": "27.event", "before": items[0]["event"], "after": TOLD, "fact": "确认午时初刻报潮撤典"}])
         told += left
     return items[0]["event"], told
 
