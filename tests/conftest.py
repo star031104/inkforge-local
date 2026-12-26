@@ -73,6 +73,7 @@ def _no_reading_beside_the_steps(monkeypatch):
     monkeypatch.setattr(container, "director_agree_volumes", same_volumes)
     monkeypatch.setattr(container, "director_question_plan", no_questions)
     monkeypatch.setattr("app.planning.beats.question_chapters", no_listener)
+    monkeypatch.setattr("app.planning.beats.cut_back", no_listener)
     yield
 
 

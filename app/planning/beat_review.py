@@ -45,6 +45,7 @@ OWED_KEPT = 0.75
 CUT = 100
 # A clause of what a chapter owes was told when so much of it stood there, and is gone when so little does.
 CLAUSE_TOLD, CLAUSE_GONE, MIN_CLAUSE = 0.6, 0.3, 5
+LOST_LENGTH = 90
 # So much of a turning point stands in the chapter that carries it, names aside; on the day of the climax, so much of each clause.
 TURN_TOLD, TURN_CLAUSE = 0.3, 4
 _CLAUSE = re.compile(r"[^，、。；：！？\n]+")
@@ -364,36 +365,49 @@ def badness(problems: list[str]) -> tuple[int, int]:
     return len(problems), sum(len(re.findall(r"\d+", text)) for text in problems)
 
 
-def _robbed(now: str, then: str, owed: list[str] | None) -> bool:
-    """Whether the new wording lost too much of the old one, or of what the old one had of the ``owed`` texts.
+def _robbed(now: str, then: str, owed: list[str] | None) -> str:
+    """What the new wording lost of the old one, or of what the old one had of the ``owed`` texts; ``""`` when it kept enough.
 
     One clause gone is too much: 把余债的账页撕了 is a small part of an ending, and all of one man's.
     """
     old, new = _chinese_bigrams(then), _chinese_bigrams(now)
     words = old if owed is None else old & set().union(*map(_chinese_bigrams, owed))
-    clauses = [pairs for text in owed or [] for part in _CLAUSE.findall(text) if len(pairs := _chinese_bigrams(part)) >= MIN_CLAUSE]
-    return len(words & new) < OWED_KEPT * len(words) or any(
-        len(pairs & old) >= CLAUSE_TOLD * len(pairs) and len(pairs & new) < CLAUSE_GONE * len(pairs) for pairs in clauses
-    )
+    clauses = {
+        part: pairs for text in ([then] if owed is None else owed) for part in _CLAUSE.findall(text)
+        if len(pairs := _chinese_bigrams(part)) >= MIN_CLAUSE
+    }
+    kept = {part: len(pairs & new) / len(pairs) for part, pairs in clauses.items() if len(pairs & old) >= CLAUSE_TOLD * len(pairs)}
+    gone = [part for part, share in kept.items() if share < CLAUSE_GONE]
+    if len(words & new) >= OWED_KEPT * len(words) and (owed is None or not gone):
+        return ""
+    return "、".join(gone[:3] or sorted(kept, key=kept.__getitem__)[:1] or [then])[:LOST_LENGTH]
 
 
-def owed_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], duties: list[dict[str, str]], peak: int) -> int:
-    """Chapters a correction robbed of what they are there for: the climax, a turn, a goal, long work, an answer, a part of the ending."""
+def owed_lost(beats: list[dict[str, Any]], laid: list[dict[str, Any]], duties: list[dict[str, str]], peak: int) -> dict[int, str]:
+    """What a correction took from the chapters it robbed of what they are there for, by number.
+
+    That is the climax, a turn, a goal, long work, an answer, a part of the ending.
+    """
     owed = {
         duty["code"]: str(duty["truth"] if duty["kind"] == "M" else duty.get("part") or duty["text"])
         for duty in duties if duty["kind"] in "TEGW" or duty.get("revealed")
     }
     before = {item["number"]: item["event"] for item in laid}
-    return CUT * sum(
-        _robbed(
+    lost = {
+        item["number"]: _robbed(
             item["event"], before.get(item["number"], ""),
             None if item["number"] == peak else [owed[code] for code in item["covers"] if code in owed],
         )
         for item in beats
-    )
+    }
+    return {number: text for number, text in lost.items() if text}
 
 
-def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], volume: dict[str, Any]) -> int:
+def owed_cut(beats: list[dict[str, Any]], laid: list[dict[str, Any]], duties: list[dict[str, str]], peak: int) -> int:
+    return CUT * len(owed_lost(beats, laid, duties, peak))
+
+
+def owed_route_lost(routes: list[dict[str, Any]], laid: list[dict[str, Any]], volume: dict[str, Any]) -> dict[int, str]:
     """The same for finished routes: what the beat sheet binds a chapter to has to survive a correction.
 
     A route read together with its beat carries the ``event``, which is held to the same.
@@ -406,7 +420,7 @@ def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], vol
         ))
 
     before = {int(item["number"]): told(item) for item in laid}
-    cut = 0
+    lost = {}
     for route in routes:
         number = int(route["number"])
         beat = next((item for item in volume.get("beats") or [] if int(item.get("number", 0) or 0) == number), {})
@@ -414,10 +428,13 @@ def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], vol
         bound = [*beat.get("turns", []), *(str(text) for text in beat.get("duties", []) if str(text).startswith(("揭开谜团", GOAL_DUTY)))]
         if beat.get("climax"):
             bound.append(event)
-        cut += bool(bound) and (
-            _robbed(told(route), before.get(number, ""), bound) or _robbed(str(route.get("event", event)), event, bound)
-        )
-    return CUT * cut
+        if bound and (gone := _robbed(told(route), before.get(number, ""), bound) or _robbed(str(route.get("event", event)), event, bound)):
+            lost[number] = gone
+    return lost
+
+
+def owed_route_cut(routes: list[dict[str, Any]], laid: list[dict[str, Any]], volume: dict[str, Any]) -> int:
+    return CUT * len(owed_route_lost(routes, laid, volume))
 
 
 def _repair_dates(beats: list[dict[str, Any]], before: str) -> None:

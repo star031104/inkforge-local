@@ -21,7 +21,7 @@ from app.llm.errors import planning_exception_detail
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
-from app.planning.beat_review import CUT, by_words_only, owed_route_cut
+from app.planning.beat_review import CUT, by_words_only, owed_route_cut, owed_route_lost
 from app.planning.carried import ROUTE_TOLD, carry_over
 from app.planning.causes import find_loose_ends
 from app.planning.conflicts import CONFLICT_SCHEMA, SENTENCE, accepted_conflicts
@@ -85,6 +85,8 @@ class Reading:
     secrets: tuple[dict[str, Any], ...] = ()
     # What the program has to say against a plan, in words; without it a refusal cannot say what was wrong.
     complaints: Callable[[list[dict[str, Any]]], list[str]] | None = None
+    # What each chapter has lost of what it is there for, by number.
+    lost: Callable[[list[dict[str, Any]]], dict[int, str]] | None = None
     # What the program itself asks of the plan when it is told to a listener.
     asks: Callable[[list[dict[str, Any]]], list[dict[str, str]]] | None = None
     # Filled while reading: the other name of a minor person, and the one that stays.
@@ -244,7 +246,8 @@ def objection(items: list[dict[str, Any]], trial: list[dict[str, Any]], reading:
     known = set(reading.complaints(items)) if reading.complaints else set()
     new = [text for text in reading.complaints(trial) if text not in known] if reading.complaints else []
     if worse >= CUT or not new:
-        return "丢了这一章必须写到的事"
+        gone = reading.lost(trial).get(chapter_of(code), "") if reading.lost else ""
+        return "丢了这一章必须写到的事" + (f"：“{gone}”" if gone else "")
     reading.refused[(code, new[0])] = reading.refused.get((code, new[0]), 0) + 1
     if all(by_words_only(text) for text in new) and reading.refused[(code, new[0])] >= INSISTED:
         return ""
@@ -461,6 +464,7 @@ async def read_routes(
         what=f"第 {volume.get('number', '')} 卷的逐章路线",
         rows=route_rows,
         faults=lambda rows: owed_route_cut(rows, routes, volume) - _audit_route_checkpoint_prefix(project, volume, plain(rows))[0],
+        lost=lambda rows: owed_route_lost(rows, routes, volume),
         before="\n".join(part for part in (
             *(f"第{number}章：{text}" for number, text in [*earlier, *bound]),
             standing(project, end + 1, volume_text(volume)),

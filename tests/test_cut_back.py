@@ -69,13 +69,25 @@ def _lines(*lines: tuple[str, str]) -> dict:
 
 def test_a_line_nine_readers_have_filled_is_cut_back_to_what_can_be_seen():
     learns = "债换成了抄账抵：四十贯顶掉四贯，还欠三十六贯"
-    items, notes, asked = _cut(_lines(("[9.event]", f"第9章事件（定波七年六月三十）：{SHORT}"), ("9.reader_learns", learns), ("10.gain", "换得旧闸水痕")))
-    assert (items[0]["event"], items[0]["reader_learns"], items[1]["gain"]) == (SHORT, learns, "换得旧闸水痕")
-    assert notes == ["收拾第 1 卷的节拍表：2 行写长了的收短，1 行改得和同一章的事件对上"]
-    (rules, told), = asked
+    items, notes, asked = _cut(_lines(("[9.event]", f"第9章事件（定波七年六月三十）：{SHORT}"), ("9.reader_learns", learns)))
+    assert (items[0]["event"], items[0]["reader_learns"]) == (SHORT, learns)
+    assert notes == ["收拾第 1 卷的节拍表：2 行写长了的收短，0 行补回要紧的话，或者改得和同一章对上"]
+    rules, told = asked[0]
     assert rules == prompts.DIRECTOR_CUT_BACK_PROMPT and f"[9.event] 现在 {len(FULL)} 字，收到 {LIMITS['event']} 字以内" in told
     assert "【这一卷的逐章安排】" in told and "[11.event]" in told.split("【写长了的行】")[0] and "[11.event]" not in told.split("【写长了的行】")[1]
     assert SHEET[0]["event"] == FULL, "the sheet handed in is left alone"
+
+
+def test_what_a_person_did_comes_back_and_the_lines_of_a_chapter_agree():
+    """The first time the reckoning stayed, and what he had made up his mind to was gone."""
+    said = f"{SHORT}，豆子头一回没有躲"
+    items, notes, asked = _cut(_lines(("9.event", SHORT)), _lines(("9.event", said), ("10.gain", "换得旧闸水痕，私记仍留在手里")))
+    assert items[0]["event"] == said and items[1]["gain"] == "换得旧闸水痕，私记仍留在手里" and len(asked) == 2
+    rules, told = asked[1]
+    assert rules == prompts.DIRECTOR_CUT_CHECK_PROMPT and f"[9.event] 不超过 {int(LIMITS['event'] * SLACK)} 字\n原来：{FULL}\n现在：{SHORT}" in told
+    assert notes == ["收拾第 1 卷的节拍表：1 行写长了的收短，2 行补回要紧的话，或者改得和同一章对上"]
+    items, _notes, _asked = _cut(_lines(("9.event", SHORT)), _lines(("9.event", FULL), ("11.event", f"{SHEET[2]['event']}，{'数了又数' * 6}")))
+    assert items[0]["event"] == SHORT and items[2] == SHEET[2], "what comes back is a clause and not the old line"
 
 
 def test_what_would_lose_or_add_something_is_refused_and_asked_for_again():
@@ -84,15 +96,17 @@ def test_what_would_lose_or_add_something_is_refused_and_asked_for_again():
 
     learns = "还欠三十六贯，抄账来抵"
     for bad, why in (
-        (FULL[:150], "写成了 150 字"), (SHORT.replace("三十六贯", "不少"), "丢了这一章必须写到的事"),
+        (FULL[:150], "写成了 150 字"), (SHORT.replace("三十六贯", "不少"), "丢了这一章必须写到的事：“还欠三十六贯”"),
         (f"{SHORT}，钟四娘看见了", "添了这一章原来没有的“钟四娘”"), (f"{SHORT}，限九十五天", "添了这一章原来没有的“九十五”"),
     ):
-        items, _notes, asked = _cut(_lines(("9.event", bad), ("9.reader_learns", learns)), _lines(("9.event", SHORT)), faults=faults)
-        assert items[0]["event"] == SHORT and items[0]["reader_learns"] == learns and len(asked) == 2
+        items, _notes, asked = _cut(
+            _lines(("9.event", bad), ("9.reader_learns", learns)), _lines(("9.event", SHORT)), faults=faults, lost=lambda _rows: {9: "还欠三十六贯"},
+        )
+        assert items[0]["event"] == SHORT and items[0]["reader_learns"] == learns and len(asked) == 3
         again = asked[1][1].split("【写长了的行】")[1]
         assert f"上一次没有用上：{why}" in again and "9.reader_learns" not in again, why
     items, notes, asked = _cut(_lines(("9.event", FULL[:150])), _lines(("9.event", FULL[:150])))
-    assert items == SHEET and notes == [] and len(asked) == 2, "a long line is still a line"
+    assert items == SHEET and notes == [] and len(asked) == 3, "a long line is still a line"
 
 
 def test_the_chapter_everything_runs_towards_may_say_more():
@@ -103,12 +117,16 @@ def test_the_chapter_everything_runs_towards_may_say_more():
     assert long_lines(slightly, beat_rows(slightly, {})) == {}
 
 
-def test_nobody_is_asked_when_nothing_is_long_or_nothing_may_be_changed():
-    assert _cut(items=SHEET[1:]) == (SHEET[1:], [], [])
+def test_a_sheet_without_long_lines_is_only_held_against_itself():
+    items, notes, asked = _cut(items=SHEET[1:])
+    assert (items, notes, len(asked)) == (SHEET[1:], [], 1) and asked[0][0] == prompts.DIRECTOR_CUT_CHECK_PROMPT and "【收短过的行】" not in asked[0][1]
     items, _notes, asked = _cut(kept=frozenset({9}))
-    assert items == SHEET and asked == []
+    assert items == SHEET and len(asked) == 1 and "[9.event]" not in asked[0][1], "a chapter that is written stays as it is"
+    assert _cut(kept=frozenset({9, 10, 11}))[2] == []
     items, notes, _asked = _cut(ValueError("超时"))
-    assert items == SHEET and notes == ["第 1 卷的节拍表写长了的行没有收短：超时"]
+    assert items == SHEET and notes == ["第 1 卷的节拍表没有收拾完：超时"]
+    items, notes, _asked = _cut(_lines(("9.event", SHORT)), ValueError("超时"))
+    assert items[0]["event"] == SHORT and len(notes) == 2, "what has been cut stays cut"
     assert _cut("?")[0] == SHEET == _cut(_lines(("3.event", "没有这一章"), ("9.event", "")))[0]
     assert _cut(project=_project(settings={"base_url": "http://127.0.0.1:11434/v1", "model": "m"}))[2] == []
 
@@ -133,7 +151,7 @@ def test_a_sheet_is_cut_back_after_everybody_has_been_answered(monkeypatch):
     assert steps == ["read_through", "question_chapters", "cut_back"] == notes[-3:]
 
 
-def test_the_prompt_names_no_book():
-    text = prompts.DIRECTOR_CUT_BACK_PROMPT
-    assert "以“事件”为准" in text and "后面哪一章还要用到的人、东西和约定" in text
+def test_the_two_prompts_name_no_book():
+    text = prompts.DIRECTOR_CUT_BACK_PROMPT + prompts.DIRECTOR_CUT_CHECK_PROMPT
+    assert "以“事件”为准" in text and "后面哪一章还要用到的人、东西和约定" in text and "他拿定的主意" in text
     assert not [word for word in ("潮", "塘", "书手", "盐户", "宋九", "鼓", "账", "绳结", "知府", "水缸", "调查", "证据", "证物") if word in text]

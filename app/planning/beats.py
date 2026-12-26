@@ -24,6 +24,7 @@ from app.planning.beat_review import (
     badness,
     complete_beats,
     owed_cut,
+    owed_lost,
     review_beats,
     settle_climax,
     staged,
@@ -555,6 +556,7 @@ def sheet_reading(
         what=f"第 {_position(project, volume)[0] + 1} 卷的节拍表",
         rows=lambda rows: beat_rows(rows, {item["code"]: item.get("short") or item["text"] for item in duties if item["kind"] in "TEGW"}),
         faults=lambda rows: len(complaints(rows)) + owed_cut(rows, laid, duties, peak), complaints=complaints,
+        lost=lambda rows: owed_lost(rows, laid, duties, peak),
         before="\n".join(part for part in (
             told_before(project, volume, 6000), standing(project, end + 1, volume_text(volume)),
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in laid if item["number"] in kept),
