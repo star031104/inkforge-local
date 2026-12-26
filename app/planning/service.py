@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Callable
@@ -118,10 +119,24 @@ def _joined_items(value: Any, limit: int) -> list[str]:
 
 
 def _known_thread_actions(project: dict[str, Any], actions: list[str]) -> list[str]:
-    """Actions that name an open thread; new plot promises belong to the route."""
+    """Actions that name an open thread, by its title; new plot promises belong to the route.
+
+    The planner often answers with the id it was shown.  The writer reads the
+    action too, and e9d9e093-… tells it nothing.
+    """
     threads = open_threads(project.get("memory", {}).get("plot_threads", []))
-    names = [str(item.get(key, "")).strip() for item in threads for key in ("id", "title")]
-    return [action for action in actions if any(name and name in action for name in names)]
+    named = []
+    for action in actions:
+        for item in threads:
+            thread_id, title = (str(item.get(key, "") or "").strip() for key in ("id", "title"))
+            if not (title and title in action) and not (thread_id and thread_id in action):
+                continue
+            if thread_id and title and thread_id in action:
+                action = action.replace(thread_id, "" if title in action else title)
+                action = re.sub(r"[（(]\s*[）)]", "", action).strip(" ：:，,；;|/")
+            named.append(action)
+            break
+    return named
 
 
 def build_planning_handlers(

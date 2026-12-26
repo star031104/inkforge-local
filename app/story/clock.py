@@ -234,6 +234,20 @@ class ClockShift:
             return True
         return (away < 0) == self.early and self.low - NEAR <= abs(away) <= self.high + NEAR
 
+    def near(self, said: re.Match[str], against: bool) -> bool:
+        """Whether a distance can be the one the author gives.
+
+        官历偏晚一个多时辰 says the same as 比官历早一个多时辰, so the direction
+        counts only where the official time is what is measured ``against``.
+        """
+        low, high = _length(said)
+        turned = against and (said["way"] in {"早", "提前"}) != self.early
+        return not turned and low <= self.high + 2 * SLACK and high >= self.low - 2 * SLACK
+
+    def slip(self, quote: str, said: str) -> dict[str, str]:
+        distance = f"{'早' if self.early else '晚'}{self.said}"
+        return {"quote": quote, "said": said, "time": self.time.text, "right": self.span, "distance": distance}
+
 
 # From one day to the next such a time moves by three quarters; a first measurement may be half an 时辰 out.
 NEAR = 60
@@ -314,8 +328,33 @@ def shift_slips(text: Any, shifts: Iterable[ClockShift]) -> list[dict[str, str]]
                 named = matter and re.search(rf"(?:{matter}){_BESIDE}", before) and re.search(that_day, known + before)
                 entry = re.search(rf"{_YEAR}{that_day}{_BESIDE}", before) and re.match(r"[；;。”』」]|到|$", sentence[end:])
                 if time.exact and (named or entry) and not shift.fits(time):
-                    slips.setdefault(sentence, {
-                        "quote": sentence, "said": time.text, "time": shift.time.text,
-                        "right": shift.span, "distance": f"{'早' if shift.early else '晚'}{shift.said}",
-                    })
+                    slips.setdefault(sentence, shift.slip(sentence, time.text))
+            day = re.search(f"{_YEAR}{that_day}", sentence)
+            if day and (_RECORD.search(sentence) or (matter and re.search(matter, sentence))):
+                for said, against in _away(sentence, day.end()):
+                    if not shift.near(said, against):
+                        slips.setdefault(sentence, shift.slip(sentence, said[0]))
     return list(slips.values())
+
+
+# 三年八月十八，旧簿记早官历半个时辰: the entry of another year by its distance from the calendar.
+_RECORD = re.compile(r"[历簿册]|记[着的有为]|抄")
+_AWAY = re.compile(rf"(?P<way>早|晚|迟|提前|推迟)[^，。；！？“”]{{0,6}}?{_LENGTH.pattern}")
+_FROM = re.compile(r"比([^，。；！？“”]{1,10}?)(?:早|晚|迟|提前|推迟)")
+_OFFICIAL = re.compile(r"[官历]")
+
+
+def _away(sentence: str, after: int) -> list[tuple[re.Match[str], bool]]:
+    """Distances behind ``after``, and whether each is measured against the official time.
+
+    比三年早一刻 measures against something else and is left out.
+    """
+    clocks = [(start, end) for _time, start, end in clock_times(sentence)]
+    found = []
+    for match in _AWAY.finditer(sentence, after):
+        clause = sentence[max((sentence.rfind(mark, 0, match.start()) for mark in "，。；！？“”"), default=-1) + 1:match.end()]
+        other = _FROM.search(clause)
+        if any(start < match.end("unit") <= end for start, end in clocks) or (other and not _OFFICIAL.search(other[1])):
+            continue
+        found.append((match, bool(other or _OFFICIAL.search(match[0]))))
+    return found

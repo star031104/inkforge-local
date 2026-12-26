@@ -11,6 +11,7 @@ from app.review.chapter_edits import ChapterEdit, findings_to_mend
 from app.review.local_quality import TOLD_AGAIN, local_quality_check
 from app.story.anchors import lead_past, past_due, past_note, past_task, quiet_anchors, reminders
 from app.story.chapter_contract import build_contract, render_contract
+from app.planning.service import _known_thread_actions
 from app.story.clock import clock_shifts, shift_slips, shifted_notes
 from app.story.echoes import PLAYED_TWICE, echo_note, echoes_of, played_twice
 from app.story.evidence import bind_evidence
@@ -51,6 +52,21 @@ def test_an_old_entry_that_fits_neither_time_is_a_slip():
         assert shift_slips(right, shifts) == [], right
 
 
+def test_the_entry_of_another_year_may_not_give_another_distance_either():
+    shifts = clock_shifts(AUTHOR)
+    for wrong, said in (
+        ("定波三年、五年八月十八旧簿潮时均记“早官历半个时辰”（据第2章推）。", "早官历半个时辰"),
+        ("三年八月十七，簿上比官历晚了一个多时辰。", "晚了一个多时辰"), ("五年八月十八那一行，官历晚了两刻。", "晚了两刻"),
+    ):
+        assert [(item["said"], item["distance"]) for item in shift_slips(wrong, shifts)] == [(said, "早一个多时辰")], wrong
+    for right in (
+        "三年八月十七，簿上比官历早了一个时辰。", "四年八月十七那一行，官历偏晚一个多时辰。",  # the same said from the other side
+        "三年八月十七，午时二刻；五年八月十七，比三年早一刻。",  # one year against another
+        "三年八月十七，他早半个时辰就到了塘上。", "旧簿记着当日比官历早近半个时辰，疑心今年八月十八也会早。",  # a man; another day
+    ):
+        assert shift_slips(right, shifts) == [], right
+
+
 def test_the_slip_reaches_the_plan_and_the_audit():
     project = _project(production_spec=AUTHOR)
     project["production_spec"] = AUTHOR
@@ -86,6 +102,41 @@ def test_numbers_the_chapter_needs_are_settled_with_their_sum():
     contract = render_contract({"plan": plan, "route": {}})
     assert f"F2 {line}" in contract and "写到时照这个写" in contract
     assert settled_figures({"figures": None}, "") == settled_figures(None, "") == []
+
+
+def test_a_secret_is_told_in_the_chapter_that_lets_the_reader_learn_it():
+    scenes = [
+        {"place": "闸口", "want": "放人进塘", "obstacle": "闸官不放", "choice": "翻开闸簿", "outcome": "闸官重对放人"},
+        {"place": "闸口", "want": "弄清绳结", "obstacle": "钟四娘不信官府", "choice": "蹲下数结", "outcome": "钟四娘亮出拇指，说手印是被逼的"},
+    ]
+    project = _project()
+    project["characters"][1]["secrets"] = "手印是被逼按的，她一直藏着这份屈辱"
+    asked = []
+
+    async def completion(_settings, messages, **_kwargs):
+        asked.append(messages[1]["content"])
+        return {"conflicts": [{
+            "code": "scene2.outcome", "quote": "钟四娘亮出拇指，说手印是被逼的", "fact": "手印是被逼按的，她一直藏着这份屈辱",
+            "rewrite": "钟四娘把绳攥紧，一个字不说",
+        }]}, []
+
+    def outcome(lesson: str) -> str:
+        project["chapters"][4]["route"] = {"reader_learns": lesson}
+        return asyncio.run(check_plan_facts(project, 4, _plan(scenes=scenes), completion))["scenes"][1]["outcome"]
+
+    assert outcome("三年前她被逼按手印，认下盐户偷工") == "钟四娘亮出拇指，说手印是被逼的"
+    assert "【读者到这一章末要弄明白" in asked[0] and "三年前她被逼按手印" in asked[0]
+    # A chapter that was not planned for it keeps her silent.
+    assert outcome("") == "钟四娘把绳攥紧，一个字不说" and "【读者到这一章末要弄明白" not in asked[1]
+
+
+def test_the_writer_reads_the_title_of_a_thread_not_its_id():
+    threads = [{"id": "e9d9e093-38d8", "title": "四十贯怎么还", "status": "open"}, {"id": "t2", "title": "谁推了他", "status": "closed"}]
+    project = _project()
+    project["memory"]["plot_threads"] = threads
+    assert _known_thread_actions(project, [
+        "e9d9e093-38d8：advance + 钟四娘没提四十贯", "四十贯怎么还（e9d9e093-38d8）：plant + 廖三看了一眼", "t2：payoff + 说破", "新伏笔：plant",
+    ]) == ["四十贯怎么还：advance + 钟四娘没提四十贯", "四十贯怎么还：plant + 廖三看了一眼"]
 
 
 def test_a_scene_with_the_outcome_of_the_one_before_goes_a_step_further():

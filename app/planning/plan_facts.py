@@ -25,7 +25,7 @@ from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.opening import author_block
 from app.planning.plan_review import scene_beat
 from app.planning.rolling_replan import route_is_locked
-from app.story.authority_text import render_settled
+from app.story.authority_text import OWN_SECRETS, render_settled
 from app.story.cast import named_in
 from app.story.clock import clock_slips
 from app.story.day_count import correct_day_counts
@@ -74,7 +74,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上；两章之间已经到期的事，计划当作还没有到期，或者没有交代那天的结果；新定的期限落在后面两章之间没人写的日子。本章日期以程序给的为准，不要改早也不要改晚。
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
 7. 两场一样：后一场查到、说破、争定的，前一场的结果里已经有了。把后一场改成承接前一场结果的下一步：人物拿着已经知道的去做一件新的事，碰上新的阻力。这时 code 写后一场的编号，fact 抄前一场的原话。
-不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；事实里没有提到的事；写法可以更好。拿不准就不报。
+不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到，本人把自己一直瞒着的事说出来）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；事实里没有提到的事；写法可以更好。拿不准就不报。
 改写要求：
 - 只改冲突的部分，保留这一行原来要达到的目的和长短；目的已经达成过时，改成承接已有结果的下一步。
 - 改过的那一场仍然要有人挡着、有人选择、有新的结果，不能变成把前一场再说一遍。
@@ -187,6 +187,23 @@ def _repeated_scenes(result: Any, rows: list[tuple[str, str, str]]) -> list[dict
     return found
 
 
+def _untaught(lesson: str, settled: str, conflicts: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Corrections that keep somebody silent about his own secret in the very chapter that lets the reader learn it.
+
+    他一直瞒着 is no reason why he cannot say it now; the chapter was planned for that.
+    """
+    secrets = "\n".join(line for line in settled.splitlines() if OWN_SECRETS in line)
+
+    def pairs(text: str) -> set[str]:
+        words = re.sub(r"[^\u3400-\u9fff]", "", text)
+        return {words[place:place + 2] for place in range(len(words) - 1)}
+
+    return [
+        item for item in conflicts
+        if item["fact"] in secrets and (pairs(item["before"]) - pairs(item["after"])) & pairs(lesson) & pairs(item["fact"])
+    ]
+
+
 def settled_figures(result: Any, known: str) -> list[str]:
     """``是什么：数目（怎么算的）`` for each figure whose sum starts from a number the book has and comes out right."""
     figures = result.get("figures") if isinstance(result, dict) else None
@@ -228,12 +245,15 @@ async def check_plan_facts(
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
+    route = project["chapters"][index].get("route")
+    lesson = str(route.get("reader_learns", "") or "").strip() if isinstance(route, dict) else ""
+    told = f"\n【读者到这一章末要弄明白（这一章里总要有人说到、做到）】\n{lesson}" if lesson else ""
     try:
         result, _warnings = await completion(
             settings,
             [
                 {"role": "system", "content": PLAN_FACTS_SYSTEM},
-                {"role": "user", "content": f"{settled}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}"},
+                {"role": "user", "content": f"{settled}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}{told}"},
             ],
             temperature=0.1, max_tokens=1800, timeout_seconds=180, workload="planning", schema=PLAN_FACTS_SCHEMA, think=CHECK,
         )
@@ -242,6 +262,8 @@ async def check_plan_facts(
     conflicts = accepted_conflicts(result, rows, settled)
     taken = {item["code"] for item in conflicts}
     conflicts += [item for item in _repeated_scenes(result, rows) if item["code"] not in taken]
+    kept_silent = _untaught(lesson, settled, conflicts)
+    conflicts = [item for item in conflicts if item not in kept_silent]
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
     locked = bool(conflicts) and route_is_locked(project, project["chapters"][index])

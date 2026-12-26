@@ -23,6 +23,7 @@ LEDGER_ITEMS = 8
 RECENT_EVENT_CHAPTERS = 4
 OLDER_EVENTS = 10
 SETTLED_FACTS = 24
+OWN_SECRETS = "只有本人知道的事"
 
 
 def _text(value: Any, limit: int) -> str:
@@ -69,7 +70,7 @@ def character_card(
     add("底线", character.get("values"), 100)
     add("说话方式", character.get("voice"), 100)
     if secrets:
-        add("只有本人知道的事", character.get("secrets"), 360)
+        add(OWN_SECRETS, character.get("secrets"), 360)
     state_chapter = _number(character.get("last_state_chapter_number"))
     if chapter_number and state_chapter > chapter_number:
         lines.append(f"现状：保存的状态来自后面的第 {state_chapter} 章，此处不提供，以此前已发生的事为准。")
