@@ -47,6 +47,10 @@ DEVICES = {
     "偷听尾随": re.compile(r"偷听|窃听|尾随|跟踪"),
 }
 MAX_DEVICE_USES = 2
+# So many chapters in a row may pass without the lead bringing anything off.
+LONGEST_LOSING = 3
+# A correction that moved the event elsewhere took the success with it.
+GAIN_TOLD = 0.3
 # Shares of a volume that may turn on documents, or on people sitting and talking.
 RECORDS_SHARE = 1 / 3
 SEATED_SHARE = 0.6
@@ -83,6 +87,27 @@ def _staging_problems(beats: list[dict[str, Any]]) -> list[str]:
     if bare:
         problems.append(f"第 {'、'.join(bare)} 章没有写 scene：在哪里，正赶上什么看得见的事")
     return problems
+
+
+def still_won(beat: dict[str, Any]) -> bool:
+    """Whether what the lead brings off still stands in the event of the chapter."""
+    words = _chinese_bigrams(beat.get("gain", ""))
+    return bool(words) and len(words & _chinese_bigrams(beat["event"])) >= GAIN_TOLD * len(words)
+
+
+def _losing_streaks(beats: list[dict[str, Any]]) -> list[str]:
+    """Chapters on end in which the lead only takes blows: the reader stops hoping for him."""
+    streaks: list[list[int]] = [[]]
+    for item in beats:
+        if still_won(item) or not item["event"]:
+            streaks.append([])
+        else:
+            streaks[-1].append(item["number"])
+    return [
+        f"第 {streak[0]}-{streak[-1]} 章主角接连没有靠自己办成一件事：最多隔 {LONGEST_LOSING} 章，"
+        "就挑一章让他凭本事当场办成一件看得见的事，写进 event，并照样写进 gain"
+        for streak in streaks if len(streak) > LONGEST_LOSING
+    ]
 
 
 def _early_answers(beats: list[dict[str, Any]], duties: list[dict[str, str]], known: set[str]) -> list[str]:
@@ -207,7 +232,8 @@ def review_beats(
         used = [str(item["number"]) for item in beats if pattern.search(f"{item['event']}{item['method']}")]
         if len(used) > MAX_DEVICE_USES:
             problems.append(f"“{name}”在第 {'、'.join(used)} 章反复使用，最多保留两次，其余换一种推进")
-    problems += _staging_problems(beats) + _early_answers(beats, duties, known or set()) + _moved_reveals(beats, duties)
+    problems += _staging_problems(beats) + _losing_streaks(beats)
+    problems += _early_answers(beats, duties, known or set()) + _moved_reveals(beats, duties)
     problems += clock_problems(item["event"] for item in beats)
     start, end = span
     if finale:
@@ -312,7 +338,7 @@ def _give_turn(beats: list[dict[str, Any]], turns: list[dict[str, str]], duty: d
     if not free:
         return _slot(between, wanted, turn=True)
     target = min(free, key=lambda item: abs(item["number"] - wanted))
-    target.update({"event": duty["text"][:200], "scene": "", "method": ""})
+    target.update({"event": duty["text"][:200], "scene": "", "method": "", "gain": ""})
     return target
 
 

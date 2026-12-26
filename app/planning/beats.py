@@ -27,6 +27,7 @@ from app.planning.beat_review import (
     review_beats,
     settle_climax,
     staged,
+    still_won,
 )
 from app.planning.incidents import imagine_incidents
 from app.planning.opening import author_block
@@ -59,7 +60,7 @@ BEATS_SCHEMA = object_schema({
         {
             "number": {"type": "integer"}, "date": {"type": "string"}, "scene": {"type": "string"},
             "event": {"type": "string"}, "method": {"type": "string"}, "covers": {"type": "array", "items": {"type": "string"}},
-            "reader_learns": {"type": "string"}, "climax": {"type": "boolean"},
+            "gain": {"type": "string"}, "reader_learns": {"type": "string"}, "climax": {"type": "boolean"},
         },
         ["number", "event"],
     )},
@@ -311,10 +312,11 @@ def normalize_beats(raw: Any, numbers: list[int], codes: set[str]) -> list[dict[
             "event": str(item.get("event", "") or "").strip()[:200],
             "method": move_kind(item.get("method")) or str(item.get("method", "") or "").strip()[:16],
             "covers": _numbers(item.get("covers"), codes),
+            "gain": str(item.get("gain", "") or "").strip()[:80],
             "reader_learns": str(item.get("reader_learns", "") or "").strip()[:120],
             "climax": item.get("climax") is True,
         }
-    empty = {"date": "", "scene": "", "event": "", "method": "", "covers": [], "reader_learns": "", "climax": False}
+    empty = {"date": "", "scene": "", "event": "", "method": "", "covers": [], "gain": "", "reader_learns": "", "climax": False}
     return [rows.get(number) or {"number": number, **empty, "covers": []} for number in numbers]
 
 
@@ -369,7 +371,7 @@ def saved_beats(beats: list[dict[str, Any]], duties: list[dict[str, str]]) -> li
         covered = [by_code[code] for code in item["covers"] if code in by_code]
         rows.append({
             "number": item["number"], "date": item["date"], "scene": item["scene"], "event": item["event"],
-            "method": item["method"],
+            "method": item["method"], "gain": item["gain"] if still_won(item) else "",
             "reader_learns": item["reader_learns"], "climax": item["climax"],
             "turns": [duty["text"] for duty in covered if duty["kind"] == "T"],
             "duties": [_step(duty, last[duty["code"]] == item["number"]) for duty in covered if duty["kind"] != "T"],
@@ -507,8 +509,8 @@ async def plan_volume_beats(
             try:
                 result, notes = await completion(
                     settings, call, temperature=0.4 + 0.05 * attempt,
-                    max_tokens=900 + 210 * len(numbers), timeout_seconds=300,
-                    validate=_validate_shape(numbers), token_ceiling=1600 + 320 * len(numbers),
+                    max_tokens=900 + 240 * len(numbers), timeout_seconds=300,
+                    validate=_validate_shape(numbers), token_ceiling=1600 + 360 * len(numbers),
                     schema=BEATS_SCHEMA, think=PLAN,
                 )
             except (ValueError, KeyError, TypeError) as exc:
@@ -569,6 +571,8 @@ def _own_lines(beat: dict[str, Any]) -> list[str]:
     if beat.get("method"):
         lines.append(f"推进办法：{beat['method']}")
     lines += [f"必须写到：{item}" for item in beat.get("duties", [])]
+    if beat.get("gain"):
+        lines.append(f"主角这一章靠自己当场办成：{beat['gain']}")
     if beat.get("reader_learns"):
         lines.append(f"读者到章末要弄明白：{beat['reader_learns']}")
     if beat.get("climax"):

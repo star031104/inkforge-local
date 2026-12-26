@@ -302,7 +302,7 @@ def make_room(
         date = later_day(finale.date, 2 + 3 * index)
         rows.append({
             "date": date, "scene": "", "event": text or "日常重新开始，各人带着后果去做眼前的事", "method": "",
-            "covers": [code] if code else [], "reader_learns": "", "climax": False,
+            "covers": [code] if code else [], "gain": "", "reader_learns": "", "climax": False,
         })
         written.append(numbers[len(rows) - 1])
     for item in rows[: wanted + 1]:

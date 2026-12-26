@@ -8,13 +8,16 @@ from app.planning.beats import (
     chapter_beat_text,
     complete_beats,
     plan_volume_beats,
+    render_beats,
     reserved_notes,
     review_beats,
+    saved_beats,
     volume_duties,
 )
 from app.planning.director_planning import create_director_planning_service
 from app.planning.incidents import incident_count, usable_incidents
 from app.planning.plan_facts import check_plan_facts
+from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
 from app.planning.retelling import retold, told_sentences, trim_retelling, without_retelling
 from app.planning.reveals import known_words, leaks, reveal_chapter, schedule_text, split_answers
 from app.planning.schedule import consequences, told_too_early
@@ -50,7 +53,7 @@ def _project(**planning) -> dict:
 def _beat(number: int, event: str, method: str = "动手做成", **extra) -> dict:
     return {
         "number": number, "date": f"五月初{'一二三四五六七八九'[number - 1]}", "scene": "塘上正在打桩", "event": event, "method": method,
-        "covers": [], "reader_learns": "他是谁，为什么着急", "climax": False, **extra,
+        "covers": [], "gain": "", "reader_learns": "他是谁，为什么着急", "climax": False, **extra,
     }
 
 
@@ -101,7 +104,7 @@ def test_the_sheet_is_planned_from_the_happenings_and_repaired_until_it_moves():
             return {"beats": paper}, []
         return {"beats": [
             _beat(1, "他在潮房醒来，手指已经断了", covers=["M1"]),
-            _beat(2, "灶棚起火，他用左手把孩子拖出来", "救人照料", covers=["P1", "P2"]),
+            _beat(2, "灶棚起火，他用左手把孩子拖出来", "救人照料", covers=["P1", "P2"], gain="用左手把孩子拖出火场"),
             _beat(3, "钟四娘拦住他，问他图什么", "谈心交底"), _beat(4, "廖三上门，他当掉棉袄", "应付意外"),
         ]}, []
 
@@ -110,6 +113,31 @@ def test_the_sheet_is_planned_from_the_happenings_and_repaired_until_it_moves():
     assert len(sheets) == 2 and "都围着簿册、记录、抄件打转" in sheets[1][-1]["content"]
     assert [item["method"] for item in beats] == ["动手做成", "救人照料", "谈心交底", "应付意外"] and not warnings
     assert beats[1]["scene"] == "塘上正在打桩" and "现场：塘上正在打桩" in chapter_beat_text(project, {**volume, "beats": beats}, 2)
+
+
+def _losing(beats: list[dict]) -> list[str]:
+    return [text for text in review_beats(beats, [], span=(1, len(beats)), final=False) if "靠自己办成一件事" in text]
+
+
+def test_a_lead_who_only_takes_blows_is_sent_back_to_bring_something_off():
+    beats = [_beat(number, f"第{number}天又有人来催他，他挨了一顿训") for number in range(1, 10)]
+    assert _losing(beats)[0].startswith("第 1-9 章主角接连没有靠自己办成一件事")
+    beats[3].update(event="他看准潮头，喊住三条要下水的船", gain="喊住三条要下水的船")
+    beats[7].update(event="他修好铜漏，周书吏当众改了口", gain="修好铜漏")
+    assert _losing(beats) == [], "three quiet chapters in a row are allowed"
+    beats[7]["gain"] = "替钟四娘保住了灶棚"
+    assert _losing(beats)[0].startswith("第 5-9 章"), "a success the event does not tell is none"
+    assert _losing(beats[:3]) == []
+
+
+def test_the_success_reaches_the_route_unless_the_event_moved_on():
+    won = _beat(4, "他看准潮头，喊住三条要下水的船", gain="喊住三条要下水的船")
+    lost = _beat(5, "他去河滩送信，路上遇见豆子", gain="修好铜漏")
+    beats = saved_beats([won, lost], [])
+    assert [item["gain"] for item in beats] == ["喊住三条要下水的船", ""]
+    volume = {"number": 1, "beats": beats}
+    assert "主角这一章靠自己当场办成：喊住三条要下水的船" in render_beats(volume, 4)
+    assert "靠自己当场办成" not in render_beats(volume, 5) and "15-40字" in DIRECTOR_VOLUME_BEATS_PROMPT
 
 
 def test_a_turn_the_model_left_out_replaces_an_idle_chapter_in_order():
