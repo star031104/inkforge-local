@@ -30,6 +30,8 @@ SILENCE_DENSITY = 1.6
 LIGHT_DENSITY = 3.0
 MIN_COUNT = 8
 MAX_WORDS = 4
+# So many in the scenes of one chapter, and the next one is told.
+CHAPTER_SILENCES = 3
 
 
 def worn_words(project: dict[str, Any], index: int) -> tuple[list[tuple[str, int]], int]:
@@ -58,6 +60,20 @@ def light_touches(project: dict[str, Any], index: int) -> tuple[int, list[str]]:
     if len(found) < MIN_COUNT or len(found) < LIGHT_DENSITY * len(re.sub(r"\s", "", text)) / 1000:
         return 0, []
     return len(found), [word for word, _count in Counter(found).most_common(3)]
+
+
+def silences_so_far(written: str) -> str:
+    """A word to the writer of a scene when the scenes before it have let enough questions drop.
+
+    What the last chapters did is no help here: one chapter had ten people
+    who did not look up, did not move and did not answer, and the chapter
+    before it had been in measure.
+    """
+    count = len(_SILENCE.findall(_SPOKEN.sub("", written)))
+    return (
+        f"这一章前面几场里，已经有 {count} 处拿“没应声、没抬头、没动、没答”代替反应。这一场让人物把话说出来，把事做出来："
+        "答偏、反问、岔开、伸手去拿都行；非留白不可的，只留最要紧的一处。"
+    ) if count >= CHAPTER_SILENCES else ""
 
 
 def worn_words_note(project: dict[str, Any], index: int) -> str:

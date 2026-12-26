@@ -70,6 +70,7 @@ from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
 from app.llm.errors import bounded_excerpt, planning_exception_detail
 from app.writing.prose_recovery import receive_prose
+from app.writing.worn_words import silences_so_far
 from app.director.context import DirectorContext
 
 # No scene of a hundred reasoned for more than 6000; one that has lost itself is noticed after a minute, not after three.
@@ -138,7 +139,7 @@ def scene_instruction(
             "不换个说法再来一遍；走开的人已经不在场，放下的东西已经不在手里。"
             "这一场计划里如果有一件上文已经写了，跳过它往下写。第一句写新的动作或话，不把上文最后一句换个说法再写一遍。"
         )
-        lines.append(already_told(written))
+        lines += [already_told(written), silences_so_far(written)]
     if passed := time_passed(scenes, number):
         lines.append(passed)
     if number < len(scenes):

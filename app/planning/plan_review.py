@@ -16,6 +16,7 @@ and a quote that really stands in a scene settles the matter.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
@@ -54,6 +55,8 @@ LONGEST_LINE, FEWEST_CHARS = 160, 2
 # Words quoted from the plan have to stand there; what a scene told its reader before stays when it is to tell one thing more.
 THERE, FEWEST_QUOTED = 0.9, 6
 KEEPS_LESSON = 0.6
+# Something is told where somebody wants, does or finds out something, not where the scene is or who begins it.
+TOLD_IN = {"want", "obstacle", "choice", "outcome", "tells"}
 UNTOLD, TWICE, WORN = "读者不明白", "讲了两遍", "手段重复"
 
 _TEXT, _NUMBER = {"type": "string"}, {"type": "integer"}
@@ -217,16 +220,24 @@ def _edits(
         text = bare_line(item.get("rewrite"), lines[code][0].partition("场")[2] or label)
         if text in NOTHING:
             text = ""
-        kind = findings[number - 1]["kind"] if isinstance(number, int) and 1 <= number <= len(findings) else ""
-        if key == "tells" and before and kind != TWICE and (words := _chinese_bigrams(before)):
+        finding = findings[number - 1] if isinstance(number, int) and 1 <= number <= len(findings) else {}
+        if key == "tells" and before and finding.get("kind") != TWICE and (words := _chinese_bigrams(before)):
             if len(words & _chinese_bigrams(text)) < KEEPS_LESSON * len(words):
                 text = f"{before.rstrip('。；')}；{text}" if text else before
         if text == before or len(text) > LONGEST_LINE or _people(project, text) - here:
             continue
         if not text and key not in {"cost", "tells"} or text and len(text) < FEWEST_CHARS or key == "size" and text not in SIZES:
             continue
-        taken.append({"code": code, "label": label, "before": before, "after": text})
+        task = finding.get("task", "") if text and key in TOLD_IN else ""
+        taken.append({"code": code, "label": label, "before": before, "after": text, **({"task": task} if task else {})})
     return taken
+
+
+def _new_words(edit: dict[str, str]) -> str:
+    """What a rewritten line says that it did not say before."""
+    before = _chinese_bigrams(edit["before"])
+    fresh = [part for part in re.split(r"[，。；]", edit["after"]) if (words := _chinese_bigrams(part)) and len(words & before) * 2 < len(words)]
+    return "，".join(fresh) or edit["after"]
 
 
 def _restaged(
@@ -240,6 +251,9 @@ def _restaged(
             staged[int(number) - 1][key] = edit["after"]
         else:
             better[key] = edit["after"]
+    # Whoever rewrote a line for the sake of something says that it is told there now, whatever words it took.
+    if told := {edit["task"]: _new_words(edit) for edit in edits if edit.get("task")}:
+        better["told_by"] = {**told, **(plan.get("told_by") or {})}
     staged = [scene for number, scene in enumerate(staged, start=1) if number not in drop]
     return {**better, "scenes": staged, "scene_beats": list(map(scene_beat, staged))} if staged else better
 

@@ -7,6 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.director.final_fixes import correct_passed_draft, correction_event
+from app.director.prose import scene_instruction
 from app.review.chapter_edits import ChapterEdit
 from app.planning.plan_facts import (
     accepted_conflicts,
@@ -33,7 +34,7 @@ from app.story.continuity_state import (
 )
 from app.story.evidence import number_draft
 from app.story.memory_extraction import MEMORY_STAGES
-from app.writing.worn_words import light_touches, worn_words, worn_words_note
+from app.writing.worn_words import light_touches, silences_so_far, worn_words, worn_words_note
 
 DRAFT = (
     "天刚亮，宋九走进潮房。\n他把铜钥匙交给陈书手。\n陈书手当面写了收据，两人各按了手印。\n"
@@ -515,6 +516,15 @@ def test_worn_gestures_and_silences_are_named_with_their_counts():
     for chapter in project["chapters"][:3]:
         chapter["content"] = "他把灯放下。她没动。台上没动静，他没回头，也没搭话，风把灯吹得一晃一晃，天慢慢黑了下来。" * 12
     assert worn_words(project, 3) == ([], 108)
+
+
+def test_the_scenes_of_one_chapter_count_their_silences_too():
+    """Ten people in one chapter did not look up, did not move, did not answer; the chapter before had been in measure."""
+    quiet = "她没抬头。灯晃了晃，他没动。“你没答我。”她把灯绳绕在手上。"
+    scenes = [{"choice": f"他走第{number}步", "outcome": f"到了第{number}处"} for number in (1, 2, 3)]
+    assert silences_so_far(quiet) == "" and "已经有 4 处" in silences_so_far(quiet * 2), "what is said aloud does not count"
+    assert "只留最要紧的一处" in scene_instruction("写这一章。", scenes, 3, quiet * 2)
+    assert "代替反应" not in scene_instruction("写这一章。", scenes, 2, quiet)
 
 
 def test_movements_that_only_fill_a_pause_are_counted_outside_speech():

@@ -109,6 +109,21 @@ def test_a_line_that_is_to_tell_one_thing_more_keeps_what_it_told():
         assert same["scenes"] == plan["scenes"] and same["review"]["revised"] is False and len(same["review"]["findings"]) == 1
 
 
+def test_a_line_rewritten_for_a_gap_fills_it_in_whatever_words():
+    """“为什么耽搁、赶没赶上” was answered by a hand that wrote slowly, and thrown away: no word of the question stood in the answer."""
+    lesson = "上回答应交齐的那半册到今天已经过了两天，写清为什么耽搁、赶没赶上"
+    plan = _plan(scenes=SCENES, key_choice="认下日子，搭上自己")
+    better = _improved(plan, {"changes": [{"problem": 1, "code": "2.tells", "rewrite": "左手写得慢，拖到夜里才完，老吴收下了"}]}, lesson)
+    assert better["told_by"] == {lesson: "左手写得慢，拖到夜里才完，老吴收下了"} and better["review"]["findings"] == []
+    longer = _improved(
+        _plan(scenes=_with(2, "老吴认得他的字"), key_choice="认下日子"),
+        {"changes": [{"problem": 1, "code": "2.tells", "rewrite": "老吴认得他的字；左手写得慢，拖到夜里才完"}]}, lesson,
+    )
+    assert longer["told_by"] == {lesson: "左手写得慢，拖到夜里才完"}, "what the line said before is not what was asked for"
+    # Who begins a scene, and where it is, tells the reader nothing.
+    assert _improved(plan, {"changes": [{"problem": 1, "code": "2.place", "rewrite": "值房里头"}]}, lesson)["review"]["findings"]
+
+
 def test_one_change_that_spoils_something_does_not_take_the_others_with_it():
     plan = _plan(scenes=_with(1, CRIME), key_choice="认下日子，搭上自己")
     better = _improved(plan, {"changes": [
