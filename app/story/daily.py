@@ -152,15 +152,26 @@ def _quarters(value: int, unit: str) -> str:
     return f"{said}，合{_count(hours)}个时辰{f'零{_count(rest)}刻' if rest else ''}"
 
 
-def _hours(match: re.Match[str], today: str, moved: int = 0) -> str:
+def _minutes(match: re.Match[str], today: str, moved: int = 0) -> list[int]:
     """The times of the day it falls on, ``moved`` quarters away for a table that is out by that much."""
     start, gap = _start(match["value"]), days_between(match["day"], today)
     if start is None or gap is None:
-        return ""
+        return []
     step = read_number(match["step"]) * (-1 if match["way"] == "前" else 1)
     often = max(1, read_number(match["times"]) if match["times"] else 1)
     first = start + (gap * step + moved) * QUARTER
-    return "、".join(clock_label(hour) for hour in sorted((first + DAY // often * turn) % DAY for turn in range(often)))
+    return sorted((first + DAY // often * turn) % DAY for turn in range(often))
+
+
+def _hours(match: re.Match[str], today: str, moved: int = 0) -> str:
+    return "、".join(clock_label(hour) for hour in _minutes(match, today, moved))
+
+
+def hours_on(text: str, today: str) -> list[tuple[str, list[int]]]:
+    """``(what, the minutes of the day it comes at)`` for everything in ``text`` whose hour moves on from day to day."""
+    return [
+        (match["what"], hours) for match in _HOUR.finditer(text) if _first(today) and (hours := _minutes(match, today))
+    ]
 
 
 def _on(text: str, today: str) -> Iterator[tuple[str, str]]:

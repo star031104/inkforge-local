@@ -91,6 +91,7 @@ def test_what_an_earlier_chapter_told_is_not_taught_again():
     chapter |= {"route": {"reader_learns": lesson}, "plan": {"known_before": [PAST]}}
     assert [task.text for task in reader_tasks(project, 3, chapter)] == ["此事他没跟任何人说过", "宇字塘六十二户盐户出工"]
     text = render_contract(chapter)
+    assert "不用旁白再讲一遍" in text, "what an ending means is a note to the writer, not a line to be written"
     assert "读者要知道：此事他没跟任何人说过；宇字塘六十二户盐户出工" in text and "老梁" not in text
     # The words of one lesson spread over a whole chapter are no lesson.
     project["chapters"][0]["content"] = "六年前的事他不想。\n\n他再核一遍读数。\n\n门外有人晚报了时辰。\n\n二十分钟后老梁没来。"

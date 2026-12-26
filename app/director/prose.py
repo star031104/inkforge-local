@@ -15,7 +15,8 @@ from typing import Any
 
 from app.core.clock import utc_now
 from app.planning.genre_profiles import is_period_setting
-from app.planning.price import main_note
+from app.planning.hours import hour_note
+from app.planning.price import main_note, price_note
 from app.planning.reader_tasks import reader_note, scene_lengths
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.story.authority_text import people_named
@@ -113,6 +114,7 @@ def scene_instruction(
         f"本章分场写作，现在只写第 {number}/{len(scenes)} 场：{scene_beat({**scenes[number - 1], 'tells': ''})}",
         "这一场必须让读者看到人物怎样选择，以及选择带来的结果；不要用概述带过。",
         main_note(scenes, plan or {}, number),
+        price_note(scenes[number - 1]),
         reader,
     ]
     if number > 1:
@@ -131,7 +133,7 @@ def scene_instruction(
         )
         lines.append("章末结果和结尾类型也还没轮到，不要收束全章。")
     else:
-        lines.append("这是最后一场，写到章节合同的章末结果就停。")
+        lines.append("这是最后一场，写到章节合同的章末结果就停：停在一个动作、一句话或者一样东西上，后面不再加一段讲它意味着什么。")
     return "\n".join(line for line in lines if line)
 
 
@@ -678,7 +680,9 @@ def install(ctx: DirectorContext) -> None:
             working = deepcopy(project)
             current = next(item for item in working["chapters"] if item.get("id") == chapter.get("id"))
             current["content"] = written
-            reader = reader_note(project, index, chapter, scenes, number, written)
+            reader = "\n".join(part for part in (
+                reader_note(project, index, chapter, scenes, number, written), hour_note(project, index, scenes[number - 1]),
+            ) if part)
             told = scene_instruction(instruction, scenes, number, written, reader, chapter.get("plan"))
             request = {
                 "project": working, "chapter_id": chapter["id"],

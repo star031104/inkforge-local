@@ -87,6 +87,18 @@ def scene_weight(scene: dict[str, str], number: int, main: int) -> float:
     return 0.6 if PASSING in scene.get("size", "") else 1.0
 
 
+def price_note(scene: dict[str, str]) -> str:
+    """A word to the writer of a scene that costs him something.
+
+    手里就攥住了他一条：潮房书手夜里约人换灯: the plan's own words, read out by
+    the narrator, while nobody on the page has taken hold of anything.
+    """
+    return (
+        "这一场的代价要当场付出来：由对方的一个动作或一句话让读者看出来（收走、记下、点破、开出条件、转身去告诉人），"
+        "或者写他手里真的少了那一样。旁白不出来归纳，计划里写代价的那句话不照抄进正文。"
+    ) if price(scene) else ""
+
+
 def main_note(scenes: list[dict[str, str]], plan: dict[str, Any], number: int) -> str:
     """A word to the writer of the chapter's main scene, and of one that is only a passage."""
     if number == main_scene(scenes, plan):

@@ -63,6 +63,12 @@ def test_the_main_scene_gets_the_room_and_a_passage_is_kept_short():
     assert "重头戏" not in told[2] and "过场" not in told[2]
 
 
+def test_a_price_is_paid_on_the_page_and_not_read_out_by_the_narrator():
+    paid, free = (scene_instruction("照计划写", normalize_scenes(SCENES), number) for number in (2, 3))
+    assert "旁白不出来归纳" in paid and "当场付出来" in paid
+    assert "旁白不出来归纳" not in free, "代价：无 costs nothing"
+
+
 def test_what_a_chapter_cost_is_laid_before_the_next_ones_when_it_was_written():
     plan = _plan([*SCENES, _scene("老吴起疑", cost="老吴扣下了他抄坏的那张纸")])
     text = "他当着同僚认下四十贯，周书办盯着那枚左手印看了半天，记住了。"

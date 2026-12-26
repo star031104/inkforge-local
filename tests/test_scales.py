@@ -6,6 +6,7 @@ import asyncio
 import pytest
 
 from app.planning.model import planning_constraints
+from app.planning.hours import hour_note
 from app.planning.opening import author_block
 from app.planning.scales import _said, settle_scales
 from app.story.authority_text import render_lore
@@ -177,6 +178,16 @@ def test_a_debt_is_set_beside_what_a_days_work_brings():
 def test_only_a_large_debt_whose_coins_are_known_is_counted(table, spec, said):
     lines = work_sums({"production_spec": spec}, table)
     assert said in lines[0] if said else lines == []
+
+
+def test_a_scene_about_what_moves_with_the_days_is_told_its_hour():
+    entry = {"source": SOURCE, "content": f"{daily_line(TIDE)[0]}；{daily_line(GAP)[0]}；{daily_line(ROUND)[0]}"}
+    project = _project(world_entries=[entry], chapters=[{"id": "c1", "story_date": "定波七年八月十四"}])
+    scene = {"when": "八月十四傍晚至夜", "place": "堤上", "want": "看大潮的潮头几时到", "obstacle": "守堤的赶人", "choice": "留下", "outcome": "记下时刻"}
+    note = hour_note(project, 0, scene)
+    assert "“大潮潮头”在辰时正刻（早上）、戌时正刻（天黑以后）" in note and "中间等了多久" in note
+    assert "在午时初刻（中午）、子时初刻（半夜）" in hour_note(project, 0, {**scene, "when": "定波七年八月十八"}), "a scene on a day of its own"
+    assert hour_note(project, 0, {**scene, "want": "找人借钱"}) == "" == hour_note(_project(), 0, scene)
 
 
 def test_two_lines_of_the_table_must_agree_with_each_other():

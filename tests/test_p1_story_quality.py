@@ -22,6 +22,7 @@ from app.story.evidence import resolve_status_quotes
 from app.story.focus import active_guidance, chinese_number, opening_focus
 from app.story.memory import render_thread_agenda, select_thread_agenda
 from app.story.memory_integrity import derive_story_so_far
+from app.story.scales import SOURCE, TITLE
 from app.story.story_digest import arc_ranges, pending_digests, store_digest, valid_digest
 from app.story.temporal_context import chapter_context
 from app.story.thread_ledger import merge_duplicate_threads, new_thread_allowance, same_thread
@@ -351,6 +352,7 @@ def test_a_scene_goes_on_from_the_last_line_and_leaves_the_next_scene_alone():
     first, last = scene_instruction("写好这一章。", SCENES, 1), scene_instruction("写好这一章。", SCENES, len(SCENES))
     assert SCENES[1]["outcome"] in first.split("下一场才轮到的事")[1] and "最后一句接下去" not in first
     assert "最后一句接下去" in last and "下一场才轮到" not in last and "章末结果就停" in last
+    assert "讲它意味着什么" in last and "讲它意味着什么" not in first, "a chapter stops on what happens, not on what it means"
 
 
 def test_a_scene_on_another_day_says_that_time_has_passed():
@@ -382,6 +384,7 @@ def test_director_writes_scene_by_scene_and_stores_the_literary_note(monkeypatch
     project = _three_chapter_project(store)
     project["genre"] = "都市悬疑"
     project["settings"].update(scene_writing=True, rolling_replan=False, dialogue_rehearsal="off", lookback_tools="off")
+    project["world_entries"] = [{"title": TITLE, "source": SOURCE, "content": "县令交人：十月初一在午时初刻，每天往后推一刻"}]
     project = store.save(project["id"], project, reason="settings")
     prompts: list[str] = []
 
@@ -393,7 +396,7 @@ def test_director_writes_scene_by_scene_and_stores_the_literary_note(monkeypatch
     _install_fakes(monkeypatch, lambda: "", structured)
 
     async def plan(_body):
-        return {"goal": "拿到底册", "ending_hook": "证人留下", "scenes": SCENES}
+        return {"goal": "拿到底册", "ending_hook": "证人留下", "scenes": [SCENES[0], {**SCENES[1], "when": "十月初三"}]}
 
     asked: list[dict] = []
 
@@ -413,6 +416,7 @@ def test_director_writes_scene_by_scene_and_stores_the_literary_note(monkeypatch
     assert len(prompts) == 6 and not any(item.get("enable_thinking") for item in asked)
     assert "现在只写第 1/2 场" in prompts[0] and "现在只写第 2/2 场" in prompts[1]
     assert "第一次落笔" in prompts[1]
+    assert "“县令交人”在午时两刻（中午）" in prompts[1] and "县令交人" not in prompts[0]
     chapters = store.get(project["id"])["chapters"]
     assert "第一次落笔" in chapters[0]["content"] and "第二次落笔" in chapters[0]["content"]
     assert all(item["literary_review"]["scores"]["character"] == 3 for item in chapters)
