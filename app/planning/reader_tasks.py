@@ -303,15 +303,20 @@ def scene_lengths(
 
 
 def _let_slip(project: dict[str, Any], chapter: dict[str, Any], scenes: list[dict[str, str]], number: int) -> list[str]:
-    """What people with something to hide let slip in scene ``number``, the first one they are in."""
+    """What people with something to hide let slip in scene ``number``, the first one they are in.
+
+    He is in a scene where he does something, not where somebody means to ask him.
+    """
     plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
     cast = {names[0]: names for person in project.get("characters", []) or [] if (names := names_of(person))}
-    beats, found = [scene_beat(scene) for scene in scenes], []
-    for line in map(str, plan.get("unspoken") or []):
-        names = cast.get(line.partition(FIRST_MEETING)[0], [])
-        if number == next((place for place, beat in enumerate(beats, start=1) if any(name in beat for name in names)), 1):
-            found.append(line)
-    return found
+    acts = ["\n".join(str(scene.get(key, "") or "") for key in ("obstacle", "choice", "outcome")) for scene in scenes]
+    places = [*enumerate(acts, start=1), *enumerate(map(scene_beat, scenes), start=1)]
+    return [
+        line for line in map(str, plan.get("unspoken") or [])
+        if number == next((
+            place for place, text in places if any(name in text for name in cast.get(line.partition(FIRST_MEETING)[0], []))
+        ), 1)
+    ]
 
 
 def reader_note(

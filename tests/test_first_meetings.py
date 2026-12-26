@@ -88,6 +88,9 @@ def test_the_chapter_owes_the_sign_and_the_scene_they_meet_in_is_told():
     assert SIGN in task["text"] and HIDES[:12] not in render_contract(chapter) and "缘故不写" in render_contract(chapter)
     told = [SIGN in reader_note(project, 0, chapter, PLAN["scenes"], number) for number in (1, 2, 3)]
     assert told == [False, True, False], "once, where he first sees him"
+    asks_the_way = [{**PLAN["scenes"][0], "want": "打听崔守拙今天在不在台上"}, *PLAN["scenes"][1:]]
+    chapter["plan"]["scenes"] = asks_the_way
+    assert [SIGN in reader_note(project, 0, chapter, asks_the_way, number) for number in (1, 2, 3)] == told, "asked for is not met"
 
 
 def test_he_rehearses_with_it():
