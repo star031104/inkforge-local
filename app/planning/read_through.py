@@ -85,6 +85,8 @@ class Reading:
     secrets: tuple[dict[str, Any], ...] = ()
     # What the program has to say against a plan, in words; without it a refusal cannot say what was wrong.
     complaints: Callable[[list[dict[str, Any]]], list[str]] | None = None
+    # What the program itself asks of the plan when it is told to a listener.
+    asks: Callable[[list[dict[str, Any]]], list[dict[str, str]]] | None = None
     # Filled while reading: the other name of a minor person, and the one that stays.
     renamed: dict[str, str] = field(default_factory=dict)
     # Filled while reading: how often one check has refused to have one line changed.

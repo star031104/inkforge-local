@@ -9,7 +9,8 @@ The reader of the book asks at once, and the outline has been asked in the
 same way before its volumes were laid out.  So every volume is told to a
 listener as well: he plays each chapter through and asks what became of it,
 and a second call, in the author's place, writes the answer into the chapter
-where it happens.
+where it happens.  What the program itself asks (``own_questions``) is put to
+the author along with it.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
-from app.planning.doubts import chapter_of
+from app.planning.doubts import Row, chapter_of
 from app.planning.plan_questions import (
     ANSWERS_SCHEMA,
     QUESTIONS_SCHEMA,
@@ -33,15 +34,18 @@ from app.planning.plan_questions import (
 from app.planning.prompts import DIRECTOR_CHAPTER_ANSWERS_PROMPT, DIRECTOR_CHAPTER_QUESTIONS_PROMPT
 from app.planning.read_through import Reading, correct_lines, listed_rows, reading_context, with_line
 from app.story.core_facts import authors_words
+from app.story.evidence import verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 QUESTIONS, ROUNDS = 8, 2
 # Answers the program could not write in are asked for once more, next to what the listener finds the second time.
 UNANSWERED = 4
+# Questions of the program on top of his.
+MORE = 3
 _QUESTION, _ANSWER = QUESTIONS_SCHEMA["properties"]["questions"]["items"], ANSWERS_SCHEMA["properties"]["answers"]["items"]
 HEARD_SCHEMA = object_schema({"questions": {"type": "array", "maxItems": QUESTIONS, "items": _QUESTION}})
-TOLD_SCHEMA = object_schema({"answers": {"type": "array", "maxItems": QUESTIONS + UNANSWERED, "items": _ANSWER}})
+TOLD_SCHEMA = object_schema({"answers": {"type": "array", "maxItems": QUESTIONS + UNANSWERED + MORE, "items": _ANSWER}})
 
 
 def told_once(edits: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -75,6 +79,24 @@ def write_in(
     return correct_lines(items, reading, edits)
 
 
+def _open_still(
+    question: dict[str, str], answer: dict[str, Any], rows: list[Row], taken: list[dict[str, str]], left: list[str]
+) -> str:
+    """Why a question has to be put again; ``""`` when the plan answers it now.
+
+    One of the program's own is answered in the line it is about and nowhere
+    else.  The aim of the volume says that the tide comes at noon, and that is
+    no chapter: the reader never sees it.
+    """
+    if left and not taken:
+        return f"上一次的答复没有写进去：{'；'.join(left[:2])}"
+    where, said = question.get("within"), str(answer.get("settled", "") or "").strip()
+    if not where or any(edit["code"] == where for edit in taken):
+        return ""
+    stands = bool(said) and any(code == where and verify_quote(text, said, 0.75)["verified"] for code, _label, text in rows)
+    return "" if stands else "上一次答了，这一章的“事件”里却找不到写明它的那半句，读者在书里看不到；把它写进去"
+
+
 async def question_chapters(
     project: dict[str, Any], items: list[dict[str, Any]], reading: Reading, completion: Completion
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -86,7 +108,8 @@ async def question_chapters(
     aims = f"\n\n【这一卷要达到的目标】\n{reading.aims}" if reading.aims else ""
     notes: list[str] = []
     before: list[str] = []
-    again: list[dict[str, str]] = []
+    # The program's own questions are open from the beginning.
+    again = [item for item in (reading.asks(items) if reading.asks else []) if chapter_of(item["code"]) not in reading.kept]
     for _round in range(ROUNDS):
         rows = [row for row in reading.rows(items) if chapter_of(row[0]) not in reading.kept]
         if not rows:
@@ -115,14 +138,16 @@ async def question_chapters(
         except Exception as exc:  # noqa: BLE001 - a volume nobody has asked about is still a volume
             notes.append(f"没有人把{reading.what}从头听一遍：{str(exc)[:120]}")
             break
-        changed, again = 0, []
-        for question, answer in numbered_answers(raw, questions):
+        answers, changed = numbered_answers(raw, questions), 0
+        again = [question for question in again if all(question is not asked for asked, _answer in answers)]
+        for question, answer in answers:
             reply = str(answer.get("answer", "") or "").strip()
             edits = told_once(answering_edits(answer, question, rows, told, author))
             items, taken, left = write_in(items, reading, edits)
-            again += [{**question, "why": f"上一次的答复没有写进去：{'；'.join(left[:2])}"}] if left and not taken else []
+            why = _open_still(question, answer, rows, taken, left)
+            again += [{**question, "why": why}] if why else []
             said = reply or str(answer.get("settled", "") or "").strip()
-            before.append(f"问：{question['ask']}" + (f"答：{said}" if taken or not left else "（答复还没有写进去，先不用再问）"))
+            before.append(f"问：{question['ask']}" + ("（答复还没有写进去，先不用再问）" if why else f"答：{said}"))
             if taken:
                 changed += 1
                 notes.append(f"听众追问“{question['ask'][:60]}”，写进{reading.what} {len(taken)} 处：{reply[:90]}")

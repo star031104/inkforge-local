@@ -38,6 +38,7 @@ from app.planning.long_work import work_duties, work_step
 from app.planning.first_page import opening_duty
 from app.planning.milestones import GOAL_DUTY, unplaced_goals
 from app.planning.opening import author_block
+from app.planning.own_questions import own_questions
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
 from app.planning.read_through import Reading, dated_before, read_through
 from app.planning.reveals import (
@@ -558,7 +559,7 @@ def sheet_reading(
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in laid if item["number"] in kept),
         ) if part),
         earlier=tuple(against["scenes"]), kept=kept, past=dated_before(project, volume), aims=volume_aims(volume),
-        secrets=still_secret(sheet, start, end),
+        secrets=still_secret(sheet, start, end), asks=own_questions(project, duties, finale, end if against["final"] else 0),
     )
 
 
