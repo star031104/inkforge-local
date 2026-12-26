@@ -15,11 +15,13 @@ def test_what_is_missing_is_no_income():
 
 def test_a_sum_that_was_never_earned_is_asked_about():
     [doubt] = unearned(PLAN)
-    assert "第 15 章要还清四十贯" in doubt and "第5章十七贯" in doubt
+    assert "第 15 章写到还清、凑齐四十贯" in doubt and "第5章十七贯" in doubt
+    [doubt] = unearned({**PLAN, 9: "廖三问他凑齐四十贯没有。"})  # talk about it is no payment, the reader sees both
+    assert "第 9、15 章写到" in doubt
     assert not unearned({**PLAN, 12: "塘房补发核账的工钱，二十三贯当面点清。"})
     assert not unearned({1: "他还清四十贯，转身出了城。"})  # nothing before the first chapter to add up
     rows = route_rows([{"number": number, "goal": text} for number, text in PLAN.items()])
-    assert any("还清四十贯" in item for item in program_doubts(rows, {}, [], set()))
+    assert any("凑齐四十贯" in item for item in program_doubts(rows, {}, [], set()))
 
 
 def test_a_deadline_nobody_wrote_about_is_pointed_out():

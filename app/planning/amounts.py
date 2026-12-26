@@ -28,23 +28,25 @@ def amounts(text: str) -> list[tuple[int, str, str]]:
 
 
 def unearned(chapters: dict[int, str], limit: int = 2) -> list[str]:
-    """Chapters that pay a sum the chapters before them do not add up to."""
-    doubts: list[str] = []
-    seen: set[tuple[int, str]] = set()
+    """Sums that are paid although all the chapters together do not bring them in."""
+    paid: dict[tuple[int, str], list[tuple[int, str]]] = {}
     # Each sum once, where it is first named: 十七贯 in three chapters is one income.
-    came_in: dict[tuple[int, str], str] = {}
+    came_in: dict[tuple[int, str], tuple[int, str]] = {}
     for number, text in sorted(chapters.items()):
         for clause in _CLAUSE.findall(text):
-            paid = _PAID.search(clause)
-            for count, unit, said in amounts(clause) if paid and came_in else []:
-                earned = {value: where for (value, kind), where in came_in.items() if kind == unit and value != count}
-                if (count, unit) in seen or sum(earned) >= count:
-                    continue
-                seen.add((count, unit))
-                doubts.append(
-                    f"第 {number} 章要{paid[0]}{said}；前面各章写明的进账：{'、'.join(earned.values()) or '一笔也没有'}。"
-                    "加起来不够，就在前面合适的章里写明从哪里来、每次得了多少，或者把这一章改成交不齐时怎么办"
-                )
+            for count, unit, said in amounts(clause) if _PAID.search(clause) else []:
+                paid.setdefault((count, unit), []).append((number, said))
         for count, unit, said in amounts(text):
-            came_in.setdefault((count, unit), f"第{number}章{said}")
+            came_in.setdefault((count, unit), (number, said))
+    doubts = []
+    for (count, unit), places in paid.items():
+        last, said = places[-1]
+        earned = {value: row for (value, kind), row in came_in.items() if kind == unit and value != count and row[0] <= last}
+        if last == min(chapters) or sum(earned) >= count:
+            continue
+        doubts.append(
+            f"第 {'、'.join(str(number) for number in dict.fromkeys(place[0] for place in places))} 章写到还清、凑齐{said}，"
+            f"到那时各章写明的进账：{'、'.join(f'第{number}章{written}' for number, written in earned.values()) or '一笔也没有'}。"
+            "加起来不够，就在交的那一章前面写明从哪里来、每次得了多少，或者改成交不齐时怎么办"
+        )
     return doubts[:limit]
