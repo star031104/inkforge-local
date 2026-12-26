@@ -13,7 +13,9 @@ receives each chapter's summary plus its first and last ``EXCERPT_CHARS``
 characters, shrunk further when the window is small.
 
 Reports are stored at ``project["volume_reviews"][volume_id]`` with the draft
-hash of every chapter so a later edit marks the report stale.
+hash of every chapter so a later edit marks the report stale.  What the volume
+kept repeating and who stepped out of character goes to whoever plans the
+chapters of the next one (:func:`volume_advice`).
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ from typing import Any, Awaitable, Callable
 from app.review.editorial_workflow import enqueue_repair, ensure_repair_queue, issue_key
 from app.story.evidence import draft_hash
 from app.llm.providers import is_local_endpoint, settings_for_workload
+from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 
 SOURCE = "整卷回顾"
 FULL_TEXT_CHAR_CAP = 200_000
@@ -35,6 +38,8 @@ PLAN_STATUSES = ("delivered", "partial", "missing")
 PRIORITIES = ("high", "medium", "low")
 DUPLICATE_RATIO = 0.75
 MAX_TASKS = 30
+# Lines of a finished volume's review that the next one is planned with.
+ADVICE = 4
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -460,6 +465,26 @@ def public_entry(project: dict[str, Any], volume_id: str) -> dict[str, Any] | No
     return {**entry, "stale": is_stale(project, volume_id, entry), "repair_statuses": repair_statuses(project, entry)}
 
 
+def _where(numbers: list[int]) -> str:
+    return f"（第{'、'.join(map(str, numbers))}章）" if numbers else ""
+
+
+def volume_advice(project: dict[str, Any], index: int) -> str:
+    """What the review of the volume before chapter ``index + 1`` wants the next one to do otherwise; ``""`` without one.
+
+    Somebody had read fifteen chapters in one go and written down which scene
+    came back four times and who no longer spoke like himself.  It went into a
+    list for the author, and the next fifteen chapters were planned without it.
+    """
+    volumes = [item for item in project.get("planning", {}).get("volumes", []) or [] if isinstance(item, dict)]
+    ended = max((item for item in volumes if 0 < (_int(item.get("chapter_end")) or 0) <= index), key=lambda item: item["chapter_end"], default={})
+    entry = (project.get("volume_reviews") or {}).get(str(ended.get("id", "")))
+    report = entry.get("report") if isinstance(entry, dict) and isinstance(entry.get("report"), dict) else {}
+    lines = [f"- 反复用过：{item['pattern']}{_where(item['chapters'])}" for item in report.get("repetitions", [])[:ADVICE]]
+    lines += [f"- {item['character']}走了样：{item['issue']}{_where(item['chapters'])}" for item in report.get("character_drift", [])[:ADVICE]]
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
@@ -495,6 +520,7 @@ async def run_volume_review(
         validate=make_validator(numbers),
         workload="critic",
         schema=VOLUME_REVIEW_SCHEMA,
+        think=CHECK, think_tokens=LONG_READ_TOKENS,
     )
     report = normalize_report(raw, numbers)
     report["repair_tasks"] = enqueue_review_tasks(project, report["repair_tasks"], str(volume.get("title", "")))

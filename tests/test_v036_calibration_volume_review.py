@@ -28,7 +28,9 @@ from app.story.evidence import (
     stable_audit_result,
 )
 from app.review import focused_critics
+from app.planning.service import build_planning_handlers
 from app.writing.craft_settings import craft_setting
+from app.writing.requests import ChapterActionRequest
 from app.review.volume_review import (
     SOURCE,
     VOLUME_REVIEW_PROMPT,
@@ -38,6 +40,7 @@ from app.review.volume_review import (
     make_validator,
     normalize_report,
     run_volume_review,
+    volume_advice,
 )
 from tests.test_round3_runtime_director import BODY, _install_fakes, _start, _three_chapter_project
 
@@ -360,6 +363,31 @@ def test_run_volume_review_queues_tasks_dedupes_and_marks_stale(store):
     # Editing a chapter makes the stored report stale.
     project["chapters"][0]["content"] += "新增一段。"
     assert is_stale(project, "volume-1")
+
+
+def test_the_next_volume_is_planned_with_what_the_last_one_overdid(store):
+    """The review went into a list for the author, and the next chapters were planned without it."""
+    project, asked = _volume_project(store), []
+
+    async def completion(settings, messages, **kwargs):
+        asked.append((messages[-1]["content"], kwargs))
+        if "整卷回顾 JSON" in messages[-1]["content"]:
+            return REPORT, []
+        raise ValueError("模型没有回答")
+
+    run(run_volume_review(project, "volume-1", completion=completion))
+    assert asked[0][1]["think"] and volume_advice(project, 2) == "", "the volume is not over yet"
+    told = volume_advice(project, 3)
+    assert told == "- 反复用过：反复核对纸纹墨迹（第1、2章）\n- 许澄走了样：突然冒进（第3章）" == volume_advice(project, 5)
+    project["chapters"].append({"id": "ch-4", "title": "新的一卷", "content": "", "summary": "", "route": {"goal": "许澄出海"}})
+    handlers = build_planning_handlers(
+        find_chapter_callback=lambda book, chapter_id: next((place, item) for place, item in enumerate(book["chapters"]) if item["id"] == chapter_id),
+        indexed_retrieval_callback=lambda *_args: [], structured_completion_callback=completion,
+    )
+    for chapter_id in ("ch-4", "ch-3"):
+        run(handlers.chapter_plan(ChapterActionRequest(project=project, chapter_id=chapter_id, instruction="")))
+    plans = [text for text, _options in asked if "【怎么收尾】" in text]
+    assert told in plans[0] and "通读全卷的意见" not in plans[-1]
 
 
 def test_rebuild_queue_keeps_volume_review_tasks_on_locked_chapters(store):

@@ -46,6 +46,7 @@ from app.story.retrieval import render_memories, retrieve_memories
 from app.story.story_digest import render_story_digest
 from app.story.thread_ledger import open_threads
 from app.review.literary_review import literary_advice
+from app.review.volume_review import volume_advice
 from app.writing.craft_study import render_structure_hints
 from app.writing.craft_settings import craft_setting
 from app.planning.beats import (
@@ -262,6 +263,7 @@ def build_planning_handlers(
     {closing_note(project, index) or '停在这一章新发生的事上。'}
     【读者读完上一章的意见（说的毛病本章不要再犯；出的主意只作参考，和路线、事实冲突就不用）】
     {literary_advice(project, index) or '（暂无）'}
+    {f"【上一卷写完以后通读全卷的意见（反复用过的场面和写法，这一卷换一种；人物照他的卡写）】{chr(10)}{told}" if (told := volume_advice(project, index)) else ''}
     【前面几章付出的代价、落下的把柄（该有人来讨、来用；已经有了下文的不再提）】
     {render_owed(project, index) or '（暂无）'}
     {meeting_note(project, index, scene_text)}
