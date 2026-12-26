@@ -9,6 +9,7 @@ from typing import Any
 from app.core.clock import utc_now
 from app.review.editorial_workflow import incomplete_memory_stages, sync_memory_repair
 from app.story.cast import card_name, card_names, cast_names, names_of, use_card_names
+from app.story.epistemics import claim_heard_by
 from app.story.evidence import verify_quote
 from app.story.knowledge import project_accepted_memory_to_knowledge
 from app.review.manuscript_quality import refresh_learned_fatigue
@@ -387,7 +388,7 @@ def _apply_director_memory(
                     else "confirmed"
                 ),
                 "visibility": str(item.get("visibility", "objective"))[:40],
-                "known_by": [],
+                "known_by": claim_heard_by(project.get("characters"), str(item["text"])),
                 "reader_known": True,
                 "author_only": False,
                 "evidence": evidence,
@@ -811,7 +812,8 @@ def _store_review_facts(
             "source_chapter_title": chapter.get("title", ""),
             "valid_from_chapter": number, "valid_until_chapter": 0,
             "confidence": "suspected", "visibility": str(item.get("visibility", "objective"))[:40],
-            "known_by": [], "reader_known": True, "author_only": False,
+            "known_by": claim_heard_by(project.get("characters"), str(item["text"])),
+            "reader_known": True, "author_only": False,
             "evidence": evidence, "evidence_verified": True,
             "source_type": "memory_repair", "supersedes_id": "",
         }

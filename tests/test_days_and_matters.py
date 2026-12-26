@@ -47,6 +47,15 @@ def test_dates_are_found_with_their_place_and_counted_on():
     assert later_day("冬月廿九", 3) == "腊月初二" and later_day("十一月廿九", 3) == "十二月初二"
 
 
+@pytest.mark.parametrize("text, day, written", [
+    ("六月三十一早，他堵在门口", 30, "六月三十"), ("五月初十一大早就到了", 10, "五月初十"), ("六月三十一夜没合眼", 30, "六月三十"),
+    ("五月三十一日上午", 31, "五月三十一日"), ("六月二十一早", 21, "六月二十一"), ("五月十一早", 11, "五月十一"),
+])
+def test_the_morning_after_the_day_is_not_part_of_its_number(text, day, written):
+    (found, start, end), = find_dates(text)
+    assert (found.day, text[start:end]) == (day, written)
+
+
 def test_a_period_has_a_first_and_a_last_day():
     assert days_outside("定波七年七月二十", "八月初") == -11 and days_outside("八月初五", "八月初") == 0
     assert days_outside("八月十三", "八月初") == 3 and days_outside("不明", "八月初") is None
@@ -139,6 +148,16 @@ def test_matters_keep_their_code_their_day_and_their_progress():
     assert "数到第 3，照每天都算，今天是第 14" in lines and "抄四月的旧簿" not in lines
     assert "已经过期" not in render_matters(project, 5, "定波七年六月十五"), "chapter 6 does not see its own result"
     assert open_matters(project, 25) and all(item.get("due") for item in open_matters(project, 25)), "quiet ones drop out"
+
+
+def test_who_waits_is_named_once_and_nobody_waits_for_himself():
+    memory: dict = {}
+    chapter = _chapter(3, "定波七年六月初一", "他答应去问陶料的事。他自己也想查清那块牌。")
+    _settle(memory, chapter, 3,
+            {"what": "问陶料何时拨", "who": "孟川来办", "to": "钟四娘在等", "evidence": "他答应去问陶料的事"},
+            {"what": "查清那块牌", "who": "孟川", "to": "孟川在等", "evidence": "他自己也想查清那块牌"})
+    lines = render_matters(_project([chapter, chapter, chapter, _chapter(4, "定波七年六月初二")], memory=memory), 3, "定波七年六月初二")
+    assert "定下；孟川来办，钟四娘在等）" in lines and "查清那块牌（第3章，定波七年六月初一定下；孟川来办）" in lines
 
 
 def test_only_nights_and_days_count_on_by_themselves():

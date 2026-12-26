@@ -8,10 +8,11 @@ the end instead of the middle of a card.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from app.story.continuity_state import INJURY_STATE_LABELS, injury_states, render_items
-from app.story.epistemics import _active_character_names, pick_ledger
+from app.story.epistemics import CLAIMS_LABEL, _active_character_names, claims_of, pick_ledger
 from app.story.lore import activate_lore
 from app.story.matters import render_reckoning
 from app.story.memory import relevance
@@ -49,7 +50,8 @@ def _first_mention(character: dict[str, Any], text: str) -> int:
 
 
 def character_card(
-    character: dict[str, Any], chapter_number: int = 0, *, secrets: bool = False, scene_text: str = ""
+    character: dict[str, Any], chapter_number: int = 0, *, secrets: bool = False, scene_text: str = "",
+    claims: Sequence[str] = (),
 ) -> str:
     """One full card.  State saved by a later chapter is left out and said so."""
     lines = [f"【{_text(character.get('name'), 24)}】{_text(character.get('role'), 80)}"]
@@ -90,6 +92,8 @@ def character_card(
             + ("，只是猜测）" if str(item.get("certainty", "")) == "suspected" else "）")
             for item in ledger
         ))
+    if claims:
+        lines.append(f"{CLAIMS_LABEL}：" + "；".join(claims))
     return "\n".join(lines)
 
 
@@ -116,7 +120,10 @@ def render_people(
     room = limit - min(sum(len(line) + 1 for line in lines), limit // 4)
     cards: list[str] = []
     for item in present:
-        card = character_card(item, chapter_number, secrets=secrets, scene_text=scene_text)
+        card = character_card(
+            item, chapter_number, secrets=secrets, scene_text=scene_text,
+            claims=claims_of(project.get("memory", {}), item, chapter_number or None, scene_text),
+        )
         if len(card) > room:
             lines.insert(0, character_line(item))
             continue

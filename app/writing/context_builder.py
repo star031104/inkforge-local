@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,7 +51,7 @@ from app.writing.skills import (
 )
 from app.writing.workspace import preference_context, scene_context
 from app.writing.worn_words import worn_words_note
-from app.story.epistemics import _active_character_names, pick_ledger, render_epistemic_context
+from app.story.epistemics import CLAIMS_LABEL, _active_character_names, claims_of, pick_ledger, render_epistemic_context
 from app.writing.prompts import PROMPT_CONTEXT_SCHEMA_VERSION, PROSE_PROMPT_VERSION, SYSTEM_PROMPT
 
 
@@ -334,7 +335,7 @@ def _pov_name(project: dict[str, Any], plan: dict[str, Any]) -> str:
 
 def _character_core(
     character: dict[str, Any], current_chapter_number: int | None = None,
-    query: str = "", pov: bool = False,
+    query: str = "", pov: bool = False, claims: Sequence[str] = (),
 ) -> str:
     name = str(character.get("name", "")).strip()
     secret = str(character.get("secrets", "") or "").strip() if pov else ""
@@ -376,7 +377,8 @@ def _character_core(
         f"所在位置：{character.get('location', '')}\n"
         f"开篇/人工维护的知情边界：{character.get('knowledge_baseline', character.get('knowledge', ''))}\n"
         f"有来源的新增知情：{ledger_text}\n"
-        f"携带物品：{character.get('items', '')}\n"
+        + (f"{CLAIMS_LABEL}：{'；'.join(claims)}\n" if claims else "")
+        + f"携带物品：{character.get('items', '')}\n"
         f"当前情绪：{character.get('emotion', '')}\n"
         f"语言指纹：{character.get('voice', '')}"
     )
@@ -394,7 +396,8 @@ def _character_context(
         name = str(char.get("name", "")).strip()
         if not name or not char.get("active", True):
             continue
-        text = _character_core(char, current_chapter_number, query, pov=name == pov_name)
+        claims = claims_of(project.get("memory", {}), char, current_chapter_number, query)
+        text = _character_core(char, current_chapter_number, query, pov=name == pov_name, claims=claims)
         boost = importance_scores.get(str(char.get("importance", "supporting")), 2.0)
         if name in active_names:
             boost += 20.0

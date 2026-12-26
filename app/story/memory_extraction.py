@@ -87,10 +87,11 @@ continuity_notes 多数章节是空数组。正文没交代的、留到后面再
   "facts":[{{"text":"以后必须保持一致的原子事实，不超过45字","tags":["人物或地点"],"importance":1,"confidence":"confirmed或suspected","visibility":"objective/private/rumor","evidence":"正文连续原句8-30字","supersedes_id":"若替代旧事实则填旧事实ID"}}],
   "description_updates":[{{"character":"人物名","aspect":"外貌/动作/情绪/环境意象","phrase":"本章已用、后续不宜机械复述的显著描写，8-30字"}}]
 }}
-facts 最多{facts}项，description_updates 最多{descriptions}项；importance 为 1-5。""",
-        caps={"facts": 6, "descriptions": 4},
+facts 最多{facts}项，description_updates 最多{descriptions}项；importance 为 1-5。
+有人亲口说起自己或别人的来历、年份、职务、经没经手过哪件事、人在哪里，真话谎话都要记，各占一项，text 写成“谁对谁说：……”，照他的原意写，不改成客观事实；importance 写 4，visibility 写 private，tags 写上说的人、听的人和说到的人。以后有人问起，他得答得和这一次一样。""",
+        caps={"facts": 8, "descriptions": 4},
         state_keys=("facts",),
-        max_tokens=1500,
+        max_tokens=1700,
     ),
     MemoryStage(
         name="characters",
@@ -156,7 +157,7 @@ item_updates 最多{items}项，injury_updates 最多{injuries}项；只写本�
         label="期限与没办完的事",
         fields=("matters",),
         schema="""{{
-  "matters":[{{"id":"输入里已有的事照抄编号，例如 K2；新的事留空","what":"什么事，不超过25字；已有的事沿用旧说法","who":"谁要办","to":"谁定的，或者谁在等","days":0,"due":"正文写明的到期日，例如 九月初一；没写日子就留空","progress":"章末办到哪一步，写出数量，例如 二十箱搬了十二箱、修到第三段","count":0,"status":"open/done/dropped/same","evidence":"正文连续原句8-30字"}}]
+  "matters":[{{"id":"输入里已有的事照抄编号，例如 K2；新的事留空","what":"什么事，不超过25字；已有的事沿用旧说法","who":"要办的人，只写人名","to":"定下这件事或者在等结果的人，只写人名","days":0,"due":"正文写明的到期日，例如 九月初一；没写日子就留空","progress":"章末办到哪一步，写出数量，例如 二十箱搬了十二箱、修到第三段","count":0,"status":"open/done/dropped/same","evidence":"正文连续原句8-30字"}}]
 }}
 只记三类事：
 1. 有期限的：谁限谁几日之内办成什么，约好哪一天来。正文写几日就填 days（三日之内填 3），写了哪一天就填 due。

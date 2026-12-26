@@ -175,9 +175,9 @@ def matter_line(item: dict[str, Any], today: str) -> str:
     where = f"第{item.get('set_chapter') or item.get('chapter_number')}章"
     if item.get("set_date"):
         where += f"，{item['set_date']}定下"
-    people = "，".join(part for part in (
-        f"{item['who']}来办" if item.get("who") else "", f"{item['to']}在等" if item.get("to") else ""
-    ) if part)
+    # The answer to 谁在等 is often 钟四娘在等 already, and somebody does not wait for himself.
+    who, to = (str(item.get(key) or "").removesuffix(ending) for key, ending in (("who", "来办"), ("to", "在等")))
+    people = "，".join(part for part in (f"{who}来办" if who else "", f"{to}在等" if to and to != who else "") if part)
     parts = [f"{item.get('what')}（{where}{'；' + people if people else ''}）"]
     if due := _due_text(str(item.get("due", "") or ""), today, str(item.get("date", "") or "")):
         parts.append(due)

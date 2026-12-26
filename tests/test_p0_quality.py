@@ -144,14 +144,14 @@ def test_staged_memory_halves_caps_after_truncation_and_tolerates_optional_failu
     async def fake(settings, messages, **kwargs):
         instruction = messages[-1]["content"]
         seen.append(instruction)
-        if "原子事实" in instruction and "facts 最多6项" in instruction:
+        if "原子事实" in instruction and "facts 最多8项" in instruction:
             raise ValueError("模型返回的 JSON 未闭合，通常是输出被截断，请重试")
         if "人物关系" in instruction:
             raise ValueError("模型返回的 JSON 未闭合")
         return _full_memory(), []
 
     result = asyncio.run(extract_staged_memory({}, "S", {}, completion=fake))
-    assert any("facts 最多3项" in item for item in seen)
+    assert any("facts 最多4项" in item for item in seen)
     assert any("减半" in item for item in result["warnings"])
     assert result["memory_mode"] == "staged_partial"
     assert result["relationship_updates"] == []

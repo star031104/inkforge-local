@@ -25,6 +25,9 @@ _ISO = re.compile(r"(?P<year>\d{4})[-/.](?P<month>\d{1,2})[-/.](?P<day>\d{1,2})"
 _MONTHS = {"正": 1, "冬": 11, "腊": 12}
 _PARTS = {"初": 3, "上": 5, "中": 15, "下": 25, "末": 29, "底": 29}
 _PART_DAYS = {"初": (1, 10), "上": (1, 10), "中": (11, 20), "下": (21, 30), "末": (25, 30), "底": (25, 30)}
+# 六月三十一早 is the morning of the thirtieth: no month of that calendar has a thirty-first,
+# and 初 never stands before eleven.
+_ONE_MORNING = re.compile(r"(?:三十|初十)一(?=[早大清夜整直到过])")
 _DAY_WORDS = (
     "初一 初二 初三 初四 初五 初六 初七 初八 初九 初十 十一 十二 十三 十四 十五 十六 十七 十八 十九 二十 "
     "廿一 廿二 廿三 廿四 廿五 廿六 廿七 廿八 廿九 三十"
@@ -84,13 +87,16 @@ def find_dates(text: Any) -> list[tuple[StoryDate, int, int]]:
             continue
         year_text = match.group("year")
         year = 1 if year_text == "元" else _number(year_text) if year_text else None
-        day = _number(match.group("day")) if match.group("day") else 0
+        written, end = match.group("day") or "", match.end()
+        if written and _ONE_MORNING.match(source, match.start("day")):
+            written, end = written[:2], match.start("day") + 2
+        day = _number(written)
         part = (match.group("part") or "").removeprefix("月")[:1]
         exact = 1 <= day <= 31
         if not exact:
             day = _PARTS.get(part, 15)
         first, last = (day, day) if exact else _PART_DAYS.get(part, (1, 30))
-        found.append((StoryDate(month, day, year, match.group("era") or "", exact, first, last), *match.span()))
+        found.append((StoryDate(month, day, year, match.group("era") or "", exact, first, last), match.start(), end))
     return sorted(found, key=lambda row: row[1])
 
 

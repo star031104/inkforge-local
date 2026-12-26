@@ -4,10 +4,17 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.story.cast import names_of
 from app.story.memory import lexical_similarity, relevance
 
 LIMITED_POV = {"first", "third_limited"}
 _HIDING = re.compile(r"隐瞒|瞒着|瞒住|没有告诉|未告诉|没告诉|不知|未察觉|没有察觉|不敢告诉")
+# The extraction books what somebody says of where he comes from as 谁对谁说：……
+_SAID = re.compile(r"(?:当面|亲口|又|也)?[对向跟和同](?P<to>[^，。；：:“”]{1,16}?)(?:说过|说|讲|称|承认)[：:]")
+# Who speaks and who listens stands at the very beginning.
+CLAIM_HEAD = 32
+CLAIMS = 5
+CLAIMS_LABEL = "亲口说过的来历（真话谎话都算，再提起时要和那次说得一样）"
 
 
 def pick_ledger(entries: list[Any], query: str, limit: int = 16) -> list[Any]:
@@ -29,11 +36,34 @@ def pick_ledger(entries: list[Any], query: str, limit: int = 16) -> list[Any]:
     return [older[index] for index in chosen] + entries[-recent:]
 
 
-def _names(character: dict[str, Any]) -> list[str]:
-    aliases = character.get("aliases", [])
-    if isinstance(aliases, str):
-        aliases = re.split(r"[,，\n]", aliases)
-    return [name for name in (str(character.get("name", "")).strip(), *(str(item).strip() for item in aliases)) if name]
+def claim_heard_by(characters: list[Any] | None, text: str) -> list[str]:
+    """Everybody of the cast who said or was told a memory of the shape 甲对乙说：……"""
+    said = _SAID.search(text[:CLAIM_HEAD])
+    if said is None:
+        return []
+    return [
+        names[0] for character in characters or []
+        if (names := names_of(character)) and any(name in text[: said.end()] for name in names)
+    ]
+
+
+def claims_of(
+    memory: dict[str, Any], character: dict[str, Any], before_number: int | None, query: str = "", limit: int = CLAIMS
+) -> list[str]:
+    """What this person has said of his own or somebody else's past, true or not.
+
+    A clerk who told the inspector he came in May must not find his own name in a
+    register of three years ago, and a lie told once has to be told the same way after.
+    """
+    names, found = names_of(character), []
+    for fact in memory.get("facts") or []:
+        if not isinstance(fact, dict) or fact.get("active", True) is False:
+            continue
+        number, text = int(fact.get("valid_from_chapter") or 0), str(fact.get("text") or "").strip()
+        said = _SAID.search(text[:CLAIM_HEAD])
+        if said and any(name in text[: said.start()] for name in names) and (before_number is None or number < before_number):
+            found.append(f"{text}（第{number}章）" if number else text)
+    return pick_ledger(found, query, limit)
 
 
 def knows_fact(
@@ -45,7 +75,7 @@ def knows_fact(
     or already know the same thing in other words.
     """
     text = str(fact.get("text", "")).strip()
-    names = _names(character)
+    names = names_of(character)
     if any(name in [str(value) for value in fact.get("known_by", [])] for name in names):
         return True
     if fact.get("author_only", False):
