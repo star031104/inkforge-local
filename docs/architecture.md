@@ -305,3 +305,4 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 126. 人物明白、断定一件事，要写他凭什么（节拍、路线、章节计划、写前核对、定稿修改各有一条）：凭的东西不够，只写起了疑心。写前核对改这种句子时，依据可以是计划自己的一行（`app/planning/plan_facts.py::_groundless`）。
 127. 句子里说的是两个日子之间隔几天，就按那两个日子算，不当成离今天几天（`app/story/day_count.py`）；“六月三十四十贯”“廖三六月三十来”这样连着写的日子也认得出（`app/story/calendar.py`）。
 128. 已过审的章节最多改两遍（`app/director/final_fixes.py`）：第一遍改动自己带进来的新错，再改一次；补写漏掉的任务时，只要补进一处就算做到，不逼着改遍它提到的每一处。
+129. 通读一卷的路线时，程序先挑出相隔四章以内、停在同一处的章末（`app/planning/doubts.py::_same_endings`），由通读的模型改成停在那一章刚变了的事上；两章都说“第一笔”“第一份”的，也一并指出来。

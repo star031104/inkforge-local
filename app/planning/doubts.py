@@ -34,9 +34,13 @@ HANDED = re.compile(rf"(?:把|将)(?P<before>[^，。；！？\n把将]{{2,14}}?
 HANDED_CHAPTERS = 3
 _FIRST = re.compile(r"(?:第一次|头一回|头一次|首次)[^，。；！？\n]*")
 FIRST_WORDS = 4
+# “第一笔潮时” in one chapter and “第一笔实测时刻” in another: the same piece was the first twice.
+_FIRST_PIECE = re.compile(r"第一(?P<unit>[笔份组段夜张封])[^，。；！？\n]{0,12}")
 # What two chapter names share, and what the turns and hooks of a volume keep holding up.
 SAME_IN_TITLES = 4
 WORN_LENGTH, WORN_LONGEST, WORN_CHAPTERS = 5, 12, 5
+# Endings this near to each other stop at the same spot when they share this part of the shorter one's words.
+ENDINGS_APART, SAME_ENDING, SAME_WORDS = 4, 0.26, 7
 _SHOWN = (".title", ".goal", ".turning_point", ".ending_hook", ".event")
 _HAN = re.compile(r"[\u3400-\u9fff]+")
 
@@ -115,12 +119,19 @@ def _firsts(chapters: dict[int, str], names: set[str]) -> list[str]:
         (number, claim, _chinese_bigrams(claim) - names - {"第一", "一次"})
         for number, text in chapters.items() for claim in _FIRST.findall(text)
     ]
+    pieces: dict[str, tuple[int, str]] = {}
+    twice = []
+    for number, text in chapters.items():
+        for match in _FIRST_PIECE.finditer(text):
+            other, earlier = pieces.setdefault(match["unit"], (number, match[0]))
+            if other != number:
+                twice.append(f"第 {number} 章“{match[0]}”和第 {other} 章“{earlier}”都说是第一{match['unit']}，后一处改成接着往下")
     return [
         f"第 {number} 章“{claim[:30]}”和第 {other} 章“{earlier[:30]}”都说是第一次，只能留一处"
         for position, (number, claim, words) in enumerate(claims)
         for other, earlier, known in claims[:position]
         if number != other and len(words & known) >= FIRST_WORDS
-    ][:3]
+    ][:3] + twice[:1]
 
 
 def _pieces(text: str, shortest: int, longest: int) -> set[str]:
@@ -150,6 +161,28 @@ def _worn_out(rows: Iterable[Row], names: set[str]) -> list[str]:
                 "说不出新结果的那几章，换成别的事"
             )
     return doubts[:2]
+
+
+def _same_endings(rows: Iterable[Row], names: set[str]) -> list[str]:
+    """Chapters near each other that stop at the same spot: between them nothing has moved for the reader."""
+    endings = [(chapter_of(code), text, _chinese_bigrams(text) - names) for code, _label, text in rows if code.endswith(".ending_hook")]
+    groups: list[tuple[set[int], str]] = []
+    for place, (number, text, words) in enumerate(endings):
+        for earlier, other, known in endings[:place]:
+            shared = len(words & known)
+            if number - earlier > ENDINGS_APART or shared < max(SAME_WORDS, SAME_ENDING * min(len(words), len(known))):
+                continue
+            piece = max((part for part in _pieces(text, 3, WORN_LONGEST) if part in other), key=len, default="")
+            joined = next((group for group, _said in groups if group & {number, earlier}), None)
+            if joined is None:
+                groups.append(({number, earlier}, piece))
+            else:
+                joined.update((number, earlier))
+    return [
+        f"第 {'、'.join(map(str, sorted(numbers)))} 章的章末停在同一处{f'（“{piece}”）' if piece else ''}：读者会觉得中间没有往前走，"
+        "只留一章这样停，其余的停在那一章里刚变了的那件事上"
+        for numbers, piece in sorted(groups, key=lambda row: (-len(row[0]), min(row[0])))
+    ][:3]
 
 
 def _like_titles(rows: Iterable[Row], names: set[str]) -> list[str]:
@@ -197,6 +230,7 @@ def program_doubts(
     doubts += countdown_doubts(dated, fixed) + unanswered([*past, *dated], people, min(chapters, default=0))
     doubts += unearned(chapters) + out_of_custody(chapters, people)
     doubts += _firsts(chapters, names) + _handed_around(chapters, names) + _worn_out(rows, names)
+    doubts += _same_endings(rows, names)
     doubts += [
         f"第 {number} 章里{'、'.join(found)}，说的是不是这个人" for number, text in chapters.items()
         if project and (found := unnamed_people(project, text))

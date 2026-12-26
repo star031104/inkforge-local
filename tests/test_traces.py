@@ -80,6 +80,29 @@ def test_a_route_gets_back_what_it_lost_of_its_beat():
 
 # -- the same thing, the same name -------------------------------------------
 
+def test_chapters_that_stop_at_the_same_spot_are_doubted():
+    names = character_name_bigrams(_project())
+    endings = {
+        1: "信号定了，可望潮台归崔守拙管，午时前挂红灯敲三通鼓，得有人上台阶去办",
+        2: "望潮台已有人看守，豆子提不动灯杆，午时前挂红灯敲三通鼓没有着落",
+        3: "民夫把板车抬开，路让出来了",
+        4: "石阶已有人守，午时前挂红灯敲三通鼓只能靠豆子",
+        9: "午时前挂红灯敲三通鼓，得有人上台阶去办",
+    }
+    routes = [_route(number, ending_hook=text) for number, text in endings.items()]
+    doubts = [text for text in program_doubts(route_rows(routes), {}, [], names, _project()) if "停在同一处" in text]
+    assert len(doubts) == 1
+    assert doubts[0].startswith("第 1、2、4 章的章末停在同一处（“午时前挂红灯敲三通鼓"), "chapter 9 is far away, chapter 3 moved on"
+
+
+def test_two_chapters_cannot_both_hold_the_first_piece():
+    names = character_name_bigrams(_project())
+    routes = [_route(1, goal="宋九暗记下第一笔潮时"), _route(6, turning_point="宋九手里有了第一笔实测时刻"), _route(7, goal="钟四娘交来第一份工单")]
+    text = "\n".join(program_doubts(route_rows(routes), {}, [], names, _project()))
+    assert "第 6 章“第一笔实测时刻”和第 1 章“第一笔潮时”都说是第一笔" in text
+    assert "第一份" not in text
+
+
 def test_one_thing_held_up_in_every_chapter_and_two_like_titles_are_doubted():
     names = character_name_bigrams(_project())
     routes = [
