@@ -20,6 +20,11 @@ dead is incomplete; seven chapters later, in the next volume, he reads
 thirty-one names off that page, and the whole old case rests on them.  Both
 lines are sound by themselves.  Asked to list where the things came from that
 turn a scene, a listener left this one out in three hearings of three.
+
+The sixth belongs to the first page of a book whose lead wakes up as somebody
+else.  Asked where the man had gone whose life he leads, the author had the
+others say that the old one never woke, and call the lead by his name in the
+same breath.
 """
 from __future__ import annotations
 
@@ -30,6 +35,7 @@ from typing import Any
 from app.planning.doubts import Row, chapter_of
 from app.planning.schedule import Finale
 from app.story.cast import names_of
+from app.story.crossing import crossing, waking
 from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
 
@@ -115,6 +121,20 @@ def left_out(items: list[dict[str, Any]], last: int, names: list[str]) -> Questi
         row, "left_out",
         f"全书停在这一章，可是“事件”里没有{name}自己做的事。合上书以前，读者最后看见{name}在哪里、手里在做什么、自己拿定了什么主意？",
         f"读者跟了一整本书的是{name}，别人的去处都讲完了，{name}只在别人嘴里出现。让{name}到场，亲手做一件小事就够，不添新的事端",
+    )
+
+
+def taken_for(items: list[dict[str, Any]], crossed: dict[str, str] | None) -> Question | None:
+    """Whom the others see in him, in the chapter in which he wakes up as somebody else."""
+    row = _row(items, 1)
+    if not crossed or not row or not waking(row):
+        return None
+    name = crossed["name"]
+    return _about(
+        row, "taken_for",
+        f"在旁人眼里，醒过来的这个还是{name}：他们亲眼看见{name}出了什么事、昏了多久？他认不得人、手脚口气都跟从前不一样，旁人又怪到什么上头，才没有起疑？",
+        f"原来的{name}已经不在了，这一层只有{crossed['lead']}自己心里明白。旁人嘴里要是说得出“原来的{name}没再醒”，读者就要问，那他们眼前站着的是谁。"
+        "写进这一章的“事件”，半句就够；已经写明白、也没有这样说漏的，settled 照抄那半句",
     )
 
 
@@ -230,6 +250,7 @@ def own_questions(
 
     def asks(items: list[dict[str, Any]]) -> list[Question]:
         found = [
+            taken_for(items, crossing(project)),
             awaited(items, finale) if finale else None, exposed(items, duties, people), left_out(items, last, lead) if last else None,
             *foretold(items, day), remnant(items, *around(items)) if items else None,
         ]

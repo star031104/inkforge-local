@@ -7,7 +7,7 @@ import re
 from app.planning.beats import sheet_reading, volume_duties
 from app.planning.chapter_questions import question_chapters
 from app.planning.doubts import beat_rows
-from app.planning.own_questions import awaited, came, exposed, foretold, left_out, own_questions, remnant
+from app.planning.own_questions import awaited, came, exposed, foretold, left_out, own_questions, remnant, taken_for
 from app.planning.read_through import Reading
 from app.planning.schedule import Finale
 from app.storage.schema.project import ensure_project_defaults
@@ -166,6 +166,19 @@ def test_not_everything_torn_or_half_is_a_paper():
         assert remnant([NAMES], [event], [])["code"] == "19.event"
 
 
+def test_the_others_see_in_him_the_man_he_has_become():
+    """说原宋九没再醒, and called him 宋九 in the same breath."""
+    crossed = {"lead": "孟川", "name": "宋九", "line": "孟川醒来时成了宋九"}
+    woke = _beat(1, "五月初三", "孟川被浪卷下，再睁眼在潮房值房，衙里人叫他宋九，说原宋九没再醒")
+    question = taken_for([woke, SHEET[0]], crossed)
+    assert question["code"] == question["within"] == "1.event" and question["ask"].startswith("在旁人眼里，醒过来的这个还是宋九")
+    assert "只有孟川自己心里明白" in question["why"]
+    assert taken_for([woke], None) is taken_for([SHEET[0]], crossed) is None
+    assert taken_for([_beat(1, "五月初三", "书手骂宋九写歪了字")], crossed) is None, "that he has to wake up at all is said by the sheet"
+    asks = own_questions(_project(), [], None, 0)
+    assert [item["key"] for item in asks([woke, _beat(2, "五月初五", "豆子挂灯")])] == ["taken_for"]
+
+
 def test_the_volumes_around_are_looked_at():
     project = _project()
     first, second = project["planning"]["volumes"]
@@ -225,6 +238,7 @@ def test_the_questions_name_no_book():
             exposed([_beat(7, "", "丁", covers=["M1"]), _beat(9, "", "戊己")], [{**WHO, "question": "是谁？", "truth": "戊己"}], ["戊己"]),
             *foretold([_beat(5, "", "庚劝辛躲"), _beat(6, "", "壬")]), remnant([_beat(5, "", "只认出残字"), _beat(6, "", "念残文")], [], []),
             remnant([_beat(6, "", "念残文")], ["只认出残字"], []),
+            taken_for([_beat(1, "", "庚醒来")], {"lead": "庚", "name": "辛", "line": ""}),
         ) for text in question.values()
     )
     assert not re.search("潮|塘|鼓|知府|书手|账|调查|证据|证物", texts)
