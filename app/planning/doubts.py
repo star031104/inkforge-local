@@ -1,0 +1,203 @@
+"""What the program finds suspicious in a plan, handed to the reader who decides.
+
+A plan is shown as lines with a code each.  Counting and comparing belongs to
+the program: days, deadlines, sums, hands a thing goes through, people who
+are locked up.  Whether a finding is a fault is for the reader to say.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from typing import Any
+
+from app.planning.amounts import unearned
+from app.planning.answers import unnamed_people
+from app.planning.custody import out_of_custody
+from app.planning.validation import _chinese_bigrams
+from app.story.calendar import find_dates
+from app.story.cast import names_of
+from app.story.clock import clock_problems
+from app.story.day_count import day_slips
+from app.story.deadlines import countdown_doubts, unanswered
+from app.story.names_apart import later_people
+
+Row = tuple[str, str, str]
+
+# The beat a route was made from is read along with it, or the two would part.
+BEAT_FIELDS = (("scene", "现场"), ("event", "要发生的事"))
+ROUTE_FIELDS = (("title", "章名"), ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末"))
+ROUTE_LISTS = (("keep", "must_keep", "必须保持"), ("avoid", "must_avoid", "不能写"))
+MAX_DOUBTS = 16
+_GIVE = r"交给|交出|交到|递给|递到|送到|送给|收下|收走|收回|取走|取回|归还|还给|换给|换得|换出|拿走|带走|留下"
+HANDED = re.compile(rf"(?:把|将)(?P<before>[^，。；！？\n把将]{{2,14}}?)(?:{_GIVE})|(?:{_GIVE})了?(?P<after>[^，。；！？\n]{{2,12}})")
+HANDED_CHAPTERS = 3
+_FIRST = re.compile(r"(?:第一次|头一回|头一次|首次)[^，。；！？\n]*")
+FIRST_WORDS = 4
+# What two chapter names share, and what the turns and hooks of a volume keep holding up.
+SAME_IN_TITLES = 4
+WORN_LENGTH, WORN_LONGEST, WORN_CHAPTERS = 5, 12, 5
+_SHOWN = (".title", ".goal", ".turning_point", ".ending_hook", ".event")
+_HAN = re.compile(r"[\u3400-\u9fff]+")
+
+
+def beat_rows(beats: list[dict[str, Any]], turns: dict[str, str]) -> list[Row]:
+    """A beat sheet as ``(code, label, text)``; ``turns`` are the texts its codes stand for."""
+    rows = []
+    for item in beats:
+        bound = "；".join(turns[code] for code in item.get("covers", []) if code in turns)
+        about = "；".join(part for part in (item.get("date", ""), f"这一章必须写成：{bound}" if bound else "") if part)
+        rows += [
+            (f"{item['number']}.{key}", f"第{item['number']}章{label}{f'（{note}）' if note else ''}", str(item[key]))
+            for key, label, note in (("scene", "现场", ""), ("event", "事件", about)) if str(item.get(key, "") or "").strip()
+        ]
+    return rows
+
+
+def route_rows(routes: list[dict[str, Any]]) -> list[Row]:
+    rows = []
+    for item in routes:
+        date = f"（{item['story_date']}）" if item.get("story_date") else ""
+        rows += [
+            (f"{item['number']}.{key}", f"第{item['number']}章{label}{date}", str(item[key]).strip())
+            for key, label in BEAT_FIELDS if str(item.get(key, "") or "").strip()
+        ]
+        rows += [
+            (f"{item['number']}.{key}", f"第{item['number']}章{label}{date}", str(item[key]).strip())
+            for key, label in ROUTE_FIELDS if str(item.get(key, "") or "").strip()
+        ]
+        rows += [
+            (f"{item['number']}.{code}{order}", f"第{item['number']}章{label}", str(text).strip())
+            for code, key, label in ROUTE_LISTS
+            for order, text in enumerate(item.get(key) or [], start=1) if str(text).strip()
+        ]
+    return rows
+
+
+def chapter_of(code: str) -> int:
+    return int(code.split(".")[0])
+
+
+def forbids(code: str) -> bool:
+    return code.split(".")[1].startswith("avoid")
+
+
+def by_chapter(rows: Iterable[Row]) -> dict[int, str]:
+    """What happens in each chapter; what it must not tell belongs to another one."""
+    chapters: dict[int, str] = {}
+    for code, _label, text in rows:
+        if not forbids(code):
+            chapters[chapter_of(code)] = f"{chapters.get(chapter_of(code), '')}{text}。"
+    return chapters
+
+
+def _handed_around(chapters: dict[int, str], names: set[str]) -> list[str]:
+    """Things that change hands in many chapters: usually one hand-over told again."""
+    seen: dict[str, set[int]] = {}
+    for number, text in chapters.items():
+        for match in HANDED.finditer(text):
+            for word in _chinese_bigrams(match["before"] or match["after"]) - names:
+                seen.setdefault(word, set()).add(number)
+    doubts: list[str] = []
+    taken: set[tuple[int, ...]] = set()
+    for word, numbers in sorted(seen.items(), key=lambda row: (-len(row[1]), row[0])):
+        places = tuple(sorted(numbers))
+        if len(places) < HANDED_CHAPTERS or places in taken:
+            continue
+        taken.add(places)
+        doubts.append(f"“{word}”在第 {'、'.join(map(str, places))} 章都被交出、收走或取回，逐次核对：同一份东西只能交一次")
+    return doubts[:3]
+
+
+def _firsts(chapters: dict[int, str], names: set[str]) -> list[str]:
+    claims = [
+        (number, claim, _chinese_bigrams(claim) - names - {"第一", "一次"})
+        for number, text in chapters.items() for claim in _FIRST.findall(text)
+    ]
+    return [
+        f"第 {number} 章“{claim[:30]}”和第 {other} 章“{earlier[:30]}”都说是第一次，只能留一处"
+        for position, (number, claim, words) in enumerate(claims)
+        for other, earlier, known in claims[:position]
+        if number != other and len(words & known) >= FIRST_WORDS
+    ][:3]
+
+
+def _pieces(text: str, shortest: int, longest: int) -> set[str]:
+    return {
+        part[place:place + size] for part in _HAN.findall(text) for size in range(shortest, longest + 1)
+        for place in range(len(part) - size + 1)
+    }
+
+
+def _worn_out(rows: Iterable[Row], names: set[str]) -> list[str]:
+    """One thing held up in chapter after chapter: the reader has seen it, and it has nothing new to say."""
+    seen: dict[str, set[int]] = {}
+    for code, _label, text in rows:
+        if code.endswith(_SHOWN):
+            for _day, start, end in reversed(find_dates(text)):
+                text = f"{text[:start]}，{text[end:]}"
+            for piece in _pieces(text, WORN_LENGTH, WORN_LONGEST):
+                if not _chinese_bigrams(piece) & names:
+                    seen.setdefault(piece, set()).add(chapter_of(code))
+    doubts: list[str] = []
+    said: list[str] = []
+    for piece, numbers in sorted(seen.items(), key=lambda row: (-len(row[1]), -len(row[0]), row[0])):
+        if len(numbers) >= WORN_CHAPTERS and not any(_chinese_bigrams(piece) & _chinese_bigrams(other) for other in said):
+            said.append(piece)
+            doubts.append(
+                f"“{piece}”在第 {'、'.join(map(str, sorted(numbers)))} 章的转折、章末里都拿出来用：每一次都要带来新的结果，"
+                "说不出新结果的那几章，换成别的事"
+            )
+    return doubts[:2]
+
+
+def _like_titles(rows: Iterable[Row], names: set[str]) -> list[str]:
+    doubts: list[str] = []
+    titles: list[tuple[int, str]] = []
+    for code, _label, text in rows:
+        if not code.endswith(".title"):
+            continue
+        for number, other in titles:
+            shared = max((piece for piece in _pieces(text, SAME_IN_TITLES, len(text)) if piece in other), key=len, default="")
+            if text == other:
+                doubts.append(f"第 {chapter_of(code)} 章和第 {number} 章的章名一样")
+            elif shared and not _chinese_bigrams(shared) & names:
+                doubts.append(f"第 {chapter_of(code)} 章和第 {number} 章的章名里都有“{shared}”，换掉一个")
+            else:
+                continue
+            break
+        titles.append((chapter_of(code), text))
+    return doubts
+
+
+def people_of(project: dict[str, Any]) -> list[list[str]]:
+    """The names of everybody with a card, the lead first, and of the culprits the answers bring in."""
+    return [
+        names for item in project.get("characters", []) if isinstance(item, dict) and (names := names_of(item))
+    ] + [[name] for name in later_people(project, 0)]
+
+
+def program_doubts(
+    rows: list[Row], dates: dict[int, str], fixed: list[tuple[str, str]], names: set[str], project: dict[str, Any] | None = None,
+    past: Iterable[tuple[int, str, str]] = (),
+) -> list[str]:
+    """What the program finds suspicious; the reader decides about each line.
+
+    ``past`` are the chapters in front as ``(number, date, text)``: a deadline set there may fall due here.
+    """
+    chapters = by_chapter(rows)
+    people = people_of(project or {})
+    doubts = clock_problems(text for _code, _label, text in rows)
+    dated = [(number, dates.get(number, ""), text) for number, text in chapters.items()]
+    doubts += [
+        f"第{number}章：{date}到{item['day']}还有{item['right']}，不是{item['said']}"
+        for number, date, text in dated for item in day_slips(text, date)
+    ]
+    doubts += countdown_doubts(dated, fixed) + unanswered([*past, *dated], people, min(chapters, default=0))
+    doubts += unearned(chapters) + out_of_custody(chapters, people)
+    doubts += _firsts(chapters, names) + _handed_around(chapters, names) + _worn_out(rows, names)
+    doubts += [
+        f"第 {number} 章里{'、'.join(found)}，说的是不是这个人" for number, text in chapters.items()
+        if project and (found := unnamed_people(project, text))
+    ]
+    doubts += _like_titles(rows, names)
+    return list(dict.fromkeys(doubts))[:MAX_DOUBTS]

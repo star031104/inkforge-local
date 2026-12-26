@@ -5,49 +5,49 @@ same copy is handed over in six chapters, an admission is made twice, and the
 answer to a riddle comes from nowhere.  Reading the whole plan in one go shows
 all of that.  The reader quotes the line and what it clashes with; a rewrite
 is taken only when both quotes exist and the program's own checks do not get
-worse.  Chapters that look alike are judged pair by pair at the same time.
+worse.  At the same time chapters that look alike are judged pair by pair, and
+every thing, promise and secret is followed from its first chapter to its last.
 """
 from __future__ import annotations
 
 import asyncio
-import re
 from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.llm.errors import planning_exception_detail
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
-from app.planning.amounts import unearned
-from app.planning.answers import unnamed_people
 from app.planning.beat_review import owed_route_cut
+from app.planning.carried import ROUTE_TOLD, carry_over
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
-from app.planning.custody import out_of_custody
+from app.planning.doubts import (
+    BEAT_FIELDS,
+    ROUTE_LISTS,
+    Row,
+    by_chapter,
+    chapter_of,
+    forbids,
+    people_of,
+    program_doubts,
+    route_rows,
+)
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_READ_THROUGH_PROMPT
 from app.planning.repeats import Pair, Verdict, alike, judge_pairs, likeness
 from app.planning.rolling_replan import route_is_locked
 from app.planning.route_validation import _audit_route_checkpoint_prefix, _director_routes_before_volume
-from app.planning.validation import _chinese_bigrams, character_name_bigrams
+from app.planning.traces import find_breaks, rename
+from app.planning.validation import character_name_bigrams
 from app.planning.written import standing, volume_text, written_events
-from app.story.cast import names_of
-from app.story.clock import clock_problems
-from app.story.day_count import day_slips
-from app.story.deadlines import countdown_doubts
-from app.story.names_apart import later_people
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
-Row = tuple[str, str, str]
 
-# The beat a route was made from is read along with it, or the two would part.
-BEAT_FIELDS = (("scene", "现场"), ("event", "要发生的事"))
-ROUTE_FIELDS = (("title", "章名"), ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末"))
-ROUTE_LISTS = (("keep", "must_keep", "必须保持"), ("avoid", "must_avoid", "不能写"))
 ROUNDS = 2
-MAX_DOUBTS = 14
 OLDER_LENGTH = 80
+MAX_PEOPLE, LIMIT_LENGTH = 14, 110
 # A rewritten chapter has to share this much less with its twin.
 LESS_ALIKE = 0.8
 READ_SCHEMA = object_schema({
@@ -56,125 +56,6 @@ READ_SCHEMA = object_schema({
     )},
     **CONFLICT_SCHEMA["properties"],
 }, ["conflicts"])
-_GIVE = r"交给|交出|交到|递给|递到|送到|送给|收下|收走|收回|取走|取回|归还|还给|换给|换得|换出|拿走|带走|留下"
-HANDED = re.compile(rf"(?:把|将)(?P<before>[^，。；！？\n把将]{{2,14}}?)(?:{_GIVE})|(?:{_GIVE})了?(?P<after>[^，。；！？\n]{{2,12}})")
-HANDED_CHAPTERS = 3
-_FIRST = re.compile(r"(?:第一次|头一回|头一次|首次)[^，。；！？\n]*")
-FIRST_WORDS = 4
-
-
-def beat_rows(beats: list[dict[str, Any]], turns: dict[str, str]) -> list[Row]:
-    """A beat sheet as ``(code, label, text)``; ``turns`` are the texts its codes stand for."""
-    rows = []
-    for item in beats:
-        bound = "；".join(turns[code] for code in item.get("covers", []) if code in turns)
-        about = "；".join(part for part in (item.get("date", ""), f"这一章必须写成：{bound}" if bound else "") if part)
-        rows += [
-            (f"{item['number']}.{key}", f"第{item['number']}章{label}{f'（{note}）' if note else ''}", str(item[key]))
-            for key, label, note in (("scene", "现场", ""), ("event", "事件", about)) if str(item.get(key, "") or "").strip()
-        ]
-    return rows
-
-
-def route_rows(routes: list[dict[str, Any]]) -> list[Row]:
-    rows = []
-    for item in routes:
-        date = f"（{item['story_date']}）" if item.get("story_date") else ""
-        rows += [
-            (f"{item['number']}.{key}", f"第{item['number']}章{label}{date}", str(item[key]).strip())
-            for key, label in BEAT_FIELDS if str(item.get(key, "") or "").strip()
-        ]
-        rows += [
-            (f"{item['number']}.{key}", f"第{item['number']}章{label}{date}", str(item[key]).strip())
-            for key, label in ROUTE_FIELDS if str(item.get(key, "") or "").strip()
-        ]
-        rows += [
-            (f"{item['number']}.{code}{order}", f"第{item['number']}章{label}", str(text).strip())
-            for code, key, label in ROUTE_LISTS
-            for order, text in enumerate(item.get(key) or [], start=1) if str(text).strip()
-        ]
-    return rows
-
-
-def _chapter(code: str) -> int:
-    return int(code.split(".")[0])
-
-
-def _forbids(code: str) -> bool:
-    return code.split(".")[1].startswith("avoid")
-
-
-def _by_chapter(rows: Iterable[Row]) -> dict[int, str]:
-    """What happens in each chapter; what it must not tell belongs to another one."""
-    chapters: dict[int, str] = {}
-    for code, _label, text in rows:
-        if not _forbids(code):
-            chapters[_chapter(code)] = f"{chapters.get(_chapter(code), '')}{text}。"
-    return chapters
-
-
-def _handed_around(chapters: dict[int, str], names: set[str]) -> list[str]:
-    """Things that change hands in many chapters: usually one hand-over told again."""
-    seen: dict[str, set[int]] = {}
-    for number, text in chapters.items():
-        for match in HANDED.finditer(text):
-            for word in _chinese_bigrams(match["before"] or match["after"]) - names:
-                seen.setdefault(word, set()).add(number)
-    doubts: list[str] = []
-    taken: set[tuple[int, ...]] = set()
-    for word, numbers in sorted(seen.items(), key=lambda row: (-len(row[1]), row[0])):
-        places = tuple(sorted(numbers))
-        if len(places) < HANDED_CHAPTERS or places in taken:
-            continue
-        taken.add(places)
-        doubts.append(f"“{word}”在第 {'、'.join(map(str, places))} 章都被交出、收走或取回，逐次核对：同一份东西只能交一次")
-    return doubts[:3]
-
-
-def _firsts(chapters: dict[int, str], names: set[str]) -> list[str]:
-    claims = [
-        (number, claim, _chinese_bigrams(claim) - names - {"第一", "一次"})
-        for number, text in chapters.items() for claim in _FIRST.findall(text)
-    ]
-    return [
-        f"第 {number} 章“{claim[:30]}”和第 {other} 章“{earlier[:30]}”都说是第一次，只能留一处"
-        for position, (number, claim, words) in enumerate(claims)
-        for other, earlier, known in claims[:position]
-        if number != other and len(words & known) >= FIRST_WORDS
-    ][:3]
-
-
-def _people(project: dict[str, Any]) -> list[list[str]]:
-    """The names of everybody with a card, and of the culprits the answers bring in."""
-    return [
-        names for item in project.get("characters", []) if isinstance(item, dict) and (names := names_of(item))
-    ] + [[name] for name in later_people(project, 0)]
-
-
-def program_doubts(
-    rows: list[Row], dates: dict[int, str], fixed: list[tuple[str, str]], names: set[str], project: dict[str, Any] | None = None,
-) -> list[str]:
-    """What the program finds suspicious; the reader decides about each line."""
-    chapters = _by_chapter(rows)
-    doubts = clock_problems(text for _code, _label, text in rows)
-    dated = [(number, dates.get(number, ""), text) for number, text in chapters.items()]
-    doubts += [
-        f"第{number}章：{date}到{item['day']}还有{item['right']}，不是{item['said']}"
-        for number, date, text in dated for item in day_slips(text, date)
-    ]
-    doubts += countdown_doubts(dated, fixed) + unearned(chapters) + out_of_custody(chapters, _people(project or {}))
-    doubts += _firsts(chapters, names) + _handed_around(chapters, names)
-    doubts += [
-        f"第 {number} 章里{'、'.join(found)}，说的是不是这个人" for number, text in chapters.items()
-        if project and (found := unnamed_people(project, text))
-    ]
-    titles: dict[str, int] = {}
-    for code, _label, text in rows:
-        if code.endswith(".title"):
-            if text in titles:
-                doubts.append(f"第 {_chapter(code)} 章和第 {titles[text]} 章的章名一样")
-            titles.setdefault(text, _chapter(code))
-    return list(dict.fromkeys(doubts))[:MAX_DOUBTS]
 
 
 @dataclass(frozen=True)
@@ -188,6 +69,10 @@ class Reading:
     before: str = ""
     earlier: tuple[tuple[int, str], ...] = ()
     kept: frozenset[int] = frozenset()
+    # The chapters in front with their days: what was promised there may fall due here.
+    past: tuple[tuple[int, str, str], ...] = ()
+    # Filled while reading: the other name of a minor person, and the one that stays.
+    renamed: dict[str, str] = field(default_factory=dict)
 
 
 def with_line(items: list[dict[str, Any]], code: str, text: str) -> list[dict[str, Any]]:
@@ -203,10 +88,27 @@ def with_line(items: list[dict[str, Any]], code: str, text: str) -> list[dict[st
     return fixed
 
 
+def _limits(project: dict[str, Any]) -> str:
+    """What everybody will never do, and what everybody knows when the book opens."""
+    lines = []
+    for item in project.get("characters", [])[:MAX_PEOPLE]:
+        if not isinstance(item, dict) or item.get("active", True) is False:
+            continue
+        known = "；".join(
+            f"{label}：{text[:LIMIT_LENGTH]}" for key, label in (("hard_limits", "绝不会做"), ("knowledge", "知道"), ("secrets", "瞒着"))
+            if (text := str(item.get(key, "") or "").strip())
+        )
+        if known:
+            lines.append(f"- {item.get('name', '')}｜{known}")
+    return "\n".join(lines)
+
+
 def _context(project: dict[str, Any], before: str) -> str:
+    limits = _limits(project)
     return "\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 9000, 2600),
         f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
+        f"【各人的底线，和开书时知道的事】\n{limits}" if limits else "",
         f"【前面已经定下，不能改】\n{before}" if before else "",
     ) if part)
 
@@ -245,7 +147,7 @@ async def find_clashes(
 def _lines(rows: Iterable[Row]) -> dict[int, dict[str, str]]:
     lines: dict[int, dict[str, str]] = {}
     for code, _label, text in rows:
-        lines.setdefault(_chapter(code), {})[code.split(".")[1]] = text
+        lines.setdefault(chapter_of(code), {})[code.split(".")[1]] = text
     return lines
 
 
@@ -257,14 +159,14 @@ async def find_repeats(
     ``again`` are pairs called the same event whose rewrite was too timid.
     """
     names, lines = character_name_bigrams(project), _lines(rows)
-    texts = {**dict(reading.earlier), **_by_chapter(rows)}
+    texts = {**dict(reading.earlier), **by_chapter(rows)}
     free = set(lines) - reading.kept
     pairs = alike(texts, names, free, done)
     if not pairs:
         return []
 
     def shown(number: int) -> str:
-        own = [row for row in rows if _chapter(row[0]) == number and not _forbids(row[0])]
+        own = [row for row in rows if chapter_of(row[0]) == number and not forbids(row[0])]
         return _listed(own) if number in free else f"第{number}章（不能改）：{texts[number]}"
 
     found = await judge_pairs(
@@ -290,7 +192,7 @@ def _tell_apart(
         for key, text in verdict.rewrite.items():
             trial = with_line(trial, f"{verdict.chapter}.{key}", text)
         old, new = (
-            likeness({**dict(reading.earlier), **_by_chapter(reading.rows(version))}, names).get(verdict.pair, 0.0)
+            likeness({**dict(reading.earlier), **by_chapter(reading.rows(version))}, names).get(verdict.pair, 0.0)
             for version in (items, trial)
         )
         if new > old * LESS_ALIKE or reading.faults(trial) > reading.faults(items):
@@ -327,6 +229,32 @@ def _correct(
     return items, taken, left
 
 
+def _one_name(
+    items: list[dict[str, Any]], reading: Reading, renamed: dict[str, str]
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """The plan with every minor person called by one name, unless that costs a chapter what it is there for."""
+    taken: list[dict[str, str]] = []
+    for other, name in renamed.items():
+        trial = [item if int(item["number"]) in reading.kept else rename(item, {other: name}) for item in items]
+        if trial != items and reading.faults(trial) <= reading.faults(items):
+            items = trial
+            reading.renamed[other] = name
+            taken.append({"label": "同一个人的名字", "before": other, "after": name})
+    return items, taken
+
+
+async def _breaks(
+    project: dict[str, Any], rows: list[Row], reading: Reading, completion: Completion, last: bool
+) -> tuple[list[dict[str, str]], dict[str, str]]:
+    """The steps missing on the way of a thing, a promise or a secret; the extra reading at the end leaves them out."""
+    if last:
+        return [], {}
+    return await find_breaks(
+        project.get("settings", {}), rows, settled=_context(project, reading.before), listed=_listed(rows),
+        carded=[name for person in people_of(project) for name in person], completion=completion,
+    )
+
+
 async def read_through(
     project: dict[str, Any], items: list[dict[str, Any]], reading: Reading, completion: Completion
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -349,26 +277,29 @@ async def read_through(
         if turn == ROUNDS and not left:
             break
         every = reading.rows(items)
-        rows = [row for row in every if _chapter(row[0]) not in reading.kept]
+        rows = [row for row in every if chapter_of(row[0]) not in reading.kept]
         if not rows:
             break
         dates = {int(item["number"]): str(item.get("date") or item.get("story_date") or "") for item in items}
-        twins, clashes = await asyncio.gather(
+        twins, clashes, breaks = await asyncio.gather(
             find_repeats(project, every, reading, judged, again, completion),
             find_clashes(
                 project, rows, before=reading.before, completion=completion,
-                doubts=program_doubts(rows, dates, fixed, names, project) + left,
+                doubts=program_doubts(rows, dates, fixed, names, project, reading.past) + left,
             ),
+            _breaks(project, rows, reading, completion, turn == ROUNDS),
             return_exceptions=True,
         )
-        for failed in (twins, clashes):
+        for failed in (twins, clashes, breaks):
             if isinstance(failed, asyncio.CancelledError):
                 raise failed
             if isinstance(failed, BaseException):
                 notes.append(f"{reading.what}没有通读完，照原计划继续：{planning_exception_detail(failed)[:120]}")
         items, taken, again = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
-        items, corrected, left = _correct(items, reading, clashes if isinstance(clashes, list) else [])
-        taken += corrected
+        mended, renamed = breaks if isinstance(breaks, tuple) else ([], {})
+        items, corrected, left = _correct(items, reading, [*(clashes if isinstance(clashes, list) else []), *mended])
+        items, named = _one_name(items, reading, renamed)
+        taken += corrected + named
         changes += taken
         if not taken and not again and not left:
             break
@@ -402,6 +333,20 @@ def _told_before(project: dict[str, Any], volume: dict[str, Any]) -> list[tuple[
     ]
 
 
+def dated_before(project: dict[str, Any], volume: dict[str, Any]) -> tuple[tuple[int, str, str], ...]:
+    """``(number, day, what it tells)`` of every chapter ahead of a volume."""
+    written = written_events(project, int(volume["chapter_start"]))
+    return tuple(
+        (
+            number := int(item.get("number", 0) or 0), str(item.get("story_date", "") or ""),
+            written.get(number) or "。".join(str(text) for text in (
+                *(item.get(key, "") for key in ROUTE_TOLD), *(item.get("must_keep") or []),
+            ) if text),
+        )
+        for item in _director_routes_before_volume(project, volume)
+    )
+
+
 async def read_routes(
     project: dict[str, Any], volume: dict[str, Any], routes: list[dict[str, Any]], completion: Completion
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
@@ -422,12 +367,13 @@ async def read_routes(
     earlier, written = _told_before(project, volume), written_events(project, end + 1)
     bound = [(number, written.get(number, text)) for number, text in _told_routes(item for item in routes if int(item["number"]) in kept)]
     beats = {int(item["number"]): item for item in volume.get("beats") or []}
+    routes = carry_over(routes, list(beats.values()), people_of(project), kept)
     items = [{**item, **{key: beats.get(int(item["number"]), {}).get(key, "") for key, _label in BEAT_FIELDS}} for item in routes]
 
     def plain(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [{key: value for key, value in row.items() if key not in dict(BEAT_FIELDS)} for row in rows]
 
-    items, notes = await read_through(project, items, Reading(
+    reading = Reading(
         what=f"第 {volume.get('number', '')} 卷的逐章路线",
         rows=route_rows,
         faults=lambda rows: owed_route_cut(rows, routes, volume) - _audit_route_checkpoint_prefix(project, volume, plain(rows))[0],
@@ -435,11 +381,13 @@ async def read_routes(
             *(f"第{number}章：{text}" for number, text in [*earlier, *bound]),
             standing(project, end + 1, volume_text(volume)),
         ) if part),
-        earlier=tuple(earlier), kept=kept,
-    ), completion)
+        earlier=tuple(earlier), kept=kept, past=dated_before(project, volume),
+    )
+    items, notes = await read_through(project, items, reading, completion)
     read = {int(item["number"]): item for item in items}
     settled = [
-        {**beat, **{key: read[number][key] for key, _label in BEAT_FIELDS if read[number][key]}} if (number := int(beat["number"])) in read
-        else beat for beat in volume.get("beats") or []
+        {**rename(beat, reading.renamed), **{key: read[number][key] for key, _label in BEAT_FIELDS if read[number][key]}}
+        if (number := int(beat["number"])) in read and number not in kept else beat
+        for beat in volume.get("beats") or []
     ]
     return plain(items), settled, notes

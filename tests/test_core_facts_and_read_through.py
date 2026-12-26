@@ -22,17 +22,14 @@ from app.planning.core_facts import (
     with_wanted,
     wanted_lines,
 )
+from app.planning.doubts import beat_rows, by_chapter, program_doubts, route_rows
 from app.planning.model import normalize_master_plan
 from app.planning.opening import author_block
 from app.planning.read_through import (
-    _by_chapter,
     ROUNDS,
     Reading,
-    beat_rows,
-    program_doubts,
     read_routes,
     read_through,
-    route_rows,
     with_line,
 )
 from app.review.focused_critics import BLOCK_LABELS, CHECKERS, checker_messages
@@ -324,6 +321,9 @@ def test_the_program_points_at_what_it_finds_suspicious():
     assert program_doubts(route_rows([_route(1, "量水"), _route(2, "修灯")]), {}, [], names) == []
 
 
+NOTHING_BROKEN = {"traces": [{"what": "抄本", "path": "第1章：在韩敬斋手里", "broken": "无"}], "conflicts": []}
+
+
 def _reading(**extra) -> Reading:
     return Reading(**{"what": "第 1 卷的节拍表", "rows": lambda rows: beat_rows(rows, {"T1": "豆子落水"}), "faults": lambda rows: 0, **extra})
 
@@ -338,6 +338,8 @@ def test_a_reading_changes_only_proven_lines_that_do_no_harm():
     async def model(_settings, messages, **options):
         if "pairs" in options["schema"]["properties"]:
             return _checked(options, {"pairs": [{"number": number, "both": "无", "same": False} for number in range(1, 13)]})
+        if "traces" in options["schema"]["properties"]:
+            return NOTHING_BROKEN, []
         asked.append(messages[1]["content"])
         if len(asked) > 1:
             return {"conflicts": []}, []
@@ -365,6 +367,8 @@ def test_a_proven_clash_that_was_badly_rewritten_gets_one_more_reading():
     async def model(_settings, messages, **options):
         if "pairs" in options["schema"]["properties"]:
             return {"pairs": []}, []
+        if "traces" in options["schema"]["properties"]:
+            return NOTHING_BROKEN, []
         asked.append(messages[1]["content"])
         rewrite = "绳结记着三年前的死者，摊给韩敬斋看" if len(asked) > ROUNDS else f"第{len(asked)}次没改好"
         clash = {"code": "2.event", "quote": "绳结和今天的尸首对上了数", "fact": "三年前决口，死了一百一十八人", "rewrite": rewrite}
@@ -420,7 +424,7 @@ def test_what_a_chapter_may_not_tell_is_read_but_is_no_event_of_it():
     routes = [_route(1, "闸官冯七一眼认出木牌", must_avoid=["不得让冯七留意木牌", "不得写缺页的去向"]), _route(2, "宋九修灯")]
     rows = route_rows(routes)
     assert ("1.avoid1", "第1章不能写", "不得让冯七留意木牌") in rows
-    assert "一眼认出木牌" in _by_chapter(rows)[1] and "缺页的去向" not in _by_chapter(rows)[1]
+    assert "一眼认出木牌" in by_chapter(rows)[1] and "缺页的去向" not in by_chapter(rows)[1]
     fixed = with_line(routes, "1.avoid1", "不得让冯七承认推人")
     assert fixed[0]["must_avoid"] == ["不得让冯七承认推人", "不得写缺页的去向"] and fixed[0]["must_keep"] == routes[0]["must_keep"]
 

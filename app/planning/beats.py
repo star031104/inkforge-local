@@ -32,7 +32,8 @@ from app.planning.beat_review import (
 from app.planning.incidents import imagine_incidents
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_VOLUME_BEATS_PROMPT
-from app.planning.read_through import Reading, beat_rows, read_through
+from app.planning.doubts import beat_rows
+from app.planning.read_through import Reading, dated_before, read_through
 from app.planning.reveals import known_words, leaks, reveal_duty, split_answers
 from app.planning.route_validation import volume_beat
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, plan_finale
@@ -427,6 +428,7 @@ def beats_context(
     volumes = project.get("planning", {}).get("volumes", [])
     people = "\n".join(
         f"- {item.get('name', '')}：{str(item.get('role', ''))[:60]}。{str(item.get('description', ''))[:120]}"
+        + (f"绝不会做：{str(item['hard_limits'])[:80]}" if item.get("hard_limits") else "")
         for item in project.get("characters", [])[:16] if item.get("active", True) is not False
     )
     following = volumes[index + 1] if index + 1 < total else None
@@ -548,7 +550,7 @@ async def plan_volume_beats(
             told_before(project, volume, 6000), standing(project, end + 1, volume_text(volume)),
             *(f"第{item['number']}章（已经写定）：{item['event']}" for item in done if item["number"] in bound),
         ) if part),
-        earlier=tuple(scenes), kept=bound,
+        earlier=tuple(scenes), kept=bound, past=dated_before(project, volume),
     ), completion)
     warnings += notes
     settle_climax(done, span=(start, end), final=final, finale=finale)

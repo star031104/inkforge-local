@@ -12,7 +12,8 @@ from app.llm.completion import ModelOutputTruncatedError
 from app.llm.providers import PayloadOptions, build_chat_payload
 from app.planning.beats import saved_beats, unmet_newcomers, volume_duties
 from app.planning.model import apply_volume_routes
-from app.planning.read_through import Reading, beat_rows, read_through
+from app.planning.doubts import beat_rows
+from app.planning.read_through import Reading, read_through
 from app.planning.repeats import ALIKE, alike, judge_pairs, likeness
 from app.planning.reveals import reveal_duty, settle_reveals
 from app.planning.schedule import ending_parts
