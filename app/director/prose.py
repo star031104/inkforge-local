@@ -18,6 +18,7 @@ from app.core.clock import utc_now
 from app.planning.genre_profiles import is_period_setting
 from app.planning.hours import hour_note
 from app.planning.price import main_note, price_note
+from app.planning.awaited import awaited, awaited_note
 from app.planning.reader_tasks import reader_note, scene_lengths
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.confided import confided_note
@@ -66,6 +67,7 @@ from app.llm.structured_output import thinking_room, with_space_to_think
 from app.llm.together import is_roomy
 from app.writing.antislop import apply_antislop, prose_stream_options
 from app.writing.candidate_selection import candidate_count_for, select_best_candidate
+from app.writing.scene_choice import openings_of, split_scenes, what_matters
 from app.writing.craft_settings import craft_setting
 from app.writing.dialogue_rehearsal import rehearse_dialogue, should_rehearse
 from app.writing.lookback import run_lookback, should_lookback
@@ -186,6 +188,7 @@ def install(ctx: DirectorContext) -> None:
         *, mode: str = "instruction", instruction: str = "", selection: str = "",
         rehearsal: str = "",
         lookback: str = "",
+        openings: list[list[str]] | None = None,
     ) -> str:
         config = task["config"]
         # Generation may need a much larger output window than the saved everyday
@@ -286,7 +289,7 @@ def install(ctx: DirectorContext) -> None:
         if mode != "rewrite" and len(planned_scenes) >= 2 and _by_scene(project, config):
             return await _write_scene_by_scene(
                 task, project, chapter, planned_scenes, target_chars, receive,
-                instruction=instruction, rehearsal=rehearsal, lookback=lookback, experience_lines=experience_lines,
+                instruction=instruction, rehearsal=rehearsal, lookback=lookback, experience_lines=experience_lines, openings=openings,
             )
 
         if project.get("settings", {}).get("director_scene_generation", False):
@@ -697,23 +700,25 @@ def install(ctx: DirectorContext) -> None:
     async def _write_scene_by_scene(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], scenes: list[dict[str, str]],
         target_chars: int, receive: Any, *,
-        instruction: str, rehearsal: str, lookback: str, experience_lines: list[str],
+        instruction: str, rehearsal: str, lookback: str, experience_lines: list[str], openings: list[list[str]] | None = None,
     ) -> str:
         """Write each planned scene with the full chapter context.
 
         Every scene sees the prose before it, so a scene starts from what was
-        really written instead of from the plan's version of it.
+        really written instead of from the plan's version of it.  ``openings``
+        is given the first lines of each.
         """
         written, index = "", _chapter_number(project, chapter) - 1
         lengths = scene_lengths(project, index, chapter, scenes, target_chars)
+        day = awaited(project, index, chapter.get("plan") or {})
 
         async def write(number: int, note: str = "") -> str:
             working = deepcopy(project)
             current = next(item for item in working["chapters"] if item.get("id") == chapter.get("id"))
             current["content"] = written
             reader = "\n".join(part for part in (
-                reader_note(project, index, chapter, scenes, number, written), hour_note(project, index, scenes[number - 1]),
-                another_end(project, index, written, number == len(scenes)),
+                awaited_note(day, number), reader_note(project, index, chapter, scenes, number, written),
+                hour_note(project, index, scenes[number - 1]), another_end(project, index, written, number == len(scenes)),
             ) if part)
             told = scene_instruction(instruction, scenes, number, written, reader, chapter.get("plan"))
             request = {
@@ -759,6 +764,8 @@ def install(ctx: DirectorContext) -> None:
             if bare_speech(text):
                 text = await better_of(number, text, bare_speech, BARE_SPEECH_NOTE, "人物说的话没有加引号")
             written = f"{written}\n\n{text}".strip()
+            if openings is not None:
+                openings.append(openings_of(text))
         return _dedupe_exact_paragraphs(written)
 
     async def _chapter_lookback(
@@ -841,7 +848,7 @@ def install(ctx: DirectorContext) -> None:
 
     async def _director_generate_prose(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any],
-        *, mode: str = "instruction", instruction: str = "", selection: str = "",
+        *, mode: str = "instruction", instruction: str = "", selection: str = "", openings: list[list[str]] | None = None,
     ) -> str:
         """Generate prose, then remove AI clichés sentence-by-sentence."""
         rehearsal = ""
@@ -857,7 +864,7 @@ def install(ctx: DirectorContext) -> None:
                 _record_task_event(task, f"前文回查跳过：{planning_exception_detail(exc)}", "warning")
         text = await _director_generate_prose_raw(
             task, project, chapter, mode=mode, instruction=instruction,
-            selection=selection, rehearsal=rehearsal, lookback=lookback,
+            selection=selection, rehearsal=rehearsal, lookback=lookback, openings=openings,
         )
         index = _chapter_number(project, chapter) - 1
         text = _as_before(task, project, index, text)
@@ -895,8 +902,10 @@ def install(ctx: DirectorContext) -> None:
         # this chapter instead of paying for every draft again.
         saved = task.get("chapter_candidates")
         candidates: list[str] = []
+        opened: list[list[list[str]]] = []
         if isinstance(saved, dict) and saved.get("chapter_id") == chapter.get("id", ""):
             candidates = [str(item) for item in saved.get("drafts", []) or [] if str(item).strip()][:count]
+            opened = [item if isinstance(item, list) else [] for item in saved.get("openings", []) or []][:len(candidates)]
             selected = saved.get("selected")
             if isinstance(selected, int) and 0 <= selected < len(candidates):
                 _record_task_event(task, f"第 {index + 1} 章：沿用已比较完成的第 {selected + 1} 份候选稿")
@@ -912,10 +921,12 @@ def install(ctx: DirectorContext) -> None:
                 + f"\n（这是第 {number + 1} 份候选稿：采用与常规写法不同的开场切入点和动作链，"
                 "仍完整执行本章路线与收束。）"
             )
+            begun: list[list[str]] = []
             try:
                 candidates.append(
-                    await _director_generate_prose(task, project, chapter, instruction=variant)
+                    await _director_generate_prose(task, project, chapter, instruction=variant, openings=begun)
                 )
+                opened = [*opened, *([[]] * (len(candidates) - 1 - len(opened))), begun]
             except Exception as exc:  # noqa: BLE001 - keep earlier candidates
                 if not candidates:
                     raise
@@ -926,6 +937,7 @@ def install(ctx: DirectorContext) -> None:
             latest["chapter_candidates"] = {
                 "chapter_id": chapter.get("id", ""),
                 "drafts": [item[:30000] for item in candidates],
+                "openings": opened,
                 "saved_at": utc_now(),
             }
             saved = store.save_director_task(task["id"], latest)
@@ -945,11 +957,14 @@ def install(ctx: DirectorContext) -> None:
             plan_brief=brief,
             settings=project.get("settings", {}),
             completion=run_structured_completion,
+            scenes=[split_scenes(text, begun) for text, begun in zip(candidates, opened)],
+            matters=what_matters(project, index, chapter.get("plan") or {}),
         )
         latest = store.get_director_task(task["id"]) or task
         latest["chapter_candidates"] = {
             "chapter_id": chapter.get("id", ""),
             "drafts": [item[:30000] for item in candidates],
+            "openings": opened,
             "selected": selection["index"],
             "report": selection["report"],
             "saved_at": utc_now(),

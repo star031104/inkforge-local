@@ -6,7 +6,8 @@ showed that every LLM rewrite tends to add plot holes.  For chapters that
 matter most (openings, climaxes, chapters that answer a mystery or close a
 volume, chapters the plan flags as key) the director
 can write 2–3 candidates, filter them with cheap deterministic checks, and
-let the planning model pick a winner in pairwise comparisons on a compact
+let the planning model pick a winner: scene by scene (scene_choice.py), or, where the scenes
+of a draft are not known apart, in pairwise comparisons of the whole on a compact
 rubric.  All candidates stay in the task checkpoint for the author.
 """
 from __future__ import annotations
@@ -22,6 +23,7 @@ from app.planning.reveals import reveal_duty
 from app.planning.route_validation import volume_beat
 from app.writing.antislop import banned_phrases, detect_slop
 from app.writing.craft_settings import craft_setting
+from app.writing.scene_choice import compare_scenes
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -246,6 +248,18 @@ async def pairwise_judge(
     }
 
 
+async def _scene_by_scene(
+    left: dict[str, Any], right: dict[str, Any], scenes: list[list[str]], matters: list[dict[str, Any]],
+    settings: dict[str, Any], completion: Completion,
+) -> dict[str, Any]:
+    """The comparison of two candidates scene by scene; ``{}`` when it cannot be made or settles nothing."""
+    pair = [scenes[item["index"]] if item["index"] < len(scenes) else [] for item in (left, right)]
+    if not matters or any(len(parts) != len(matters) for parts in pair):
+        return {}
+    found = await compare_scenes(*pair, matters, settings, completion, names=(f"第{left['index'] + 1}份", f"第{right['index'] + 1}份"))
+    return found if found["winner"] in {"left", "right"} else {}
+
+
 async def select_best_candidate(
     candidates: list[str],
     *,
@@ -254,8 +268,13 @@ async def select_best_candidate(
     plan_brief: str,
     settings: dict[str, Any],
     completion: Completion,
+    scenes: list[list[str]] | None = None,
+    matters: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Return ``{"index", "text", "report"}`` for the chosen candidate."""
+    """Return ``{"index", "text", "report"}`` for the chosen candidate.
+
+    ``scenes`` holds the scenes of every candidate and ``matters`` what is weighed in each (``scene_choice.what_matters``).
+    """
     scored = [
         {"index": number, "text": text, "checks": deterministic_score(text, target_chars, project)}
         for number, text in enumerate(candidates)
@@ -271,6 +290,15 @@ async def select_best_candidate(
     viable.sort(key=lambda item: -item["checks"]["score"])
     champion = viable[0]
     for challenger in viable[1:]:
+        by_scene = await _scene_by_scene(champion, challenger, scenes or [], matters or [], settings, completion)
+        if by_scene:
+            winner = champion if by_scene["winner"] == "left" else challenger
+            report["matches"].append({
+                "left": champion["index"], "right": challenger["index"], "winner": winner["index"], "tie": False,
+                **{key: by_scene[key] for key in ("points", "votes", "reasons", "errors")},
+            })
+            champion = winner
+            continue
         try:
             verdict = await pairwise_judge(
                 champion["text"], challenger["text"], plan_brief, settings, completion,

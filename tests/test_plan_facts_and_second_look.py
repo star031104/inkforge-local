@@ -33,6 +33,7 @@ from app.story.continuity_state import (
     render_continuity_state,
     render_items,
 )
+from app.story.debate import left_unsaid
 from app.story.evidence import number_draft
 from app.story.memory_extraction import MEMORY_STAGES
 from app.writing.worn_words import another_end, ends_on_an_entry, light_touches, silences_so_far, worn_words, worn_words_note
@@ -709,3 +710,34 @@ def test_movements_that_only_fill_a_pause_are_counted_outside_speech():
     assert "垫场的小动作写了 36 次，比如“顿了一下”“应了一声”" in worn_words_note(project, 3)
     project["chapters"][0]["content"] = project["chapters"][1]["content"] = "他把门推开，外面的雨已经停了，巷子里没有人走动。" * 120
     assert light_touches(project, 3) == (0, [])
+
+
+DEBATE = "辩题：撤不撤人\n对手最强论点1：历书由京城颁下，地方只许照抄\n对手最强论点2：陈书手右手两指断了，左手字歪；实测误差还有两刻未归零\n主角论点：连测十五日"
+DISPUTE = "“历书只许照抄。”通判说。\n\n他把右手垂在身侧，两指还弯不了，左手的字歪着。\n\n“香尽就到。”"
+
+
+def _dispute(draft: str, verdict: str = "reject"):
+    finding = _issue(
+        1, checker="debate", message="断指、字歪、误差两刻没有人拿来压他", authority_evidence="对手最强论点2：陈书手右手两指断了，左手字歪；实测误差还有两刻未归零",
+        evidence_ids=["P1-S1"],
+    )
+
+    async def completion(_settings, _messages, **_options):
+        return {"results": [{"id": "I1", "verdict": verdict, "check": "断指见P2"}]}, []
+
+    return asyncio.run(second_look(
+        {}, [finding], {**BLOCKS, "debate": DEBATE}, number_draft(draft), draft=draft, system="审校", completion=completion))
+
+
+def test_an_argument_nobody_speaks_out_is_not_excused_by_what_the_narrator_says():
+    assert left_unsaid(DEBATE, DISPUTE) == ["陈书手右手两指断了，左手字歪；实测误差还有两刻未归零"]
+    outcome = _dispute(DISPUTE)
+    kept = outcome["kept"][0]
+    assert outcome["calls"] == 0 and not outcome["dismissed"] and kept["second_look"] == CONFIRMED and "没有一个人把这一条说出口" in kept["second_look_note"]
+
+
+def test_an_argument_that_was_brought_up_is_judged_like_any_other():
+    said = DISPUTE.replace("“香尽就到。”", "“他右手两指断了，字都写歪。”通判说。")
+    assert left_unsaid(DEBATE, said) == []
+    outcome = _dispute(said)
+    assert outcome["calls"] == 1 and [item["issue_id"] for item in outcome["dismissed"]] == ["I1"]

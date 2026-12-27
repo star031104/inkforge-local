@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app.planning.awaited import awaited
 from app.planning.comparisons import closing_words
 from app.planning.danger import danger_passage, greatest_danger, tells
 from app.planning.price import main_scene, scene_weight
@@ -51,6 +52,8 @@ ROOM_PER_TASK, MOST_ROOM = 0.25, 2.2
 WAKING_ROOM = 1.5
 # A scene in which the two sides come back at each other needs room for every one of their moves.
 ROUNDS_ROOM = 1.5
+# And so does the day the reader has been waiting for, next to the talk that comes before it.
+AWAITED_ROOM = 1.5
 FEWEST_CHARS = 320
 # The first word about a day has explained it when it names whose day it is and this share of what happens on it.
 EXPLAINED = 0.3
@@ -385,9 +388,11 @@ def scene_lengths(
     """The chapter's length shared out: most to its main scene, and more to one that has more to make clear."""
     placed = [_scene_of(task, scenes) for task in reader_tasks(project, index, chapter)]
     plan = chapter["plan"] if isinstance(chapter.get("plan"), dict) else {}
-    main = main_scene(scenes, plan)
+    main, day = main_scene(scenes, plan), awaited(project, index, plan)
     weights = [
-        min(MOST_ROOM, max(scene_weight(scene, number, main), ROUNDS_ROOM if is_contested(plan, number) else 0) + ROOM_PER_TASK * placed.count(number))
+        min(MOST_ROOM, max(
+            scene_weight(scene, number, main), ROUNDS_ROOM if is_contested(plan, number) else 0, AWAITED_ROOM if day.get("scene") == number else 0,
+        ) + ROOM_PER_TASK * placed.count(number))
         for number, scene in enumerate(scenes, start=1)
     ]
     if scenes and _wakes_as_another(index, chapter):

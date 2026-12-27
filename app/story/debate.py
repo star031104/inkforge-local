@@ -7,7 +7,10 @@ chapter actually is a debate scene, so ordinary chapters pay nothing.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
+
+from app.story.clauses import clauses, pairs
 
 DEBATE_TEXT_FIELDS = (
     "topic",
@@ -29,6 +32,10 @@ DEBATE_FIELD_LABELS = {
     "outcome_and_cost": "结果与代价",
 }
 MAX_OPPONENT_ARGUMENTS = 3
+# With half the words of one of its clauses in what somebody says aloud, an argument has been brought up.
+VOICED = 0.5
+_SPEECH = re.compile(r"“([^”]+)”|「([^」]+)」|『([^』]+)』")
+_ARGUMENT = re.compile(rf"(?m)^{DEBATE_FIELD_LABELS['opponent_strongest_arguments']}\d*：(.+)$")
 DEBATE_TYPE_MARKERS = ("辩", "论", "交锋", "廷议", "问对", "debate", "argument", "council")
 
 
@@ -131,3 +138,12 @@ def render_debate_for_audit(chapter: dict[str, Any]) -> str:
         plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
         return f"本章类型为交锋/论辩场景（{plan.get('chapter_type', '')}），作者未填写详细交锋结构，按通用标准检查。"
     return ""
+
+
+def left_unsaid(debate: str, draft: str) -> list[str]:
+    """The opponent's strongest arguments, out of a rendered ``debate``, of which nobody in the draft says a word."""
+    said = set().union(*(pairs(speech) for match in _SPEECH.finditer(draft) for speech in match.groups() if speech))
+    return [
+        argument for argument in _ARGUMENT.findall(debate)
+        if (parts := clauses(argument)) and not any(len(part & said) >= VOICED * len(part) for part in parts)
+    ]

@@ -23,7 +23,9 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.llm.together import is_roomy
+from app.story.clauses import pairs
 from app.story.clock import clock_steps
+from app.story.debate import left_unsaid
 from app.story.evidence import (
     CONTRADICTION_CHECKERS,
     _parse_ids,
@@ -42,6 +44,8 @@ CONFIRMED = "confirmed"
 AUTHORITY_MATCH = 0.75
 MIN_AUTHORITY = 6
 RELATED_LINES = 2
+# A finding with so much of an argument in it is about that argument.
+SAME_ARGUMENT = 0.4
 # Several facts cited in one line, what a quotation is wrapped in, and what says where it is from.
 _SEVERAL, _AROUND = re.compile(r"[；;｜|＋+\n]"), " “”‘’「」『』\"'。"
 _FROM = re.compile(r"^\s*(?:第\s*\d{1,3}\s*章|[A-Z]{1,2}\d{1,3})\s*[：:]\s*")
@@ -230,6 +234,20 @@ def _serious(issue: dict[str, Any]) -> bool:
     return str(issue.get("severity", "")).lower() in {"high", "medium"}
 
 
+def _known_to_be_unsaid(issue: dict[str, Any], unsaid: list[str]) -> None:
+    """Confirms that the opponent's best argument is missing, where the program has looked through all that is said.
+
+    Twice the critic had found that nobody holds his broken fingers and the two 刻 he is still out against him, and twice
+    it was withdrawn: 属交锋详略，非事实矛盾, and then 断指见P6, where the narrator speaks of them.
+    """
+    if issue.get("checker") != "debate":
+        return
+    about = pairs(f"{issue.get('message', '')}。{issue.get('authority_evidence', '')}")
+    argument = next((line for line in unsaid if len(pairs(line) & about) >= SAME_ARGUMENT * len(pairs(line))), "")
+    if argument:
+        issue.update(second_look=CONFIRMED, second_look_note=f"程序查过：全章没有一个人把这一条说出口：{argument[:80]}", authority_evidence=argument)
+
+
 def _validate(result: dict[str, Any]) -> None:
     if not isinstance(result.get("results"), list):
         raise ValueError("字段 results 必须是数组")
@@ -262,9 +280,11 @@ async def second_look(
     judge: two of three decide.  Whoever confirms a finding says what of it holds
     and how that is mended, and this takes the place of the first suggestion.
     """
+    unsaid = left_unsaid(str(blocks.get("debate", "") or ""), draft)
     for issue in issues:
         apply_contradiction_conditions(issue)
         downgrade_self_cleared(issue)
+        _known_to_be_unsaid(issue, unsaid)
     doubted = [item for item in issues if _serious(item) and item.get("second_look") != CONFIRMED][:MAX_FINDINGS]
     if not doubted:
         return {"kept": issues, "dismissed": [], "warnings": [], "calls": 0}
