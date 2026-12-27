@@ -253,7 +253,7 @@ def _new_cards(raw: Any, wanted: dict[str, str]) -> list[dict[str, Any]]:
         if not given or any(name == card["name"] for card in cards) or any(not given[key] for key in NEEDED):
             continue
         cards.append({
-            "id": str(uuid.uuid4()), "name": name, "aliases": [], "importance": "supporting", "active": True, **given,
+            "id": str(uuid.uuid4()), "name": name, "aliases": [], "importance": "supporting", "active": True, "source": "auto", **given,
             "values": "", "fears": "", "contradictions": "", "mannerisms": "", "arc": "", "state": "",
             "learns_later": [], "dialogue_examples": [], "location": "", "items": "", "emotion": "",
         })

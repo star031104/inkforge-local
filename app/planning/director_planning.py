@@ -85,6 +85,7 @@ from app.planning.reveals import move_reveals, schedule_text, split_answers
 from app.planning.scales import settle_scales
 from app.planning.schedule import chapter_days, consequences, day_of_chapter, span_days, told_too_early
 from app.planning.sides import names_of
+from app.planning.voices import set_voices
 from app.planning.written import standing, volume_text
 from app.story.lead_names import lead_of
 from app.story.scales import SOURCE as SCALES, render_scales
@@ -136,6 +137,7 @@ class DirectorPlanningService:
     read_routes: Callable[..., Any]
     scales: Callable[..., Any]
     card_answers: Callable[..., Any]
+    voices: Callable[..., Any]
     agree_volumes: Callable[..., Any]
     question_plan: Callable[..., Any]
     full_outline: Callable[..., str]
@@ -160,6 +162,9 @@ def create_director_planning_service(
 
     async def director_card_answers(project: dict[str, Any], bible: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
         return await settle_card_answers(project, bible, structured_completion)
+
+    async def director_voices(project: dict[str, Any], free: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
+        return await set_voices(project, free, structured_completion)
 
     async def director_agree_volumes(
         project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]], fresh: Iterable[str] = ()
@@ -1179,6 +1184,7 @@ def create_director_planning_service(
         read_routes=director_read_routes,
         scales=director_scales,
         card_answers=director_card_answers,
+        voices=director_voices,
         agree_volumes=director_agree_volumes,
         question_plan=director_question_plan,
         full_outline=_director_full_outline,

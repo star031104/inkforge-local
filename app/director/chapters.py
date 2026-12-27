@@ -128,6 +128,7 @@ def install(ctx: DirectorContext) -> None:
     _director_settle_hooks = ctx._director_settle_hooks
     _director_rolling_replan = ctx._director_rolling_replan
     _director_settle_scales = ctx._director_settle_scales
+    _director_settle_voices = ctx._director_settle_voices
     director_read_routes = ctx.director_read_routes
     _director_chapter_memory = ctx._director_chapter_memory
     _director_generate_prose = ctx._director_generate_prose
@@ -301,6 +302,8 @@ def install(ctx: DirectorContext) -> None:
         opened = task.setdefault("opened_volumes", [])
         if not index or volume is None or volume["id"] in opened or not craft_setting(project, "rolling_replan", task.get("config")):
             return project
+        # A book begun before anybody compared the cards: a new volume is the place to let its people sound like themselves.
+        project = await _director_settle_voices(task, project)
         title = str(volume.get("title", "")) or f"第{volume.get('number', '')}卷"
         _save_director_task(task, f"《{title}》动笔之前，对着已经写好的正文再读一遍这一卷的规划")
         opened.append(volume["id"])

@@ -16,6 +16,7 @@ from app.planning.model import apply_volume_routes, normalize_master_plan, plann
 from app.planning.opening import with_opening_day
 from app.planning.reveals import settle_reveals
 from app.planning.scales import with_nights
+from app.planning.voices import free_voices
 from app.planning.volume_agree import new_lines
 from app.llm.providers import is_local_endpoint
 from app.director.context import DirectorContext
@@ -35,6 +36,7 @@ def install(ctx: DirectorContext) -> None:
     director_read_routes = ctx.director_read_routes
     director_scales = ctx.director_scales
     director_card_answers = ctx.director_card_answers
+    director_voices = ctx.director_voices
     director_agree_volumes = ctx.director_agree_volumes
     director_question_plan = ctx.director_question_plan
     director_volume_beats = ctx.director_volume_beats
@@ -93,6 +95,7 @@ def install(ctx: DirectorContext) -> None:
             for note in card_notes:
                 _director_event(task, note, "success" if changed else "warning")
             task = _save_director_task(task)
+        project = await _director_settle_voices(task, project)
 
         contracts = task.get("master_contracts")
         if not isinstance(contracts, list):
@@ -278,6 +281,23 @@ def install(ctx: DirectorContext) -> None:
         _save_director_task(task)
         return project
 
+    async def _director_settle_voices(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
+        """Give the people whose cards the director wrote voices of their own; asked for once per run, and never stops it."""
+        if task.get("voices_set"):
+            return project
+        task["voices_set"] = True
+        if not (free := free_voices(project, task.get("seed_character_cards"))):
+            return project
+        _save_director_task(task, "人物卡上的说话方式大多一个样，正在把人物放在一起，给每个人定各自的")
+        characters, notes = await director_voices(project, free)
+        changed = characters != project.get("characters")
+        for note in notes:
+            _director_event(task, note, "success" if changed else "warning")
+        if changed:
+            project = store.save(project["id"], {**project, "characters": characters}, reason="director-voices")
+        _save_director_task(task)
+        return project
+
     async def _run_volumes_phase(task: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         """Break every volume into checkpointed, re-audited chapter routes."""
         project = await _director_settle_scales(task, store.get(task["project_id"]))
@@ -429,6 +449,7 @@ def install(ctx: DirectorContext) -> None:
 
     ctx.register(
         _director_settle_scales,
+        _director_settle_voices,
         _run_master_phase,
         _run_volumes_phase,
     )

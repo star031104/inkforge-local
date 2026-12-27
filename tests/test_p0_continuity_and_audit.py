@@ -105,11 +105,12 @@ def book(monkeypatch, tmp_path):
     return store, project, replanned, seen
 
 
-def _run(store, project, **config) -> dict:
+def _run(store, project, *, seeds: list | None = None, **config) -> dict:
     written = [bool(c["content"]) for c in store.get(project["id"])["chapters"]]
     task = store.create_director_task(project["id"], {
         # The write-planned route starts at the first unwritten chapter.
         "phase": "chapters", "chapter_index": written.index(False) if False in written else len(written), "status": "queued", "task_type": "writing",
+        **({"seed_character_cards": seeds} if seeds else {}),
         "config": {
             "quality_threshold": 78, "max_revision_attempts": 0, "target_words": 900,
             "continue_on_quality_debt": True, **config,
@@ -171,6 +172,32 @@ def test_a_later_volume_is_read_next_to_the_written_text_before_its_first_chapte
     assert saved["chapters"][2]["route"]["goal"] == "去找被潮水卷走的第3张潮汐表" and saved["chapters"][2]["content"]
     assert saved["planning"]["volumes"][1]["beats"][0]["event"] == "第3张潮汐表被潮水卷走"
     assert task["opened_volumes"] == ["v2"] and any("改正 1 处" in str(event.get("message")) for event in task["events"])
+
+
+def test_a_later_volume_is_where_the_people_of_an_older_book_get_voices_of_their_own(book, monkeypatch):
+    store, project, _replanned, _seen = book
+    project["planning"]["volumes"] = [
+        {"id": f"v{n}", "number": n, "title": f"第{n}卷", "chapter_start": first, "chapter_end": last,
+         "chapters": [_route(k, f"找到第{k}张潮汐表") for k in range(first, last + 1)]} for n, first, last in ((1, 1, 1), (2, 2, 2), (3, 3, 3))
+    ]
+    seeds = [{"name": name, "voice": "短句，不解释。"} for name in ("许澄", "老周", "阿六")]
+    project["characters"] = [{**card, "active": True} for card in seeds]
+    project = store.save(project["id"], project, reason="volumes")
+    asked = []
+
+    async def voices(current, free):
+        asked.append((free, [bool(chapter["content"]) for chapter in current["chapters"]]))
+        return [{**card, "voice": f"{card['name']}自己的腔调"} for card in current["characters"]], ["说话方式重新定过"]
+
+    async def as_they_are(_project, _volume, routes):
+        return routes, [], []
+
+    monkeypatch.setattr(container, "director_voices", voices)
+    monkeypatch.setattr(container, "director_read_routes", as_they_are)
+    task, saved = _run(store, project, seeds=seeds), store.get(project["id"])
+    assert asked == [(["许澄", "老周", "阿六"], [True, False, False])], "at the second volume, and not once more at the third"
+    assert saved["characters"][1]["voice"] == "老周自己的腔调" and task["opened_volumes"] == ["v2", "v3"]
+    assert any(event.get("message") == "说话方式重新定过" and event.get("kind") == "success" for event in task["events"])
 
 
 def test_a_pause_while_a_volume_is_being_read_does_not_skip_the_reading(book, monkeypatch):

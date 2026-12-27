@@ -153,7 +153,8 @@ async def rehearse_dialogue(
     async def ask(character: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         """What one person would say and do, asked without the others in the room."""
         name = str(character.get("name", "")).strip()
-        samples = _voice_samples(view, name)
+        # Heard apart from the others he would answer like any of them: his own words on the card say how he sounds.
+        samples = _voice_samples(view, name) or [str(line).strip() for line in character.get("dialogue_examples") or [] if str(line).strip()][:3]
         others = "、".join(names_of(character)[1:4])
         user = (
             f"【你是】{name}{f'（旁人也叫你 {others}）' if others else ''}｜身份：{_text(character.get('role'))}\n"

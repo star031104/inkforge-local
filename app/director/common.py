@@ -99,6 +99,7 @@ class DirectorDependencies:
     director_read_routes: Callable[[], Callable[..., Any]]
     director_scales: Callable[[], Callable[..., Any]]
     director_card_answers: Callable[[], Callable[..., Any]]
+    director_voices: Callable[[], Callable[..., Any]]
     director_agree_volumes: Callable[[], Callable[..., Any]]
     director_question_plan: Callable[[], Callable[..., Any]]
     director_seed_brief: Callable[[], Callable[..., Any]]

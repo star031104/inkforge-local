@@ -202,7 +202,7 @@ def test_a_plan_from_before_is_heard_once_before_its_first_chapter_is_laid_out(m
         _save_director_task=lambda task, *_args: task, _director_event=lambda *_args: None, _director_full_outline=lambda volumes: volumes[0]["goal"],
         register=lambda *functions: found.update({function.__name__: function for function in functions}),
         **dict.fromkeys((
-            "director_affair", "director_master_bible", "director_card_answers", "director_master_contract", "director_master_volume_core",
+            "director_affair", "director_master_bible", "director_card_answers", "director_voices", "director_master_contract", "director_master_volume_core",
             "director_master_volume_details", "director_plan_chapter_route", "director_read_routes", "director_volume_beats", "_record_planning_debt",
         )),
     )

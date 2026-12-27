@@ -318,6 +318,7 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
         director_card_answers=step("cards", lambda project, bible: {
             "characters": [*project["characters"], {"id": "4", "name": bible["mystery_answers"][0]["newcomers"][0]["name"]}],
         }),
+        director_voices=step("voices", lambda project, free: [{**card, "voice": f"{len(free)} 个人里的一个"} for card in project["characters"]]),
         director_scales=step("table", lambda _project: {"title": "尺度", "source": "scales", "content": "短工一天：八十文"}),
         director_master_contract=step("contract", lambda project, *_args: {"title": "、".join(item["name"] for item in project["characters"])}),
         director_master_volume_core=step("core", lambda *_args: {"goal": "量满十五天", "synopsis": "漏了底"}),
@@ -334,8 +335,11 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
         "master": {"full_outline": raw["full_outline"], "ending_state": "周怀安刺配"}, "volumes": raw["volumes"],
     })
     master.install(ctx)
-    task = asyncio.run(found["_run_master_phase"]({"project_id": "p"}, {"preferred_volume_count": 1}))
-    assert order == ["table", "affair", "bible", "cards", "contract", "core", "details", "questions", "volumes"], "whoever plans a debt knows what a day's work brings"
+    for card in CAST:
+        card["voice"] = "短句，不解释。"
+    seeds = [{"name": card["name"], "voice": card["voice"]} for card in CAST]
+    task = asyncio.run(found["_run_master_phase"]({"project_id": "p", "seed_character_cards": seeds}, {"preferred_volume_count": 1}))
+    assert order == ["table", "affair", "bible", "cards", "voices", "contract", "core", "details", "questions", "volumes"], "whoever plans a debt knows what a day's work brings"
     assert [item["content"][:8] for item in saved["project"]["world_entries"]] == ["短工一天：八十文", "塘工见水比鼓早，"], "every chapter knows why nobody speaks of it"
     assert [item["name"] for item in saved["project"]["characters"]] == ["孟川", "韩敬斋", "裴让之", "周怀安"]
     assert saved["project"]["planning"]["volumes"][0]["synopsis"] == saved["project"]["outline"] == "没有漏底"
