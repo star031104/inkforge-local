@@ -61,6 +61,15 @@ EDITS_SCHEMA = object_schema({
     "left": {"type": "array", "items": object_schema({"n": {"type": "integer"}, "why": _TEXT}, ["n", "why"])},
 }, ["edits"])
 
+# How a replacement is written down, for whoever changes a chapter.
+EDITS_FORMAT = """每处改动写成 edits 里的一条。from 和 to 是要换掉的第一句和最后一句的编号，只换一句就写同一个编号；text 是换上去的完整文字。
+- text 只写换掉的这几句。前后没有换的句子已经在正文里，不要再写一遍。
+- 一段话被编成好几句时，要连同引号整段换掉，引号必须成对。
+- 要另起一段，就在 text 里换行；整句删去，就把 text 写成空字符串。
+- 各条的编号不得重叠，按正文先后排列。
+places 写每个问题在全章里的全部位置；每个标着“重”“中”的问题都要在 edits 里有改动，确实不该改的写进 left 并说明原因，不超过30字。
+只返回 JSON：{"places":[{"n":1,"ids":["P3-S2","P9-S1"]}],"edits":[{"n":[1],"from":"P3-S2","to":"P3-S2","text":"换上去的文字"}],"left":[{"n":2,"why":"原因"}]}"""
+
 EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的一章正文，和审校已经确认的问题。让这些问题从全章里消失，其余文字一个字都不动。
 做法：
 1. 先通读全章，把每个问题出现的每一处都找出来。审校给的编号只是例子：同一个错还会出现在后面的复述、念头、对话、记下的数目里，也会出现在东西的样子和去向里。
@@ -71,13 +80,7 @@ EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的
 6. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。任务的原话是写给你看的纲要，不搬进正文，更不塞进人物嘴里：换成他这个人在那时候会说的话。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。要补人物明白、断定一件事的，写出他当场看见、摸到、听见的是哪一样，读者看得出他怎样想到这里；凭的东西不够，就写他起了疑心，不写成断定。要补一个人是谁、做什么的，借旁人叫他的一声、他手里的家什、认得他的人看他的一眼带出来，不让他自己站出来报姓名、报来历。
 7. 这一章要做到的事不能改没；换到另一场，开头交代的时辰、地方也不能改没，写错了就换成对的；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
 8. 标着“轻”的问题，如果改起来要牵动好几处，就不改。
-每处改动写成 edits 里的一条。from 和 to 是要换掉的第一句和最后一句的编号，只换一句就写同一个编号；text 是换上去的完整文字。
-- text 只写换掉的这几句。前后没有换的句子已经在正文里，不要再写一遍。
-- 一段话被编成好几句时，要连同引号整段换掉，引号必须成对。
-- 要另起一段，就在 text 里换行；整句删去，就把 text 写成空字符串。
-- 各条的编号不得重叠，按正文先后排列。
-places 写每个问题在全章里的全部位置；每个标着“重”“中”的问题都要在 edits 里有改动，确实不该改的写进 left 并说明原因，不超过30字。
-只返回 JSON：{"places":[{"n":1,"ids":["P3-S2","P9-S1"]}],"edits":[{"n":[1],"from":"P3-S2","to":"P3-S2","text":"换上去的文字"}],"left":[{"n":2,"why":"原因"}]}"""
+""" + EDITS_FORMAT
 
 
 @dataclass
@@ -85,6 +88,9 @@ class ChapterEdit:
     draft: str
     changed: int = 0
     left: list[str] = field(default_factory=list)
+    # The replacements as they were put in, ``was`` with them, and why a point was left, by its number.
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    reasons: dict[int, str] = field(default_factory=dict)
 
 
 def edit_event(edit: ChapterEdit) -> str:
@@ -190,6 +196,7 @@ def _describe(number: int, row: dict[str, Any]) -> str:
         f"   以此为准：{row['authority'][:240]}" if row["authority"] else "",
         f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
         f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
+        f"   上一次改过，还差这个：{row['short']}" if row.get("short") else "",
         f"   这一处上一轮刚改过，原来写的是“{row['was']}”"
         + (f"，当时的毛病是：{row['was_wrong']}" if row["was_wrong"] else "")
         + "。改回去，那个毛病就又回来了。两头一起看，换一种两边都对得上的写法，牵连到的别处一起改。" if row.get("was") else "",
@@ -197,14 +204,15 @@ def _describe(number: int, row: dict[str, Any]) -> str:
 
 
 def edit_messages(
-    title: str, draft: str, findings: list[dict[str, Any]], contract: str = "", spoiled: list[str] | None = None
+    title: str, draft: str, findings: list[dict[str, Any]], contract: str = "", spoiled: list[str] | None = None,
+    *, system: str = EDIT_SYSTEM, heading: str = "要改掉的问题",
 ) -> list[dict[str, str]]:
     asked = "\n".join(_describe(number, row) for number, row in enumerate(findings, start=1))
     return [
-        {"role": "system", "content": EDIT_SYSTEM},
+        {"role": "system", "content": system},
         {"role": "user", "content": "\n\n".join(part for part in (
             f"【章节】{title}",
-            f"【要改掉的问题】\n{asked}",
+            f"【{heading}】\n{asked}",
             f"【这一章要做到的事，不能改没】\n{contract.strip()[:CONTRACT_CHARS]}" if contract.strip() else "",
             "【上一次照同样的问题改过一版，没有采用，因为改完是这样。这次不要再犯】\n- " + "\n- ".join(spoiled) if spoiled else "",
             f"【正文（方括号里是编号，不属于正文）】\n{number_draft(draft)}",
@@ -413,13 +421,32 @@ async def edit_chapter(
     contract: str = "",
     spoiled: list[str] | None = None,
 ) -> ChapterEdit:
-    """The draft with its confirmed findings corrected; unchanged when that did not work.
+    """The draft with its confirmed findings corrected; unchanged when that did not work."""
+    return await edit_findings(
+        title, draft, findings_to_mend(draft, audit), settings=settings, completion=completion, contract=contract, spoiled=spoiled,
+    )
+
+
+async def edit_findings(
+    title: str,
+    draft: str,
+    findings: list[dict[str, Any]],
+    *,
+    settings: dict[str, Any],
+    completion: Completion,
+    contract: str = "",
+    spoiled: list[str] | None = None,
+    system: str = EDIT_SYSTEM,
+    heading: str = "要改掉的问题",
+    may_leave: bool = False,
+) -> ChapterEdit:
+    """The draft changed for ``findings``, rows as ``findings_to_mend`` writes them.
 
     An answer with a broken edit is asked for once more; after that the sound
     edits are used, those of the first answer that fell out of the second
-    included, and the next audit says what is still wrong.
+    included, and the next audit says what is still wrong.  With ``may_leave``
+    an answer that changes nothing and gives its reason for each of them will do.
     """
-    findings = findings_to_mend(draft, audit)
     if not findings:
         return ChapterEdit(draft)
     outcome: list[ChapterEdit] = []
@@ -476,17 +503,22 @@ async def edit_chapter(
             f"{row['name']} 开头的“{when}”是告诉读者换到了什么时候的，写错了就换成对的时辰，不能删掉"
             for row in applied if (when := _lost_hour(draft, row))
         ]
-        if applied:
-            outcome.append(ChapterEdit(text, len(applied), [
-                f"{findings[number - 1]['message'][:40]}：{why}" for number, why in reasons.items()
-                if isinstance(number, int) and 0 < number <= len(findings) and number not in done and why
-            ]))
-        if not applied or (problems and tries == 1):
+        kept = {
+            number: why for number, why in reasons.items()
+            if isinstance(number, int) and 0 < number <= len(findings) and number not in done and why
+        }
+        nothing_to_do = may_leave and len(kept) == len(findings)
+        if applied or nothing_to_do:
+            outcome.append(ChapterEdit(
+                text, len(applied), [f"{findings[number - 1]['message'][:40]}：{why}" for number, why in kept.items()],
+                [{**row, "was": draft[found["start"]:found["end"]]} for row, found in zip(sound, applied)], kept,
+            ))
+        if not (applied or nothing_to_do) or (problems and tries == 1):
             raise ValueError("；".join(problems[:4]) or "没有一条能用的改动")
 
     try:
         await completion(
-            settings, edit_messages(title, draft, findings, contract, spoiled),
+            settings, edit_messages(title, draft, findings, contract, spoiled, system=system, heading=heading),
             temperature=0.2, max_tokens=min(6000, 1500 + len(draft) // 2), timeout_seconds=240,
             validate=validate, schema=EDITS_SCHEMA, workload="revision", think=CHECK,
         )

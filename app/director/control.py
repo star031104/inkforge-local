@@ -11,6 +11,7 @@ from app.director.requests import (
 )
 from app.storage.schema.project import ensure_project_defaults
 from app.review.editorial_workflow import rebuild_repair_queue
+from app.review.repair_list import worth_another_try
 from app.review.manuscript_quality import manuscript_health_report
 from app.planning.model import apply_volume_routes
 from app.planning.preflight import run_preflight, store_preflight
@@ -209,6 +210,7 @@ def install(ctx: DirectorContext) -> None:
                 for item in project.get("repair_queue", [])
                 if isinstance(item, dict)
                 and str(item.get("status", "queued")) in {"queued", "in_progress"}
+                and worth_another_try(item)
             }
             targets = [str(item.get("id", "")) for item in chapters if str(item.get("id", "")) in active_repairs]
         health = manuscript_health_report(project)

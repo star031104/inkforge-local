@@ -8,6 +8,7 @@ import pytest
 
 from app.planning import prompts
 from app.planning.voices import CURT, SHAPES, WEARING, curt_ones, free_voices, set_voices
+from app.story.authority_text import character_card
 from app.writing import dialogue_rehearsal
 
 CAST = [
@@ -145,6 +146,25 @@ def test_the_lead_does_not_wear_the_reader_out_unless_the_author_says_so():
     assert "孟川是主角，读者要听他说一整本书，不用“讲理”，换一种" in refused[0] and "讲理" in WEARING
     cards, _notes, _asked, refused = _run(_project(production_spec="孟川说话一板一眼，总要把道理讲完。"), EVERYBODY, long)
     assert not refused and cards["孟川"]["voice_shape"] == "讲理"
+
+
+def test_what_he_calls_the_others_stands_on_the_card_once():
+    """The child who had said 崔爷爷 said 崔叔 as soon as no name was left in his samples."""
+    answer = _answer()
+    called = [("崔守拙", "“崔爷爷”"), ("宋九", "九哥"), ("豆子", "我"), ("老天爷", "天爷"), ("裴让之", "")]
+    answer["people"][2]["calls"] = [{"who": who, "as": word} for who, word in called]
+    cards, _notes, asked, refused = _run(_project(), EVERYBODY, answer)
+    assert not refused and cards["豆子"]["voice"] == f"{ANSWERS['豆子'][1]}当面叫崔守拙“崔爷爷”，叫宋九“九哥”。"
+    assert cards["裴让之"]["voice"] == ANSWERS["裴让之"][1], "nobody is made to call anybody anything"
+    assert '"calls":[{"who":"","as":""}]' in asked[0][0][0]["content"]
+    assert "叫宋九“九哥”" in character_card(cards["豆子"])
+
+
+def test_a_man_who_keeps_the_rest_to_himself_does_not_stammer():
+    shy = ("留半句", ANSWERS["孟川"][1], "伞……伞不能借，我要用。", "把院门关上，关严实……回来告我一声。", "你……你别催，我方才说了。")
+    sound = ("留半句", ANSWERS["孟川"][1], "伞我自己要用，再说那根伞骨……你去问问东头。", "把院门关上，外头那个……算了，先去关门。", "你别催，这话我方才说过。")
+    cards, _notes, _asked, refused = _run(_project(), EVERYBODY, _answer(孟川=shy), _answer(孟川=sound))
+    assert "孟川挑的是“留半句”，三句话不像：至少两句停在半截" in refused[0] and cards["孟川"]["voice_shape"] == "留半句"
 
 
 def test_the_rehearsal_hears_how_somebody_sounds():

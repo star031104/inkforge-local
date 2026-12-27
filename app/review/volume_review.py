@@ -19,6 +19,7 @@ chapters of the next one (:func:`volume_advice`).
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from typing import Any, Awaitable, Callable
@@ -29,6 +30,8 @@ from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 
 SOURCE = "整卷回顾"
+_NAMED = re.compile(r"第\s*(\d{1,3})\s*章")
+_SAID = re.compile(r"“([^”]{5,60})”")
 FULL_TEXT_CHAR_CAP = 200_000
 EXCERPT_CHARS = 600
 MIN_EXCERPT_CHARS = 150
@@ -387,6 +390,21 @@ def make_validator(numbers: list[int]) -> Callable[[dict[str, Any]], None]:
 # ---------------------------------------------------------------------------
 
 
+def _for_each_chapter(task: dict[str, Any], chapters: list[Any]) -> list[dict[str, Any]]:
+    """The task, and the same for every other chapter it names whose text has the words it quotes.
+
+    第2章、第9章、第12章三处“厅上认不出左手字，半册不算”改为不同说法 stood on the
+    list of chapter 1, where nothing had to be changed.
+    """
+    quotes = [re.sub(r"\s+", "", quote) for quote in _SAID.findall(task["instruction"])]
+    named = {int(number) for number in _NAMED.findall(task["instruction"])} - {int(task["chapter"])}
+    return [task, *(
+        {**task, "chapter": number} for number in sorted(named)
+        if 0 < number <= len(chapters) and isinstance(chapters[number - 1], dict)
+        and any(quote in re.sub(r"\s+", "", str(chapters[number - 1].get("content", "") or "")) for quote in quotes)
+    )]
+
+
 def enqueue_review_tasks(
     project: dict[str, Any], tasks: list[dict[str, Any]], volume_title: str = ""
 ) -> list[dict[str, Any]]:
@@ -399,7 +417,7 @@ def enqueue_review_tasks(
     queue = ensure_repair_queue(project)
     chapters = project.get("chapters", []) or []
     results = []
-    for task in tasks:
+    for task in [one for task in tasks for one in _for_each_chapter(task, chapters)]:
         number = int(task["chapter"])
         chapter = chapters[number - 1] if 0 < number <= len(chapters) else None
         if not isinstance(chapter, dict):

@@ -129,9 +129,9 @@ function autoRefineModal(chapterIds=[]){
   const written=project.chapters.filter(x=>String(x.content||"").trim().length>=100);
   const currentOnly=chapterIds.length>0;
   $("#modalTitle").textContent="AI 自动精修";
-  $("#modalBody").innerHTML=`<div class="refine-hero"><span class="eyebrow">AI EDITOR</span><h3>${currentOnly?"精修当前章节":"让 AI 接手重复的精修工作"}</h3><p>自动完成审校 → 修订 → 复审 → 锁定 → 记忆更新。任何未通过安全门的修订稿都不会覆盖原正文。</p></div>
-    ${currentOnly?`<div class="workflow-note">目标章节：${escapeHtml(chapterById(chapterIds[0])?.title||"当前章节")}</div>`:`<div class="refine-scope"><label><input type="radio" name="refineScope" value="repairs" ${pending.length?"checked":""}><span><b>只处理待精修章节</b><small>${pending.length} 条待办，速度更快</small></span></label><label><input type="radio" name="refineScope" value="all" ${pending.length?"":"checked"}><span><b>检查全部已有正文</b><small>${written.length} 章，适合完稿前总检</small></span></label></div>`}
-    <label>额外要求（可留空）<textarea id="refineInstruction" rows="3" placeholder="例如：减少解释性句子，保留冷峻克制的叙事节奏"></textarea></label>
+  $("#modalBody").innerHTML=`<div class="refine-hero"><span class="eyebrow">AI EDITOR</span><h3>${currentOnly?"精修当前章节":"让 AI 接手重复的精修工作"}</h3><p>先照待修清单一条一条改，改完逐条核对，做到了才打勾；再审校 → 修订 → 复审 → 锁定 → 记忆更新。任何未通过安全门的修订稿都不会覆盖原正文。</p></div>
+    ${currentOnly?`<div class="workflow-note">目标章节：${escapeHtml(chapterById(chapterIds[0])?.title||"当前章节")}${chapterIds.length>1?` 等 ${new Set(chapterIds).size} 章`:""}；清单上有 ${pending.filter(x=>chapterIds.includes(x.chapter_id)).length} 条要改</div>`:`<div class="refine-scope"><label><input type="radio" name="refineScope" value="repairs" ${pending.length?"checked":""}><span><b>只处理待精修章节</b><small>${pending.length} 条待办，速度更快</small></span></label><label><input type="radio" name="refineScope" value="all" ${pending.length?"":"checked"}><span><b>检查全部已有正文</b><small>${written.length} 章，适合完稿前总检</small></span></label></div>`}
+    <label>额外要求（可留空）<textarea id="refineInstruction" rows="3" placeholder="例如：减少解释性句子，保留冷峻克制的叙事节奏。选中的每一章都会照着改；只和某一章有关的，写进精修清单更准"></textarea></label>
     <div class="form-grid compact-grid"><label>目标质量分<input id="refineThreshold" type="number" min="60" max="95" value="82"></label><label>每章最多修订次数<select id="refineAttempts"><option value="2">2 次 · 更快</option><option value="3" selected>3 次 · 推荐</option><option value="4">4 次 · 更严格</option></select></label></div>
     <button type="button" class="wide auto-refine-launch" id="refineStart">✦ 开始 AI 自动精修</button>
     <p class="muted">任务在后台运行，可以关闭弹窗或浏览器；重新打开砚火后仍能查看进度并从检查点继续。</p>`;

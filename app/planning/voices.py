@@ -11,7 +11,9 @@ three moments, where the program can see whether they really differ.
 What is on a card comes back in every scene.  A word he is fond of, or a way
 to begin, is said thirty times over; a sample line about the plot is taken for
 something that happened.  So the card says how somebody talks and never with
-which words, and the samples are about an umbrella or a door.
+which words, and the samples are about an umbrella or a door.  What he calls
+the others does stand there, once for each of them: with no name left in the
+samples, the child who had said 崔爷爷 called the old man 崔叔 the next day.
 
 This is for a book nobody has read yet.  In one under way the pages before set
 the tone, and people who changed it in chapter 18 would be somebody else.
@@ -41,7 +43,10 @@ _CURT = re.compile(r"短句|话短|话不多|句子(?:很|偏|较)?短|短而|�
 _ALWAYS = re.compile(r"[“「‘][^”」’]*|口头(?:禅|话)|起头|(?:常|总|爱)说|称呼|管.{0,6}叫")
 # Whoever wrote about the lead's way of talking has settled it.
 _TALKS = re.compile(r"说话|开口|话[多少短长]|寡言|健谈|口气|嘴[快碎硬]")
+_STAMMER = re.compile(r"(\w)[，、…—]+\1")
 MOMENTS = ("refuse", "order", "pressed")
+# What he calls the people he meets: so many of them, in so many characters.
+CALLS, CALL_CHARS = 4, 6
 VOICE_CHARS = (20, 120)
 # So much of a line in the author's own words is no line about an umbrella.
 BORROWED = 5
@@ -85,11 +90,16 @@ SHAPES = {
     "搬规矩": Shape("开口就是规矩、成例、上头怎么说，拿别人的话压人，不承认是自己的意思", _at_least(18), "三句平均要有 18 个字以上"),
     "打比方": Shape("拿自己手上的活计、身边的东西来比，不直接说", _at_least(18), "三句平均要有 18 个字以上"),
     "直肠子": Shape("想到什么说什么，高兴不高兴都在话里，说完才想起不该说", _at_least(12), "三句平均要有 12 个字以上"),
-    "吞吐": Shape("一句话分几截说，说一截停一停，把说过的再改一改", _in_most("…"), "至少两句中间有停顿，用……"),
+    # 你……你别催 is what became of 一句话分几截说: a man who keeps things to himself does not stammer.
+    "留半句": Shape(
+        "说到要紧处就停住，后半句咽回去，另说一件事；话说得顺，不结巴，也不把一个字说两遍",
+        lambda lines: sum("…" in line for line in lines) >= 2 and not any(map(_STAMMER.search, lines)), "至少两句停在半截，用……收住，不写结巴",
+    ),
 }
 _TEXT = {"type": "string"}
 VOICES_SCHEMA = object_schema({"people": {"type": "array", "items": object_schema({
-    "name": _TEXT, "shape": _TEXT, "voice": _TEXT, **dict.fromkeys(MOMENTS, _TEXT),
+    "name": _TEXT, "shape": _TEXT, "voice": _TEXT, "calls": {"type": "array", "items": object_schema({"who": _TEXT, "as": _TEXT})},
+    **dict.fromkeys(MOMENTS, _TEXT),
 })}})
 
 
@@ -134,6 +144,16 @@ def _left_open(text: str, lead: dict[str, Any]) -> bool:
     )
 
 
+def _calls(raw: Any, own: str, names: Iterable[str]) -> str:
+    """当面叫崔守拙“崔爷爷”，叫宋九“九哥”。, or nothing."""
+    said = {
+        str(item.get("who", "")).strip(): _WORDS.sub("", str(item.get("as", "") or ""))
+        for item in (raw if isinstance(raw, list) else []) if isinstance(item, dict)
+    }
+    known = [f"叫{who}“{word}”" for who, word in said.items() if who in names and who != own and 0 < len(word) <= CALL_CHARS]
+    return f"当面{'，'.join(known[:CALLS])}。" if known else ""
+
+
 def _taken(raw: Any, free: list[dict[str, Any]], text: str, names: Iterable[str], lead: str = "") -> tuple[dict[str, dict[str, Any]], list[str]]:
     """``({name: the new parts of his card}, what is wrong with the others)``.
 
@@ -169,7 +189,7 @@ def _taken(raw: Any, free: list[dict[str, Any]], text: str, names: Iterable[str]
         elif always := _ALWAYS.search(voice):
             faults.append(f"{name}的 voice 里写了固定的话或者称呼（{always[0].lstrip('“「‘')}），只写他怎么说，不写他说哪几个字")
         else:
-            taken[name] = {"voice": voice, "voice_shape": shape, "dialogue_examples": [f"“{line}”" for line in lines]}
+            taken[name] = {"voice": voice.rstrip("。") + "。" + _calls(item.get("calls"), name, names), "voice_shape": shape, "dialogue_examples": [f"“{line}”" for line in lines]}
         used.setdefault(shape, name)
     return taken, faults
 
@@ -209,7 +229,7 @@ async def set_voices(project: dict[str, Any], free: list[str], completion: Compl
                     "【这几个人的说话方式已经定了，别的人让开】\n" + "\n".join(kept) if kept else "",
                 ) if part)},
             ],
-            temperature=0.6, max_tokens=500 + 320 * len(own), timeout_seconds=240, workload="planning",
+            temperature=0.6, max_tokens=500 + 380 * len(own), timeout_seconds=240, workload="planning",
             schema=VOICES_SCHEMA, validate=validate, think=PLAN,
         )
     except Exception as exc:  # noqa: BLE001 - a book can be written with the voices on the cards

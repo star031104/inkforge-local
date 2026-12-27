@@ -34,9 +34,13 @@ LINE_CHARS = (12, 80)
 LOSES_CHARS = 10
 # One reader misses the sentence now and then: 灯掉下去，这台口他这辈子别想再近 was there.
 READERS = 2
-# He does not think of the same loss in every chapter.
+# He does not think of the same loss in every chapter, nor in the same words: 不另抄，眼前省一张纸 and, four
+# chapters on, 不递，眼前省这一问 is one mould.
 LATELY = 4
+SAME_TURN = 3
 _ID = re.compile(r"P(\d+)\s*-\s*S(\d+)")
+_MARK = "□"
+_CLAUSES = re.compile(rf"[^\w{_MARK}]+")
 _QUOTED = re.compile(r"“[^”]*”?")
 _TOLD = re.compile(r"[他她](?:知道|明白|意识到|清楚|懂得)|心里明白|心中明白")
 # 想起宋九收牌时总要压一压衣襟: whoever may remember invents what he remembers.
@@ -58,20 +62,20 @@ ASK = """你是小说编辑，只看一件事：这一章里{lead}做出关键�
 
 PUT_IN = """你是中文长篇小说的定稿编辑。这一章里{lead}做了一个要紧的选择，读者却看不出他知道自己要丢掉什么：事情办了，心里怎么过的没有写。你来补一两句，别的一个字不动。
 先想清楚，写进 JSON：
-- loses：他这样做，会丢掉哪一样东西、哪一件事，或者连累哪一个人。只挑一样，挑读者在正文里见过、又最疼的那一样，照正文里的叫法写一个词，2 到 8 个字；
-- from：正文里写到它的那一句的编号；
-- easier：不这样做，眼前有多省事。
+- loses：他这样做，会丢掉哪一样东西、哪一件事，或者连累哪一个人。只挑一样，挑读者在正文里见过、又最疼的那一样，照正文里的叫法写一个词，2 到 8 个字。多写几张、多走几步这样的麻烦不算丢掉什么；
+- from：正文里写到它的那一句的编号。
 再写 line，补进去的一两句，一共 20 到 60 字，放在他开口、动手以前：
-- 写他心里那一比：这样做了，那一样就怎么样了；或者不这样做，眼前就省了什么事。line 里要有 loses 写的那个词。只写他手停了停、看了一眼，读者看不出他舍不得什么，不算；
-- 口气、人称和正文的叙述一样，落在实在的东西上；不讲道理，不写“他知道”“他明白”，不把后面的结果提前说出来；
-- 只用他这时候已经知道、正文已经写过的事；不写他想起从前怎样，不新添人物、数目、日子；和前后几句写的时候、地方、谁在场、他刚说过什么都要合得上；
-- 不重复正文里已经写过的话、比方和动作。
-before：这一两句插在哪一句前面，写那一句的编号，从“可以插的地方”里挑。插进去以后从上一句读到下一句要顺，不能把一问一答拆开。
-只输出 JSON：{{"loses":"","from":"P1-S1","easier":"","line":"","before":"P3-S2"}}"""
+- 写这样做了，那一样会怎么样。只写丢掉的这一头，不写不这样做能省什么事。line 里要有 loses 写的那个词。只写他手停了停、看了一眼，读者看不出他舍不得什么，不算；
+- 他这时候还不知道的不写：别人还没有开口要的、下一句才看见的、后来才有的结果；
+- 口气、人称和正文的叙述一样，落在实在的东西上；不讲道理，不写“他知道”“他明白”；
+- 只用正文已经写过的事；不写他想起从前怎样，不新添人物、数目、日子；和前后几句写的时候、地方、谁在场、他刚说过什么都要合得上；
+- 不重复正文里已经写过的话、比方和动作；给了前几章这种时候写的句子，那些事、那些说法和句式都不再用。
+before：这一两句插在哪一句前面，写那一句的编号，从“可以插的地方”里挑。插进去以后从上一句读到下一句要顺，不能把一问一答拆开；下一句里的“他”“那张纸”“这个”指的还得是原来那个。
+只输出 JSON：{{"loses":"","from":"P1-S1","line":"","before":"P3-S2"}}"""
 
 _TEXT = {"type": "string"}
 ASK_SCHEMA = object_schema({"choice": _TEXT, "weighs": _TEXT, "about": _TEXT})
-LINE_SCHEMA = object_schema({"loses": _TEXT, "from": _TEXT, "easier": _TEXT, "line": _TEXT, "before": _TEXT})
+LINE_SCHEMA = object_schema({"loses": _TEXT, "from": _TEXT, "line": _TEXT, "before": _TEXT})
 
 
 @dataclass(frozen=True)
@@ -127,7 +131,14 @@ async def _asked(draft: str, choice: str, lead: str, settings: dict[str, Any], c
     return place, sentence if len(thought) >= 6 else ""
 
 
-def _faults(line: str, loses: str, draft: str, known: str, names: Iterable[str]) -> str:
+def _turns(text: str, apart: Iterable[str]) -> set[str]:
+    """How the clauses of a line begin, those with a person or the thing at stake in front left out."""
+    for word in sorted((word for word in apart if word), key=len, reverse=True):
+        text = text.replace(word, _MARK)
+    return {part[:SAME_TURN] for part in _CLAUSES.split(text) if len(part) >= SAME_TURN and _MARK not in part[:SAME_TURN]}
+
+
+def _faults(line: str, loses: str, draft: str, known: str, names: Iterable[str], lately: Iterable[str]) -> str:
     """What keeps a new line out before anybody has read it."""
     if not LINE_CHARS[0] <= len(line) <= LINE_CHARS[1]:
         return "line 要 20 到 60 字"
@@ -142,13 +153,16 @@ def _faults(line: str, loses: str, draft: str, known: str, names: Iterable[str])
     if recalled := _RECALLS.search(line):
         return f"line 里不写“{recalled[0]}”，从前的事正文没有写过；写眼前这一样"
     if not _COMPARES.search(line):
-        return "line 只写了动作和样子，要写出那一比：这样做了，那一样就怎么样了；或者不这样做，眼前就省了什么事"
+        return "line 只写了动作和样子，要写出这样做了，那一样会怎么样"
     if new := next((figure for figure in _FIGURE.findall(line) if figure not in known), ""):
         return f"line 里的“{new}”前文没有，不新添数目和日子"
     if new := next((name for name in names if name in line and name not in known), ""):
         return f"{new}在前文里还没有出现过，换一样"
     if line.rstrip("。！？…") in draft:
         return "line 正文里已经有了，换一句"
+    apart = (*names, loses)
+    if again := _turns(line, apart) & {turn for said in lately for turn in _turns(said, apart)}:
+        return f"“{min(again)}”前几章这种时候已经这样写过，换一种说法和句式"
     return ""
 
 
@@ -175,8 +189,10 @@ async def show_what_it_costs(
     answers = await all_answers(settings, [partial(_asked, draft, choice, lead, settings, completion)] * READERS)
     if seen := next((sentence for _place, sentence in answers if sentence), ""):
         return Weighed(draft, seen=seen)
-    place, units = answers[0][0], split_draft_units(draft)
+    units = split_draft_units(draft)
     order = [unit_id for unit_id, _start, _sentence in units]
+    # 我抄 is said long before he bends over the page.
+    place = min((place for place, _sentence in answers), key=order.index)
     room = [
         unit_id for unit_id, start, _sentence in units[:order.index(place) + 1]
         if _paragraph(place) - _paragraph(unit_id) <= ROOM and not _in_speech(draft, start)
@@ -191,7 +207,7 @@ async def show_what_it_costs(
         if _unit(result.get("from")) not in order:
             raise ValueError("from 要写正文里写到它的那一句的编号；正文没有写过的不能用")
         line, loses = (str(result.get(key, "") or "").strip() for key in ("line", "loses"))
-        if fault := _faults(line, loses.strip("“”"), draft, said_so_far, names):
+        if fault := _faults(line, loses.strip("“”"), draft, said_so_far, names, lately or []):
             raise ValueError(fault)
 
     answer, _notes = await completion(
@@ -201,7 +217,7 @@ async def show_what_it_costs(
             {"role": "user", "content": "\n\n".join(part for part in (
                 f"【关键选择】{choice}",
                 f"【这一章要做到的事】\n{contract.strip()[:CONTRACT_CHARS]}" if contract.strip() else "",
-                "【前几章他到了这种时候想的是这些，这一章换一样】\n- " + "\n- ".join(lately) if lately else "",
+                "【前几章他到了这种时候写的是这些，这一章换一样】\n- " + "\n- ".join(lately) if lately else "",
                 "【上一次补的没有采用，因为】\n- " + "\n- ".join(refused) if refused else "",
                 f"【可以插的地方】{'、'.join(room)}（他做出选择的是 {place}）",
                 f"【正文】\n{number_draft(draft)}",

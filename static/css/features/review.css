@@ -16,6 +16,7 @@
 .evidence-tag.unverified{background:var(--surface-sunken);color:var(--text-muted)}
 .contract-grid{display:grid;grid-template-columns:1.1fr 1.5fr 110px 90px auto;gap:8px;align-items:end}
 .contract-card,.repair-card{border:1px solid var(--line);background:var(--paper);border-radius:12px;padding:12px;margin:9px 0}
+.repair-card .row{gap:8px;flex-wrap:wrap}
 .repair-card.high{border-left:4px solid var(--accent)}
 .repair-card.medium{border-left:4px solid var(--gold)}
 .workflow-note{padding:10px 12px;border-radius:10px;background:var(--green-bg);color:var(--green-strong);font-size:12px;margin-bottom:12px}

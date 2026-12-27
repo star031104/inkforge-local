@@ -5,6 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from app.review.editorial_workflow import ON_PURPOSE
 from app.story.evidence import CONTRADICTION_CHECKERS
 from app.story.fact_slips import SLIPS
 from app.writing.prose import _director_candidate_gate_failures
@@ -238,11 +239,13 @@ def _refinement_candidate_rank(
 
 
 def _resolve_project_repairs(project: dict[str, Any], chapter_id: str) -> None:
+    """Takes what an audit had found off the list; what somebody asked for by name leaves it when it is done."""
     for item in project.get("repair_queue", []):
         if (
             isinstance(item, dict)
             and str(item.get("chapter_id", "")) == chapter_id
             and str(item.get("status", "queued")) in {"queued", "in_progress"}
+            and str(item.get("source", "")) not in ON_PURPOSE
         ):
             item["status"] = "resolved"
             item["resolved_by"] = "auto-refine"

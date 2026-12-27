@@ -235,6 +235,10 @@ def enqueue_repair(
     return item, False
 
 
+# What the author wrote down while reading.
+READER = "读后意见"
+# Entries somebody made on purpose, for chapters that have long passed.  They leave the list when they are done.
+ON_PURPOSE = frozenset({READER, "整卷回顾", "质量债", "前一章改过了"})
 MEMORY_REPAIR_CATEGORY = "记忆回灌"
 MEMORY_REPAIR_SOURCE = "memory_repair"
 
@@ -328,8 +332,7 @@ def rebuild_repair_queue(project: dict[str, Any]) -> list[dict[str, Any]]:
                     str(item.get("chapter_id", "")) == str(chapter.get("id", ""))
                     and str(item.get("status", "queued")) in {"queued", "in_progress"}
                     and str(item.get("category", "")) != "记忆回灌"
-                    # These two target accepted chapters on purpose.
-                    and str(item.get("source", "")) not in {"整卷回顾", "质量债"}
+                    and str(item.get("source", "")) not in ON_PURPOSE
                 ):
                     item["status"] = "resolved"
                     item["resolved_by"] = "accepted-audit"

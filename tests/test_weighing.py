@@ -21,7 +21,7 @@ LINES = [
     "库房的门开了一条缝。",
 ]
 DRAFT = "\n\n".join(LINES)
-LINE = "钥匙一离手，这道门往后就由不得他了；揣着它转身回去，今晚什么事也没有"
+LINE = "钥匙一离手，这道门往后就由不得他了，想再摸一摸也轮不着他"
 SEEN = {"choice": "P4-S1", "weighs": "P3-S2", "about": "师父给的钥匙"}
 NOWHERE = {"choice": "P4-S1", "weighs": "没有", "about": ""}
 
@@ -45,7 +45,7 @@ def _asked(*answers, draft=DRAFT, **options):
 
 
 def _put(line=LINE, before="P4-S1", loses="钥匙", where="P3-S1"):
-    return {"loses": loses, "from": where, "easier": "转身回去", "line": line, "before": before}
+    return {"loses": loses, "from": where, "line": line, "before": before}
 
 
 def test_where_he_weighs_it_nothing_is_touched():
@@ -120,6 +120,21 @@ def test_whoever_writes_the_line_is_told_what_was_thought_of_lately_and_what_was
     )
     page = seen[2]["messages"][1]["content"]
     assert "这一章换一样】\n- 他想起师父。" in page and "没有采用，因为】\n- “旧的一句”：前文说钥匙已经丢了" in page and "这一章要进库房" in page
+
+
+def test_no_two_chapters_say_it_in_the_same_turn():
+    """不另抄，眼前省一张纸 and, chapters later, 不递，眼前省这一问: eight lines of fifteen came out of one mould."""
+    lately = ["另抄一张，旧页就压在案角；不另抄，眼前省一张纸。", "阿芸把灯交给他，灯就不是她的了。"]
+    mould, other = "钥匙交出去，门就不归他管了；不交，眼前省这一问。", "钥匙交给他，门往后就不归自己管了。"
+    shown, seen = _asked(NOWHERE, NOWHERE, _put(line=mould), _put(line=other), lately=lately, names=["阿芸"])
+    assert "“眼前省”前几章这种时候已经这样写过" in seen[2]["sent_back"][0] and shown.added == other
+    assert "眼前" not in seen[2]["messages"][0]["content"], "the words of the task come back in every line"
+
+
+def test_the_choice_is_made_where_he_first_makes_it():
+    """我抄 he had said long before he bent over the page."""
+    shown, seen = _asked({**NOWHERE, "choice": "P5-S1"}, NOWHERE, _put())
+    assert "他做出选择的是 P4-S1" in seen[2]["messages"][1]["content"] and shown.added
 
 
 def test_a_plan_without_a_choice_asks_nobody():

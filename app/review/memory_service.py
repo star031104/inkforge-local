@@ -11,6 +11,7 @@ from app.storage.schema.project import ensure_project_defaults
 from app.core.clock import utc_now
 from app.planning.validation import validate_chapter_memory_compact_result
 from app.review.editorial_workflow import (
+    READER,
     begin_stage,
     complete_stage,
     enqueue_repair,
@@ -50,6 +51,7 @@ from app.review.requests import (
     ManuscriptHealthRequest,
     MemoryCommitStatusRequest,
     ProjectRequest,
+    RepairAddRequest,
     RepairStatusRequest,
     WorkflowStageRequest,
 )
@@ -266,6 +268,24 @@ def install_memory_routes(ctx: Any) -> None:
         queue = rebuild_repair_queue(project)
         project, persisted = _persist_managed_project(project, "repair-queue-rebuilt")
         return {"project": project, "queue": queue, "persisted": persisted}
+
+
+    @router.post("/api/project/repairs/add")
+    async def project_repair_add(body: RepairAddRequest) -> dict[str, Any]:
+        """What the author noted while reading, for the next refinement of that chapter."""
+        project = ensure_project_defaults(body.project)
+        chapter = next((item for item in project.get("chapters", []) if str(item.get("id", "")) == body.chapter_id), None)
+        if chapter is None:
+            raise ServiceError(404, "章节不存在")
+        item, _existing = enqueue_repair(
+            project, chapter, {"category": READER, "severity": "high", "message": body.text.strip()}, source=READER,
+        )
+        # Asked for once more, it is tried once more.
+        item.update(status="queued", tried=0)
+        for key in ("note", "resolved_by"):
+            item.pop(key, None)
+        project, persisted = _persist_managed_project(project, "repair-added")
+        return {"project": project, "task": item, "persisted": persisted}
 
 
     @router.post("/api/project/repairs/status")

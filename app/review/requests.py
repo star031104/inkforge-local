@@ -40,6 +40,12 @@ class RepairStatusRequest(BaseModel):
     status: str
 
 
+class RepairAddRequest(BaseModel):
+    project: dict[str, Any]
+    chapter_id: str
+    text: str = Field(min_length=4, max_length=600)
+
+
 class MemoryCommitStatusRequest(BaseModel):
     project: dict[str, Any]
     chapter_id: str

@@ -1,4 +1,4 @@
-"""Whole-book AI refinement: audit → targeted patch/rewrite → lock or record debt."""
+"""Whole-book AI refinement: repair list → audit → targeted patch/rewrite → lock or record debt."""
 from __future__ import annotations
 
 import asyncio
@@ -34,13 +34,14 @@ from app.review.editorial_policy import (
 )
 from app.review.memory_settlement import _apply_director_memory
 from app.review.literary_review import review_chapter
-from app.review.next_chapter import told_the_old_way
+from app.review.next_chapter import CATEGORY as OLD_WAY, told_the_old_way
+from app.review.repair_list import KEPT_NOTES, Carried, asked_for, carry_out, kept_until_the_end, list_event, tick_off
 from app.llm.errors import planning_exception_detail, recoverable_model_error
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
 from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event, weighed_draft, weighed_event
 from app.review.audit_votes import voted_audit
-from app.story.chapter_contract import unfinished_items
+from app.story.chapter_contract import render_contract, unfinished_items
 from app.story.standing_errors import note_standing_errors
 from app.writing.craft_settings import craft_setting
 from app.director.draft_choice import (
@@ -142,13 +143,32 @@ def install(ctx: DirectorContext) -> None:
             number=index + 2, completion=run_structured_completion,
         )
         for issue in found:
-            enqueue_repair(project, following, issue, source="auto-refine")
+            enqueue_repair(project, following, issue, source=OLD_WAY)
         return _save_director_task(
             task,
             f"第 {index + 2} 章有 {len(found)} 处还照着第 {index + 1} 章改以前的写法，已记进那一章的待修清单（"
             + "；".join(str(issue.get("message", ""))[:60] for issue in found[:3]) + "）",
             "warning",
         ) if found else task
+
+    async def _do_what_was_asked(
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int, text: str
+    ) -> tuple[dict[str, Any], Carried]:
+        """The chapter with its repair list done, before anybody judges it.
+
+        What the author asked for stands in the contract from here on, or the
+        next critic wants the scene back that the author had taken out.
+        """
+        items = asked_for(project, str(chapter.get("id", "")), str(task["config"].get("instruction", "")))
+        if not items:
+            return task, Carried(text)
+        carried = await carry_out(
+            str(chapter.get("title", "")), text, items, settings=project.get("settings", {}), completion=run_structured_completion,
+            contract=render_contract(chapter),
+        )
+        if carried.notes:
+            chapter["asked_for"] = [*chapter.get("asked_for", []), *(note[:200] for note in carried.notes)][-KEPT_NOTES:]
+        return _save_director_task(task, *list_event(index + 1, carried)), carried
 
     async def _remember(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int, audit: dict[str, Any], *, passed: bool
@@ -279,6 +299,9 @@ def install(ctx: DirectorContext) -> None:
                 else:
                     target_chars = max(300, min(5000, original_chars))
                 task["config"]["target_words"] = target_chars
+                approved, noted = _is_locked_text(chapter), list(chapter.get("asked_for", []))
+                task, carried = await _do_what_was_asked(task, project, chapter, chapter_index, original)
+                draft = carried.draft
                 best_draft = original
                 best_audit: dict[str, Any] = {}
                 best_contract: dict[str, Any] = {}
@@ -428,8 +451,8 @@ def install(ctx: DirectorContext) -> None:
                             "success",
                         )
                     mended = (
-                        # What the author or the whole book asks for concerns the chapter, not a few sentences.
-                        ChapterEdit(revision_seed) if extra or focus or needs_new_text(audit)
+                        # What the whole book asks for concerns the chapter, not a few sentences.
+                        ChapterEdit(revision_seed) if focus or needs_new_text(audit)
                         else await _director_mend_chapter(project, chapter, revision_seed, audit, spoiled)
                     )
                     if mended.changed:
@@ -500,6 +523,7 @@ def install(ctx: DirectorContext) -> None:
                             task = _save_director_task(task, *weighed_event(chapter_index + 1, shown))
                     draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
                 gate_failures = _director_candidate_gate_failures(draft, target_chars)
+                carried = kept_until_the_end(carried, draft.strip())
                 if passed and not gate_failures:
                     if str(audit.get("verdict", "")) != "pass":
                         audit = deepcopy(audit)
@@ -517,6 +541,7 @@ def install(ctx: DirectorContext) -> None:
                     note_standing_errors(chapter, accepted_contradictions(audit))
                     chapter["authority_state"] = "accepted"
                     lock_chapter(chapter, actor="auto-refine", audit=audit, contract_scan=contract_result)
+                    tick_off(project, carried)
                     _resolve_project_repairs(project, chapter_id)
                     memory_warnings: list[str] = []
                     if not changed and _has_fresh_provisional_memory(chapter):
@@ -547,6 +572,15 @@ def install(ctx: DirectorContext) -> None:
                         f"《{chapter.get('title', '')}》精修通过并已锁定（{audit.get('score', 0)} 分）",
                         "success",
                     )
+                elif approved and carried.asked and draft.strip() != original:
+                    # It had passed as it stood, and with what was asked for it no longer does.
+                    why = failure_summary([*audit_failure_reasons(audit, contract_result, int(config["quality_threshold"])), *gate_failures])
+                    chapter["asked_for"] = noted
+                    tick_off(project, carried, nothing_kept=f"照着改了以后审校没有过：{why}")
+                    project = store.save(project["id"], project, reason=f"auto-refine-chapter-{chapter_index + 1}-stays")
+                    task = _save_director_task(
+                        task, f"《{chapter.get('title', '')}》照清单改过的稿子没有过审，这一章保持原样，要求还留在清单上。原因：{why}", "warning",
+                    )
                 else:
                     issues = _audit_issues(audit)
                     reasons = [
@@ -569,6 +603,7 @@ def install(ctx: DirectorContext) -> None:
                         task["quality_debts"][debt_index] = debt
                     else:
                         task.setdefault("quality_debts", []).append(debt)
+                    tick_off(project, carried, nothing_kept="改过的稿子没有留用" if gate_failures else "")
                     for issue in issues:
                         enqueue_repair(project, chapter, issue, source="auto-refine")
                     if draft.strip() != original and not gate_failures:

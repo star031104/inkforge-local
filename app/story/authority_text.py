@@ -68,7 +68,7 @@ def character_card(
     add("绝不可写偏", character.get("hard_limits"), 200)
     add("性格", character.get("personality"), 160)
     add("底线", character.get("values"), 100)
-    add("说话方式", character.get("voice"), 100)
+    add("说话方式", character.get("voice"), 180)
     if secrets:
         add(OWN_SECRETS, character.get("secrets"), 360)
     state_chapter = _number(character.get("last_state_chapter_number"))

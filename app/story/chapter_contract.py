@@ -125,6 +125,8 @@ def render_contract(chapter: dict[str, Any]) -> str:
     """The text both the writer and the critics receive."""
     contract = build_contract(chapter)
     lines: list[str] = []
+    if asked := _strings(chapter.get("asked_for"), 8):
+        lines.append("作者读完这一章以后要求改过的，和下面哪一条对不上，都以这里为准：\n- " + "\n- ".join(asked))
     if contract["tasks"]:
         lines.append("要完成的事（评审会逐项核对）：")
         lines.extend(f"{item['id']} {item['kind']}：{item['text']}" for item in contract["tasks"])
