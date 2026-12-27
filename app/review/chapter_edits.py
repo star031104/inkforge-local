@@ -24,7 +24,7 @@ from app.llm.structured_output import CHECK
 from app.review.page_reading import PROOF
 from app.story.chapter_boundary import opens_on
 from app.story.chapter_contract import unfinished_items
-from app.story.evidence import number_draft, split_draft_units
+from app.story.evidence import number_draft, split_draft_units, told_before
 from app.story.fact_slips import SLIPS
 from app.story.told_often import CIRCLING
 from app.writing.prose import PAIRS, SPEECH, _sanitize_generated_prose, closes_first, opens_twice, quote_style, same_quotes
@@ -49,6 +49,11 @@ _SPACE = re.compile(r"\s+")
 _BREAKS = re.compile(r"[ \t　]*\n(?:[ \t　]*\n)*")
 _WORDS = re.compile(r"\W+")
 _CLAUSES = re.compile(r"[，。；！？\n]+")
+_HAN = re.compile(r"[\u3400-\u9fff]+")
+# 自己, 没有, 这一: words that any two sentences may have in common.
+_PLAIN = re.compile(r"[的了着过是在有不没也还就都又再这那他她它我你己]")
+# So many characters in one run are taken from a page and not found again by chance.
+COPIED = 7
 
 _TEXT = {"type": "string"}
 _IDS = {"type": "array", "items": _TEXT}
@@ -91,13 +96,15 @@ class ChapterEdit:
     # The replacements as they were put in, ``was`` with them, and why a point was left, by its number.
     rows: list[dict[str, Any]] = field(default_factory=list)
     reasons: dict[int, str] = field(default_factory=dict)
+    # Changes that had nothing to do with any finding; they were not put in.
+    idle: int = 0
 
 
 def edit_event(edit: ChapterEdit) -> str:
     """What was done, for the run log."""
     return f"对照全章改了 {edit.changed} 处，其余文字没有动" + (
         f"；有 {len(edit.left)} 条意见没有照改（{'；'.join(edit.left[:2])}）" if edit.left else ""
-    )
+    ) + (f"；顺手改的 {edit.idle} 处和这些问题不相干，没有采用" if edit.idle else "")
 
 
 def _severity(item: dict[str, Any]) -> str:
@@ -176,7 +183,7 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
             "severity": "medium" if _circles(item) or _severity(item) not in _WEIGHT else _severity(item),
             "category": str(item.get("category") or "问题"), "message": str(item.get("message", "")).strip(),
             "suggestion": str(item.get("suggestion", "") or "").strip(),
-            "authority": str(item.get("authority_evidence", "") or "").strip(),
+            "authority": str(item.get("authority_evidence", "") or "").strip(), "again": told_before(item),
             "confirmed": str(item.get("second_look_note", "") or "").strip(),
             "was": str(item.get("was", "") or ""), "was_wrong": str(item.get("was_wrong", "") or ""),
             "ids": places_of(draft, units, item),
@@ -195,7 +202,9 @@ def _describe(number: int, row: dict[str, Any]) -> str:
     return "\n".join(part for part in (
         f"{number}.（{_WEIGHT[row['severity']]}）[{row['category']}] {row['message']}",
         f"   复判认定：{row['confirmed']}" if row.get("confirmed") else "",
-        f"   以此为准：{row['authority'][:240]}" if row["authority"] else "",
+        # Under 以此为准 the editor wrote the very sentence down that the reader was not to have twice.
+        (f"   读者已经读过的原话（这一处要写得和它不一样，不把它的字句搬过来）：{row['authority'][:240]}" if row.get("again")
+         else f"   以此为准：{row['authority'][:240]}") if row["authority"] else "",
         f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
         f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
         f"   上一次照这一条改的没有用上，正文还是原来的：{row['short']}。这一次一步改到位，把这个避开" if row.get("short") else "",
@@ -427,6 +436,83 @@ def _listed_places(result: dict[str, Any], number: int) -> list[str]:
     ]
 
 
+def _words(text: str) -> set[str]:
+    pairs = (run[place:place + 2] for run in _HAN.findall(text) for place in range(len(run) - 1))
+    return {pair for pair in pairs if not _PLAIN.search(pair)}
+
+
+def _exchanged(old: str, new: str) -> set[str]:
+    """The words that went and the words that came; of a single letter, with its neighbours."""
+    found: set[str] = set()
+    for tag, start, end, begin, stop in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        for text, first, last in ((old, start, end), (new, begin, stop)) if tag != "equal" else ():
+            found |= _words(text[first:last]) or _words(text[max(0, first - 1):last + 1])
+    return found
+
+
+def _run_of(source: str, text: str) -> str:
+    """The longest run of characters the two share."""
+    match = SequenceMatcher(None, source, text, autojunk=False).find_longest_match()
+    return source[match.a:match.a + match.size]
+
+
+def _to_the_point(
+    draft: str, findings: list[dict[str, Any]], edits: list[Any], places: dict[int, list[str]],
+) -> tuple[list[Any], list[str], int]:
+    """``(edits that mend what was found, what is wrong with others, how many mend nothing)``.
+
+    核出来，晚了一刻多 was nobody's mistake.  The editor had the plan before him,
+    where it says 二十分钟, and changed that too, and the last words of the
+    chapter back into the plan's.  Told to say which finding he had done it for,
+    he wrote the number of one about a page that is turned twice.  So the
+    program looks: is it where that finding is, or do the words he changed come
+    up in it, or in what else was changed for it?  ``places`` are those he
+    listed before anybody asked.
+    """
+    units = split_draft_units(draft)
+    order = {unit_id: position for position, (unit_id, _start, _sentence) in enumerate(units)}
+    paragraph = [unit_id.partition("-")[0] for unit_id, _start, _sentence in units]
+    rows = [_read_edit({**raw, "n": raw.get("n") or [0]} if isinstance(raw, dict) else raw, units, order)[0] for raw in edits]
+    changed = [_exchanged(draft[row["start"]:row["end"]], row["text"]) if row else set() for row in rows]
+
+    def there(row: dict[str, Any], number: int) -> bool:
+        spots = [order[unit_id] for unit_id in (*findings[number - 1]["ids"], *places.get(number, [])) if unit_id in order]
+        return not spots or any(
+            row["first"] <= spot <= row["last"]
+            or (row["first"] - 1 <= spot <= row["last"] + 1 and paragraph[spot] == paragraph[row["first"]]) for spot in spots
+        )
+
+    def about(row: dict[str, Any], words: set[str], number: int) -> bool:
+        finding = findings[number - 1]
+        said = _words("，".join(str(finding.get(key) or "") for key in ("message", "suggestion", "authority", "confirmed", "was")))
+        return bool(words & said) or any(
+            other is not row and number in other["n"] and there(other, number) and words & theirs
+            for other, theirs in zip(rows, changed, strict=True) if other
+        )
+
+    usable: list[Any] = []
+    wrong: list[str] = []
+    for raw, row, words in zip(edits, rows, changed, strict=True):
+        if row is None or row["text"] == draft[row["start"]:row["end"]]:
+            usable.append(raw)
+            continue
+        named = [number for number in row["n"] if 0 < number <= len(findings)]
+        meant = [number for number in named or range(1, len(findings) + 1) if (there(row, number) and named) or about(row, words, number)]
+        if not meant:
+            continue
+        old = draft[row["start"]:row["end"]]
+        copied = next((
+            (number, run) for number in meant if findings[number - 1].get("again")
+            and len(run := _run_of(findings[number - 1]["authority"], row["text"])) >= COPIED
+            and len(run) > len(_run_of(findings[number - 1]["authority"], old))
+        ), None)
+        if copied:
+            wrong.append(f"第 {copied[0]} 条说的是读者已经读过，{row['name']} 却把那一句里的“{copied[1][:24]}”搬了过来：换一种写法，或者删掉")
+            continue
+        usable.append({**raw, "n": meant})
+    return usable, wrong, len(edits) - len(usable) - len(wrong)
+
+
 async def edit_chapter(
     title: str,
     draft: str,
@@ -467,6 +553,7 @@ async def edit_findings(
         return ChapterEdit(draft)
     outcome: list[ChapterEdit] = []
     sound: list[dict[str, Any]] = []
+    seen: dict[int, list[str]] = {}
     tries = 0
     ids = [unit_id for unit_id, _start, _sentence in split_draft_units(draft)]
     order = {unit_id: position for position, unit_id in enumerate(ids)}
@@ -493,7 +580,14 @@ async def edit_findings(
         tries += 1
         if not isinstance(result.get("edits"), list):
             raise ValueError("字段 edits 必须是数组")
-        text, applied, problems = apply_edits(draft, result["edits"])
+        # A reader's own remarks are checked against every change that was made for them, by whoever carries them out.
+        given, beside_it, idle = (result["edits"], [], 0) if may_leave else _to_the_point(draft, findings, result["edits"], seen or {
+            number: _listed_places(result, number) for number in range(1, len(findings) + 1)
+        })
+        if tries == 1:
+            seen.update({number: _listed_places(result, number) for number in range(1, len(findings) + 1)})
+        text, applied, problems = apply_edits(draft, given)
+        problems = [*beside_it, *problems]
         reasons = {
             item.get("n"): str(item.get("why", "") or "").strip()[:60]
             for item in (result.get("left") if isinstance(result.get("left"), list) else []) if isinstance(item, dict)
@@ -501,7 +595,8 @@ async def edit_findings(
         done, touched = answered(applied)
         lost = [row for row in sound if not {*row["n"]} & {*done, *reasons} and not touched & {*range(row["first"], row["last"] + 1)}]
         if lost:
-            text, applied, problems = apply_edits(draft, [*result["edits"], *lost])
+            text, applied, problems = apply_edits(draft, [*given, *lost])
+            problems = [*beside_it, *problems]
             done, touched = answered(applied)
         sound = [{"n": row["n"], "from": ids[row["first"]], "to": ids[row["last"]], "first": row["first"], "last": row["last"], "text": row["text"]} for row in applied]
         for number, row in enumerate(findings, start=1):
@@ -527,7 +622,7 @@ async def edit_findings(
         if applied or nothing_to_do:
             outcome.append(ChapterEdit(
                 text, len(applied), [f"{findings[number - 1]['message'][:40]}：{why}" for number, why in kept.items()],
-                [{**row, "was": draft[found["start"]:found["end"]]} for row, found in zip(sound, applied)], kept,
+                [{**row, "was": draft[found["start"]:found["end"]]} for row, found in zip(sound, applied)], kept, idle,
             ))
         if not (applied or nothing_to_do) or (problems and tries == 1):
             raise ValueError("；".join(problems[:4]) or "没有一条能用的改动")

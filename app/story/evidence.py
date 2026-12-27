@@ -47,6 +47,16 @@ SELF_CLEARED_MARKERS = (
 )
 
 
+_TOLD_BEFORE = re.compile(
+    r"^(?:又来一遍|又说一遍|同一(?:句|段|套|幕|个(?:比喻|手势|动作|说法)))|又(?:写|说|讲|演|来)了?一[遍次回]|一字不差|逐字(?:相同|照抄)|几乎(?:同句|逐字)"
+)
+
+
+def told_before(issue: dict[str, Any]) -> bool:
+    """Whether a finding says that the reader has had this already; what it quotes then is no measure of what is right."""
+    return bool(_TOLD_BEFORE.search(str(issue.get("message", "") or "").strip()))
+
+
 def downgrade_self_cleared(issue: dict[str, Any]) -> dict[str, Any]:
     """Lower a finding whose own reasoning says it is not a real conflict."""
     if str(issue.get("severity", "")).lower() not in {"high", "medium"}:

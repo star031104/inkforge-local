@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.story.evidence import told_before
 from app.story.memory_integrity import chapter_content_hash
 
 BACK = 4
@@ -20,9 +21,11 @@ _PLACES = re.compile(r"[（(]?P\d+-S\d+(?:\s*[、,，和与~～至到-]\s*P\d+-S
 
 
 def note_standing_errors(chapter: dict[str, Any], findings: list[dict[str, Any]]) -> None:
-    """Keep the confirmed contradictions of the text as it is now."""
+    """Keep the confirmed contradictions of the text as it is now; what was only told twice is no mistake to go by."""
     items = []
     for item in findings:
+        if told_before(item):
+            continue
         quotes = item.get("evidence") if isinstance(item.get("evidence"), list) else []
         quote = next((str(row.get("quote", "") if isinstance(row, dict) else row) for row in quotes if row), "")
         items.append({

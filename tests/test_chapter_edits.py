@@ -304,15 +304,46 @@ def test_a_finding_that_was_passed_over_is_asked_for_again():
     assert mended.changed == 2 and mended.left == ["鼓点不对：原文没有写错"] and "原文没有写错" in edit_event(mended)
 
 
-def test_a_change_nobody_asked_for_is_not_made():
-    """昨日交到第四十张 was right; it came back as 上一次写到定波七年六月十三，第三十一张, and belonged to no finding."""
-    own = {"n": [], "from": "P5-S2", "to": "P5-S2", "text": "上一次写到这里，有人喊了一声。"}
-    mended, asked = _mend(_audit(LAMPS), {**BOTH, "edits": [*BOTH["edits"], own]}, {**BOTH, "edits": [*BOTH["edits"], own]})
-    assert "P5-S2 的改动没有写是为哪一条问题改的" in asked[1][-1]["content"]
-    assert mended.changed == 2 and "上一次写到" not in mended.draft
-    # One that belongs to it after all only has to say so.
-    mended, _asked = _mend(_audit(LAMPS), {**BOTH, "edits": [*BOTH["edits"], own]}, {**BOTH, "edits": [*BOTH["edits"], {**own, "n": [1]}]})
-    assert mended.changed == 3
+@pytest.mark.parametrize("numbers", [[], [1], [7]])
+def test_a_change_nobody_asked_for_is_not_made(numbers):
+    """昨日交到第四十张 was right; it came back as 上一次写到定波七年六月十三，第三十一张, and belonged to no finding.
+
+    Asked which one it was for, the editor wrote the number of another: 晚了一刻多 became the 二十分钟 of the plan
+    because a page had been turned twice.
+    """
+    own = {"n": numbers, "from": "P2-S1", "to": "P2-S1", "text": "豆子数着账房的脚步。"}
+    mended, asked = _mend(_audit(LAMPS), {**BOTH, "edits": [*BOTH["edits"], own]})
+    assert len(asked) == 1 and mended.changed == 2 and mended.idle == 1
+    assert "豆子数着台阶。" in mended.draft and "账房" not in mended.draft and "1 处和这些问题不相干" in edit_event(mended)
+
+
+@pytest.mark.parametrize("own, listed, stays", [
+    # It says what the finding is about, or what was changed for it elsewhere; without a number it gets that one.
+    (_edit("P2-S1", "豆子数着涨潮的鼓点。"), [], True), ({**_edit("P2-S1", "豆子数着剪下的灯芯。"), "n": []}, [], True),
+    # Where the editor himself saw it before anybody asked.
+    (_edit("P2-S1", "豆子把手拢进袖口。"), ["P2-S1"], True), (_edit("P2-S1", "豆子把手拢进袖口。"), [], False),
+])
+def test_what_follows_from_a_finding_further_on_is_changed_with_it(own, listed, stays):
+    places = [{"n": 1, "ids": ["P1-S1", "P5-S1", *listed]}]
+    mended, _asked = _mend(_audit(LAMPS), {"places": places, "edits": [BOTH["edits"][0], own, BOTH["edits"][1]]})
+    assert (mended.changed, mended.idle) == ((3, 0) if stays else (2, 1))
+
+
+READ_BEFORE = "灯油洒了半级台阶，他一声也不吭，拿袖口去擦。"
+
+
+@pytest.mark.parametrize("message", ["又来一遍：擦灯油的手势和上一章一样", "同一句话：不吭声和上一章几乎同句", "又说一遍：刚写过他不吭声"])
+def test_what_the_reader_has_had_already_is_no_pattern(message):
+    """Under 以此为准 stood the sentence of the chapter before, and the editor wrote it down word for word."""
+    again = _finding(message, "P2-S2", severity="low", authority_evidence=READ_BEFORE)
+    sent = edit_messages("验灯", DRAFT, findings_to_mend(DRAFT, _audit(again)))[1]["content"]
+    assert "以此为准" not in sent and f"不把它的字句搬过来）：{READ_BEFORE}" in sent
+    assert "以此为准：涨潮挂红灯" in edit_messages("验灯", DRAFT, findings_to_mend(DRAFT, _audit(LAMPS)))[1]["content"]
+    copied = {"places": [], "edits": [_edit("P2-S2", "他一声也不吭，拿袖口去擦。")]}
+    mended, asked = _mend(_audit(again), copied, {"places": [], "edits": [_edit("P2-S2", "他把脸转开了。")]})
+    assert "搬了过来" in asked[1][-1]["content"] and "他把脸转开了。" in mended.draft
+    mended, _asked = _mend(_audit(again), copied, copied)
+    assert mended.draft == DRAFT, "the sentence as it was is better than the other one twice"
 
 
 def test_the_sound_edits_of_a_poor_answer_are_still_used():

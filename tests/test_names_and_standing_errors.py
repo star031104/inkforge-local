@@ -113,6 +113,9 @@ def test_an_uncorrected_mistake_is_told_to_the_next_chapters_only():
     assert standing_errors(project["chapters"][2]) == [] and render_reckoning(project, 3) == ""
     note_standing_errors(project["chapters"][2], [])
     assert "standing_errors" not in project["chapters"][2]
+    # What was only told twice has no right side to hold on to: 应当以这句为准 would be the sentence of the chapter before.
+    note_standing_errors(project["chapters"][2], [{**WRONG, "message": "又来一遍：挂灯的经过和上一章一样"}])
+    assert "standing_errors" not in project["chapters"][2]
 
 
 @pytest.fixture
