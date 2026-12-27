@@ -210,35 +210,61 @@ def test_somebody_who_knows_nothing_listens_to_every_move():
     assert plan["rounds"] == [SETTLED] and not plan.get("warnings"), "nothing better came of it"
 
 
+PAPER = {"kind": "手里的东西", "who": "孟川", "before": "韩敬斋", "what": "他衣里还有一张纸条"}
+SAW = "孟川当众摊开自己记的窄纸，一回一回念出和官历差多少"
+
+
+def _long_known(unsaid: list[dict], *known: dict, told: tuple[int, ...] = ()) -> tuple[dict, list[dict]]:
+    """The exchange when 韩敬斋 was there as the lead read out his figures, and 裴让之 has only heard of his hand."""
+    again = SETTLED | {"unsaid": []} | _with(2, does="把牌塞进衣里，说夜里睡不着，出去透了口气")
+    completion, asked = _answering({"scenes": [SETTLED | {"unsaid": unsaid}]}, {"scenes": [again]}, told=told, known=known)
+    project = _project(plan=_plan())
+    project["characters"][1]["knowledge_ledger"] = [
+        {"text": "孟川右手两指不能握笔", "chapter_number": 0, "certainty": "confirmed"}, {"text": "孟川替人抄过账", "certainty": "suspected"},
+    ]
+    project["characters"][2]["knowledge_ledger"] = [{"text": "孟川的字换了左手写", "chapter_number": 0, "certainty": "confirmed"}]
+    project["memory"]["facts"] = [
+        {"text": SAW, "tags": ["孟川", "韩敬斋"], "valid_from_chapter": 0}, {"text": "邬书手管着值房的钥匙", "valid_from_chapter": 0},
+        {"text": "韩敬斋后来拿走了这张纸", "valid_from_chapter": 4}, {"text": "孟川对裴让之说：韩敬斋锁了那卷纸", "valid_from_chapter": 0},
+    ]
+    return asyncio.run(settle_rounds(project, 0, _plan(), completion))["rounds"][0], asked
+
+
+def _question(asked: list[dict]) -> str:
+    return "".join(call["messages"][1]["content"] for call in asked if call.get("known"))
+
+
 def test_what_he_has_known_for_chapters_is_not_kept_from_him():
     """She had come to the gate three times to see whether his figures were right, and was not to learn that he measures."""
-    paper = {"kind": "手里的东西", "who": "孟川", "before": "韩敬斋", "what": "他衣里还有一张纸条"}
-    saw = "孟川当众摊开自己记的窄纸，一回一回念出和官历差多少"
-    first = {"n": 1, "from": saw, "verdict": KNOWS}
-
-    def settled(*known: dict, told: tuple[int, ...] = ()) -> tuple[dict, list[dict]]:
-        again = SETTLED | {"unsaid": []} | _with(2, does="把牌塞进衣里，说夜里睡不着，出去透了口气")
-        completion, asked = _answering({"scenes": [SETTLED | {"unsaid": [*UNSAID, paper]}]}, {"scenes": [again]}, told=told, known=known)
-        project = _project(plan=_plan())
-        project["characters"][1]["knowledge_ledger"] = [
-            {"text": "孟川右手两指不能握笔", "chapter_number": 0, "certainty": "confirmed"}, {"text": "孟川替人抄过账", "certainty": "suspected"},
-        ]
-        project["memory"]["facts"] = [
-            {"text": saw, "tags": ["孟川", "韩敬斋"], "valid_from_chapter": 0}, {"text": "邬书手管着值房的钥匙", "valid_from_chapter": 0},
-            {"text": "韩敬斋后来拿走了这张纸", "valid_from_chapter": 4}, {"text": "孟川对裴让之说：韩敬斋锁了那卷纸", "valid_from_chapter": 0},
-        ]
-        return asyncio.run(settle_rounds(project, 0, _plan(), completion))["rounds"][0], asked
-
-    row, asked = settled(first, {"n": 2, "from": "", "verdict": NEW_TO_HIM})
-    assert row["unsaid"] == [paper] and row["moves"] == MOVES
-    (question,) = (call["messages"][1]["content"] for call in asked if call.get("known"))
-    assert question.startswith(f"【1】孟川瞒着韩敬斋的：{UNSAID[0]['what']}\n和韩敬斋有关的事：\n") and saw in question and "不能握笔" in question
+    both, first, second = [*UNSAID, PAPER], {"n": 1, "from": SAW, "verdict": KNOWS}, {"n": 2, "from": "", "verdict": NEW_TO_HIM}
+    row, asked = _long_known(both, first, second)
+    assert row["unsaid"] == [PAPER] and row["moves"] == MOVES
+    question = _question(asked)
+    assert question.startswith(f"【1】孟川瞒着韩敬斋的：{UNSAID[0]['what']}\n和韩敬斋有关的事：\n") and SAW in question and "不能握笔" in question
     assert "钥匙" not in question and "替人抄过账" not in question and "拿走了" not in question and "锁了那卷纸" not in question
-    assert settled(first | {"from": "孟川告诉他每天夜里量潮"}, {"n": 2, "verdict": KNOWS})[0]["unsaid"] == [*UNSAID, paper], "nothing he saw says so"
-    assert settled(first)[0]["unsaid"] == [*UNSAID, paper], "one of them was not answered"
-    row, asked = settled(first, {"n": 2, "from": "", "verdict": NEW_TO_HIM}, told=(1, 2))
+    assert _long_known(both, first | {"from": "孟川告诉他每天夜里量潮"}, second | {"verdict": KNOWS})[0]["unsaid"] == both, "nothing he saw says so"
+    assert _long_known(both, first)[0]["unsaid"] == both, "one of them was not answered"
+    row, asked = _long_known(both, first, second, told=(1, 2))
     again = asked[-1]["messages"][1]["content"]
-    assert row["unsaid"] == [paper] and "一听就知道“他衣里还有一张纸条”" in again and UNSAID[0]["what"] not in again.partition("【漏了底的】")[2]
+    assert row["unsaid"] == [PAPER] and "一听就知道“他衣里还有一张纸条”" in again and UNSAID[0]["what"] not in again.partition("【漏了底的】")[2]
+
+
+def test_of_several_who_listen_it_is_kept_from_those_who_do_not_know():
+    """The one who had seen him measure stood in the doorway beside two who had not."""
+    crowd = [UNSAID[0] | {"before": "韩敬斋、裴让之，闸官"}]
+    first, second = {"n": 1, "from": SAW, "verdict": KNOWS}, {"n": 2, "from": "", "verdict": NEW_TO_HIM}
+    row, asked = _long_known(crowd, first, second, told=(1,))
+    question = _question(asked)
+    assert "【2】孟川瞒着裴让之的：" in question and "换了左手写" in question.partition("【2】")[2] and "【3】" not in question, "of the third the book has nothing"
+    assert row["unsaid"] == [UNSAID[0] | {"before": "裴让之、闸官"}]
+    assert "：裴让之、闸官一听就知道" in asked[-1]["messages"][1]["content"]
+    assert _long_known([UNSAID[0] | {"before": "韩敬斋"}], first)[0]["unsaid"] == [], "nobody is left who does not know"
+
+
+@pytest.mark.parametrize("what", ["他今早丑时仍去台根点香量潮", "他还打算接着量夜里的潮"])
+def test_what_he_did_this_morning_no_earlier_chapter_can_have_told(what):
+    row, asked = _long_known([UNSAID[0] | {"what": what}], {"n": 1, "from": SAW, "verdict": KNOWS})
+    assert row["unsaid"] == [UNSAID[0] | {"what": what}] and not _question(asked)
 
 
 def test_the_quarrels_of_a_book_do_not_all_take_the_same_course():
