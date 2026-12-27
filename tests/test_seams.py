@@ -83,7 +83,7 @@ def test_every_stretch_of_a_first_draft_has_a_reader_of_its_own():
     assert found["severity"] == "low" and found["checker"] == "near" and {"checker": "pages", "status": "completed", "issues": 1} in result["checkers"]
     [slip] = small_slips({"issues": [bind_evidence(DRAFT, found)]})
     assert slip["message"] == LAMPS["message"], "it is mended like a proof, whether the chapter passes or not"
-    assert result["critic_calls"] == 2
+    assert result["critic_calls"] == 3, "the lists, what may be wrong, and the page itself"
     assert _read(CLOUD, DRAFT, page=[LAMPS], force_full=True)[3] == [], "what passed its corrections is not read from the start again"
     assert _read(CLOUD, DRAFT, proof=False)[3] == [] == _read(LOCAL, DRAFT)[3]
 

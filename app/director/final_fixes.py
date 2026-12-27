@@ -51,7 +51,7 @@ from app.story.told_often import CIRCLING
 Candidate = dict[str, Any]
 
 # A pass may break something itself: 断口毛糙, and two sentences on, put in by it, 断口齐整.
-# So a chapter that has passed is corrected once, and once more for that; only one that has not is worth a third.
+# So a chapter that has passed is corrected once, and once more for that; one that has not may be worth a third.
 ROUNDS = 3
 ROUNDS_ONCE_SOUND = 2
 
@@ -167,9 +167,7 @@ async def correct_in_place(
         best = candidate
         return True
 
-    for number in range(ROUNDS):
-        if number >= ROUNDS_ONCE_SOUND and _passes(best, threshold):
-            break
+    for number in range(ROUNDS_ONCE_SOUND if _passes(best, threshold) else ROUNDS):
         points, slips = _points(at_work["audit"]), small_slips(at_work["audit"])
         if _passes(at_work, threshold) and not points and not (slips if number == 0 else [item for item in slips if was_there(item)]):
             break

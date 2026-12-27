@@ -241,25 +241,38 @@ CHECKER_SCHEMA = object_schema(
     },
     ["issues"],
 )
+_MERGED_ISSUES = {
+    "type": "array",
+    "items": {
+        **_ISSUE,
+        "properties": {
+            **_ISSUE["properties"],
+            "checker": {"type": "string", "enum": [item.key for item in ALL_CHECKERS]},
+        },
+    },
+    "maxItems": MERGED_MAX_ISSUES,
+}
 MERGED_SCHEMA = object_schema(
     {
         "fact_status": _FACT_STATUS,
         "recall_status": _RECALL_STATUS,
-        "issues": {
-            "type": "array",
-            "items": {
-                **_ISSUE,
-                "properties": {
-                    **_ISSUE["properties"],
-                    "checker": {"type": "string", "enum": [item.key for item in ALL_CHECKERS]},
-                },
-            },
-            "maxItems": MERGED_MAX_ISSUES,
-        },
+        "issues": _MERGED_ISSUES,
         "hook_status": _HOOK_STATUS,
         "contract_status": _CONTRACT_STATUS,
     },
     ["issues"],
+)
+# The same reading in two: what may be wrong, and the lists that are answered line by line.
+SEARCH_SCHEMA = object_schema({"issues": _MERGED_ISSUES}, ["issues"])
+LISTS_SCHEMA = object_schema(
+    {
+        "fact_status": _FACT_STATUS,
+        "recall_status": _RECALL_STATUS,
+        "contract_status": _CONTRACT_STATUS,
+        "hook_status": _HOOK_STATUS,
+        "issues": {**_MERGED_ISSUES, "maxItems": 2},
+    },
+    [],
 )
 
 
@@ -343,11 +356,56 @@ def merged_messages(
         {
             "role": "user",
             "content": (
-                "【本轮为合并审计，负责以下全部类别】\n" + focus + "\n\n"
+                f"{_ALL_FAMILIES}\n" + focus + "\n\n"
                 + ("\n\n".join(parts) or "（无额外权威上下文，仅依据草稿自身检查）")
             ),
         },
     ]
+
+
+# One reader was given four lists to answer line by line, the ledgers of the whole
+# book and six kinds of faults to look for, all at once.  In fourteen of
+# thirty-nine readings he thought until there was no room left to answer in, and
+# what he said the third time he said without thinking.  So a reader who thinks
+# first gets the lists alone, and another one everything that may be wrong.
+LIST_BLOCKS = ("route", "hooks", "recalls")
+LISTS_TASK = """【本轮为合并审计之一：只答清单】
+下面资料里编了号的条目，回到正文里找到写到它的那一句，一条一条回答；没有列出的种类就省略：
+- F 开头的是不能写错的事实，用 fact_status；
+- R 开头的是正文提到的往事，用 recall_status；
+- C 开头的是章节任务，用 contract_status；
+- H 开头的是上章钩子，用 hook_status。
+别的毛病另有人找。issues 只写一种：合同里的目标或转折在正文里完全没有发生，报 high，checker 写 timeline，authority_evidence 抄写合同原句，evidence_ids 指向正文中最接近的句子。
+
+"""
+_ALL_FAMILIES = "【本轮为合并审计，负责以下全部类别】"
+_SEARCH_ONLY = "【本轮为合并审计之二：只找写错的地方，负责以下全部类别】"
+_LISTS_APART = "资料里编了号的清单（F、R、C、H）另有人逐条回答：fact_status、recall_status、contract_status、hook_status 都不用写，只写 issues。\n"
+
+
+def list_messages(
+    blocks: dict[str, str], numbered_draft: str, *, roomy: bool = False
+) -> list[dict[str, str]] | None:
+    """The numbered lists of the merged checker alone, or ``None`` when nothing is numbered."""
+    parts = {key: content for key in LIST_BLOCKS if (content := _block(blocks, key, roomy=roomy, merged=True))}
+    if not (
+        "hooks" in parts or _facts_to_check(blocks) or _recalls_to_check(blocks) or _TASK_LINE.search(str(blocks.get("route", "") or ""))
+    ):
+        return None
+    return [
+        {"role": "system", "content": CHECKER_SYSTEM},
+        {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
+        {"role": "user", "content": LISTS_TASK + "\n\n".join(f"【{_block_label(key)}】\n{content}" for key, content in parts.items())},
+    ]
+
+
+def search_messages(
+    blocks: dict[str, str], numbered_draft: str, *, roomy: bool = False
+) -> list[dict[str, str]]:
+    """The merged checker without its lists."""
+    messages = merged_messages(blocks, numbered_draft, roomy=roomy)
+    body = messages[-1]["content"].replace(f"{_ALL_FAMILIES}\n", f"{_SEARCH_ONLY}\n{_LISTS_APART}", 1)
+    return [*messages[:-1], {"role": "user", "content": body}]
 
 
 def estimate_focused_tokens(blocks: dict[str, str], numbered_draft: str) -> int:
@@ -610,7 +668,7 @@ VERIFY_TASK = """【本轮为修订复核，不是重新审计】
 - resolved：问题已消除；
 - partially：有改善但仍有残留，evidence_ids 写出残留所在句编号；
 - unresolved：问题仍然存在，evidence_ids 写出新稿中的证据句编号。
-编号以 C 开头的是上一轮判断没有写到位的章节任务：resolved 表示现在写到了，partially 表示只写到一部分，unresolved 表示还是没有写；evidence_ids 写出能证明的句编号。
+编号以 C 开头的是章节任务，上一轮没有写到位，或者写它的句子这一回动过：resolved 表示现在正文里写到了，partially 表示只写到一部分，unresolved 表示没有写；evidence_ids 写出能证明的句编号。
 只判断列出的问题，不得提出新问题，不得因措辞偏好改判；每个编号都必须给出一条结果。
 本轮输出格式改为：{"results":[{"id":"I1","status":"resolved/partially/unresolved","evidence_ids":["P3-S2"],"note":"不超过30字"}]}"""
 
@@ -619,7 +677,9 @@ DELTA_TASK = """【本轮为修订稿增量审计（合并审计各类别，仅�
 只检查下列改动或新增的句子：
 {changed}
 先看它们本身对不对，再看它们和前后没有改动的句子接不接得上：同一样东西、同一件事、同一个数，改动的句子换了说法，没有改动的句子还是旧说法，就是问题；同一句话、同一个动作写了两遍，也是问题。
+资料里编了号的事实（F）、往事（R），改动的句子碰到哪一条就和那一条对一对，说得不一样就报出来，authority_evidence 抄那一条；没有碰到的不用管。
 每个问题的 evidence_ids 至少有一个取自上述编号，两处对不上时两处的编号都写。最多4个问题，没有问题就返回空数组。
+清单这一回不用作答，只写 issues。
 
 """
 _DELTA_CHANGED_CAP = 3000
@@ -636,6 +696,7 @@ _RECALL_LINE = re.compile(r"^(R\d+) \[(P\d+-S\d+)\] .+((?:\n +\S.*)*)", re.MULTI
 FACT_TOKENS = 50
 RECALL_TOKENS = 80
 _TASK_VERDICTS = {"resolved": "done", "partially": "partial"}
+_TASK_WAS = {"missing": "没有写", "done": "写到了，写它的句子这一回改过或者删了"}
 
 
 def unfinished_tasks(run: dict[str, Any], blocks: dict[str, str]) -> list[dict[str, Any]]:
@@ -644,6 +705,21 @@ def unfinished_tasks(run: dict[str, Any], blocks: dict[str, str]) -> list[dict[s
     return [
         {**item, "text": texts[item["id"]]} for item in run.get("contract_status", [])
         if item.get("status") in {"partial", "missing"} and item.get("id") in texts
+    ]
+
+
+def touched_tasks(run: dict[str, Any], blocks: dict[str, str], draft: str) -> list[dict[str, Any]]:
+    """Contract tasks that were done in sentences the new draft has changed or no longer has.
+
+    What was done before still is, as long as the words that did it are there.
+    """
+    texts = dict(_TASK_LINE.findall(str(blocks.get("route", "") or "")))
+    before = {unit_id: _compact_sentence(sentence) for unit_id, _start, sentence in split_draft_units(run["draft"])}
+    now = {_compact_sentence(sentence) for _id, _start, sentence in split_draft_units(draft)}
+    return [
+        {**item, "text": texts[item["id"]]} for item in run.get("contract_status", [])
+        if item.get("status") == "done" and item.get("id") in texts
+        and any(before[unit_id] not in now for unit_id in _expand_ids(item.get("evidence_ids"), list(before)) or [])
     ]
 
 
@@ -660,14 +736,15 @@ def _follow_ids(ids: Any, old: str, new: str) -> list[str]:
 def _tasks_now(
     run: dict[str, Any], tasks: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]], draft: str
 ) -> list[dict[str, Any]]:
-    """The contract as it stands in the new draft; what was done before still is."""
+    """The contract as it stands in the new draft; a task nobody was asked about is where it was."""
     asked = {item["id"] for item in tasks}
     states = []
     for item in run.get("contract_status", []):
         verdict = verdicts.get(item["id"]) if item["id"] in asked else None
+        said = str((verdict or {}).get("status", "")).lower()
         states.append({
             "id": item["id"],
-            "status": _TASK_VERDICTS.get(str((verdict or {}).get("status", "")).lower(), item["status"]),
+            "status": "missing" if said == "unresolved" and item["status"] == "done" else _TASK_VERDICTS.get(said, item["status"]),
             "evidence_ids": (verdict or {}).get("evidence_ids") or _follow_ids(item.get("evidence_ids"), run["draft"], draft),
         })
     return states
@@ -677,8 +754,7 @@ def verification_messages(
     prior: list[dict[str, Any]], numbered_draft: str, tasks: list[dict[str, Any]] | None = None
 ) -> list[dict[str, str]]:
     lines = [
-        f"[{item['id']}]（章节任务，上一轮判为{'没有写' if item['status'] == 'missing' else '只写了一部分'}）{item['text']}"
-        for item in tasks or []
+        f"[{item['id']}]（章节任务，上一轮判为{_TASK_WAS.get(item['status'], '只写了一部分')}）{item['text']}" for item in tasks or []
     ]
     for issue in prior:
         quotes = "｜".join(issue.get("quotes", [])) or "（无）"
@@ -699,7 +775,7 @@ def delta_messages(
     """The merged checker restricted to the changed sentences (same cached prefix)."""
     messages = merged_messages(blocks, numbered_draft, roomy=roomy)
     listing = _bounded("\n".join(f"[{unit_id}]{sentence}" for unit_id, sentence in changed), _DELTA_CHANGED_CAP)
-    body = messages[-1]["content"].replace("【本轮为合并审计，负责以下全部类别】", "【负责类别】", 1)
+    body = messages[-1]["content"].replace(_ALL_FAMILIES, "【负责类别】", 1)
     messages[-1] = {"role": "user", "content": DELTA_TASK.format(changed=listing) + body}
     return messages
 
@@ -1072,6 +1148,7 @@ async def _run_merged(
     completion: Completion,
     prepare: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None,
     messages: list[dict[str, str]] | None = None,
+    schema: dict[str, Any] = MERGED_SCHEMA,
 ) -> dict[str, Any]:
     messages = messages or merged_messages(blocks, numbered_draft, roomy=is_roomy(settings))
     if prepare is not None:
@@ -1082,10 +1159,12 @@ async def _run_merged(
             settings,
             messages,
             temperature=0.1,
-            max_tokens=1600 + FACT_TOKENS * len(_facts_to_check(blocks)) + RECALL_TOKENS * len(_recalls_to_check(blocks)),
+            max_tokens=1600 + (
+                0 if schema is SEARCH_SCHEMA else FACT_TOKENS * len(_facts_to_check(blocks)) + RECALL_TOKENS * len(_recalls_to_check(blocks))
+            ),
             timeout_seconds=180,
             validate=_validate_checker,
-            schema=MERGED_SCHEMA,
+            schema=schema,
             workload="critic",
             think=CHECK,
         )
@@ -1121,6 +1200,24 @@ async def _run_merged(
         "hook_status": _hook_status(result),
         "contract_status": _contract_status(result),
     }
+
+
+async def _run_apart(
+    settings: dict[str, Any], blocks: dict[str, str], numbered_draft: str, *, completion: Completion, prepare: Prepare,
+) -> dict[str, Any]:
+    """The merged checker by two readers at once: one answers its lists, the other looks for what is wrong."""
+    roomy = is_roomy(settings)
+    ask = partial(_run_merged, settings, blocks, numbered_draft, completion=completion, prepare=prepare)
+    jobs = [partial(ask, messages=search_messages(blocks, numbered_draft, roomy=roomy), schema=SEARCH_SCHEMA)]
+    if lists := list_messages(blocks, numbered_draft, roomy=roomy):
+        jobs.append(partial(ask, messages=lists, schema=LISTS_SCHEMA))
+    found, *answered = await all_answers(settings, jobs)
+    for part in answered:
+        whole = {key: found[key] + part[key] for key in ("issues", "warnings", "ran", "failures", "hook_status", "contract_status")}
+        found = {**whole, "report": [{
+            "checker": "merged", "status": "failed" if whole["failures"] else "completed", "issues": len(whole["issues"]),
+        }]}
+    return found
 
 
 def _escalates(issue: dict[str, Any], escalate_on: tuple[str, ...], draft: str) -> bool:
@@ -1233,8 +1330,11 @@ async def _check_families(
     warnings: list[str] = []
     calls = 0
     if mode == "merged":
-        merged = await _run_merged({**settings, "_critic_budget": "merged"}, blocks, numbered_draft, completion=completion, prepare=prepare)
-        calls += 1
+        # Only a reader who thinks first loses himself in it, and only then are two calls worth their price.
+        merged = await (_run_apart if critic_reasons(settings) and is_roomy(settings) else _run_merged)(
+            {**settings, "_critic_budget": "merged"}, blocks, numbered_draft, completion=completion, prepare=prepare,
+        )
+        calls += merged["ran"]
         warnings.extend(merged["warnings"])
         # A finding that was reasoned out goes to the second look, not to five more readings.
         triggers = [] if critic_reasons(settings) else [item for item in merged["issues"] if _escalates(item, escalate_on, draft)]
@@ -1353,7 +1453,7 @@ async def _verify_audit(
 ) -> dict[str, Any] | None:
     """Verification of prior issues + check of changed sentences; ``None`` → full audit."""
     prior = plan["previous"].get("issues", [])
-    tasks = unfinished_tasks(plan["previous"], blocks)
+    tasks = [*unfinished_tasks(plan["previous"], blocks), *touched_tasks(plan["previous"], blocks, draft)]
     changed = plan["changed"]
     order = _unit_ids(draft)
     warnings: list[str] = []
@@ -1367,7 +1467,7 @@ async def _verify_audit(
     if changed:
         jobs["delta"] = partial(
             _run_merged, {**settings, "_critic_budget": "verify"}, blocks, numbered_draft, completion=completion, prepare=prepare,
-            messages=delta_messages(blocks, numbered_draft, changed, roomy=is_roomy(settings)),
+            messages=delta_messages(blocks, numbered_draft, changed, roomy=is_roomy(settings)), schema=SEARCH_SCHEMA,
         )
     made: list[Change] = changes(plan["previous"]["draft"], draft) if proof and is_roomy(settings) else []
     if made:

@@ -3,7 +3,16 @@ from __future__ import annotations
 
 import asyncio
 
-from app.review.focused_critics import _last_runs, broken_facts, run_focused_critics
+from app.review.focused_critics import (
+    LISTS_SCHEMA,
+    MERGED_SCHEMA,
+    SEARCH_SCHEMA,
+    _last_runs,
+    broken_facts,
+    list_messages,
+    run_focused_critics,
+    search_messages,
+)
 from app.review.same_findings import merge_same
 from app.story.chapter_contract import build_contract, render_contract
 from app.story.evidence import number_draft
@@ -24,7 +33,8 @@ def _blocks() -> dict[str, str]:
     return {"route": render_contract(CHAPTER), "characters": "宋九：书手", "rules": "没有钟表"}
 
 
-def _audit(answers: list[dict], draft: str = DRAFT, key: str = "") -> tuple[dict, list[dict]]:
+def _audit(answers: list[dict], draft: str = DRAFT, key: str = "", settings: dict = CLOUD, blocks: dict | None = None) -> tuple[dict, list[dict]]:
+    """``answers`` go to the reader who looks for faults, to the one who answers the lists, and then to the others."""
     asked: list[dict] = []
 
     async def completion(_settings, messages, **options):
@@ -32,7 +42,7 @@ def _audit(answers: list[dict], draft: str = DRAFT, key: str = "") -> tuple[dict
         return answers[min(len(asked), len(answers)) - 1], []
 
     result, _warnings = asyncio.run(run_focused_critics(
-        CLOUD, _blocks(), number_draft(draft), completion=completion, budget="merged", draft=draft, audit_key=key,
+        settings, blocks or _blocks(), number_draft(draft), completion=completion, budget="merged", draft=draft, audit_key=key,
     ))
     return result, asked
 
@@ -51,8 +61,8 @@ def test_only_a_fact_the_draft_tells_differently_is_a_finding():
         {"id": "F9", "draft_says": "没有这一条", "status": "broken", "evidence_ids": ["P1-S1"]},
         {"id": "F4", "status": "broken"}, "坏数据",
     ]
-    result, asked = _audit([{"fact_status": states, "issues": []}])
-    assert len(asked) == 2 and asked[0]["max_tokens"] == 1600 + 4 * 50, "the facts, and the page itself"
+    result, asked = _audit([{"issues": []}, {"fact_status": states, "issues": []}, {"issues": []}])
+    assert len(asked) == 3 and [call["max_tokens"] for call in asked[:2]] == [1600, 1600 + 4 * 50], "what is wrong, the facts, and the page itself"
     issue, = result["issues"]
     assert issue["checker"] == "facts" and issue["severity"] == "medium" and issue["evidence_ids"] == ["P1-S1"]
     assert issue["authority_evidence"] == "旧簿十七册锁在箱里" and "匣里躺着九册" in issue["message"]
@@ -65,7 +75,7 @@ def test_a_mistake_reported_both_ways_counts_once():
         "authority_evidence": "旧簿十七册锁在箱里", "transition": "无",
     }
     broken = {"id": "F3", "draft_says": "匣里躺着九册", "status": "broken", "evidence_ids": ["P1-S1"]}
-    result, _asked = _audit([{"fact_status": [broken], "issues": [loose]}])
+    result, _asked = _audit([{"issues": [loose]}, {"fact_status": [broken]}, {"issues": []}])
     assert [item["severity"] for item in result["issues"]] == ["high"] and result["issues"][0]["also_found_by"]
     # Without a fact to compare, two remarks about one sentence stay two.
     bare = [{**loose, "authority_evidence": "无"}, {**loose, "authority_evidence": "无", "message": "人物没有理由掀开箱盖"}]
@@ -74,14 +84,65 @@ def test_a_mistake_reported_both_ways_counts_once():
 
 def test_a_correction_is_checked_against_the_facts_too():
     _last_runs.clear()
-    first = {"issues": [{"checker": "pov", "severity": "medium", "message": "越界", "evidence_ids": ["P3-S1"]}], "fact_status": []}
-    _audit([first], key="k")
+    first = {"issues": [{"checker": "pov", "severity": "medium", "message": "越界", "evidence_ids": ["P3-S1"]}]}
+    _audit([first, {"issues": []}], key="k")
     mended = DRAFT.replace("裴让之合上箱盖，没有说话。", "裴让之合上箱盖，把钥匙搁在案上。")
     verdict = {"results": [{"id": "I1", "status": "resolved"}]}
-    delta = {"issues": [], "fact_status": [
-        {"id": "F3", "draft_says": "九册", "status": "broken", "evidence_ids": ["P1-S1"]},
-        {"id": "F4", "draft_says": "钥匙搁在案上", "status": "broken", "evidence_ids": ["P3-S1"]},
+    told = {"checker": "facts", "severity": "medium", "transition": "无"}
+    delta = {"issues": [
+        {**told, "message": "匣里只有九册", "evidence_ids": ["P1-S1"], "authority_evidence": "旧簿十七册锁在箱里"},
+        {**told, "message": "钥匙搁在案上", "evidence_ids": ["P3-S1"], "authority_evidence": "钥匙在裴让之袖中"},
     ]}
     result, asked = _audit([verdict, delta, {"issues": []}], draft=mended, key="k")
     assert result["audit_mode"] == "verify" and len(asked) == 3
+    assert "编了号的事实（F）、往事（R），改动的句子碰到哪一条就和那一条对一对" in asked[1]["text"] and asked[1]["schema"] is SEARCH_SCHEMA
+    assert "清单这一回不用作答" in asked[1]["text"] and "F4 钥匙在裴让之袖中" in asked[1]["text"]
     assert [item["authority_evidence"] for item in result["issues"]] == ["钥匙在裴让之袖中"], "old sentences were read before"
+
+
+# -- the lists, and everything else that may be wrong -------------------------
+
+LISTED = {
+    "contract_status": [{"id": "C1", "status": "done", "evidence_ids": ["P2-S1"]}],
+    "fact_status": [{"id": "F3", "draft_says": "匣里躺着九册", "status": "broken", "evidence_ids": ["P1-S1"]}],
+}
+
+
+def test_whoever_thinks_first_is_asked_for_the_lists_alone():
+    """Fourteen of thirty-nine readings thought until nothing was left to answer with; the third time he answered without thinking."""
+    wrong = {"checker": "pov", "severity": "medium", "message": "他还不知道匣里是什么", "evidence_ids": ["P1-S1"]}
+    result, asked = _audit([{"issues": [wrong]}, LISTED, {"issues": []}])
+    search, lists, _page = asked
+    assert search["schema"] is SEARCH_SCHEMA and "只找写错的地方" in search["text"] and "都不用写，只写 issues" in search["text"]
+    assert "人物：" not in lists["text"] and "宋九：书手" in search["text"] and "宋九：书手" not in lists["text"]
+    assert lists["schema"] is LISTS_SCHEMA and "只答清单" in lists["text"] and "F3 旧簿十七册锁在箱里" in lists["text"]
+    assert {item["checker"] for item in result["issues"]} == {"pov", "facts"}
+    assert [item["status"] for item in result["contract_status"]] == ["done"] and result["critic_calls"] == 3
+    [merged] = [item for item in result["checkers"] if item["checker"] == "merged"]
+    assert merged == {"checker": "merged", "status": "completed", "issues": 2}
+
+
+def test_who_answers_at_once_reads_it_in_one_go():
+    _result, asked = _audit([{"issues": []}], settings={"base_url": "http://127.0.0.1:8080/v1", "model": "local"})
+    assert len(asked) == 1 and asked[0]["schema"] is MERGED_SCHEMA and "【本轮为合并审计，负责以下全部类别】" in asked[0]["text"]
+    assert list_messages({"characters": "宋九：书手"}, DRAFT) is None, "nothing is numbered"
+    _result, asked = _audit([{"issues": []}], blocks={"characters": "宋九：书手"})
+    assert len(asked) == 2 and "只找写错的地方" in search_messages({"characters": "宋九：书手"}, DRAFT)[-1]["content"]
+
+
+def test_a_task_is_asked_for_again_when_the_sentence_that_did_it_is_gone():
+    """What was done before still is; but a cut had taken the sentence out, and nobody looked."""
+    _last_runs.clear()
+    kept = {"contract_status": [{"id": "C1", "status": "done", "evidence_ids": ["P2-S1"]}]}
+    _audit([{"issues": []}, kept, {"issues": []}], key="k")
+    elsewhere = DRAFT.replace("没有说话。", "没有作声。")
+    result, asked = _audit([{"issues": []}], draft=elsewhere, key="k")
+    assert not any("修订复核" in call["text"] for call in asked) and result["contract_status"][0]["status"] == "done"
+    _last_runs.clear()
+    _audit([{"issues": []}, kept, {"issues": []}], key="k")
+    gone = DRAFT.replace("宋九从架上抽出另一册，用左手翻开。", "宋九从架上抽出另一册，没有翻开。")
+    for verdict, status in (("resolved", "done"), ("partially", "partial"), ("unresolved", "missing")):
+        result, asked = _audit([{"results": [{"id": "C1", "status": verdict, "evidence_ids": ["P2-S1"]}]}, {"issues": []}], draft=gone, key="k")
+        assert "[C1]（章节任务，上一轮判为写到了，写它的句子这一回改过或者删了）" in asked[0]["text"]
+        assert result["contract_status"][0]["status"] == status
+        _last_runs["k"] = _last_runs["k"]["earlier"][0]
