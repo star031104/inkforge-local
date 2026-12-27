@@ -112,6 +112,22 @@ def test_a_cut_that_leaves_the_next_sentence_hanging_is_taken_back():
     assert better.refused[0]["against"].startswith("断：")
 
 
+@pytest.mark.parametrize(("seam", "stays"), [
+    ("通", False), ("读得通。", False), ("他推开门，坐下，通。", False), ("人还在桌边，前后通", False), ("通，“隔壁”指邻家", False), ("", False),
+    ("不通，“隔壁”没有来处", True), ("“隔壁”没有来处，读不通", True), ("“他”成了韩通判", True), ("断在“隔壁”", True),
+])
+def test_a_verdict_may_come_after_its_reason(seam, stays):
+    """Once the second reader wrote 孟川没辩，接看六册，通, and all six cuts of the chapter were sent back for it."""
+    def choices(text):
+        answer = _shorter(text)
+        for place in answer["places"]:
+            place["seam"] = seam
+        return answer
+
+    better, _seen = _cut([TWICE, TOLD], choices)
+    assert (better.draft == DRAFT) is stays and len(better.kept) == (0 if stays else 2)
+
+
 def test_the_second_reader_reads_across_the_seam():
     """He was shown the words that went, and never what then stood next to each other."""
     _better, seen = _cut([TWICE, {"from": "P3-S4", "to": "P3-S4", "why": "没有事", "text": ""}])
@@ -150,8 +166,18 @@ def test_a_short_chapter_is_not_cut_below_its_length():
     size = len("".join(DRAFT.split()))
     better, seen = _cut([TWICE, TOLD], least=size - 9)
     assert len(better.kept) == 1 and "怕丢了差事" not in better.draft and better.draft.count("冻坏了两根脚趾") == 2
-    better, seen = _cut([TWICE, TOLD], least=size)
+    better, seen = _cut([TWICE], least=size)
     assert better.draft == DRAFT and len(seen) == 1
+
+
+def test_a_line_said_twice_goes_from_a_short_chapter_too():
+    """末行误差两刻。他在末行落“误差两刻”: struck out rightly, and left, because the chapter had come out short."""
+    size = len("".join(DRAFT.split()))
+    passed = {"from": "P3-S3", "to": "P3-S3", "why": "P1-S1 写过", "text": ""}
+    better, _seen = _cut([TOLD, passed], least=2 * size)
+    assert "外面有人走过去" not in better.draft and "怕丢了差事" in better.draft, "one of them has room, and that is not the first one"
+    better, _seen = _cut([TOLD, passed])
+    assert [row["old"] for row in better.kept] == ["“你不能进去。”他是怕丢了差事。", "外面有人走过去，又走回来。"]
 
 
 def test_a_chapter_with_nothing_to_strike_out_is_left_alone():

@@ -58,8 +58,8 @@ from app.story.evidence import number_draft, split_draft_units
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 MOST = 6
-# So much of the chapter may go in one pass.
-SHARE = 0.12
+# So much of the chapter may go in one pass, and so much of one that is short already: a line or two.
+SHARE, SHARE_OF_SHORT = 0.12, 0.03
 # A seam may need a few words that were not there: this many, or this part of what is left.
 SEAM, SEAM_SHARE = 5, 0.06
 # So many sentences on either side of a place are shown with it.
@@ -71,6 +71,10 @@ SHOWN = 120
 # Pairs of characters that show a cut speaks of a matter the whole book has to remember.
 SHARED = 5
 _SIGNS = re.compile(r"\W+")
+# He says where the same thing stands.
+_ELSEWHERE = re.compile(r"P\d")
+# The word that a seam reads on, before or after its reason; 不通 and 韩通判 are none.
+_READS_ON = re.compile(r"(?:^|\W)[^\W不没未难断]{0,4}通顺?(?=\W|$)")
 
 _TEXT = {"type": "string"}
 CUTS_SCHEMA = object_schema({
@@ -222,6 +226,9 @@ async def marked_cuts(
     # Where a telling begins the program knows, and it may run on for a sentence or two.
     in_question = {order[unit] + step for item in again for unit, _text in item.places for step in (-1, 0, 1, 2)}
 
+    def asked_for(row: dict[str, Any]) -> bool:
+        return not in_question.isdisjoint(range(row["first"], row["last"] + 1))
+
     def validate(result: dict[str, Any]) -> None:
         cuts = [item for item in result.get("cuts") or [] if isinstance(item, dict)] if isinstance(result.get("cuts"), list) else None
         if cuts is None:
@@ -229,10 +236,13 @@ async def marked_cuts(
         passed_over = [str(n) for n in range(1, len(again) + 1) if named and all(item.get("n") != n for item in cuts)]
         cuts = [item for item in cuts if not named or str(item.get("from") or "").strip()]
         _text, rows, problems = apply_edits(draft, [{**item, "n": number} for number, item in enumerate(cuts, start=1)])
-        sound, room = [], min(int(SHARE * _size(draft)), _size(draft) - least)
         for row in rows:
+            row["why"] = " ".join(str(cuts[row["n"][0] - 1].get("why", "")).split())[:60]
+        sound, room = [], min(int(SHARE * _size(draft)), max(_size(draft) - least, int(SHARE_OF_SHORT * _size(draft))))
+        # Where there is not room for all of them, what is told twice goes before what is only told too plainly.
+        for row in sorted(rows, key=lambda row: 0 if asked_for(row) else 1 if _ELSEWHERE.search(row["why"]) else 2):
             old = draft[row["start"]:row["end"]]
-            if named and in_question.isdisjoint(range(row["first"], row["last"] + 1)):
+            if named and not asked_for(row):
                 problems.append(f"{row['name']}：这里没有程序点名的话，不要动")
                 continue
             if wrong := _wrong(old, row["text"]):
@@ -245,8 +255,8 @@ async def marked_cuts(
             gone = _size(old) - _size(row["text"])
             if gone <= room:
                 room -= gone
-                sound.append({**row, "old": old, "why": " ".join(str(cuts[row["n"][0] - 1].get("why", "")).split())[:60]})
-        outcome.append(sound[:MOST])
+                sound.append({**row, "old": old})
+        outcome.append(sorted(sound[:MOST], key=lambda row: row["start"]))
         if passed_over:
             problems.insert(0, f"【程序数出来的】第 {'、'.join(passed_over)} 样还没有定")
         if problems and len(outcome) == 1:
@@ -330,7 +340,7 @@ async def preferred(
             number = item.get("n") if isinstance(item, dict) else None
             if not isinstance(number, int) or not 0 < number <= len(rows):
                 continue
-            holds = str(item.get("seam", "") or "通").strip().startswith("通")
+            holds = bool(_READS_ON.search(str(item.get("seam", "") or "通")))
             if holds and str(item.get("better", "")).strip().upper() == ("B" if (number - 1 + turn) % 2 == 0 else "A"):
                 wins[number - 1] += 1
             else:

@@ -69,6 +69,18 @@ def _near_miss(audit: dict, threshold: int) -> bool:
     return not has_high and int(audit.get("score", 0) or 0) >= threshold - 10
 
 
+def _begun(task: dict, chapter: dict) -> bool:
+    """Whether a part of this chapter is written, from the plan that stands in it.
+
+    Planned anew after a pause, the text was held to scenes nobody had written,
+    and the scenes that were kept no longer fitted what was asked for.
+    """
+    return bool((chapter.get("plan") or {}).get("goal")) and not chapter.get("plan_stale") and any(
+        isinstance(kept, dict) and kept.get("chapter_id") == chapter.get("id") and str(kept.get("draft", "")).strip()
+        for kept in (task.get("chapter_draft_checkpoint"), task.get("prose_stream_checkpoint"))
+    )
+
+
 def _missing_memory(chapter: dict) -> str:
     """``"provisional"``, ``"accepted"`` or ``""``: written text no memory covers."""
     content = str(chapter.get("content", "")).strip()
@@ -354,6 +366,53 @@ def install(ctx: DirectorContext) -> None:
                 _save_director_task(task, f"第 {index + 1} 章记忆补写结束")
         return project
 
+    async def _plan_chapter(task: dict[str, Any], project: dict[str, Any], config: dict[str, Any], index: int) -> dict[str, Any]:
+        """The book with the detailed plan of the chapter that is to be written next."""
+        chapter = project["chapters"][index]
+        plan = await chapter_plan(
+            ChapterActionRequest(project=project, chapter_id=chapter["id"], instruction="自动导演模式：服从上层路线和已发生事实，只规划本章。",
+                                 config={"target_words": int(config["target_words"])})
+        )
+        if plan.get("fallback"):
+            issues = [str(item) for item in plan.get("warnings", []) if str(item).strip()]
+            _record_planning_debt(
+                task,
+                {
+                    "phase": "chapter_plan", "chapter": index + 1,
+                    "chapter_id": chapter.get("id", ""),
+                    "title": chapter.get("title", ""),
+                    "issues": issues or ["AI 单章细化失败，已使用上层章节路线继续"],
+                },
+            )
+            _director_event(
+                task,
+                f"第 {index + 1} 章 AI 细化未完成，已使用上层路线继续并记录规划债务",
+                "warning",
+            )
+        corrected_route = route_changes(plan)
+        if corrected_route:
+            # Later steps read the route too: keep it in line with the plan.
+            project, _applied = apply_replan_changes(
+                project, [{"chapter": index + 1, "fields": corrected_route}], index - 1
+            )
+            chapter = project["chapters"][index]
+        chapter["plan"] = plan
+        chapter.pop("plan_stale", None)
+        plan_review = plan.get("review") if isinstance(plan.get("review"), dict) else {}
+        for message, level in plan_facts_events(plan_review, index + 1):
+            _director_event(task, message, level)
+        if plan_review.get("revised") or plan_review.get("findings"):
+            _director_event(
+                task,
+                f"第 {index + 1} 章写前检查："
+                + (f"已调整场景安排，解决 {plan_review['resolved']} 处问题" if plan_review.get("revised") else "")
+                + ("；" if plan_review.get("revised") and plan_review.get("findings") else "")
+                + "；".join(item["message"] for item in plan_review.get("findings", [])[:3]),
+                "warning" if plan_review.get("findings") else "success",
+            )
+        chapter["scene_goal"] = plan.get("goal", chapter.get("scene_goal", ""))
+        return store.save(project["id"], project, reason=f"director-chapter-{index + 1}-plan")
+
     async def _run_chapters_phase(task: dict[str, Any], config: dict[str, Any]) -> None:
         """Per chapter: plan → draft → audit/revise → lock → memory settlement."""
         project = await _fill_memory_gaps(task, store.get(task["project_id"]))
@@ -403,49 +462,10 @@ def install(ctx: DirectorContext) -> None:
                     continue
                 project = await _open_volume(task, project, index)
                 chapter = project["chapters"][index]
-                plan = await chapter_plan(
-                    ChapterActionRequest(project=project, chapter_id=chapter["id"], instruction="自动导演模式：服从上层路线和已发生事实，只规划本章。",
-                                         config={"target_words": int(config["target_words"])})
-                )
-                if plan.get("fallback"):
-                    issues = [str(item) for item in plan.get("warnings", []) if str(item).strip()]
-                    _record_planning_debt(
-                        task,
-                        {
-                            "phase": "chapter_plan", "chapter": index + 1,
-                            "chapter_id": chapter.get("id", ""),
-                            "title": chapter.get("title", ""),
-                            "issues": issues or ["AI 单章细化失败，已使用上层章节路线继续"],
-                        },
-                    )
-                    _director_event(
-                        task,
-                        f"第 {index + 1} 章 AI 细化未完成，已使用上层路线继续并记录规划债务",
-                        "warning",
-                    )
-                corrected_route = route_changes(plan)
-                if corrected_route:
-                    # Later steps read the route too: keep it in line with the plan.
-                    project, _applied = apply_replan_changes(
-                        project, [{"chapter": index + 1, "fields": corrected_route}], index - 1
-                    )
-                    chapter = project["chapters"][index]
-                chapter["plan"] = plan
-                chapter.pop("plan_stale", None)
-                plan_review = plan.get("review") if isinstance(plan.get("review"), dict) else {}
-                for message, level in plan_facts_events(plan_review, index + 1):
-                    _director_event(task, message, level)
-                if plan_review.get("revised") or plan_review.get("findings"):
-                    _director_event(
-                        task,
-                        f"第 {index + 1} 章写前检查："
-                        + (f"已调整场景安排，解决 {plan_review['resolved']} 处问题" if plan_review.get("revised") else "")
-                        + ("；" if plan_review.get("revised") and plan_review.get("findings") else "")
-                        + "；".join(item["message"] for item in plan_review.get("findings", [])[:3]),
-                        "warning" if plan_review.get("findings") else "success",
-                    )
-                chapter["scene_goal"] = plan.get("goal", chapter.get("scene_goal", ""))
-                project = store.save(project["id"], project, reason=f"director-chapter-{index + 1}-plan")
+                if _begun(task, chapter):
+                    _director_event(task, f"第 {index + 1} 章：正文是照存好的计划写的，计划不重排")
+                else:
+                    project = await _plan_chapter(task, project, config, index)
                 chapter = project["chapters"][index]
                 draft_checkpoint = task.get("chapter_draft_checkpoint", {})
                 if (

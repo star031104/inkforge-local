@@ -196,6 +196,46 @@ def test_a_pause_while_a_volume_is_being_read_does_not_skip_the_reading(book, mo
     assert read == ["v2", "v2"] and store.get(project["id"])["chapters"][2]["content"]
 
 
+@pytest.mark.parametrize("stopped", ["audit", "prose", "plan"])
+def test_a_chapter_goes_on_with_the_plan_it_was_begun_from(book, monkeypatch, stopped):
+    """Planned anew after a pause, a chapter was held to scenes nobody had written: 84 points became 65."""
+    store, project, _replanned, _seen = book
+    plans, held_to, calls = [], [], {"audit": 0, "prose": 0}
+    stream, audit = director_runtime.chat_stream, container.chapter_audit
+
+    async def plan(body):
+        plans.append(body.chapter_id)
+        if stopped == "plan" and len(plans) == 1:
+            raise director_runtime.TaskStoppedError("任务已暂停")
+        return {"goal": f"第{len(plans)}份计划"}
+
+    async def reads(body):
+        calls["audit"] += 1
+        held_to.append(next(chapter["plan"]["goal"] for chapter in body.project["chapters"] if chapter["id"] == body.chapter_id))
+        if stopped == "audit" and calls["audit"] == 1:
+            raise director_runtime.TaskStoppedError("任务已暂停")
+        return await audit(body)
+
+    async def writes(settings, messages, **kwargs):
+        calls["prose"] += 1
+        if stopped == "prose" and calls["prose"] == 1:
+            yield _prose(1).split("\n\n")[0] + "\n\n"
+            raise director_runtime.TaskStoppedError("任务已暂停")
+        async for piece in stream(settings, messages, **kwargs):
+            yield piece
+
+    monkeypatch.setattr(container, "chapter_plan", plan)
+    monkeypatch.setattr(container, "chapter_audit", reads)
+    monkeypatch.setattr(director_runtime, "chat_stream", writes)
+    task = _run(store, project)
+    assert not store.get(project["id"])["chapters"][0]["content"]
+    store.save_director_task(task["id"], {**task, "status": "queued"})
+    asyncio.run(container._run_auto_director(task["id"]))
+    first = store.get(project["id"])["chapters"][0]
+    assert first["content"] and plans.count("c1") == (2 if stopped == "plan" else 1), "nothing was written while it was being planned"
+    assert set(held_to[:calls["audit"] - 2]) == {first["plan"]["goal"]}
+
+
 def test_an_older_plan_gets_its_table_of_measures_before_the_next_chapter(book, monkeypatch):
     store, project, _replanned, _seen = book
     asked = []

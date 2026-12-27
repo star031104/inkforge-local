@@ -79,7 +79,7 @@ from app.director.context import DirectorContext
 
 # No scene of a hundred reasoned for more than 6000; one that has lost itself is noticed after a minute, not after three.
 PROSE_THINKING_TOKENS = 12000
-# A chapter keeps this part of the length it was asked for, however much of it is said twice.
+# A chapter keeps this part of the length it was asked for, however much of it is said twice, but for a line or two.
 SHORTEST = 0.85
 
 
