@@ -417,7 +417,7 @@ def build_planning_handlers(
             }
             if craft_setting(project, "standoffs", body.config):
                 plan = await settle_confidences(project, index, plan, structured_completion)
-                plan = await settle_findings(project, index, plan, structured_completion)
+                plan = await settle_findings(project, index, plan, structured_completion, lesson)
                 plan = await settle_rounds(project, index, plan, structured_completion)
             return plan
         except Exception as exc:

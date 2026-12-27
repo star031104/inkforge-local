@@ -48,7 +48,7 @@ from app.llm.structured_output import CHECK, PLAN
 from app.llm.together import all_answers
 from app.planning.amounts import figures
 from app.planning.confided import LENGTHS, confided_in, course_of, in_the_way, others_there
-from app.planning.found_out import found_line
+from app.planning.found_out import found_in, found_line
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat, staged_text
@@ -122,6 +122,8 @@ COURSES: dict[str, tuple[str, ...]] = {
         "他把事情揽回自己身上，丢掉计划里“代价”写的那一样，让这个人脱身",
     ),
 }
+# So many clauses make one thing that he does; with more of them it is two or three.
+ONE_THING, _PARTS = 3, re.compile(r"[^，；。：]+")
 _WORDS = re.compile(r"\W+")
 # 他没有交, 还打算接着记: two things that somebody keeps back.
 _AND_ALSO = re.compile(r"[；;]|，(?=还|又|也|另|并|且)")
@@ -162,6 +164,7 @@ kind 照抄上面四个名称；who 谁；before 在场的谁，只写名字；w
 排的时候守住这几条：
 - 拦的人每一手各凭各的，同一个理由说第二遍不算一手；写一笔、报上去也不算，那是以后的事，眼前谁也没有少什么。
 - 停在计划写好的“结果”上，结果不改。
+- 他做的每一个动作都是被前一手逼出来的。计划里写了要做、没写为什么偏要这样做的，在对方的前一手里给它一个来由，不另添人和东西。
 - 每一手都照 unsaid 查一遍：把不能说的说出了口，或者让人一听就猜得出来，就换一个说法、换一样东西。计划里写着他这样说的，也要换。
 - 只用资料里已经有的人、东西、规矩和事，不添新的人、新的东西、新的罪名、新的数目。东西是什么样子、怎么来的、放了多久，照资料写。谁还不知道的事，他不能拿来用；后面的章才发生的、不能说破的，碰都不碰。
 - 合各人的脾气。拦路的人有自己的难处，他的话要站得住。
@@ -338,6 +341,7 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str, co
 
 def _blemishes(
     row: dict[str, Any], scenes: list[dict[str, str]], table: str, today: str, told_there: dict[str, Any], unknown: dict[str, list[str]],
+    found: dict[str, Any], names: dict[str, str],
 ) -> list[str]:
     """What is asked for once more, and does not cost the scene its exchange when it is still there."""
     blocks, moves, faults = row["blocks"], row["moves"], []
@@ -360,9 +364,25 @@ def _blemishes(
             faults.append(f"“{move['does'][:24]}”里的“{slip['said']}”不对，照尺度表，{slip['fact']}")
         if told_there.get(LENGTHS) and (strange := MODERN.search(move["does"])):
             faults.append(f"“{move['does'][:24]}”里的“{strange[0]}”{told_there['to']}听不懂，照【时长换算】说，也不提原来的说法")
+    faults += _in_a_heap(moves, found, names)
     if not YIELDS_CHARS[0] <= len(row["yields"]) <= YIELDS_CHARS[1]:
         faults.append("yields 要写 20 到 50 个字")
     return faults
+
+
+def _in_a_heap(moves: list[dict[str, str]], found: dict[str, Any], names: dict[str, str]) -> list[str]:
+    """The name nobody knew came in the middle of five things done at once: 合缺口，摸到收存人三字韩敬斋，压签撕角，书吏手到纸边."""
+    key = str(found.get("key") or "")
+    if not key:
+        return []
+    place = next((place for place, move in enumerate(moves) if key in move["does"]), -1)
+    if place < 0:
+        return [f"没有哪一手写{found['who']}认出“{key}”：单独给它一手"]
+    if person_meant(names, moves[place]["who"]) != found["who"]:
+        return [f"“{key}”在第 {place + 1} 手由{moves[place]['who']}先说出来了：换别的叫法，留给{found['who']}自己认出来的那一手"]
+    if len(_PARTS.findall(moves[place]["does"])) > ONE_THING:
+        return [f"“{moves[place]['does'][:24]}”一手里挤了好几件事：只留{found['who']}认出“{key}”那一下，别的放到前后的手里"]
+    return []
 
 
 async def _still_kept(project: dict[str, Any], index: int, row: dict[str, Any], names: dict[str, str], completion: Completion) -> list[Unsaid | None]:
@@ -504,11 +524,12 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 "scene": number, "course": course, "blocks": blocks, "unsaid": stands or unsaid_in(item),
                 "moves": _rows(item.get("moves"), ("who", "does", "with"), ("who", "does")), "yields": yields,
             }
-            broken, found = _faults(row, user, names, pov, len(steps)), _blemishes(row, scenes, table, day, told_there, unknown)
-            if broken or found:
-                faults += [f"第 {number} 场：{fault}" for fault in (*broken, *found)]
+            broken = _faults(row, user, names, pov, len(steps))
+            slight = _blemishes(row, scenes, table, day, told_there, unknown, found_in(plan, number), names)
+            if broken or slight:
+                faults += [f"第 {number} 场：{fault}" for fault in (*broken, *slight)]
                 if not broken:
-                    nearly.append((len(found), row))
+                    nearly.append((len(slight), row))
             else:
                 settled[number] = row
         left = [number for number in numbers if number not in settled]

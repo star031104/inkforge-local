@@ -124,7 +124,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
             ))
     if (row := _dict(plan.get("found"))).get("key"):
         task("自己弄明白", (
-            f"{row.get('who', '')}自己弄明白的这件事（{row.get('answer', '')}）是一步一步揭开的：先是{row.get('first', '')}，末了{row.get('last', '')}；"
+            f"{row.get('who', '')}自己弄明白的这件事（{row.get('answer', '')}）是一步一步揭开的：先是{row.get('first', '')}，接着{row.get('last', '')}；"
             f"“{row['key']}”由他自己看见，不由旁人或者旁白先报出来；认出来的那一刻看得见他停了一停"
         ))
     task("转折", core["turning_point"])

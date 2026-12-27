@@ -302,7 +302,7 @@ function planConfidedBox(p){
 /* Read-only: what somebody finds out himself, and in which order it comes out. */
 function planFoundBox(p){
   const r=asObject(p.found);
-  return r.key?`<details class="entry-card"><summary><b>自己弄明白</b> · 第 ${+r.scene} 场，一步一步揭开</summary><p><b>${escapeHtml(r.who||"")}</b>：${escapeHtml(r.answer||"")}<br>在这以前他当是：${escapeHtml(r.guess||"")}<br>先看到的：${escapeHtml(r.first||"")}<br>末了：${escapeHtml(r.last||"")}<br>认出来的那一刻：${escapeHtml(r.shows||"")}${r.hides?`<br>不能让人看出来：${escapeHtml(r.hides)}`:""}<br><span class="muted">接着他做的：${escapeHtml(r.after||"")}</span></p></details>`:"";
+  return r.key?`<details class="entry-card"><summary><b>自己弄明白</b> · 第 ${+r.scene} 场，一步一步揭开</summary><p><b>${escapeHtml(r.who||"")}</b>：${escapeHtml(r.answer||"")}<br>在这以前他当是：${escapeHtml(r.guess||"")}<br>先看到的：${escapeHtml(r.first||"")}<br>接着：${escapeHtml(r.last||"")}${r.shows?`<br>认出来的那一刻：${escapeHtml(r.shows)}`:""}${r.hides?`<br>不能看出来的人：${escapeHtml(r.hides)}`:""}${r.after?`<br><span class="muted">接着他做的：${escapeHtml(r.after)}</span>`:""}</p></details>`:"";
 }
 /* Read-only: how the two sides of a contested scene come back at each other, as the writer is given it. */
 function planRoundsBox(p){
