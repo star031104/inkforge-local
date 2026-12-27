@@ -13,7 +13,8 @@ from app.planning.price import LEDGER, main_note, only_written_down
 from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
-    BY_ANOTHER, COURSES, HEARD_SYSTEM, QUIET, STANDOFF_SYSTEM, TELLS, contested, course_for, own_moves, rounds_note, settle_rounds,
+    BY_ANOTHER, COURSES, HEARD_SYSTEM, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, contested, course_for, own_moves,
+    rounds_note, settle_rounds,
 )
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import render_contract
@@ -54,14 +55,19 @@ def _project(*earlier: dict, plan: dict | None = None) -> dict:
     })
 
 
-def _answering(*answers: dict, told: tuple[int, ...] = ()):
+def _answering(*answers: dict, told: tuple[int, ...] = (), known: tuple[dict, ...] = ()):
     """A model that gives these answers one after the other, and is asked again when one does not hold.
 
-    Whoever listens in ``told`` could tell from the first exchange, and nothing from a later one.
+    Whoever listens in ``told`` could tell from the first exchange, and nothing from a later one; what he has
+    ``known`` before is asked for only where he has seen or heard anything.
     """
     asked, left = [], list(answers)
 
     async def completion(_settings, messages, *, validate=None, **options):
+        if messages[0]["content"] == KNOWN_SYSTEM:
+            asked.append({"messages": messages, "known": True, **options})
+            validate(answer := {"items": list(known)})
+            return answer, []
         if messages[0]["content"] == HEARD_SYSTEM:
             tells = () if any(call.get("pairs") for call in asked) else told
             pairs = messages[1]["content"].count("在场的：")
@@ -202,6 +208,37 @@ def test_somebody_who_knows_nothing_listens_to_every_move():
     assert len(asked) == 3, "the second one stands"
     plan, asked = _settle(_plan(), {"scenes": [SETTLED]}, {"scenes": []}, told=(1,))
     assert plan["rounds"] == [SETTLED] and not plan.get("warnings"), "nothing better came of it"
+
+
+def test_what_he_has_known_for_chapters_is_not_kept_from_him():
+    """She had come to the gate three times to see whether his figures were right, and was not to learn that he measures."""
+    paper = {"kind": "手里的东西", "who": "孟川", "before": "韩敬斋", "what": "他衣里还有一张纸条"}
+    saw = "孟川当众摊开自己记的窄纸，一回一回念出和官历差多少"
+    first = {"n": 1, "from": saw, "verdict": KNOWS}
+
+    def settled(*known: dict, told: tuple[int, ...] = ()) -> tuple[dict, list[dict]]:
+        again = SETTLED | {"unsaid": []} | _with(2, does="把牌塞进衣里，说夜里睡不着，出去透了口气")
+        completion, asked = _answering({"scenes": [SETTLED | {"unsaid": [*UNSAID, paper]}]}, {"scenes": [again]}, told=told, known=known)
+        project = _project(plan=_plan())
+        project["characters"][1]["knowledge_ledger"] = [
+            {"text": "孟川右手两指不能握笔", "chapter_number": 0, "certainty": "confirmed"}, {"text": "孟川替人抄过账", "certainty": "suspected"},
+        ]
+        project["memory"]["facts"] = [
+            {"text": saw, "tags": ["孟川", "韩敬斋"], "valid_from_chapter": 0}, {"text": "邬书手管着值房的钥匙", "valid_from_chapter": 0},
+            {"text": "韩敬斋后来拿走了这张纸", "valid_from_chapter": 4}, {"text": "孟川对裴让之说：韩敬斋锁了那卷纸", "valid_from_chapter": 0},
+        ]
+        return asyncio.run(settle_rounds(project, 0, _plan(), completion))["rounds"][0], asked
+
+    row, asked = settled(first, {"n": 2, "from": "", "verdict": NEW_TO_HIM})
+    assert row["unsaid"] == [paper] and row["moves"] == MOVES
+    (question,) = (call["messages"][1]["content"] for call in asked if call.get("known"))
+    assert question.startswith(f"【1】孟川瞒着韩敬斋的：{UNSAID[0]['what']}\n和韩敬斋有关的事：\n") and saw in question and "不能握笔" in question
+    assert "钥匙" not in question and "替人抄过账" not in question and "拿走了" not in question and "锁了那卷纸" not in question
+    assert settled(first | {"from": "孟川告诉他每天夜里量潮"}, {"n": 2, "verdict": KNOWS})[0]["unsaid"] == [*UNSAID, paper], "nothing he saw says so"
+    assert settled(first)[0]["unsaid"] == [*UNSAID, paper], "one of them was not answered"
+    row, asked = settled(first, {"n": 2, "from": "", "verdict": NEW_TO_HIM}, told=(1, 2))
+    again = asked[-1]["messages"][1]["content"]
+    assert row["unsaid"] == [paper] and "一听就知道“他衣里还有一张纸条”" in again and UNSAID[0]["what"] not in again.partition("【漏了底的】")[2]
 
 
 def test_the_quarrels_of_a_book_do_not_all_take_the_same_course():

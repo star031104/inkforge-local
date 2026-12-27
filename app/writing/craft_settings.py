@@ -28,7 +28,7 @@ Keys (settings):
     plan_facts              bool  – compare each chapter plan with what already happened and correct
                                     lines that contradict it (default True)
     tell_apart              bool  – every thing with writing in it that a chapter plan touches gets its full name, and
-                                    who came for one of them does not open another (default True)
+                                    a page written in one of them is not found in another (default True)
     critic_second_look      bool  – a second reading of serious findings before they count (default True)
     proof_pages             bool  – a first draft, and the lines around every correction, are read sentence by
                                     sentence too; cloud endpoints, not with the light budget (default True)

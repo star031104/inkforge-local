@@ -9,7 +9,7 @@ import pytest
 from app.planning.plan_facts import PLAN_FACTS_SYSTEM
 from app.planning.scenes import normalize_scenes
 from app.planning.service import build_planning_handlers
-from app.planning.things import GIVEN, NOTHING, OWN, THINGS_SYSTEM, mixed_up, tell_apart, thing_lines
+from app.planning.things import THINGS_SYSTEM, mixed_up, tell_apart, thing_lines
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import render_contract
 from app.writing.requests import ChapterActionRequest
@@ -18,34 +18,41 @@ from app.writing.requests import ChapterActionRequest
 def _scene(place: str, **change: str) -> dict:
     return {
         "when": "午后", "place": place, "want": "量出这一回的潮时", "obstacle": "风把香吹歪", "choice": "在作废那页上画叉，写明缘由",
-        "outcome": "这一回不记", "by": "", "starts": "孟川", "cost": "白烧一支香", "size": "普通", "tells": "", **change,
+        "outcome": "这一回不记进册子", "by": "", "starts": "孟川", "cost": "白烧一支香", "size": "普通", "tells": "", **change,
     }
 
 
 SCENES = normalize_scenes([
     _scene("后檐"),
-    _scene("值房", want="让廖三点清五册抄本", obstacle="廖三翻到画叉那页，按住问是不是拿作废的糊弄", choice="把缘由念给他听", outcome="廖三合上册子，说十三来取"),
+    _scene("值房", want="让廖三点清五册抄本", obstacle="廖三翻到画叉那页，按住问是不是拿作废的糊弄", choice="把缘由念给他听", outcome="廖三合上册子，说十三来取", cost="少睡一个时辰"),
 ])
-PLAN = {"goal": "量准潮时，应付过廖三", "scenes": SCENES, "must_avoid": ["不写钟四娘来问撤户"]}
-NOTES = {"name": "孟川私记的册子", "holds": "他逐日量的潮时", "words": [
-    {"code": "scene1.choice", "said": "作废那页"}, {"code": "scene2.obstacle", "said": "画叉那页"},
-]}
-COPIES = {"name": "五册抄本", "holds": "替廖三抄的旧账", "words": [
-    {"code": "scene2.want", "said": "五册抄本"}, {"code": "scene2.outcome", "said": "册子"},
-]}
-OPENS = {"code": "scene2.obstacle", "who": "廖三", "thing": NOTES["name"], "how": OWN, "came_for": COPIES["name"]}
-COUNTS = {"code": "scene2.want", "who": "廖三", "thing": COPIES["name"], "how": OWN, "came_for": COPIES["name"]}
-LISTED = {"things": [NOTES, COPIES], "uses": [COUNTS, OPENS]}
-CONFLICT = {
-    "code": "scene2.obstacle", "quote": "廖三翻到画叉那页，按住问是不是拿作废的糊弄", "fact": "这是两样东西，“孟川私记的册子”不在“五册抄本”里",
-    "rewrite": "廖三翻到第三册一处涂改，按住问是不是拿抄错的糊弄",
+PLAN = {
+    "goal": "量准潮时，在作废那页画叉；应付过廖三", "conflict": "风吹歪了香；廖三翻到画叉那页不肯放", "scenes": SCENES,
+    "must_avoid": ["不写钟四娘来问撤户", "不写廖三撕掉画叉那页"],
 }
+NOTES = {"name": "孟川私记的潮簿", "whose": "孟川", "holds": "他逐日量的潮时", "called": ["册子", "画叉那页"]}
+COPIES = {"name": "五册抄本", "whose": "廖三", "holds": "替廖三抄的旧账", "called": ["五册抄本", "五册", "册子", "画叉那页"]}
+CROSSED = {
+    "said": ["作废那页", "画叉那页", "作废的"], "made": "scene1.choice", "doing": "量潮时", "of": NOTES["name"],
+    "found": "scene2.obstacle", "who": "廖三", "inside": COPIES["name"],
+}
+LISTED = {"things": [NOTES, COPIES], "pages": [CROSSED]}
+FIXED = {
+    "conflict": "风吹歪了香；廖三翻到第三册一处涂改不肯放",
+    "scene2.obstacle": "廖三翻到第三册一处涂改，按住问是不是拿抄错的糊弄",
+}
+FACT = "孟川私记的潮簿”（他逐日量的潮时）里的，“五册抄本”里没有"
+
+
+def _conflicts(*codes: str) -> list[dict]:
+    lines = {"conflict": PLAN["conflict"], "scene2.obstacle": SCENES[1]["obstacle"]}
+    return [{"code": code, "quote": lines[code], "fact": FACT, "rewrite": FIXED[code]} for code in codes]
 
 
 def _project(plan: dict | None = None, **route) -> dict:
     return ensure_project_defaults({
         "title": "两本册子", "premise": "书手孟川替廖三抄旧账抵债，自己私记潮时。", "settings": {"target_words": 3000},
-        "characters": [{"name": "孟川", "importance": "main"}, {"name": "廖三"}],
+        "characters": [{"name": "孟川", "aliases": ["宋九"], "importance": "main"}, {"name": "廖三", "aliases": ["三爷"]}],
         "chapters": [
             {"id": "before", "title": "昨夜", "content": "孟川把册子塞回衣里。"},
             {"id": "now", "title": "点册", "content": "", "plan": plan or {}, "route": route},
@@ -54,14 +61,14 @@ def _project(plan: dict | None = None, **route) -> dict:
 
 
 def _answering(*answers: dict):
-    """A model that gives these lists one after the other, and is asked again when one does not hold."""
+    """A model that gives these lists one after the other, and is asked once more when one does not hold."""
     asked, left = [], list(answers)
 
     async def completion(_settings, messages, *, validate=None, **options):
-        while left:
+        for answer in (left.pop(0) for _time in range(min(2, len(left)))):
             asked.append({"messages": messages, **options})
             try:
-                validate(answer := left.pop(0))
+                validate(answer)
                 return answer, []
             except ValueError as exc:
                 asked[-1]["fault"] = str(exc)
@@ -70,57 +77,74 @@ def _answering(*answers: dict):
     return completion, asked
 
 
-def _listing(*answers: dict) -> tuple[dict, list[dict]]:
+def _listing(*answers: dict) -> tuple[dict | None, list[dict]]:
     completion, asked = _answering(*answers)
     return asyncio.run(tell_apart(_project(PLAN), 1, PLAN, completion)), asked
 
 
-def test_every_thing_is_told_by_name_and_place():
+def _mixed(plan: dict = PLAN, things: list[dict] | None = None, **change: object) -> list[str]:
+    return mixed_up(_project(), plan, {"things": things or LISTED["things"], "pages": [CROSSED | change]})
+
+
+def test_every_thing_is_told_by_name_and_every_page_by_where_it_was_written():
     listing, asked = _listing(LISTED)
     assert listing == LISTED
     system, user = (message["content"] for message in asked[0]["messages"])
     assert system == THINGS_SYSTEM and "[scene2.obstacle] 第2场受阻：廖三翻到画叉那页" in user and "孟川把册子塞回衣里" in user
     loose = deepcopy(LISTED)
-    loose["things"][0]["words"] += [{"code": "scene1.choice", "said": "那一整本"}, {"code": "scene9.want", "said": "册子"}]
-    loose["uses"] += [{**OPENS, "code": "scene9.want"}, {**OPENS, "who": ""}]
-    assert _listing(loose)[0] == LISTED, "only what stands in the plan"
-    assert _listing()[0] == {"things": [], "uses": []}, "a plan nobody sorted is still a plan"
+    loose["things"][0] |= {"whose": "宋九", "called": ["册子", "那一整本", "画叉那页", "册子"]}
+    loose["pages"][0] |= {"said": ["页", *CROSSED["said"], "折角的一页"], "made": "[scene1.choice]", "who": "三爷"}
+    assert _listing(loose)[0] == LISTED, "only what stands in the plan, and everybody by the name on his card"
+    loose["pages"][0] |= {"made": "scene9.want", "who": "没有"}
+    assert _listing(loose)[0]["pages"] == [CROSSED | {"made": "", "who": "", "inside": ""}]
 
 
 @pytest.mark.parametrize("change, fault", [
-    ({"things": [NOTES, COPIES | {"name": NOTES["name"]}]}, "两样东西不能同名"),
-    ({"things": [NOTES, COPIES | {"holds": ""}]}, "holds 要写里面是什么"),
-    ({"things": [NOTES, COPIES | {"words": [{"code": "scene2.want", "said": "账本"}]}]}, "words 要照抄原话"),
-    ({"uses": [OPENS | {"came_for": "账本"}]}, "“账本”不在 things 里"),
+    ({"things": [NOTES, COPIES, COPIES]}, "两样东西不能同名"),
+    ({"things": [NOTES, COPIES, NOTES | {"name": "厅簿", "holds": ""}]}, "holds 要写里面是什么"),
+    ({"things": [NOTES, COPIES, NOTES | {"name": "厅簿", "called": ["账本"]}]}, "called 要照抄原话"),
+    ({"pages": [CROSSED, CROSSED | {"said": ["折角的一页"]}]}, "“折角的一页”计划里没有"),
+    ({"pages": [CROSSED, CROSSED | {"of": "账本"}]}, "of 写的“账本”不在 things 里"),
+    ({"pages": [CROSSED, CROSSED | {"inside": "账本"}]}, "inside 写的“账本”不在 things 里"),
 ])
-def test_a_list_that_does_not_hold_goes_back(change, fault):
+def test_what_does_not_hold_goes_back_and_the_rest_is_kept(change, fault):
     listing, asked = _listing(LISTED | change, LISTED)
     assert fault in asked[0]["fault"] and listing == LISTED
+    assert _listing(LISTED | change, LISTED | change)[0] == LISTED, "one bad line is no reason to know nothing"
+    assert _listing()[0] is None and _listing({"things": [], "pages": [CROSSED]}, {"things": [], "pages": [CROSSED]})[0] is None
 
 
-def test_he_who_came_for_one_does_not_open_the_other():
-    (line,) = mixed_up(PLAN, LISTED)
-    assert line.startswith("廖三是冲着“五册抄本”（替廖三抄的旧账）来的，第2场受阻却写他自己翻到、拿到了“孟川私记的册子”") and "按住问是不是拿作废的糊弄" in line
+def test_a_page_written_in_one_is_not_found_in_the_other():
+    (line,) = _mixed()
+    assert line.startswith("廖三是来看“五册抄本”（替廖三抄的旧账）的，计划却让他翻到了“作废那页”。那是量潮时的时候写在“孟川私记的潮簿”（他逐日量的潮时）里的")
+    assert line.endswith("一行不漏：conflict、scene2.obstacle"), "not where he writes on it, and not the line that forbids it"
+    assert not _mixed(inside=NOTES["name"]) and not _mixed(who="", inside="")
+    assert not _mixed(things=[NOTES | {"whose": "廖三"}, COPIES]), "what is his own he may open"
 
-    def none(**change: str) -> bool:
-        return mixed_up(PLAN, {**LISTED, "uses": [OPENS | change]}) == []
 
-    assert none(how=GIVEN), "what its owner hands him he may read"
-    assert none(came_for=NOTHING) and none(came_for="") and none(thing=COPIES["name"])
+def test_a_plan_that_says_itself_which_it_is_mixes_nothing_up():
+    said = "孟川私记的潮簿摊在案上，廖三翻到画叉那页"
+    plan = {**PLAN, "conflict": "风吹歪了香", "scenes": [SCENES[0], {**SCENES[1], "obstacle": said}]}
+    assert not _mixed(plan)
+    known = [NOTES | {"called": ["私记", "册子", "画叉那页"]}, COPIES]
+    assert not _mixed({**plan, "scenes": [SCENES[0], {**SCENES[1], "obstacle": "廖三翻开私记，指着画叉那页"}]}, known)
+    assert _mixed({**plan, "scenes": [SCENES[0], {**SCENES[1], "obstacle": "廖三翻开册子，指着画叉那页"}]}, known), "both are called that"
 
 
 def test_the_writer_is_told_what_the_words_of_the_plan_stand_for():
     lines = thing_lines(PLAN, LISTED)
-    assert lines == ["孟川私记的册子：他逐日量的潮时（计划里说的“作废那页”“画叉那页”就是它）", "五册抄本：替廖三抄的旧账（计划里说的“册子”就是它）"]
+    assert lines == ["孟川私记的潮簿：他逐日量的潮时（计划里说的“作废那页”“画叉那页”“作废的”写在它里面）", "五册抄本：替廖三抄的旧账"], "册子 may be either"
     contract = render_contract({"plan": {**PLAN, "things": lines}})
     assert "各是各的" in contract and f"F1 {lines[0]}" in contract
-    assert thing_lines(PLAN, {"things": [NOTES], "uses": []}) == [], "one alone cannot be taken for another"
-    other = {**PLAN, "scenes": [SCENES[0], {**SCENES[1], "obstacle": "廖三嫌字丑"}]}
+    alone = LISTED | {"things": [NOTES | {"called": ["册子"]}, COPIES | {"called": ["五册"]}]}
+    assert thing_lines(PLAN, alone)[0].endswith("（计划里说的“册子”就是它，“作废那页”“画叉那页”“作废的”写在它里面）")
+    assert thing_lines(PLAN, {"things": [NOTES], "pages": []}) == [], "one alone cannot be taken for another"
+    other = {**PLAN, "conflict": "廖三嫌字丑", "must_avoid": [], "scenes": [SCENES[0], {**SCENES[1], "obstacle": "廖三嫌字丑"}]}
     assert "画叉那页" not in thing_lines(other, LISTED)[0], "the plan no longer says so"
 
 
-def _planned(answers: list[dict], corrections: list[dict], **config) -> tuple[dict, list[str]]:
-    route = {"goal": PLAN["goal"], "conflict": "廖三来点册子", "turning_point": "香歪了", "ending_hook": "廖三说十三来取", "must_avoid": PLAN["must_avoid"]}
+def _planned(answers: list[dict], corrections: list[list[dict]], **config) -> tuple[dict, list[str]]:
+    route = {"goal": PLAN["goal"], "conflict": PLAN["conflict"], "turning_point": "香歪了", "ending_hook": "廖三说十三来取", "must_avoid": PLAN["must_avoid"]}
     asked = []
 
     async def completion(_settings, messages, *, validate=None, **_options):
@@ -129,7 +153,7 @@ def _planned(answers: list[dict], corrections: list[dict], **config) -> tuple[di
             validate(answer := answers.pop(0))
             return answer, []
         if messages[0]["content"] == PLAN_FACTS_SYSTEM:
-            return {"conflicts": corrections, "figures": []}, []
+            return {"conflicts": corrections.pop(0) if corrections else [], "figures": []}, []
         return {**PLAN, **route, "must_keep": []}, []
 
     handlers = build_planning_handlers(
@@ -141,25 +165,43 @@ def _planned(answers: list[dict], corrections: list[dict], **config) -> tuple[di
     return asyncio.run(handlers.chapter_plan(body)), asked
 
 
+def _asked(asked: list[str], system: str) -> list[str]:
+    return [text for text in asked if text.startswith(system[:20])]
+
+
 def test_the_plan_is_put_right_before_it_is_written():
-    after = {"things": [NOTES | {"words": NOTES["words"][:1]}, COPIES], "uses": [COUNTS]}
-    plan, asked = _planned([LISTED, after], [CONFLICT])
-    assert plan["scenes"][1]["obstacle"] == CONFLICT["rewrite"] and plan["must_avoid"] == PLAN["must_avoid"]
-    facts = next(text for text in asked if text.startswith(PLAN_FACTS_SYSTEM[:20]))
-    assert "【两样东西混成了一样（程序对出来的，说到它的每一行都改正）】\n廖三是冲着“五册抄本”" in facts
-    assert plan["things"][0].startswith("五册抄本：") and "画叉那页" not in plan["things"][1]
+    plan, asked = _planned([LISTED], [_conflicts("conflict", "scene2.obstacle")])
+    assert plan["conflict"] == FIXED["conflict"] and plan["scenes"][1]["obstacle"] == FIXED["scene2.obstacle"]
+    (facts,) = _asked(asked, PLAN_FACTS_SYSTEM)
+    assert "【两样东西混成了一样（程序对出来的，说到它的每一行都改正）】\n廖三是来看“五册抄本”" in facts
+    assert "“作废那页”" in plan["things"][0] and plan["must_avoid"] == PLAN["must_avoid"]
+    assert len(_asked(asked, THINGS_SYSTEM)) == 1 and not any("混在一起" in warning for warning in plan["warnings"])
+
+
+def test_a_line_that_was_overlooked_goes_back_once_more():
+    plan, asked = _planned([LISTED], [_conflicts("scene2.obstacle"), _conflicts("conflict")])
+    first, second = _asked(asked, PLAN_FACTS_SYSTEM)
+    assert "一行不漏：conflict、scene2.obstacle" in first and "一行不漏：conflict\n" in second + "\n"
+    assert plan["conflict"] == FIXED["conflict"] and plan["scenes"][1]["obstacle"] == FIXED["scene2.obstacle"]
+    assert [item["code"] for item in plan["review"]["facts"]] == ["scene2.obstacle", "conflict"], "both are told of"
     assert not any("混在一起" in warning for warning in plan["warnings"])
 
 
 def test_what_stays_mixed_up_may_not_happen_on_the_page():
-    plan, _asked = _planned([deepcopy(LISTED), deepcopy(LISTED)], [])
-    assert plan["must_avoid"] == ["廖三不翻看“孟川私记的册子”，他来要的是“五册抄本”", *PLAN["must_avoid"]]
+    plan, asked = _planned([LISTED], [])
+    assert plan["must_avoid"] == ["廖三不会翻到“作废那页”，那写在“孟川私记的潮簿”里，他来看的是“五册抄本”", *PLAN["must_avoid"]]
     assert any("两样东西还是混在一起" in warning for warning in plan["warnings"])
+    assert len(_asked(asked, PLAN_FACTS_SYSTEM)) == 1, "nothing came of it, and nothing would the second time"
 
 
 def test_nobody_is_asked_twice_about_a_plan_in_order_or_at_all_when_the_author_says_no():
-    clean = {**LISTED, "uses": [COUNTS]}
-    plan, asked = _planned([clean], [])
-    assert len(plan["things"]) == 2 and sum(text.startswith(THINGS_SYSTEM[:20]) for text in asked) == 1
-    plan, asked = _planned([], [CONFLICT], tell_apart=False)
-    assert "things" not in plan and not any(text.startswith(THINGS_SYSTEM[:20]) for text in asked)
+    plan, asked = _planned([LISTED | {"pages": []}], [])
+    assert len(plan["things"]) == 2 and len(_asked(asked, THINGS_SYSTEM)) == 1
+    plan, asked = _planned([], _conflicts("conflict"), tell_apart=False)
+    assert "things" not in plan and not _asked(asked, THINGS_SYSTEM)
+
+
+def test_a_plan_nobody_could_sort_is_written_with_a_word_to_the_author():
+    plan, asked = _planned([], [])
+    assert plan["things"] == [] and any("没有分清" in warning for warning in plan["warnings"])
+    assert len(_asked(asked, PLAN_FACTS_SYSTEM)) == 1, "its facts are looked at all the same"

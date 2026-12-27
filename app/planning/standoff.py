@@ -23,7 +23,9 @@ its three places to the secret everybody knows of and forgot what he does behind
 their backs.  One thing to a line, or the listener judges the harmless half; and
 only what the one through whose eyes we look can know, or the writer learns here
 who the culprit is, five chapters early.  Afterwards somebody who does not know
-listens to each of his moves and says whether he could tell.  Asked again
+listens to each of his moves and says whether he could tell, and what the other
+one has known all along is taken off the list: the woman who had checked his
+measuring three times was not to hear that he measures.  Asked again
 because of that, the model may change its moves and not its list: the first time
 it found its way out of the complaint by keeping other secrets.  The outcome
 stays what the plan says.
@@ -33,21 +35,27 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, PLAN
+from app.llm.together import all_answers
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat
 from app.story.authority_text import render_settled
-from app.story.cast import card_names, named_in, names_of
+from app.story.cast import card_names, person_meant, named_in, names_of
 from app.story.chapter_contract import render_contract, unsaid_lines
 from app.story.clock import clock_times
+from app.story.epistemics import claim_heard_by
+from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
+from app.story.memory import nearness
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
+Unsaid = dict[str, str]
 # He stops him, comes back, and does not accept what should settle it; the other three are the answers.
 MOVES = 6
 DOES_CHARS, WITH_CHARS, YIELDS_CHARS = (6, 90), 60, (8, 120)
@@ -59,6 +67,8 @@ OF_A_KIND = 2
 SAME = 0.6
 # So much of a secret stands in something both of them were there for: it is none.
 TOLD = 0.35
+# Of everything he has seen and heard, so many lines that are about it.
+HEARD_LINES = 12
 NOBODY = "没有人"
 # How a quarrel can go, the odd moves his who stands in the way.  One of them for a chapter, or they all read alike.
 BY_ANOTHER = "旁人插手"
@@ -116,6 +126,10 @@ TELLS, QUIET = "听得出", "听不出"
 HEARD_SCHEMA = object_schema({"pairs": {"type": "array", "items": object_schema(
     {"n": {"type": "integer"}, "hears": _TEXT, "verdict": {"type": "string", "enum": [TELLS, QUIET]}}, ["n", "hears", "verdict"],
 )}}, ["pairs"])
+KNOWS, NEW_TO_HIM = "早就知道", "还不知道"
+KNOWN_SCHEMA = object_schema({"items": {"type": "array", "items": object_schema(
+    {"n": {"type": "integer"}, "from": _TEXT, "verdict": {"type": "string", "enum": [KNOWS, NEW_TO_HIM]}}, ["n", "from", "verdict"],
+)}}, ["items"])
 
 STANDOFF_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计划，正文还没有写。程序挑出了有人拦在前面的一场，请你把两边怎么一手一手压下去排好，正文由别人照着写。
 先写 blocks：这一场是谁拦着，写名字；没有人拦、只是事情难办，写“{NOBODY}”，别的留空，再排输入里说的另一场。
@@ -140,6 +154,11 @@ HEARD_SYSTEM = f"""下面每一条是一场戏里的一手，和一件不能让�
 - hears：听了、看了这一手，他事后说得出来的是什么，照字面写，20 字以内；
 - verdict：他从这一手里就能知道那件事，或者有把柄一口咬定，写“{TELLS}”；他最多觉得有点怪，写“{QUIET}”。
 只返回 JSON：{{"pairs":[{{"n":1,"hears":"","verdict":"{QUIET}"}}]}}"""
+
+KNOWN_SYSTEM = f"""下面每一条是一个人瞒着另一个人的一件事，后面按先后列着书里写过的、和被瞒的那个人有关的事。一条一条答：有没有哪一行写着他当场看见、当面听见、有人告诉了他，所以他早就知道有这件事。要紧的是有没有这件事，不是数目：知道有，只是不清楚多少回、多少张，也算知道。
+- from：那一行，逐字照抄；没有这样的一行，留空；
+- verdict：有这样的一行，写“{KNOWS}”；没有，或者那一行只沾一点边、只够他起疑、只是别人背着他说的，写“{NEW_TO_HIM}”。
+只返回 JSON：{{"items":[{{"n":1,"from":"","verdict":"{NEW_TO_HIM}"}}]}}"""
 
 
 def contested(plan: dict[str, Any]) -> list[int]:
@@ -177,11 +196,6 @@ def _one_of(name: str, people: str) -> bool:
     return bool(name) and (name in people or people in name)
 
 
-def _person(names: dict[str, str], written: str) -> str:
-    """The one name of whoever ``written`` means: the clerk has two, and each list used another."""
-    return next((names[alias] for alias in sorted(names, key=len, reverse=True) if alias in written.casefold()), written)
-
-
 def course_for(project: dict[str, Any], index: int, scenes: list[dict[str, Any]]) -> str:
     """The course no chapter before this one has taken for longest; somebody can only help him where a third one is."""
     used = {
@@ -211,7 +225,7 @@ def _known_to_him(project: dict[str, Any], index: int, today: list[str], item: d
     Her hundred and eighteen knots were not to be counted before the clerk; she
     had spread them out to him eight chapters earlier.
     """
-    who, before = _person(names, item["who"]), _person(names, item["before"])
+    who, before = person_meant(names, item["who"]), person_meant(names, item["before"])
     if before not in names.values() or before == who:
         return False
     what = _pairs(item["what"])
@@ -229,7 +243,7 @@ def _known_to_him(project: dict[str, Any], index: int, today: list[str], item: d
 
 def _seen_by(project: dict[str, Any], plan: dict[str, Any], names: dict[str, str]) -> str:
     """The one through whose eyes the chapter is told, by the name on the card."""
-    pov = _person(names, str(plan.get("pov_character", "") or ""))
+    pov = person_meant(names, str(plan.get("pov_character", "") or ""))
     return pov if pov in names.values() else next(iter(names_of(lead_of(project))), "")
 
 
@@ -243,8 +257,8 @@ def _kept_back(
     """
     if not UNSAID_CHARS[0] <= len(row["what"]) <= UNSAID_CHARS[1] or _known_to_him(project, index, today, row, names):
         return False
-    who = _person(names, row["who"])
-    return not pov or who == pov or not _one_of(_person(names, row["before"]), pov) and _known_to_him(project, index, [], {**row, "before": pov}, names)
+    who = person_meant(names, row["who"])
+    return not pov or who == pov or not _one_of(person_meant(names, row["before"]), pov) and _known_to_him(project, index, [], {**row, "before": pov}, names)
 
 
 def _one_by_one(row: dict[str, str]) -> list[dict[str, str]]:
@@ -255,7 +269,7 @@ def _one_by_one(row: dict[str, str]) -> list[dict[str, str]]:
 
 def _slips_out(move: dict[str, str], item: dict[str, str], names: dict[str, str]) -> bool:
     """Whether he says in this move what he may not: the very hour, the very number, or the thing nearly word for word."""
-    if not _one_of(_person(names, move["who"]), _person(names, item["who"])) or _KEEPS_IT.search(move["does"]):
+    if not _one_of(person_meant(names, move["who"]), person_meant(names, item["who"])) or _KEEPS_IT.search(move["does"]):
         return False
     exact = [time.text for time, _start, _end in clock_times(item["what"]) if time.exact] + _FIGURE.findall(item["what"])
     return any(text in move["does"] for text in exact) or _same(move["does"], item["what"])
@@ -268,7 +282,7 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str) ->
     if len(moves) != MOVES or held != list(range(1, MOVES, 2)):
         faults.append(f"moves 要正好 {MOVES} 手，第 1、3、5 手是{blocks}，第 2、4、6 手是要过关的人；现在 {len(moves)} 手，{blocks}在第 {'、'.join(map(str, held)) or '0'} 手")
     if row["course"] == BY_ANOTHER and len(moves) == MOVES:
-        helper = _person(names, moves[3]["who"])
+        helper = person_meant(names, moves[3]["who"])
         if helper not in names.values() or helper == pov or _one_of(helper, blocks):
             faults.append("第 4 手是在场的另一个人替他做的，要是人物里有名有姓、自己要担干系的一个，不是随便一个旁人")
     his = [moves[place - 1] for place in held]
@@ -289,11 +303,65 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str) ->
     return faults
 
 
-async def _heard(project: dict[str, Any], row: dict[str, Any], names: dict[str, str], completion: Completion) -> list[str]:
+def _about(project: dict[str, Any], index: int, name: str) -> list[str]:
+    """What one of the cast knows, and what the book has of him before this chapter, oldest first; not what two others said to each other."""
+    card = next((item for item in project.get("characters", []) or [] if name in names_of(item)[:1]), {})
+    known = [(0, str(card.get("knowledge_baseline") or card.get("knowledge") or ""))]
+    known += [
+        (int(item.get("chapter_number", 0) or 0), str(item.get("text", "") or "")) for item in card.get("knowledge_ledger") or []
+        if isinstance(item, dict) and item.get("active", True) and item.get("certainty", "confirmed") == "confirmed"
+    ]
+    known += [
+        (int(fact.get("valid_from_chapter", 0) or 0), str(fact.get("text", "") or ""))
+        for fact in project.get("memory", {}).get("facts", []) or [] if isinstance(fact, dict) and fact.get("active", True)
+        and name in (claim_heard_by(project.get("characters"), str(fact.get("text", "") or "")) or [name])
+        and any(alias in f"{fact.get('text', '')}、{'、'.join(map(str, [*(fact.get('tags') or []), *(fact.get('known_by') or [])]))}" for alias in names_of(card))
+    ]
+    return list(dict.fromkeys(f"第{number}章：{text}" if number else text for number, text in sorted(known, key=lambda item: item[0]) if text and number <= index))
+
+
+async def _known_already(project: dict[str, Any], index: int, row: dict[str, Any], names: dict[str, str], completion: Completion) -> list[Unsaid]:
+    """What is kept from somebody who has known it for chapters; it counts only with the line that told him."""
+    asked: list[tuple[Unsaid, list[str]]] = []
+    for item in row["unsaid"]:
+        listener = person_meant(names, item["before"])
+        lines = _about(project, index, listener) if listener in names.values() and not re.search(r"[、，,]", item["before"]) else []
+        near = nearness(item["what"], lines)
+        if kept := sorted(sorted(range(len(lines)), key=lambda place: -near[place])[:HEARD_LINES]):
+            asked.append((item, [lines[place] for place in kept]))
+    if not asked:
+        return []
+    known: list[Unsaid] = []
+
+    def validate(result: dict[str, Any]) -> None:
+        answers = {answer.get("n"): answer for answer in result.get("items") or [] if isinstance(answer, dict)}
+        if missing := [str(number) for number in range(1, len(asked) + 1) if number not in answers]:
+            raise ValueError(f"第 {'、'.join(missing)} 条没有答")
+        known.extend(
+            item for number, (item, lines) in enumerate(asked, start=1)
+            if answers[number].get("verdict") == KNOWS and verify_quote("\n".join(lines), answers[number].get("from"))["verified"]
+        )
+
+    try:
+        await completion(
+            project.get("settings", {}),
+            [{"role": "system", "content": KNOWN_SYSTEM}, {"role": "user", "content": "\n\n".join(
+                f"【{number}】{item['who']}瞒着{item['before']}的：{item['what']}\n和{item['before']}有关的事：\n" + "\n".join(f"- {line}" for line in lines)
+                for number, (item, lines) in enumerate(asked, start=1)
+            )}],
+            temperature=0.1, max_tokens=200 + 120 * len(asked), timeout_seconds=120, workload="planning",
+            schema=KNOWN_SCHEMA, validate=validate, think=CHECK,
+        )
+    except Exception:  # noqa: BLE001 - it is kept back once more than it had to be
+        return []
+    return known
+
+
+async def _heard(project: dict[str, Any], row: dict[str, Any], names: dict[str, str], completion: Completion) -> list[tuple[Unsaid, str]]:
     """The moves from which whoever is there could tell what is kept from him, as somebody says who knows nothing of it."""
     pairs = [
         (place, move, item) for place, move in enumerate(row["moves"], start=1) for item in row["unsaid"]
-        if _one_of(_person(names, move["who"]), _person(names, item["who"]))
+        if _one_of(person_meant(names, move["who"]), person_meant(names, item["who"]))
     ]
     if not pairs:
         return []
@@ -317,7 +385,7 @@ async def _heard(project: dict[str, Any], row: dict[str, Any], names: dict[str, 
     except Exception:  # noqa: BLE001 - the writer still gets the list of what may not be said
         return []
     return [
-        f"第 {place} 手“{move['does']}”：{item['before'] or row['blocks']}一听就知道“{item['what']}”"
+        (item, f"第 {place} 手“{move['does']}”：{item['before'] or row['blocks']}一听就知道“{item['what']}”")
         for number, (place, move, item) in enumerate(pairs, start=1) if verdicts.get(number) == TELLS
     ]
 
@@ -354,7 +422,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         count: Counter[tuple[str, str]] = Counter()
         for written in _rows(item.get("unsaid"), ("kind", "who", "before", "what"), ("who", "what")):
             for row in _one_by_one({**written, "before": written["before"].removeprefix("当着")}):
-                kind = (row["kind"], _person(names, row["who"]))
+                kind = (row["kind"], person_meant(names, row["who"]))
                 if count[kind] < OF_A_KIND and _kept_back(project, index, today, row, names, pov):
                     count[kind] += 1
                     kept.append(row)
@@ -396,7 +464,14 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         row = await ask()
     except Exception as exc:  # noqa: BLE001 - the scene can be written from the plan as it is
         return {**plan, "warnings": [*(plan.get("warnings") or []), f"拦路的人怎么一手一手压下来没有排成，照计划写：{str(exc)[:120]}"]}
-    if row and (heard := await _heard(project, row, names, completion)):
+    heard: list[str] = []
+    if row and row["unsaid"]:
+        told, known = await all_answers(project.get("settings", {}), [
+            partial(_heard, project, row, names, completion), partial(_known_already, project, index, row, names, completion),
+        ])
+        row = {**row, "unsaid": [item for item in row["unsaid"] if item not in known]}
+        heard = [line for item, line in told if item not in known]
+    if heard:
         stands.extend(row["unsaid"])
         try:
             row = await ask(

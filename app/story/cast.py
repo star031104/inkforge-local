@@ -127,6 +127,11 @@ def card_name(names: dict[str, str], written: Any) -> str:
     return meant.pop() if len(meant) == 1 else ""
 
 
+def person_meant(names: dict[str, str], written: str) -> str:
+    """The one name of whoever ``written`` speaks of, or ``written`` itself: the clerk has two, and each list used another."""
+    return next((names[alias] for alias in sorted(names, key=len, reverse=True) if alias in written.casefold()), written)
+
+
 def _pairs(*texts: Any) -> set[str]:
     runs = re.findall(r"[\u3400-\u9fff]+", "，".join(str(text or "") for text in texts))
     return {run[place:place + 2] for run in runs for place in range(len(run) - 1)}

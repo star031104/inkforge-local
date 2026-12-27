@@ -251,6 +251,8 @@ async def check_plan_facts(
     plan, counted = _count_days(project, index, plan)
     rows = plan_rows(plan)
     review = dict(plan.get("review") or {})
+    # A plan that comes a second time keeps what was changed and settled the first time.
+    counted = [*(review.get("facts") or []), *counted]
     listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     slips = slip_lines(project, index, listed)
     hours = missed_hours(project, index, plan)
@@ -306,10 +308,10 @@ async def check_plan_facts(
         fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
     figures = settled_figures(result, f"{settled}\n{listed}")
     return {
-        **fixed, "figures": [line for line, _how in figures],
+        **fixed, "figures": plan.get("figures") or [line for line, _how in figures],
         "review": {
             **review, "facts": applied, "facts_locked": kept, "facts_needed": sorted(needed),
-            "figures": [f"{line}（{how}）" for line, how in figures],
+            "figures": review.get("figures") or [f"{line}（{how}）" for line, how in figures],
         },
     }
 
