@@ -23,6 +23,7 @@ from app.planning.comparisons import (
     wanted_lines,
 )
 from app.planning.validation import _chinese_bigrams
+from app.story.anchors import glosses, without_gloss
 from app.story.core_facts import core_facts, is_hidden
 
 # By the last of these chapters the reader has to know it.
@@ -31,10 +32,14 @@ OPENING_CHAPTERS = 3
 GIVEN_LATELY, GIVEN_AT_MOST = 2, 2
 PASSAGE_CHARS = 140
 LEARNS_CHARS = 160
+# On a page the day and the distance stand so many sentences apart: sentences are short there.
+CLOSE_BY = 4
 _AMOUNT = re.compile(rf"(?P<count>[{NUMERALS}])[{NUMERALS}个]*(?P<unit>[^{NUMERALS}个，。！？；：\s]{{1,3}})")
 # 早上抄了一个多时辰 is a morning, not a distance.
 _TIME_OF_DAY = re.compile(r"[清一大明]早|早[上饭先就年晨间已朝]|[今昨明傍夜当]晚|晚[上饭间年辈]")
 _LABEL = re.compile(r"^(?:【[^】]*】|[\s\d.、]+)+")
+# On a page a man reckons before he knows which of two hours is right: 两边差着十一刻.
+_APART = "差"
 
 # 不得提前写出 is how a ban begins, not a word about the tide; what he may not say to others stays banned.
 _AHEAD = re.compile(r"(?:提前|过早)(?=[写揭说透兑让完出发知交给把将有公表解讲])")
@@ -68,20 +73,28 @@ def greatest_danger(project: dict[str, Any]) -> tuple[str, str, str]:
 
 def _measure(clause: str, direction: str) -> str:
     """How much it differs, 一个多时辰, or the end of a clause that gives no number."""
+    clause = without_gloss(clause)
     how_much = clause.partition(direction)[2].lstrip("来到了出")
     return how_much if 2 <= len(how_much) <= 12 else clause[-12:]
 
 
 def tells(text: Any, clause: str, direction: str, day: Iterable[str] = ()) -> bool:
-    """Whether a text says which way it differs and by how much; on a page, with the day named close by."""
+    """Whether a text says which way it differs and by how much; on a page, with the day named close by.
+
+    A page may give the figure behind the author's words, 十一刻 for 一个多时辰（十一刻）.
+    With the gloss taken for a part of the words themselves, no text of the
+    whole book had ever told the danger.
+    """
     mark = _measure(clause, direction)
     amount = _AMOUNT.search(mark)
     how_much = f"{amount['count']}[^，。！？；：]{{0,3}}{re.escape(amount['unit'])}" if amount else re.escape(mark)
-    way = "|".join(same_way(direction))
+    if figures := [re.escape(gloss) for gloss in glosses(clause) if _AMOUNT.search(gloss)]:
+        how_much = f"(?:{'|'.join([how_much, *figures])})"
+    way = "|".join([*same_way(direction), *([_APART] if day else [])])
     said = re.compile(rf"(?:{way})[^。！？；\n]{{0,8}}?{how_much}|{how_much}[^。！？；\n]{{0,6}}?(?:{way})") if amount else re.compile(how_much)
     sentences, day = SENTENCES.findall(_TIME_OF_DAY.sub("", str(text or ""))), set(day)
     return any(
-        said.search(sentence) and (not day or day & _chinese_bigrams("".join(sentences[max(0, place - 2):place + 3])))
+        said.search(sentence) and (not day or day & _chinese_bigrams("".join(sentences[max(0, place - CLOSE_BY):place + CLOSE_BY + 1])))
         for place, sentence in enumerate(sentences)
     )
 

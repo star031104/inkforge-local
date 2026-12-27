@@ -10,6 +10,7 @@ from app.llm import client as llama_client
 from app.planning.beat_review import complete_beats, review_beats
 from app.planning.beats import volume_duties
 from app.planning.danger import (
+    _measure,
     danger_passage,
     danger_task,
     greatest_danger,
@@ -22,7 +23,7 @@ from app.planning.danger import (
 from app.planning.schedule import Finale, finale_problems
 from app.planning.service import build_planning_handlers
 from app.planning.stalemates import split_events, stalemates
-from app.story.anchors import anchor_due, anchor_task, past_note, past_task, reminders, render_quiet_anchors
+from app.story.anchors import anchor_due, anchor_task, past_note, past_task, quiet_anchors, reminders, render_quiet_anchors
 from app.story.chapter_contract import build_contract, render_contract
 from app.writing.requests import ChapterActionRequest
 from tests.test_plan_facts_and_second_look import _plan, _project
@@ -88,6 +89,13 @@ def test_only_the_distance_tells_it():
         assert not tells(wrong, CLAUSE, WAY), wrong
     day = {"大潮", "祭潮"}
     assert tells("八月十八那天的大潮。他又算了一遍，早一个多时辰。", CLAUSE, WAY, day) and not tells("他早到了一个多时辰。", CLAUSE, WAY, day)
+    # What stands in brackets is said for whoever reckons with it: no page repeats it, and a page may give it instead.
+    glossed = f"{CLAUSE}（十一刻）"
+    assert _measure(glossed, WAY) == _measure(CLAUSE, WAY) and tells("真正的大潮比官历早了一个时辰还多。", glossed, WAY)
+    page = "未时三刻，午时初刻，差十一刻。他又翻了一页。今夜只翻到这一处。日间书手说过，八月十八祭潮，三千民夫都上塘。"
+    assert tells(page, glossed, WAY, day) and not tells(page, CLAUSE, WAY, day) and not tells("差十一刻。他合上簿子。", glossed, WAY, day)
+    master = _tide()["planning"]["master"]
+    assert with_danger(_tide(), {**master, "reader_anchors": [{"text": f"他推可能早一个多时辰{'（十一刻）'}", "words": ["八月十八"]}]})[0]["words"] == ["八月十八"]
 
 
 def test_a_sheet_without_it_is_sent_back_and_mended_by_code():
@@ -160,6 +168,37 @@ def test_what_has_been_away_longest_is_asked_for_and_no_longer_offered():
     told, = [item["text"] for item in contract["tasks"] if item["kind"] == "读者快忘了"]
     assert told.startswith("四十贯的债（第1章以后没再提") and "已经了结的就写它留下了什么" in told
     assert anchor_task(None) == "" and anchor_due(project, 0) is None
+
+
+def test_an_anchor_is_found_without_its_gloss_and_counts_once():
+    """一个多时辰（十一刻） stood on no page of the book, was offered in every chapter, and took the turn of the lead's own trade."""
+    project = _anchored(7, ("大潮早来", "大潮", (6,)), ("他原是观测员", "观测员", (1,)))
+    anchors = project["planning"]["master"]["reader_anchors"]
+    anchors[0]["words"] += ["一个多时辰", "八月十八"]
+    anchors.insert(0, {"text": "实际大潮早来一个多时辰（十一刻）", "words": ["一个多时辰（十一刻）"]})
+    assert [item["text"] for item in quiet_anchors(project, 7)] == ["他原是观测员"]
+    assert anchor_due(project, 7)["text"] == "他原是观测员"
+    anchors[1]["words"] = ["大潮"]
+    assert quiet_anchors(project, 7)[0] == {"text": "实际大潮早来一个多时辰（十一刻）", "last_chapter": 0, "words": ["一个多时辰"]}
+
+
+def test_what_the_lead_used_to_be_comes_back_sooner_than_the_rest():
+    """Six chapters with a stick of incense, and not one thought of the gauge he had read for fourteen years."""
+    def book(*told: int) -> dict:
+        project = _anchored(8, ("四十贯的债", "四十贯", (1,)), ("他原在潮位站干了十四年", "潮位站", told))
+        project["production_spec"] = "孟川，海边潮位站的观测员。他醒来时成了潮房的书手宋九，欠赌坊四十贯。"
+        project["characters"][0].update(
+            name="孟川", role="主角", aliases=["宋九"], description="孟川三十七岁，在海边潮位站干了十四年。他醒来时成了书手宋九，欠赌坊四十贯。",
+        )
+        return project
+
+    project = book(1, 5)
+    assert anchor_due(project, 8)["text"] == "他原在潮位站干了十四年", "away for three chapters, and before the debt that has been away for seven"
+    assert anchor_due(project, 7)["text"] == "四十贯的债"
+    project["chapters"][6]["plan"] = {"recall": anchor_task(anchor_due(project, 8))}
+    assert anchor_due(project, 8)["text"] == "四十贯的债"
+    # A lead who has always been himself is asked in his turn.
+    assert anchor_due({**book(1, 5), "production_spec": "孟川在潮位站干了十四年，欠赌坊四十贯。"}, 8)["text"] == "四十贯的债"
 
 
 def test_what_no_page_has_told_waits_for_the_chapter_that_will():

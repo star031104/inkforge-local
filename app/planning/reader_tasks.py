@@ -21,7 +21,7 @@ from app.planning.danger import danger_passage, greatest_danger, tells
 from app.planning.price import main_scene, scene_weight
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
-from app.story.anchors import lead_past, touches
+from app.story.anchors import lead_past, reader_anchors, touches
 from app.story.calendar import days_between, find_dates, parse_story_dates
 from app.story.cast import cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
@@ -271,12 +271,11 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
         what, _colon, asked = str(line).partition("：")
         tasks.append(_chore(str(line), what, asked))
     recall = str(plan.get("recall", "") or "")
-    for anchor in project.get("planning", {}).get("master", {}).get("reader_anchors", []) if recall else []:
-        words = [word for word in anchor["words"] if word not in names]
-        if words and recall.startswith(anchor["text"]):
+    for anchor in reader_anchors(project, set(names)) if recall else []:
+        if recall.startswith(anchor["text"]):
             tasks.append(_named(
                 f"{anchor['text']}（一个动作、一样东西或一句话带到）",
-                lambda text, words=words: any(word in text for word in words),
+                lambda text, words=anchor["words"]: any(word in text for word in words),
             ))
             break
     quotes = plan.get("told_by") if isinstance(plan.get("told_by"), dict) else {}

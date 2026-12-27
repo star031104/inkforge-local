@@ -13,6 +13,11 @@ What the lead carries with him from before the first page is more than that.
 The man who once reported twenty minutes too late was, in five drafts of ten
 and more chapters, thought of in a single one, and after it he was anybody.
 So his own past becomes a task of the chapter once it has been away too long.
+
+And where he lives on in the life of somebody else, what he used to be is why
+the book was opened.  He measured the water with a stick of incense for six
+chapters, and not once did he think of the gauge he had read for fourteen
+years: that comes back sooner than the rest.
 """
 from __future__ import annotations
 
@@ -21,7 +26,7 @@ from typing import Any
 
 from app.story.cast import cast_names, names_of
 from app.story.core_facts import told_in
-from app.story.crossing import begins_with_it
+from app.story.crossing import begins_with_it, crossing
 from app.story.fact_slips import SURNAMES
 from app.story.lead_names import lead_of, narrated_name, told_by_him
 
@@ -32,6 +37,8 @@ OFFERED_LATELY = 3
 # Away for so long, an anchor is asked for and no longer offered; one no page has mentioned waits for the opening to pass.
 ASKED_AFTER = 5
 ASKED_FROM = 3
+# What the lead was before he woke up as somebody else is asked for after this many chapters without it.
+FORMER_LIFE_AFTER = 3
 # So many chapters may pass without the lead's own past, and by this one the reader has met it.
 # A chapter that was asked for it and told it in words nobody can look for leaves the next ones in peace.
 PAST_AFTER = 4
@@ -45,6 +52,38 @@ _OWN_WORDS = re.compile(
     r"[零一二两三四五六七八九十百千半几0-9]+多?(?:年前|个月前|分钟|小时|秒)" + rf"|[老小阿][{''.join(sorted(SURNAMES))}]"
 )
 _SENTENCES = re.compile(r"[^。！？!?\n]+")
+# 一个多时辰（十一刻）: said again for whoever reckons with it, and on no page.
+_GLOSS = re.compile(r"[（(]([^（）()]*)[）)]")
+
+
+def without_gloss(text: str) -> str:
+    return _GLOSS.sub("", text)
+
+
+def glosses(text: str) -> list[str]:
+    return _GLOSS.findall(text)
+
+
+def reader_anchors(project: dict[str, Any], names: set[str]) -> list[dict[str, Any]]:
+    """The anchors with the words that show them on a page; one that another says as well is left out.
+
+    A word with a gloss in brackets was looked for in vain for a whole book:
+    the danger was offered in every chapter as never told, and the only
+    chapter that could have woken the lead's own trade was asked for it.
+    """
+    rows = []
+    for anchor in project.get("planning", {}).get("master", {}).get("reader_anchors", []):
+        # A name on stage in every chapter says nothing about the anchor.
+        words = [word for word in dict.fromkeys(without_gloss(str(word)).strip() for word in anchor["words"]) if word and word not in names]
+        if words:
+            rows.append({"text": anchor["text"], "words": words})
+    return [
+        row for place, row in enumerate(rows)
+        if not any(
+            set(row["words"]) < set(other["words"]) or (number < place and set(row["words"]) == set(other["words"]))
+            for number, other in enumerate(rows)
+        )
+    ]
 
 
 def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
@@ -63,18 +102,14 @@ def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
         for text in chapter["plan"].get("reminders") or []
     ]
     quiet = []
-    for anchor in project.get("planning", {}).get("master", {}).get("reader_anchors", []):
-        # A name on stage in every chapter says nothing about the anchor.
-        words = [word for word in anchor["words"] if word not in names]
-        if not words:
-            continue
+    for anchor in reader_anchors(project, names):
         last = max(
             (number for number, chapter in enumerate(chapters, start=1)
-             if any(word in str(chapter.get("content", "")) for word in words)),
+             if any(word in str(chapter.get("content", "")) for word in anchor["words"])),
             default=0,
         )
         if last == 0 or index - last >= STALE_AFTER:
-            quiet.append({"text": anchor["text"], "last_chapter": last, "words": words})
+            quiet.append({"text": anchor["text"], "last_chapter": last, "words": anchor["words"]})
     return sorted(quiet, key=lambda item: (offered.count(item["text"]), item["last_chapter"]))
 
 
@@ -101,28 +136,40 @@ def _coming(project: dict[str, Any], index: int) -> str:
     )
 
 
+def _former_life(project: dict[str, Any]) -> str:
+    """What the lead's card says of him from before he woke up in the life of somebody else; ``""`` when he did not."""
+    crossed, lead = crossing(project), lead_of(project)
+    return "。".join(
+        sentence for field in ("role", "origin", "description") for sentence in _SENTENCES.findall(str(lead.get(field, "") or ""))
+        if crossed["name"] not in sentence
+    ) if crossed else ""
+
+
 def anchor_due(project: dict[str, Any], index: int, planned: str = "") -> dict[str, Any] | None:
-    """The anchor chapter ``index + 1`` has to bring back, the one that has been away longest.
+    """The anchor chapter ``index + 1`` has to bring back: what the lead used to be, else the one that has been away longest.
 
     ``planned`` is what the chapter does anyway: an anchor that stands in it
     comes back by itself.  So does the lead's own past, which has its own
     rule, and one the next chapters are about to tell for the first time.
     """
-    past = lead_past(project) or {"words": []}
-    asked = _asked(project, index, "recall", ASKED_AFTER)
+    past, former = lead_past(project) or {"words": []}, _former_life(project)
+
+    def waits(item: dict[str, Any]) -> int:
+        return FORMER_LIFE_AFTER if any(word in former for word in item["words"]) else ASKED_AFTER
 
     def wanted(item: dict[str, Any]) -> bool:
         words, last = item["words"], item["last_chapter"]
+        asked = _asked(project, index, "recall", waits(item))
         if item["text"] in asked or any(word in planned for word in words) or set(words) & set(past["words"]):
             return False
         if last:
-            return index - last >= ASKED_AFTER
+            return index - last >= waits(item)
         return (
             index >= ASKED_FROM and told_in(project, {"line": item["text"]}) <= index + 1
             and not any(word in _coming(project, index) for word in words)
         )
 
-    return next(iter(sorted(filter(wanted, quiet_anchors(project, index)), key=lambda item: item["last_chapter"])), None)
+    return min(filter(wanted, quiet_anchors(project, index)), key=lambda item: (waits(item), item["last_chapter"]), default=None)
 
 
 def _away(item: dict[str, Any]) -> str:
