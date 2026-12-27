@@ -10,7 +10,7 @@ from app.llm.json_schemas import object_schema
 from app.review.manuscript_quality import memory_integrity_issues
 from app.review.thread_repair import repair_plot_threads, summarize_thread_repair
 from app.story.memory_integrity import derive_story_so_far
-from app.story.story_digest import arc_ranges, pending_digests, store_digest
+from app.story.story_digest import arc_ranges, digest_sources, pending_digests, store_digest
 from app.story.thread_ledger import merge_duplicate_threads
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -18,7 +18,7 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 # An old book may lack several digests; the rest follow after later chapters.
 MAX_DIGESTS_PER_CALL = 3
 DIGEST_SCHEMA = object_schema({"digest": {"type": "string"}}, ["digest"])
-DIGEST_SYSTEM = """把下面几章的摘要压缩成一段 200-350 字的剧情概要，供后面的章节使用。
+DIGEST_SYSTEM = """把下面几章的摘要压缩成一段剧情概要，供后面的章节使用。长短照要求，写不下就只留后面还用得着的，不逐章复述。
 按因果顺序写：主要人物想做什么、做了什么选择、付出什么代价、局面因此变成怎样。
 必须保留：仍然有效的承诺和约定、人物关系的改变、重要物品现在在谁手里、还没有回答的问题、不能写错的数字。
 只写摘要里有的内容，不推测，不评价。
@@ -28,14 +28,13 @@ DIGEST_SYSTEM = """把下面几章的摘要压缩成一段 200-350 字的剧情�
 async def _write_digest(
     project: dict[str, Any], start: int, end: int, completion: Completion
 ) -> str:
-    lines = [
-        f"第{number}章：{project['chapters'][number - 1].get('summary', '')}" for number in range(start, end + 1)
-    ]
+    volume = (start, end) not in arc_ranges(project)
+    asked = "\n".join([*digest_sources(project, start, end), "", f"【长短】{'300 到 500' if volume else '200 到 350'} 字，写成一段"])
     result, _warnings = await completion(
         project.get("settings", {}),
-        [{"role": "system", "content": DIGEST_SYSTEM}, {"role": "user", "content": "\n".join(lines)}],
+        [{"role": "system", "content": DIGEST_SYSTEM}, {"role": "user", "content": asked}],
         temperature=0.2,
-        max_tokens=800,
+        max_tokens=1200 if volume else 800,
         timeout_seconds=150,
         workload="extraction",
         schema=DIGEST_SCHEMA,

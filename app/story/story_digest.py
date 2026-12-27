@@ -4,7 +4,9 @@ A flat list of chapter summaries outgrows any budget, and cutting its middle
 drops the causes that later chapters depend on.  Finished arcs and volumes are
 represented by a digest written once; without one, their chapter summaries are
 shortened instead of omitted.  A digest is used only while the summaries it was
-written from are unchanged.
+written from are unchanged, and the digest of a volume only when those of its
+arcs no longer fit: a book must not know less of its beginning on the day the
+first volume is finished.
 """
 from __future__ import annotations
 
@@ -120,6 +122,18 @@ def pending_digests(project: dict[str, Any], through: int) -> list[tuple[int, in
     ]
 
 
+def digest_sources(project: dict[str, Any], start: int, end: int) -> list[str]:
+    """What the digest of this range is written from: the digests of its arcs, or the summaries of its chapters.
+
+    Fifteen summaries did not go into one paragraph; two finished ones do.
+    """
+    arcs = [(first, last) for first, last in arc_ranges(project) if start <= first and last <= end and (first, last) != (start, end)]
+    digests = [valid_digest(project, first, last) for first, last in arcs]
+    if len(arcs) > 1 and all(digests):
+        return [f"第{first}-{last}章：{text}" for (first, last), text in zip(arcs, digests, strict=True)]
+    return [f"第{number}章：{_written_summary(project, number)}" for number in range(start, end + 1)]
+
+
 def _shorten(summary: str, limit: int) -> str:
     if len(summary) <= limit:
         return summary
@@ -148,26 +162,24 @@ def render_story_digest(project: dict[str, Any], max_chars: int = 4000) -> str:
     written = [number for number in range(1, total + 1) if _written_summary(project, number)]
     recent_from = written[-RECENT_CHAPTERS] if len(written) > RECENT_CHAPTERS else 1
 
-    blocks: list[tuple[int, int, str]] = []
-    covered: set[int] = set()
-    for start, end in [*volume_ranges(project), *arc_ranges(project)]:
-        if end >= recent_from or start in covered:
-            continue
-        text = valid_digest(project, start, end)
-        if text:
-            blocks.append((start, end, f"第{start}-{end}章概要：{text}"))
-            covered.update(range(start, end + 1))
-    loose = [number for number in written if number < recent_from and number not in covered]
-
-    def render(old_limit: int, recent_limit: int) -> str:
-        parts = [(start, text) for start, _end, text in blocks]
-        parts += [(number, _line(project, number, old_limit)) for number in loose]
-        parts += [(number, _line(project, number, recent_limit)) for number in written if number >= recent_from]
-        return "\n".join(text for _number_, text in sorted(parts))
-
-    for old_limit, recent_limit in ((120, 0), (80, 260), (50, 200), (30, 140), (18, 90)):
-        rendered = render(old_limit, recent_limit)
-        if len(rendered) <= max_chars:
-            return rendered
+    volumes = [item for item in volume_ranges(project) if item[1] < recent_from and valid_digest(project, *item)]
+    rendered = ""
+    for coarse in range(len(volumes) + 1):  # the oldest volumes give up their detail first
+        blocks: list[tuple[int, str]] = []
+        covered: set[int] = set()
+        for start, end in [*volumes[:coarse], *arc_ranges(project)]:
+            if end >= recent_from or start in covered:
+                continue
+            if text := valid_digest(project, start, end):
+                blocks.append((start, f"第{start}-{end}章概要：{text}"))
+                covered.update(range(start, end + 1))
+        loose = [number for number in written if number < recent_from and number not in covered]
+        limits = ((120, 0), (80, 260), (50, 200), (30, 140), (18, 90))
+        for old_limit, recent_limit in limits if coarse == len(volumes) else limits[:2]:
+            parts = [*blocks, *((number, _line(project, number, old_limit)) for number in loose)]
+            parts += [(number, _line(project, number, recent_limit)) for number in written if number >= recent_from]
+            rendered = "\n".join(text for _number_, text in sorted(parts))
+            if len(rendered) <= max_chars:
+                return rendered
     # Hundreds of chapters without digests: keep the latest part whole.
     return "…" + rendered[-(max_chars - 1):]

@@ -29,7 +29,7 @@ FEWEST_CHARS = 4
 # 不争, 不辩, 不夺灯绳: whoever is in his way gets it, and he does some small thing of his own beside him.
 _STEPS_ASIDE = re.compile(r"不(?:去|再|肯)?(?:争|辩|抢|夺|吵|催|顶撞|回嘴|还嘴|强求|硬闯|硬拦)")
 # Good for a careful man once in a while, and not for three of the last five chapters and this one.
-ASIDE_BACK, ASIDE_OFTEN = 5, 3
+ASIDE, ASIDE_BACK, ASIDE_OFTEN = "总在让", 5, 3
 _NOTHING = re.compile(r"^(?:无|没有|暂无|不必|[—\-/]+$)")
 
 
@@ -53,23 +53,34 @@ def main_scene(scenes: list[dict[str, str]], plan: dict[str, Any]) -> int:
     return max(marked or range(1, len(scenes) + 1), key=lambda number: (len(turn & _chinese_bigrams(staged_text(scenes[number - 1]))), number))
 
 
-def _always_aside(project: dict[str, Any], index: int, scenes: list[dict[str, str]], main: int) -> str:
-    """The scene in which he gives way once more, after most of the last chapters went by like that."""
-    again = [number for number, scene in enumerate(scenes, start=1) if _STEPS_ASIDE.search(scene.get("choice", ""))]
+def steps_aside(line: Any) -> bool:
+    """Whether a planned choice is to let the other one have his way."""
+    return bool(_STEPS_ASIDE.search(str(line or "")))
+
+
+def _always_aside(project: dict[str, Any], index: int, plan: dict[str, Any], scenes: list[dict[str, str]]) -> str:
+    """The scenes in which he gives way once more, after most of the last chapters went by like that.
+
+    One of them is enough: ``plan["stands"]`` is the scene that has been rewritten for it.
+    """
+    again = [number for number, scene in enumerate(scenes, start=1) if steps_aside(scene.get("choice"))]
     before = []
     for number in range(max(0, index - ASIDE_BACK), index):
         chapter = project["chapters"][number]
-        plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
-        staged = [scene for scene in plan.get("scenes") or [] if isinstance(scene, dict)] if str(chapter.get("content", "") or "").strip() else []
-        if any(_STEPS_ASIDE.search(str(scene.get("choice", "") or "")) for scene in staged):
+        earlier = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
+        staged = [scene for scene in earlier.get("scenes") or [] if isinstance(scene, dict)]
+        if str(chapter.get("content", "") or "").strip() and any(steps_aside(scene.get("choice")) for scene in staged):
             before.append(number + 1)
-    if not again or len(before) < ASIDE_OFTEN:
+    if not again or plan.get("stands") or len(before) < ASIDE_OFTEN:
         return ""
+    main = main_scene(scenes, plan)
     number = main if main in again else again[0]
+    others = f"第 {'、'.join(map(str, again))} 场都是这样，只改这一场。" if len(again) > 1 else ""
     return (
-        f"第 {number} 场有人拦他，他又让开了（“{scenes[number - 1]['choice'][:60]}”），第 {'、'.join(map(str, before))} 章都是这样过来的。"
-        "这一场让他站住：当面顶一句、开一个条件、拿手里的一样东西去换，或者明知要担后果也照做；"
-        "结果照旧，他因此多担的那一样写进 cost"
+        f"第 {number} 场有人拦他，他又让开了（“{scenes[number - 1]['choice'][:60]}”），第 {'、'.join(map(str, before))} 章都是这样过来的。{others}"
+        f"在 {number}.choice 里让他站住：当面回一句、开一个条件、拿手里的一样东西去换，或者明知要担后果也照做；"
+        "写那句话、那个动作本身。拿来作保、作换的只能是这一场里已经有的，不把别的账、别的人押进去，"
+        "也不许下后面没有人再提的诺；结果照旧，他因此多担的那一样写进 cost"
     )
 
 
@@ -91,8 +102,8 @@ def price_findings(project: dict[str, Any], index: int, plan: dict[str, Any], sc
         found.append(("一直在应付", (
             f"没有一场是{names[0]}先动手的：至少改一场，由他去要、去换、去套话、去拦，哪怕没有成（starts 写他的名字）"
         )))
-    if aside := _always_aside(project, index, scenes, main_scene(scenes, plan)):
-        found.append(("总在让", aside))
+    if aside := _always_aside(project, index, plan, scenes):
+        found.append((ASIDE, aside))
     return found
 
 

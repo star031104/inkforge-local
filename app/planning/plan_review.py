@@ -26,7 +26,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.planning.conflicts import bare_line
 from app.planning.model import find_planning_for_chapter
-from app.planning.price import price_findings
+from app.planning.price import ASIDE, price_findings, steps_aside
 from app.planning.reader_tasks import FEWEST_QUOTED, THERE, unplaced
 from app.planning.route_validation import volume_beat
 from app.planning.same_matter import played_before
@@ -94,7 +94,7 @@ REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计�
 
 说“没有哪一场让读者弄明白”的，先看计划里是不是已经换一种说法写明白了：
 - 已经写明白的，把写明白它的那半句从场次的某一行里逐字抄进 answers 的 there，这一处就不用改。
-- 只沾到一点边，少了是谁、多少、结果怎么样的，不算写明白。挑最合适的一场，改它的 tells：原来写了的留着，把这一件接在后面，数目、日子和谁在场照抄。那一场里没有地方说的，把 choice 或者 outcome 也改半句，让他的一个念头、一句话或一个动作把它带出来。
+- 只沾到一点边，少了是谁、多少、结果怎么样的，不算写明白。挑最合适的一场，改它的 tells：原来写了的留着，把这一件接在后面，数目、日子和谁在场照抄。那一场里没有地方说的，把 choice 或者 outcome 也改半句，让他的一个念头、一句话或一个动作把它带出来；只有他自己知道、对人瞒着的事，只写成他心里想起，不写成说出口的话。
 说同一件事讲了两遍的，只在最要紧的一场里讲全，那一场不动；另一场的 tells 去掉这件事，换成他当场的一个动作，让读者自己接上，没有别的要讲就写“无”。
 说“没有来由”的，补那一场的 by：写一样他在那个地方看得见、听得见、摸得着的东西，它一变他就知道；或者写谁当场告诉他。只写“量过”“算过”“一看便知”不算。结果里有几时几刻的，两样都写：凭什么知道那件事来了，身边哪一样东西报得出是几刻；报不出，就把结果里的时刻改成他说得出的早晚。
 说“没有下文”的，看讲定的那个情况在后面哪一场里来了：在那一场的 outcome 里接上半句，写谁照着做了，或者谁、为了什么放过了。要到这一章以后才会来的，不用改。
@@ -278,7 +278,11 @@ def _edits(
         if not text and key not in MAY_BE_EMPTY or text and len(text) < FEWEST_CHARS or key == "size" and text not in SIZES:
             continue
         task = finding.get("task", "") if text and key in TOLD_IN else ""
-        taken.append({"code": code, "label": label, "before": before, "after": text, **({"task": task} if task else {})})
+        stands = finding.get("kind") == ASIDE and key == "choice" and not steps_aside(text)
+        taken.append({
+            "code": code, "label": label, "before": before, "after": text, **({"problem": number} if finding else {}),
+            **({"task": task} if task else {}), **({"stands": True} if stands else {}),
+        })
     return taken
 
 
@@ -303,6 +307,8 @@ def _restaged(
     # Whoever rewrote a line for the sake of something says that it is told there now, whatever words it took.
     if told := {edit["task"]: _new_words(edit) for edit in edits if edit.get("task")}:
         better["told_by"] = {**told, **(plan.get("told_by") or {})}
+    if stood := [edit["code"].partition(".")[0] for edit in edits if edit.get("stands")]:
+        better["stands"] = int(stood[0])
     staged = [scene for number, scene in enumerate(staged, start=1) if number not in drop]
     return {**better, "scenes": staged, "scene_beats": list(map(scene_beat, staged))} if staged else better
 
@@ -377,11 +383,14 @@ async def improve_plan(
     whole = _restaged(base, scenes, edits, drop)
     if len(found := left(whole)) < len(remaining):
         best, remaining, kept = whole, found, edits
-    else:  # one of them brought a new fault: the others may still help
-        for edit in edits:
-            candidate = _restaged(base, scenes, [*kept, edit], set())
+    else:  # one of them brought a new fault: the others may still help, those for one fault together
+        same = [[edit for edit in edits if edit.get("problem") == number] for number in dict.fromkeys(edit.get("problem") for edit in edits) if number]
+        for some in [*(group for group in same if len(group) > 1), *([edit] for edit in edits)]:
+            if any(edit in kept for edit in some):
+                continue
+            candidate = _restaged(base, scenes, [*kept, *some], set())
             if len(found := left(candidate)) < len(remaining):
-                best, remaining, kept = candidate, found, [*kept, edit]
+                best, remaining, kept = candidate, found, [*kept, *some]
     if len(remaining) >= len(findings):
         return {**plan, "review": {"revised": False, "findings": findings}}
     changed = any(best.get(key) != plan.get(key) for key in ("scenes", "thread_actions", "means_kind", *(key for key, _label in CHAPTER_LINES)))

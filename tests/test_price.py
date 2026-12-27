@@ -1,10 +1,12 @@
 """Getting through a scene costs something, somebody sets it going, and one scene is the chapter's own."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from app.director.prose import scene_instruction
-from app.planning.plan_review import review_plan
+from app.planning.plan_review import improve_plan, review_plan
 from app.planning.price import main_scene, render_owed
 from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
@@ -65,6 +67,33 @@ def test_a_lead_who_gives_way_chapter_after_chapter_has_to_stand_for_once():
     assert not found([*softly[:2], {**softly[2], "content": ""}]), "a chapter nobody has read has not happened"
     assert not found([*softly, *(_gives_way("当面把价钱说死") for _ in range(4))]), "long ago"
     assert not found(softly, {**plan, "pov_character": "廖三"}), "that is how another one deals with it"
+
+
+def test_one_scene_in_which_he_stands_is_enough():
+    softly = [_gives_way("宋九不辩，左手把纸收了"), _gives_way("不争香位，改在台口听"), _gives_way("不再争，退到门外")]
+    first = {**SCENES[0], "starts": "宋九", "choice": "宋九不争进塘，站在界石外", "cost": "在场的都看见他没进去"}
+    plan = _plan([first, {**SCENES[1], "choice": "孟川不辩旧账，认下补不齐"}, SCENES[2]])
+    project = _project(*softly)
+    stands = [
+        {"problem": 1, "code": "2.choice", "rewrite": "孟川把册子按住：“少一册，今天就不画押。”"},
+        {"problem": 1, "code": "2.cost", "rewrite": "廖三记下他今天不肯画押，下回带人来"},
+    ]
+
+    def improved(*changes: dict) -> dict:
+        async def completion(_settings, messages, **_options):
+            assert "第 1、2 场都是这样，只改这一场" in messages[1]["content"]
+            return {"changes": list(changes)}, []
+
+        return asyncio.run(improve_plan(project, 3, plan, 3000, completion))
+
+    better = improved(*stands)
+    assert better["stands"] == 2 and "不画押" in better["scenes"][1]["choice"] and "带人来" in better["scenes"][1]["cost"]
+    assert better["scenes"][0] == plan["scenes"][0] and not better["review"]["findings"], "the other scene may stay as it is"
+    # What another line spoils does not cost him the price that belongs to his choice.
+    better = improved(*stands, {"code": "3.outcome", "rewrite": plan["scenes"][1]["outcome"]})
+    assert better["stands"] == 2 and "带人来" in better["scenes"][1]["cost"] and better["scenes"][2]["outcome"] == "名册对过"
+    soft = improved({"problem": 1, "code": "2.choice", "rewrite": "孟川不去争，只把册子收好"})
+    assert "stands" not in soft and soft["review"]["findings"]
 
 
 @pytest.mark.parametrize(("sizes", "main"), [
