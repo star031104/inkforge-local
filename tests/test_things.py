@@ -9,7 +9,7 @@ import pytest
 from app.planning.plan_facts import PLAN_FACTS_SYSTEM, plan_rows
 from app.planning.scenes import normalize_scenes
 from app.planning.service import build_planning_handlers
-from app.planning.things import BLANK, NEITHER, OTHER, SHOWN_SYSTEM, THINGS_SYSTEM, WRITTEN, Listing, keep_apart, mixed_up, tell_apart, thing_lines
+from app.planning.things import BLANK, PUT_RIGHT_SYSTEM, THINGS_SYSTEM, WRITTEN, Listing, keep_apart, mixed_up, tell_apart, thing_lines
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import render_contract
 from app.writing.requests import ChapterActionRequest
@@ -28,7 +28,7 @@ SCENES = normalize_scenes([
 ])
 THREAD = "廖三的债怎么还：advance "
 PLAN = {
-    "goal": "量准潮时，在作废那页画叉；应付过廖三", "conflict": "风吹歪了香；廖三翻到画叉那页不肯放", "scenes": SCENES,
+    "goal": "量准潮时，在作废那页画叉；应付过廖三，十三来取", "conflict": "风吹歪了香；廖三翻到画叉那页不肯放", "scenes": SCENES,
     "must_avoid": ["不写钟四娘来问撤户", "不写廖三撕掉画叉那页"], "thread_actions": [f"{THREAD}廖三追问画叉那页以后松了手"],
 }
 NOTES = {"name": "孟川私记的潮簿", "whose": "孟川", "holds": "他逐日量的潮时", "called": ["册子", "画叉那页"]}
@@ -38,24 +38,19 @@ CROSSED = {
     "found": "scene2.obstacle", "who": "廖三", "inside": COPIES["name"],
 }
 LISTED = {"things": [NOTES, COPIES], "pages": [CROSSED]}
-FIXED = {
-    "conflict": "风吹歪了香；廖三翻到一处涂改不肯放",
-    "scene2.obstacle": "廖三翻到一处涂改，按住问是不是拿抄错的糊弄",
-    "scene2.choice": "把抄错重抄的缘由念给他听",
-    "thread1": "廖三追问那处涂改以后松了手",
+RIGHT = {
+    "conflict": "廖三翻到一行划掉重写的不肯放",
+    "scene2.obstacle": "廖三翻到一行划掉重写的，按住问算不算抄错一册",
+    "scene2.choice": "把看串了行、当场划掉重写的经过说给他听",
+    "thread1": "廖三追问那一行以后松了手",
 }
-ABOUT_HIM = ["goal", "conflict", "scene2.want", "scene2.obstacle", "scene2.choice", "scene2.outcome", "scene2.cost", "thread1"]
+STAKE = "一行划掉重写的，抄错一册要另抄；是灯下看串了行，当场划掉的"
 
 
-def _shown(*wrong: str, **rewrites: str) -> dict:
-    """Every line about him, with those that show him the other one put right."""
-    fixed = FIXED | {code.replace("_", "."): text for code, text in rewrites.items()}
-    return {"instead": "一处涂改", "lines": [
-        {"code": code, "shows": OTHER if code in wrong else NEITHER, "rewrite": fixed[code] if code in wrong else ""} for code in ABOUT_HIM
-    ]}
-
-
-CLEAN = _shown()
+def _right(*left_out: str, gone: tuple[str, ...] = ("缘由念给他听",), **rewrites: str) -> dict:
+    """Every line about him put right, but for those left out."""
+    lines = {code: text for code, text in RIGHT.items() if code not in left_out} | {code.replace("_", "."): text for code, text in rewrites.items()}
+    return {"instead": STAKE, "gone": list(gone), "lines": [{"code": code, "rewrite": text} for code, text in lines.items()]}
 
 
 def _project(plan: dict | None = None, **route) -> dict:
@@ -109,7 +104,7 @@ def test_every_thing_is_told_by_name_and_every_page_by_where_it_was_written():
     assert "think" not in asked[0], "thinking it over it makes everything agree with the plan"
     loose = deepcopy(LISTED)
     loose["things"][0] |= {"whose": "宋九", "called": ["册子", "那一整本", "画叉那页", "册子"]}
-    loose["pages"][0] |= {"said": ["页", *CROSSED["said"], "折角的一页"], "made": "[scene1.choice]", "who": "三爷", "inside": "五册抄本（廖三的）"}
+    loose["pages"][0] |= {"said": ["页", *CROSSED["said"], "折角的一页"], "made": "[scene1.choice]", "of": "私记的潮簿", "who": "三爷", "inside": "五册抄本（廖三的）"}
     assert _listing(loose)[0] == LISTED, "only what stands in the plan, and everybody by the name on his card"
     loose["pages"][0] |= {"made": "scene9.want", "who": "没有"}
     assert _listing(loose)[0]["pages"] == [CROSSED | {"made": "", "who": "", "inside": ""}]
@@ -161,47 +156,65 @@ def test_a_plan_that_says_itself_which_it_is_mixes_nothing_up():
     assert _codes(plan("廖三翻开册子，指着画叉那页"), known), "both are called that"
 
 
-def test_every_line_about_him_is_put_right_and_looked_through_again():
-    wrong = ("conflict", "scene2.obstacle", "scene2.choice", "thread1")
-    plan, asked = _kept(LISTED, _shown(*wrong), CLEAN)
-    assert [call["system"] for call in asked] == [THINGS_SYSTEM, SHOWN_SYSTEM, SHOWN_SYSTEM]
-    assert plan["conflict"] == FIXED["conflict"] and [plan["scenes"][1][key] for key in ("obstacle", "choice")] == [FIXED["scene2.obstacle"], FIXED["scene2.choice"]]
-    assert plan["thread_actions"] == [THREAD + FIXED["thread1"]] and FIXED["scene2.obstacle"] in plan["scene_beats"][1]
-    assert [item["code"] for item in plan["review"]["facts"]] == list(wrong) and "“五册抄本”" in plan["review"]["facts"][0]["fact"]
-    first, second = asked[1]["user"], asked[2]["user"]
-    assert "【甲】计划里叫“五册抄本”“五册”（替廖三抄的旧账），廖三这一趟是冲它来的" in first
-    assert "【乙】孟川的“孟川私记的潮簿”（他逐日量的潮时）里的一页，计划里叫“作废那页”“画叉那页”“作废的”；是量潮时的时候写的" in first
-    assert "[scene2.choice] 第2场选择：把缘由念给他听" in first and "[scene1." not in first and "不写廖三撕掉" not in first
-    assert "顶替的" not in first and "【顶替的】一处涂改" in second and FIXED["scene2.obstacle"] in second
-    assert plan["must_avoid"] == PLAN["must_avoid"] and not plan.get("warnings")
+def test_what_is_about_him_is_put_right_and_nothing_else():
+    plan, asked = _kept(LISTED, _right())
+    assert [call["system"] for call in asked] == [THINGS_SYSTEM, PUT_RIGHT_SYSTEM] and "think" in asked[1]
+    assert plan["conflict"] == "风吹歪了香；" + RIGHT["conflict"], "what comes before him stays word for word"
+    assert [plan["scenes"][1][key] for key in ("obstacle", "choice")] == [RIGHT["scene2.obstacle"], RIGHT["scene2.choice"]]
+    assert plan["thread_actions"] == [THREAD + RIGHT["thread1"]] and RIGHT["scene2.obstacle"] in plan["scene_beats"][1]
+    assert [item["code"] for item in plan["review"]["facts"]] == list(RIGHT) and "“五册抄本”" in plan["review"]["facts"][0]["fact"]
+    assert plan["goal"] == PLAN["goal"] and plan["must_avoid"] == PLAN["must_avoid"] and not plan.get("warnings")
+    told, offered = asked[1]["user"].split("【要改的几处】")
+    assert "【甲】计划里叫“五册抄本”“五册”（替廖三抄的旧账），廖三这一趟是冲它来的" in told
+    assert "【乙】孟川的“孟川私记的潮簿”（他逐日量的潮时）里的一页，计划里叫“作废那页”“画叉那页”“作废的”；是量潮时的时候写的" in told
+    assert "孟川把册子塞回衣里" in told and "[scene1.choice] 第1场选择：在作废那页上画叉" in told, "all of it to think with"
+    assert "[goal] 应付过廖三，十三来取" in offered and "[conflict] 廖三翻到画叉那页不肯放" in offered and "[scene2.choice] 把缘由念给他听" in offered
+    assert "[scene1." not in offered and "风吹歪了香" not in offered and "不写廖三撕掉" not in offered
+
+
+def test_the_words_before_his_name_are_offered_only_when_they_are_of_that_page():
+    late = {**PLAN, "conflict": "今天砌不成挡风的墙，画叉那页就要被人看见，廖三按住不放。钟四娘明日再来"}
+    plan, asked = _kept(LISTED, _right(conflict="抄错的一行就要被人看见，廖三按住不放"), plan=late)
+    assert "[conflict] 画叉那页就要被人看见，廖三按住不放。\n" in asked[1]["user"]
+    assert plan["conflict"] == "今天砌不成挡风的墙，抄错的一行就要被人看见，廖三按住不放。钟四娘明日再来"
+    own = {**PLAN, "conflict": "在画叉那页写明缘由，廖三来了点清五册"}
+    plan, asked = _kept(LISTED, _right("conflict"), plan=own)
+    assert "fault" not in asked[1] and plan["conflict"] == own["conflict"], "that is the lead writing in his own book"
 
 
 @pytest.mark.parametrize("answer, fault", [
-    (_shown("scene2.obstacle"), "conflict 里说的就是乙那一页，要改"),
-    (_shown("conflict", "scene2.obstacle", scene2_obstacle="廖三翻到画叉页，按住不放"), "scene2.obstacle 改过以后还有“画叉页”"),
-    (_shown("conflict", "scene2.obstacle", scene2_obstacle="廖三翻开那四册旧账，按住不放"), "scene2.obstacle 里的“四册”计划里没有"),
-    (_shown("conflict", "scene2.obstacle", scene2_obstacle="廖三翻到一处涂改，" + "按住不放，" * 12), "scene2.obstacle 写长了"),
-    (_shown("conflict", "scene2.obstacle", scene2_obstacle=""), "scene2.obstacle 写了“乙”，rewrite 要写改好的整行"),
-    ({"instead": "一处涂改", "lines": _shown("conflict", "scene2.obstacle")["lines"][:-1]}, "thread1 没有答"),
+    (_right("scene2.obstacle"), "scene2.obstacle 里还有“画叉页”"),
+    (_right("scene2.choice"), "scene2.choice 里还有“缘由念给他听”"),
+    (_right(scene2_obstacle="廖三翻开那四册旧账，按住不放"), "scene2.obstacle 里的“四册”计划里没有"),
+    (_right(scene2_obstacle="廖三翻到一行划掉重写的，" + "按住不放，" * 12), "scene2.obstacle 写长了"),
+    (_right(conflict="一行划掉重写的，不肯放"), "conflict 改过以后没有廖三了"),
 ])
 def test_a_line_that_is_not_put_right_goes_back(answer, fault):
-    plan, asked = _kept(LISTED, answer, _shown("conflict", "scene2.obstacle"), CLEAN)
+    plan, asked = _kept(LISTED, answer, _right())
     assert fault in asked[1]["fault"]
-    assert plan["conflict"] == FIXED["conflict"] and plan["scenes"][1]["obstacle"] == FIXED["scene2.obstacle"]
+    assert plan["scenes"][1]["obstacle"] == RIGHT["scene2.obstacle"] and plan["scenes"][1]["choice"] == RIGHT["scene2.choice"]
+
+
+def test_labels_and_words_of_his_own_do_no_harm():
+    loose = _right(scene2_obstacle=f"第2场受阻：{RIGHT['scene2.obstacle']}。", gone=("缘由念给他听", "五册抄本", "廖三", "缘由", "计划里没有的话"))
+    plan, asked = _kept(LISTED, loose)
+    assert "fault" not in asked[1] and plan["scenes"][1]["obstacle"] == RIGHT["scene2.obstacle"]
 
 
 def test_what_stays_mixed_up_may_not_happen_on_the_page():
-    plan, _asked = _kept(LISTED, _shown("conflict"), _shown("conflict"), CLEAN, CLEAN)
-    assert plan["conflict"] == FIXED["conflict"], "one line put right is better than none"
+    plan, _asked = _kept(LISTED, _right("scene2.obstacle"), _right("scene2.obstacle"))
+    assert plan["conflict"].endswith(RIGHT["conflict"]), "one line put right is better than none"
     assert plan["must_avoid"] == ["廖三不会翻到“作废那页”，那写在“孟川私记的潮簿”里，廖三来看的是“五册抄本”", *PLAN["must_avoid"]]
     assert any("两样东西还是混在一起" in warning for warning in plan["warnings"])
+    nothing, _asked = _kept(LISTED)
+    assert nothing["scenes"] == PLAN["scenes"] and nothing["warnings"], "nobody could say how"
 
 
 def test_a_route_the_author_has_locked_stays_as_it_is():
     project = _project(PLAN)
     project["chapters"][1]["route"] = {"goal": PLAN["goal"], "conflict": PLAN["conflict"], "locked": True}
-    plan, asked = _kept(LISTED, _shown("scene2.obstacle", "scene2.choice"), CLEAN, project=project)
-    assert "[conflict]" not in asked[1]["user"] and plan["conflict"] == PLAN["conflict"]
+    plan, asked = _kept(LISTED, _right(), project=project)
+    assert "[conflict] 廖三" not in asked[1]["user"] and plan["conflict"] == PLAN["conflict"]
     assert any("两样东西还是混在一起" in warning for warning in plan["warnings"]), "and he is told"
 
 
@@ -210,14 +223,14 @@ def test_two_are_asked_and_one_who_sees_it_is_enough(answers):
     project = _project(PLAN)
     project["settings"] |= {"base_url": "https://api.example.com/v1"}
     left = list(answers)
-    shown = [_shown("conflict", "scene2.obstacle"), CLEAN]
+    right = [_right()]
 
     async def completion(_settings, messages, *, validate=None, **_options):
-        validate(answer := (left if messages[0]["content"] == THINGS_SYSTEM else shown).pop(0))
+        validate(answer := (left if messages[0]["content"] == THINGS_SYSTEM else right).pop(0))
         return answer, []
 
     plan = asyncio.run(keep_apart(project, 1, PLAN, completion))
-    assert not left and not shown and plan["conflict"] == FIXED["conflict"] and "作废那页" in plan["things"][0]
+    assert not left and not right and plan["conflict"].endswith(RIGHT["conflict"]) and "作废那页" in plan["things"][0]
 
 
 def test_the_writer_is_told_what_the_words_of_the_plan_stand_for():
@@ -239,7 +252,7 @@ def _planned(answers: list[dict], **config) -> tuple[dict, list[str]]:
 
     async def completion(_settings, messages, *, validate=None, **_options):
         asked.append(messages[0]["content"])
-        if messages[0]["content"] in (THINGS_SYSTEM, SHOWN_SYSTEM):
+        if messages[0]["content"] in (THINGS_SYSTEM, PUT_RIGHT_SYSTEM):
             validate(answer := answers.pop(0))
             return answer, []
         if messages[0]["content"] == PLAN_FACTS_SYSTEM:
@@ -256,13 +269,10 @@ def _planned(answers: list[dict], **config) -> tuple[dict, list[str]]:
 
 
 def test_the_plan_is_put_right_before_it_is_held_against_the_book():
-    def without_thread(answer: dict) -> dict:
-        return answer | {"lines": answer["lines"][:-1]}
-
-    plan, asked = _planned([LISTED, without_thread(_shown("conflict", "scene2.obstacle")), without_thread(CLEAN)])
-    assert plan["conflict"] == FIXED["conflict"] and "作废那页" in plan["things"][0] and not any("混在一起" in warning for warning in plan["warnings"])
-    assert asked[1:] == [THINGS_SYSTEM, SHOWN_SYSTEM, SHOWN_SYSTEM, PLAN_FACTS_SYSTEM]
-    assert [item["code"] for item in plan["review"]["facts"]] == ["conflict", "scene2.obstacle"], "both are told of"
+    plan, asked = _planned([LISTED, _right("thread1")])
+    assert plan["conflict"].endswith(RIGHT["conflict"]) and "作废那页" in plan["things"][0] and not any("混在一起" in warning for warning in plan["warnings"])
+    assert asked[1:] == [THINGS_SYSTEM, PUT_RIGHT_SYSTEM, PLAN_FACTS_SYSTEM]
+    assert [item["code"] for item in plan["review"]["facts"]] == ["conflict", "scene2.obstacle", "scene2.choice"], "all are told of"
 
 
 def test_nobody_is_asked_twice_about_a_plan_in_order_or_at_all_when_the_author_says_no():
