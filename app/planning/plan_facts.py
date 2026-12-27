@@ -31,10 +31,10 @@ from app.story.authority_text import OWN_SECRETS, render_settled
 from app.story.cast import named_in
 from app.story.clock import clock_slips
 from app.story.core_facts import authors_words
-from app.story.day_count import correct_day_counts
+from app.story.day_count import YESTERDAY, correct_day_counts
 from app.story.chapter_contract import still_to_learn
 from app.story.fact_slips import slip_lines
-from app.story.matters import chapter_day
+from app.story.matters import chapter_day, yesterday_line
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -311,6 +311,8 @@ async def check_plan_facts(
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if hours:
         settled += "\n【钟点（程序照尺度表算的）】\n" + "\n".join(hours)
+    if (called := yesterday_line(project, index)) and (said := [code for code, _label, text in rows if YESTERDAY.search(text)]):
+        settled += f"\n【说“昨天、昨夜”的几行（逐行看说的是哪一天的事，是上一章的事就叫错了，改成对的叫法）】\n{called}\n" + "".join(f"[{code}]" for code in said)
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
     # It repeats lines of the plan, which prove nothing against the plan.

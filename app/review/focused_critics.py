@@ -1346,7 +1346,9 @@ async def _full_audit(
     if pages and draft and is_roomy(settings):
         jobs.append(partial(_read_pages, settings, numbered_draft, draft, completion=completion, prepare=prepare))
         if kept := str(blocks.get("hearing", "") or "").strip():
-            jobs.append(partial(listen, settings, kept, numbered_draft, system=CHECKER_SYSTEM, completion=completion, prepare=prepare))
+            jobs.append(partial(
+                listen, settings, kept, numbered_draft, draft=draft, system=CHECKER_SYSTEM, completion=completion, prepare=prepare,
+            ))
     full, *beside = await all_answers(settings, jobs)
     for near in beside:
         # The run is whole without this reading, so a failed one is told and no reason to audit all over again.

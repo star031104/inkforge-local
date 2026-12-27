@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from app.story.calendar import find_dates, gap_days, parse_story_dates
+from app.story.calendar import days_between, find_dates, gap_days, later_day, parse_story_dates
 
 _NUMBER = r"(?:\d{1,3}|[零〇一二两三四五六七八九十百廿卅]{1,5})"
 _DIGITS = "零一二三四五六七八九"
@@ -32,6 +32,7 @@ _LEFT = re.compile(r"还|只|仅|就")
 _NOW = re.compile(r"(?:今日|今天|今儿|今夜|今晚|这天|这日|眼下|如今|现在|已|已经|才|刚|刚刚)(?:便|就|也|都)?(?:是|到|到了|过)?[，,]?$")
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
 SLACK = 2
+YESTERDAY = re.compile(r"昨[日天夜晚儿晨早午]|昨傍晚")
 
 
 def han_number(value: int) -> str:
@@ -130,6 +131,23 @@ def distance_label(gap: int) -> str:
     if gap == 0:
         return "就是今天"
     return f"还有 {gap} 天" if gap > 0 else f"{-gap} 天前"
+
+
+def day_names(today: Any, before: Any, chapter: str) -> str:
+    """Which day 昨夜 is when ``chapter``, the last one, was not the day before; empty when it was.
+
+    The table said 八月十二：2 天前, and the plan still let the guard ask who
+    had been talking in the room 昨夜: the last chapter is always yesterday
+    unless somebody says what it is.
+    """
+    gap, yesterday = days_between(before, today) or 0, later_day(today, -1)
+    if gap < 2 or not yesterday:
+        return ""
+    yesterday = "上个月最后一天" if yesterday.endswith("三十") else yesterday
+    last = f"上一章（{chapter}，{before}）"
+    return f"“昨天”“昨夜”说的是{yesterday}；" + (
+        f"{last}是前天，那天夜里叫“前夜”。" if gap == 2 else f"{last}已经过去 {gap} 天，那一章的事不说“昨天”“昨夜”。"
+    )
 
 
 def day_table(today: Any, texts: Iterable[Any], days: Iterable[tuple[str, str]] = (), limit: int = 14) -> str:

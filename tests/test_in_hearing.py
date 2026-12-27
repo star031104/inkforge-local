@@ -16,7 +16,9 @@ from app.review.in_hearing import (
     MOST_LINES,
     MOST_SAID,
     NOT_TOLD,
+    NOTICED,
     TO_HIM,
+    UNNOTICED,
     UNRELATED,
     given_away,
     kept_from,
@@ -95,18 +97,18 @@ def test_what_must_not_be_said_before_him_in_the_main_scene_counts_too():
 PAIRS = pairs_of(BLOCK)
 
 
-def _heard(code: str = "H1", first: tuple = (1,), second: str = BESIDE, fits: str = LIED_TO, acts: str = "") -> dict:
+def _heard(code: str = "H1", first: str = "包药的旧纸。", second: str = BESIDE, fits: str = LIED_TO, acts: str = UNNOTICED, quote: str = "") -> dict:
     return {
-        "id": code, "first": list(first), "second": second, "before": "伙计以为怀里是包药的旧纸", "now": "伙计听出柜台底下压着街坊等着要的全本",
-        "fits": fits, "acts": acts,
+        "id": code, "first": first, "second": second, "before": "伙计以为怀里是包药的旧纸", "now": "伙计听出柜台底下压着街坊等着要的全本",
+        "fits": fits, "acts": acts, "quote": quote,
     }
 
 
 def test_what_he_was_told_and_what_was_said_over_his_head_stand_side_by_side():
     assert list(PAIRS) == ["H1"] and PAIRS["H1"]["who"] == "伙计" and PAIRS["H1"]["units"] == ["P2-S1"]
     assert render_pairs(PAIRS) == (
-        "H1 伙计　伙计还不知道：那叠纸是药方全本\n  先前 1：“怀里揣的什么？”——“包药的旧纸。”\n  后来（P2-S1）：“陆先生，全本呢？”——“抄好了，压在柜台底下。”"
-    )
+        "H1 伙计\n  先前：“怀里揣的什么？”——“包药的旧纸。”\n  后来（P2-S1）：“陆先生，全本呢？”——“抄好了，压在柜台底下。”"
+    ), "what he does not know is not told: the reader would let him hear it two rooms away"
 
 
 def test_an_answer_goes_with_its_question_and_the_two_are_one_exchange():
@@ -123,22 +125,36 @@ def test_no_more_is_asked_than_one_answer_can_hold():
 
 
 def test_the_line_that_gave_it_away_becomes_a_finding():
-    found = given_away({"heard": [_heard(), _heard("H9")]}, PAIRS)
+    found = given_away({"heard": [_heard(), _heard("H9")]}, PAIRS, DRAFT)
     assert len(found) == 1 and found[0]["severity"] == "medium" and NOT_TOLD in found[0]["category"]
     assert found[0]["evidence_ids"] == ["P2-S1"] and found[0]["authority_evidence"] == "伙计不知道：那叠纸是药方全本"
     assert "先前当着伙计的面说的是“怀里揣的什么？”——“包药的旧纸。”，后来又当着伙计对别人说“陆先生，全本呢？”" in found[0]["message"]
     assert "伙计以为怀里是包药的旧纸；伙计听出柜台底下压着街坊等着要的全本" in found[0]["message"] and "伙计" in found[0]["suggestion"]
     twice = {**PAIRS, "H2": {**PAIRS["H1"], "what": "陆安誊过一份全本"}}
-    assert len(given_away({"heard": [_heard(), _heard("H2")]}, twice)) == 1, "one sentence, said once"
+    assert len(given_away({"heard": [_heard(), _heard("H2")]}, twice, DRAFT)) == 1, "one sentence, said once"
 
 
 @pytest.mark.parametrize("row", [
-    _heard(second=TO_HIM), _heard(second=AWAY), _heard(first=()), _heard(first=(7,)), _heard(fits=HOLDS), _heard(fits=UNRELATED),
-    _heard(acts="伙计把豆荚一扔，站起来去掀柜台"),
+    _heard(second=TO_HIM), _heard(second=AWAY), _heard(first=""), _heard(first="没有。"), _heard(fits=HOLDS), _heard(fits=UNRELATED),
 ])
-def test_what_he_was_told_outright_or_did_not_hear_or_sees_through_on_the_page_is_none(row):
+def test_what_he_was_told_outright_or_did_not_hear_is_none(row):
     """The lead who tells him the thing himself does so on purpose, and the plan says when."""
-    assert given_away({"heard": [row]}, PAIRS) == []
+    assert given_away({"heard": [row]}, PAIRS, DRAFT) == []
+
+
+def test_only_what_he_does_afterwards_shows_that_he_saw_through_it():
+    """A guard who was said to have noticed: the words given for it stood on the page before anybody gave it away."""
+    draft = DRAFT.replace("没有抬头", "没有抬头。“不是旧纸么？”他站起来去掀柜台")
+    assert given_away({"heard": [_heard(acts=NOTICED, quote="“不是旧纸么？”他站起来去掀柜台")]}, PAIRS, draft) == []
+    for quote in ("伙计坐在门槛上剥豆子。", "伙计把豆荚一扔，冲出门去", ""):
+        assert len(given_away({"heard": [_heard(acts=NOTICED, quote=quote)]}, PAIRS, draft)) == 1, quote
+
+
+def test_of_the_earlier_lines_the_one_he_heard_is_held_against_it():
+    row = {**PAIRS["H1"], "before": ["“怀里揣的什么？”——“包药的旧纸。”", "“全本要抄几天？”——“三天。”"]}
+    for copied, told in (("“包药的旧纸。”", "怀里揣的什么"), ("怀里揣的什么？——包药的旧纸", "怀里揣的什么"), ("“三天。”", "全本要抄几天"), ("他听见了", "全本要抄几天")):
+        [issue] = given_away({"heard": [_heard(first=copied)]}, {"H1": row}, DRAFT)
+        assert f"的面说的是“{told}" in issue["message"], copied
 
 
 def _audit(*replies, blocks=None, **options):

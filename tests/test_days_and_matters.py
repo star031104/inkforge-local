@@ -9,7 +9,7 @@ from app.planning.plan_facts import check_plan_facts
 from app.storage.schema.project import ensure_project_defaults
 from app.story.calendar import days_outside, exact_day, find_dates, later_day, leading_date, parse_story_dates
 from app.story.clock import clock_notes, clock_orders
-from app.story.day_count import correct_day_counts, day_slips, day_table, han_number, read_number
+from app.story.day_count import correct_day_counts, day_names, day_slips, day_table, han_number, read_number
 from app.story.deadlines import countdown_doubts, deadlines_set
 from app.story.fact_slips import check_fact_slips
 from app.story.matters import apply_matter_updates, matter_states, open_matters, render_matters, render_reckoning, unsaid
@@ -328,6 +328,39 @@ def test_every_old_matter_is_answered_for_and_none_pushes_out_a_new_one():
     result = asyncio.run(extract_staged_memory({}, "S", {}, completion=completion, only=["matters"]))
     assert [item["id"] for item in result["matters"]] == ["K9", "K10", "K11", "K12", "", "", "", "", ""]
     assert '"status":"same"' in stage.schema.format(**stage.caps)
+
+
+@pytest.mark.parametrize(("today", "before", "said"), [
+    ("定波七年八月十四", "定波七年八月十二", "“昨天”“昨夜”说的是八月十三；上一章（第4章，定波七年八月十二）是前天，那天夜里叫“前夜”。"),
+    ("定波七年六月初三", "定波七年五月廿三", "“昨天”“昨夜”说的是六月初二；上一章（第4章，定波七年五月廿三）已经过去 10 天，那一章的事不说“昨天”“昨夜”。"),
+    ("定波七年八月初一", "定波七年七月廿九", "“昨天”“昨夜”说的是上个月最后一天；上一章（第4章，定波七年七月廿九）是前天，那天夜里叫“前夜”。"),
+    ("定波七年八月十三", "定波七年八月十二", ""), ("定波七年八月十二", "定波七年八月十二", ""), ("八月初", "五月初三", ""), ("定波七年八月十二", "", ""),
+])
+def test_yesterday_is_not_always_the_last_chapter(today, before, said):
+    assert day_names(today, before, "第4章") == said
+
+
+def test_whoever_checks_the_plan_is_shown_where_it_says_yesterday():
+    """The last chapter ended on the twelfth, this one is on the fourteenth, and the guard asked who had been talking in the room 昨夜."""
+    project = _project([
+        _chapter(1, "定波七年八月十二", "天黑以后，塘丁隔着门问屋里谁在说话。" * 20), _chapter(2, "定波七年八月十四", "", route={"goal": "取签"}, plan={}),
+    ], settings={"base_url": "https://api.deepseek.com/v1", "model": "deepseek-flash"})
+    plan = {"goal": "取签", "opening_beat": "塘丁拦在门口，问昨夜屋里谁说话", "must_keep": ["昨日廖三来取过册子"], "stake": "取不到签", "scenes": []}
+    seen = []
+
+    async def reader(_settings, messages, **_options):
+        seen.append(messages[-1]["content"])
+        return {"conflicts": [{
+            "code": "opening_beat", "quote": "昨夜屋里谁说话", "fact": "是前天，那天夜里叫“前夜”", "rewrite": "塘丁拦在门口，问前夜屋里谁说话",
+        }]}, []
+
+    checked = asyncio.run(check_plan_facts(project, 1, plan, reader))
+    assert "【说“昨天、昨夜”的几行" in seen[0] and "\n[opening_beat][keep1]\n" in seen[0] + "\n"
+    assert checked["opening_beat"] == "塘丁拦在门口，问前夜屋里谁说话" and checked["must_keep"] == ["昨日廖三来取过册子"]
+    assert "“昨天”“昨夜”说的是八月十三" in render_reckoning(project, 1, "")
+    project["chapters"][0]["story_date"] = "定波七年八月十三"
+    asyncio.run(check_plan_facts(project, 1, plan, reader))
+    assert "【说“昨天、昨夜”的几行" not in seen[1] and "说的是" not in render_reckoning(project, 1, "")
 
 
 def test_the_reckoning_reaches_the_extractor_and_every_reader():
