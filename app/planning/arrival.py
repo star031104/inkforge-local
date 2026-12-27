@@ -28,6 +28,7 @@ from app.planning.validation import _chinese_bigrams
 from app.story.authority_text import render_people, render_settled
 from app.story.cast import card_names, named_in, names_of, person_meant
 from app.story.chapter_contract import render_contract
+from app.story.clock import clock_times
 from app.story.epistemics import gives_away, kept_past
 from app.story.lead_names import seen_by
 
@@ -35,6 +36,7 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 BY_ITSELF, BY_HANDS, NOT_HERE = "它自己到跟前", "靠人一步一步办成", "这一章里没有来"
 BEFORE, WITH_IT = "它来以前", "它来了才有"
+SAFE, IN_REACH = "它够不着", "它够得着"
 STEPS = ("far", "near", "here", "strikes", "takes", "left")
 STEP_CHARS, PLACE_CHARS, DEED_CHARS = (6, 90), (2, 50), (4, 80)
 CARD_CHARS = 1800
@@ -50,11 +52,14 @@ _WORN = re.compile(
 )
 # How high, how far, how long, how many of them: 三条腿 of a table or 两页 of a book are nobody's figure.
 _MEASURED = re.compile(r"[一二三四五六七八九十百千两\d]+(?:丈|尺|里|刻|个?时辰|户|口人|条人?命)|[十百千万][一二三四五六七八九十百千]*余?人")
+# 快得像有人伸手一把扯走案上铺布: a likeness in the plan stands in the prose word for word, and makes the flood a tablecloth.
+_LIKENESS = re.compile(r"好?像|如同|仿佛|犹如|宛如|好比|好似|似的|一般[^人是都]")
+_UNTIL = re.compile(r"(?:至|到|—+|–|-|~)\s*(?P<end>[^至到—–~-]+)$")
 _TEXT = {"type": "string"}
 ARRIVAL_SCHEMA = object_schema({"arrival": object_schema({
     "kind": {"type": "string", "enum": [BY_ITSELF, BY_HANDS, NOT_HERE]},
     "results": {"type": "array", "items": {"type": "string", "enum": [BEFORE, WITH_IT]}}, "when": _TEXT,
-    "stands": {"type": "array", "items": object_schema({"who": _TEXT, "where": _TEXT}, ["who", "where"])},
+    "stands": {"type": "array", "items": object_schema({"who": _TEXT, "where": _TEXT, "reach": {"type": "string", "enum": [SAFE, IN_REACH]}}, ["who", "where", "reach"])},
     "does": _TEXT, **{key: _TEXT for key in STEPS},
 }, ["kind"])}, ["arrival"])
 
@@ -66,17 +71,17 @@ ARRIVAL_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 不是“{BY_ITSELF}”，别的都留空。是，接着写：
 - results：给【这一场的结果】每一条写一个词，照编号的次序：“{BEFORE}”，它到跟前以前就已经办成了；“{WITH_IT}”，它到了才有，是它带来的；
 - when：它到跟前是什么时候，照计划里写的；
-- stands：它到的时候，【在场的人】一个一个在哪里。能躲开的都已经躲开：写他到了哪里，从那里看不看得见它；还留在近处的，写他为什么没有走；
+- stands：它到的时候，【在场的人】一个一个在哪里。它到以前，人都退到它够不着的地方：where 写他退到了哪里，从那里看不看得见它，reach 写“{SAFE}”。真有非留下不可的，写他为什么留下、它来了他身上会怎样，reach 写“{IN_REACH}”；
 - does：我们跟着看的那个人，这时候做的那一件，是他自己挑的：看哪里，守什么，护什么。他心里一直放不下的那件事，落在这个动作里，不说破；
 - far：头一个动静。它还远，先听见或者先看见的是什么，谁先觉出来；
 - near：它近了。场上哪一样先变了样，挑这一场里有的；
-- here：它到跟前的那一下。有多大，来得多快，拿这一场里的东西和人去比，不写数目；
+- here：它到跟前的那一下。有多大，来得多快：拿场上最高最大的那一样去比，拿人的身量和脚步去比，不写数目；
 - strikes：它头一个碰上的是什么，那一下听见什么，人身上觉得什么；
-- takes：它带走了、毁掉了、改了样子的是哪几样。先挑前文里有分量的那一样，写它是怎样没的；
+- takes：它带走了、毁掉了、改了样子的是哪几样，怎样没的。先写最沉最大的那一样，平时几个人才动得了的；再写前文里有分量的那一样；
 - left：过去以后，眼前剩下什么；谁头一个动，或者谁头一个开口。
-far 到 left 一项接一项往前走，每项 10 到 60 字，写看得见、听得见、碰得到的；前一项写过的，后一项不再写。
+far 到 left 一项接一项往前走，每项 10 到 60 字，只写看得见、听得见、碰得到的事，不打比方；前一项写过的东西，后一项不再写。
 守住：计划写好的结果不改，写了没有伤人就没有人受伤。可是不要把它写小：“只坏了什么”是事后点出来的，它来得越重，前面担的那些心才越值得。资料里没有的人、东西、数目不要添；后面的章才揭开的事，碰都不碰。
-只输出严格 JSON：{{"arrival":{{"kind":"","results":[""],"when":"","stands":[{{"who":"","where":""}}],"does":"","far":"","near":"","here":"","strikes":"","takes":"","left":""}}}}"""
+只输出严格 JSON：{{"arrival":{{"kind":"","results":[""],"when":"","stands":[{{"who":"","where":"","reach":""}}],"does":"","far":"","near":"","here":"","strikes":"","takes":"","left":""}}}}"""
 
 
 def _line(value: Any) -> str:
@@ -95,34 +100,42 @@ def _in_common(line: str, words: set[str]) -> float:
 
 
 def _apart(scene: dict[str, str], results: list[str], kinds: list[str], row: dict[str, Any]) -> list[dict[str, str]]:
-    """The scene and the one it comes in; ``[scene]`` when everything in it comes with it."""
+    """The scene and the one it comes in; ``[scene]`` when everything in it comes with it.
+
+    The hour it comes at goes with it: 浮箭指到午时初刻 was left in the scene before, and there the clock had struck already.
+    """
     first = [line for line, kind in zip(results, kinds) if kind == BEFORE]
     if not first:
         return [scene]
     after = [line for line, kind in zip(results, kinds) if kind == WITH_IT]
-    words = _chinese_bigrams("；".join(after))
-    told = [part.strip() for part in _SENTENCE.split(scene["tells"]) if part.strip()]
-    late = [part for part in told if _in_common(part, words) >= SAME_MATTER]
+    words, when = _chinese_bigrams("；".join(after)), row["when"] or scene["when"]
+    hours = [time.text for time, _start, _end in clock_times(when) if time.exact]
+    before, late = {}, {}
+    for key in ("by", "tells"):
+        parts = [part.strip() for part in _SENTENCE.split(scene[key]) if part.strip()]
+        late[key] = [part for part in parts if _in_common(part, words) >= SAME_MATTER or key == "by" and any(hour in part for hour in hours)]
+        before[key] = "；".join(part for part in parts if part not in late[key])
+    ends = _UNTIL.search(scene["when"])
     return [
-        {**scene, "outcome": "；".join(first), "tells": "；".join(part for part in told if part not in late)},
+        {**scene, "when": scene["when"][:ends.start()] if ends and ends.start() and ends["end"].strip() in when else scene["when"], "outcome": "；".join(first), **before},
         {
-            **dict.fromkeys(SCENE_KEYS, ""), "when": row["when"] or scene["when"], "place": scene["place"], "choice": f"{row['who']}{row['does']}",
-            "outcome": "；".join(after), "starts": row["who"], "size": ORDINARY, "tells": "；".join(late),
+            **dict.fromkeys(SCENE_KEYS, ""), "when": when, "place": scene["place"], "choice": f"{row['who']}{row['does']}",
+            "outcome": "；".join(after), "by": "；".join(late["by"]), "starts": row["who"], "size": ORDINARY, "tells": "；".join(late["tells"]),
         },
     ]
 
 
 def _places(given: Any, names: dict[str, str], known: str) -> list[dict[str, str]]:
     """Who stands where when it comes, everybody once and by the name on his card; nobody the plan does not know."""
-    places: dict[str, str] = {}
+    places: dict[str, dict[str, str]] = {}
     for item in given if isinstance(given, list) else []:
         where = _line(item.get("where")) if isinstance(item, dict) else ""
         if not PLACE_CHARS[0] <= len(where) <= PLACE_CHARS[1]:
             continue
         for part in _SEVERAL.split(_line(item.get("who"))):
             if (who := person_meant(names, part.strip())) and (who in names.values() or who in known):
-                places.setdefault(who, where)
-    return [{"who": who, "where": where} for who, where in places.items()]
+                places.setdefault(who, {"who": who, "where": where, "reach": _line(item.get("reach"))})
+    return list(places.values())
 
 
 def _blemishes(row: dict[str, Any]) -> list[str]:
@@ -130,8 +143,13 @@ def _blemishes(row: dict[str, Any]) -> list[str]:
     faults = []
     if small := next((found for key in ("here", "strikes", "takes") if (found := _SMALL.search(row[key]))), None):
         faults.append(f"“{small.string[max(0, small.start() - 6):small.end() + 6]}”是在说它来得轻：写它到跟前是什么阵势")
-    if worn := _WORN.search("，".join(row[key] for key in STEPS)):
+    coming = "，".join(row[key] for key in STEPS)
+    if worn := _WORN.search(coming):
         faults.append(f"“{worn[0]}”写哪一回都行：换成这一场里看得见的")
+    if likeness := _LIKENESS.search(coming):
+        faults.append(f"“{coming[likeness.start():likeness.end() + 8]}”是个比方：这里只写事情本身，它多高、多快，拿场上的东西去量")
+    if near := [item["who"] for item in row["stands"] if item["reach"] == IN_REACH]:
+        faults.append(f"{'、'.join(near)}还在它够得着的地方：没有非留下不可的缘故，就先退到它够不着的地方；真要留下，写明它来了他身上会怎样")
     for one, other in zip(STEPS, STEPS[1:]):
         if _in_common(row[other], _chinese_bigrams(row[one])) > SAME_AGAIN:
             faults.append(f"{other} 把 {one} 又写了一遍：从那里接着往下走")
@@ -248,6 +266,6 @@ def arrival_note(day: dict[str, Any], plan: dict[str, Any], number: int) -> str:
         f"- 头一个动静：{row['far']}；\n- 近了：{row['near']}；\n- 到跟前：{row['here']}。写足它有多大、来得多快，不用数目；\n"
         f"- 头一个碰上的：{row['strikes']}；\n- 带走的：{row['takes']}；\n"
         f"- {row['who']}这时候：{row['does']}。只写看得见的，旁白不解释他心里怎么想；\n- 过去以后：{row['left']}。\n"
-        "这里写的是意思，话和动作由你来写，不照抄，也不必一条一段。计划里写的“只坏了什么、没伤着谁”是事后点出来的结果，不是说它来得轻："
+        "这里写的是意思，话和动作由你来写，不照抄，也不必一条一段。眼睛跟着它走，手边的小东西点到一回就够，不一再回去写。计划里写的“只坏了什么、没伤着谁”是事后点出来的结果，不是说它来得轻："
         "它来得越重，前面担的那些才越值得。"
     )

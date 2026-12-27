@@ -12,7 +12,9 @@ from app.planning.arrival import (
     BEFORE,
     BY_HANDS,
     BY_ITSELF,
+    IN_REACH,
     NOT_HERE,
+    SAFE,
     STEPS,
     WITH_IT,
     arrival_note,
@@ -30,7 +32,7 @@ from app.writing.scene_choice import what_matters
 
 ORDER = {
     "when": "定波七年八月十八午时前一刻至午时初刻", "place": "祭台前", "want": "让知府下令撤人", "obstacle": "知府合着官历不低头，韩敬斋说潮声只是风",
-    "choice": "把铜漏的浮箭指给裴让之看", "outcome": "知府喝令敲锣；民夫退尽，六十二户上高墩；大潮午时初刻到，只冲走祭器", "by": "知府低头看见水痕",
+    "choice": "把铜漏的浮箭指给裴让之看", "outcome": "知府喝令敲锣；民夫退尽，六十二户上高墩；大潮午时初刻到，只冲走祭器", "by": "知府低头看见水痕；铜漏的浮箭指到午时初刻",
     "starts": "裴让之", "cost": "官历当众露了差", "size": MAIN, "tells": "知府因水痕才撤典；大潮午时初刻到，只冲走祭器",
 }
 CONFESSES = {
@@ -45,8 +47,8 @@ PLAN = {
 COMES = {
     "kind": BY_ITSELF, "results": [BEFORE, BEFORE, WITH_IT], "when": "午时初刻",
     "stands": [
-        {"who": "孟川", "where": "塘后的高坡上，左臂还被差役架着"}, {"who": "知府、裴让之", "where": "坡顶的石栏边，看得见整段塘面"},
-        {"who": "韩敬斋", "where": "坡道半腰，走在最后一个"},
+        {"who": "孟川", "where": "塘后的高坡上，左臂还被差役架着", "reach": SAFE},
+        {"who": "知府、裴让之", "where": "坡顶的石栏边，看得见整段塘面", "reach": SAFE}, {"who": "韩敬斋", "where": "坡道半腰，走在最后一个", "reach": SAFE},
     ],
     "does": "不去看韩敬斋，只盯着案上那只铜漏的浮箭", "far": "先是坡下的狗不叫了，豆子头一个转过脸去",
     "near": "塘面的浮土自己跳起来，祭台上的烛火齐齐往里倒", "here": "潮头比石塘还高出半截，眨眼就从塘那头压到了祭台跟前",
@@ -95,6 +97,8 @@ def test_what_was_half_a_line_of_an_outcome_becomes_a_scene():
     assert order["outcome"] == "知府喝令敲锣；民夫退尽，六十二户上高墩" and order["tells"] == "知府因水痕才撤典" and order["cost"] == ORDER["cost"]
     assert tide["outcome"] == tide["tells"] == "大潮午时初刻到，只冲走祭器" and tide["choice"] == "孟川不去看韩敬斋，只盯着案上那只铜漏的浮箭"
     assert (tide["when"], tide["place"], tide["obstacle"]) == ("午时初刻", "祭台前", "") and confession == PLAN["scenes"][1]
+    assert order["when"] == "定波七年八月十八午时前一刻" and order["by"] == "知府低头看见水痕", "in the scene before the clock has not struck yet"
+    assert tide["by"] == "铜漏的浮箭指到午时初刻"
     assert len(plan["scene_beats"]) == 3 and "只冲走祭器" in plan["scene_beats"][1] and "只冲走祭器" not in plan["scene_beats"][0]
     row = plan["arrival"]
     assert (row["scene"], row["since"], row["date"], row["who"]) == (2, 3, "八月十八", "孟川") and all(row[key] == COMES[key] for key in STEPS)
@@ -150,13 +154,17 @@ def test_a_coming_that_does_not_hold_goes_back(change, fault):
     ({"strikes": "水头不高，撞在祭台的石脚上闷响一声"}, "是在说它来得轻"), ({"takes": "祭台上只冲走三只供碗，别的都在原处"}, "是在说它来得轻"),
     ({"here": "潮头如万马奔腾，压到了祭台跟前"}, "“万马奔腾”写哪一回都行"),
     ({"near": "坡下的狗不叫了，豆子转过脸去看"}, "near 把 far 又写了一遍"),
+    ({"here": "潮头从塘那头压过来，快得像有人一把扯走案上的铺布"}, "“像有人一把扯走案上”是个比方"),
+    ({"stands": [*COMES["stands"][:2], {"who": "韩敬斋", "where": "祭台侧，没有退", "reach": IN_REACH}]}, "韩敬斋还在它够得着的地方"),
 ])
 def test_what_is_only_a_blemish_is_asked_for_once_more(change, fault):
     slight = {**COMES, **change}
     plan, [asked] = _settle(slight, COMES)
     assert len(asked["faults"]) == 1 and fault in asked["faults"][0] and plan["arrival"]["here"] == COMES["here"]
-    [key] = change
-    assert _settle(slight, slight)[0]["arrival"][key] == change[key] and _settle(slight, {**COMES, "far": ""})[0]["arrival"][key] == change[key]
+    [(key, given)] = change.items()
+    for second in (slight, {**COMES, "far": ""}):
+        kept = _settle(slight, second)[0]["arrival"][key]
+        assert (kept[-1] == given[-1]) if key == "stands" else (kept == given)
 
 
 def test_what_he_is_still_kept_from_does_not_come_with_it():
