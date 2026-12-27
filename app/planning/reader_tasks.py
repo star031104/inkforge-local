@@ -29,6 +29,7 @@ from app.story.cast import card_names, cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
 from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
+from app.story.his_reason import HALF_SAID, HIS_REASON, most_said, reason_words
 from app.story.long_quiet import LONG_ASKED
 from app.story.matters import LEFT_BEHIND, chapter_day
 
@@ -178,6 +179,19 @@ def _aftermath(line: str, names: list[str]) -> ReaderTask:
     return ReaderTask(line, lambda text: near(text) >= SPOKEN_OF, near)
 
 
+def _his_reason(project: dict[str, Any], line: str) -> ReaderTask:
+    """Why somebody does what he does, in a scene he is in, and close together."""
+    who, why, enough = reason_words(project, line)
+
+    def told(text: str) -> bool:
+        return most_said(text, why) >= enough
+
+    def near(beat: str) -> float:
+        return min(1.0, SPOKEN_OF * most_said(beat, why) / HALF_SAID) if any(name in beat for name in who) else 0.0
+
+    return ReaderTask(line, told, near)
+
+
 def _reworded(task: ReaderTask, quote: str, names: list[str]) -> ReaderTask:
     """A task the plan covers in words of its own: it belongs to the scene that has them, and is told once the page does."""
     words = _pairs(quote, names)
@@ -313,7 +327,10 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
             tasks.append(_introduction(str(line), person, "".join(scene["place"] for scene in normalize_scenes(plan.get("scenes")))))
     for line in plan.get("owed") or []:
         what, _colon, asked = str(line).partition("：")
-        tasks.append(_aftermath(str(line), longest_first) if what.startswith((LEFT_BEHIND, LONG_ASKED)) else _chore(str(line), what, asked))
+        tasks.append(
+            _his_reason(project, str(line)) if what.startswith(HIS_REASON)
+            else _aftermath(str(line), longest_first) if what.startswith((LEFT_BEHIND, LONG_ASKED)) else _chore(str(line), what, asked)
+        )
     if anchor := _recalled(project, index, plan):
         tasks.append(_named(
             recall_line(anchor), shows_side(project, index, anchor["side"]) if anchor.get("side")

@@ -101,7 +101,8 @@ async def _one_pair(
             given = result.get(key) if isinstance(result.get(key), dict) else {}
             for label, text in (("A", first), ("B", second)):
                 quote = str(given.get(label, "") or "").strip()
-                if len(quote) < FEWEST_QUOTED or not verify_quote(text, quote).get("verified"):
+                # 孟川没答。 is as weak as a sentence gets, and stands there word for word.
+                if not quote or quote not in text and (len(quote) < FEWEST_QUOTED or not verify_quote(text, quote).get("verified")):
                     raise ValueError(f"{key}.{label} 要照原样从{label}里抄一句，“{quote[:20]}”在{label}里找不到")
 
     result, _warnings = await completion(
@@ -127,9 +128,11 @@ async def compare_scenes(
     left: list[str], right: list[str], matters: list[dict[str, Any]], settings: dict[str, Any], completion: Completion,
     *, names: tuple[str, str] = ("left", "right"),
 ) -> dict[str, Any]:
-    """``{"winner", "points", "scenes", "reasons", "errors"}``: every scene both ways round, the votes added up.
+    """``{"winner", "points", "votes", "reasons", "errors"}``: every scene both ways round, and only what stays so counts.
 
-    Whoever always takes the one on top gives both the same.  ``winner`` is ``""`` when half the votes are missing.
+    Of fifty-one scenes twenty-six went to whichever draft stood on top, and what was left of two votes that cancel, a 2
+    against a 1, settled whole chapters.  A scene the two votes do not agree on is even.  ``winner`` is ``""`` when half
+    the scenes have not been asked about both ways.
     """
     async def vote(place: int, swapped: bool) -> dict[str, Any]:
         first, second = (right[place], left[place]) if swapped else (left[place], right[place])
@@ -145,11 +148,14 @@ async def compare_scenes(
 
     votes = await all_answers(settings, [partial(vote, place, swapped) for place in range(len(matters)) for swapped in (False, True)])
     given = [item for item in votes if "error" not in item]
+    both = {place: rows for place in range(1, len(matters) + 1) if len(rows := [item for item in given if item["scene"] == place]) == 2}
     for item in given:
-        item["points"] = matters[item["scene"] - 1]["weight"] * item["by"] * (1 if item["left"] else -1)
+        rows = both.get(item["scene"], [])
+        agreed = len({row["left"] for row in rows}) == 1
+        item["points"] = matters[item["scene"] - 1]["weight"] * item["by"] * (1 if item["left"] else -1) if agreed else 0
     points = sum(item["points"] for item in given)
-    winner = "" if 2 * len(given) < len(votes) else "tie" if not points else "left" if points > 0 else "right"
-    spoke = sorted((item for item in given if (item["points"] > 0) == (points > 0)), key=lambda item: -abs(item["points"]))
+    winner = "" if 2 * len(both) < len(matters) else "tie" if not points else "left" if points > 0 else "right"
+    spoke = sorted((item for item in given if item["points"] * points > 0), key=lambda item: -abs(item["points"]))
     return {
         "winner": winner, "points": points, "votes": given, "errors": [item["error"] for item in votes if "error" in item],
         "reasons": list(dict.fromkeys(f"第 {item['scene']} 场，{item['why']}" for item in spoke if item["why"]))[:3] if points else [],

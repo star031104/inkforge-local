@@ -36,6 +36,7 @@ from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
 from app.story.core_facts import chapter_core_facts, render_core_facts
 from app.story.focus import active_guidance
+from app.story.his_reason import his_reason
 from app.story.hook_ledger import evaluate_hook_admission
 from app.story.lead_names import lead_of
 from app.story.long_quiet import turn_to_answer
@@ -207,7 +208,8 @@ def build_planning_handlers(
             project, index, lead, json.dumps(route or chapter.get("route") or {}, ensure_ascii=False)
         )
         turn = turn_to_answer(project, index, route or chapter.get("route"))
-        owed = [line for line in (hanging, turn, *unsaid(project, index, lead)) if line]
+        why = his_reason(project, index, route or chapter.get("route"))
+        owed = [line for line in (hanging, turn, why, *unsaid(project, index, lead)) if line]
         earlier = project.get("chapters", [])[: max(0, index - 4)]
         previous = project.get("chapters", [])[len(earlier) : index]
         recap = render_story_digest({**project, "chapters": earlier}, 1500 if local else 4000)
@@ -288,7 +290,7 @@ def build_planning_handlers(
     【相关记忆】
     {bounded_excerpt(render_memories(memories), 5000)}
     【伏笔与暗线治理议程】
-    {bounded_excerpt(thread_agenda, 6000) or '当前没有必须处理的开放线索。'}{f"{chr(10)}    {turn}。" if turn else ''}
+    {bounded_excerpt(thread_agenda, 6000) or '当前没有必须处理的开放线索。'}{f"{chr(10)}    {turn}。" if turn else ''}{f"{chr(10)}    {why}。" if why else ''}
     【动态关系状态】
     {render_relationships(project, scene_text, 2400) or '暂无记录。'}
     【待确认连续性备注】
@@ -380,6 +382,8 @@ def build_planning_handlers(
                     project, index + 1, str(route_value("ending_hook", result.get("ending_hook", "")))
                 )["reasons"],
             }
+            if not why and (why := his_reason(project, index, route, [scene["obstacle"] for scene in normalize_scenes(plan["scenes"])])):
+                plan["owed"] = [*owed, why]
             plan["told_by"] = recall_told_by(project, index, plan, result.get("recall_words"))
             plan["past"] = past_task(project, index, plan)
             plan["explain"] = first_told(

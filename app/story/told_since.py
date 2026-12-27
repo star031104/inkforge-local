@@ -46,7 +46,8 @@ class Told(NamedTuple):
         return f"第{self.chapter}章" + (f"{self.by}已经对{self.to}说过" if self.to else "已经说出来了")
 
 
-def _pairs(text: str) -> set[str]:
+def content_pairs(text: str) -> set[str]:
+    """The pairs of characters of ``text`` that say what it is about."""
     return {
         pair for run in _RUN.findall(text) for place in range(len(run) - 1)
         if not _EMPTY.intersection(pair := run[place:place + 2])
@@ -66,7 +67,7 @@ def _come_out(project: dict[str, Any], number: int) -> list[tuple[int, set[str]]
         for item in (project.get("memory") or {}).get("plot_threads") or [] if isinstance(item, dict) and item.get("status") == "closed"
     }
     return [
-        (chapter, _pairs(f"{item['question']}\n{item.get('truth', '')}")) for item in answers
+        (chapter, content_pairs(f"{item['question']}\n{item.get('truth', '')}")) for item in answers
         if isinstance(item, dict) and item.get("question") and 0 < (chapter := closed.get(str(item["question"]).strip(), 0)) < number
     ]
 
@@ -77,7 +78,7 @@ def told_since(project: dict[str, Any], number: int, text: str) -> list[Told]:
         return []
     out = _come_out(project, number)
     claims = [
-        (chapter, str(person.get("name", "")).strip(), whom, _pairs(said))
+        (chapter, str(person.get("name", "")).strip(), whom, content_pairs(said))
         for person in project.get("characters") or [] if isinstance(person, dict)
         for chapter, _memory, whom, said in claims_made(project.get("memory") or {}, person, number)
     ]
@@ -86,10 +87,10 @@ def told_since(project: dict[str, Any], number: int, text: str) -> list[Told]:
         before = ""
         for sentence in _SENTENCE.findall(line):
             if _NOBODY.search(sentence):
-                own = _pairs(_NOBODY.sub("，", sentence))
+                own = content_pairs(_NOBODY.sub("，", sentence))
                 whole = sentence.strip() if len(own) >= OWN else f"{before}{sentence}".strip()
                 shown = whole if len(whole) <= SHORT else f"{whole[:HEAD]}……{sentence.strip()}"
-                about = own if len(own) >= OWN else _pairs(_NOBODY.sub("，", whole))
+                about = own if len(own) >= OWN else content_pairs(_NOBODY.sub("，", whole))
                 chapter = min((when for when, words in out if _about(about, words)), default=0)
                 heard = [
                     row for row in claims

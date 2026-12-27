@@ -114,12 +114,12 @@ def heavier(first: str, second: str) -> dict:
 MATTERS = [{"beat": "夯土", "moment": "夯完三遍", "weight": 1}, {"beat": "等潮", "moment": "大潮来的那一下", "weight": 3}]
 
 
-def test_the_votes_of_both_orders_are_added_up_by_weight():
+def test_only_what_both_orders_agree_on_is_added_up_by_weight():
     seen: list[str] = []
     found = asyncio.run(compare_scenes([LIGHT, LIGHT], [LIGHT, HEAVY], MATTERS, {}, judge(heavier, seen), names=("第1份", "第2份")))
     assert found["winner"] == "right" and not found["errors"]
-    # The first scene is the same in both: whichever is on top, the votes cancel out.
-    assert [vote["points"] for vote in found["votes"]] == [-3, 3, -9, -9] and found["points"] == -18
+    # The first scene is the same in both: one vote for each is no vote for either.
+    assert [vote["points"] for vote in found["votes"]] == [0, 0, -9, -9] and found["points"] == -18
     assert "【这一场最要紧的那一下】\n大潮来的那一下" in seen[2]
     assert found["votes"][2]["best"]["第2份"] in HEAVY
 
@@ -127,6 +127,33 @@ def test_the_votes_of_both_orders_are_added_up_by_weight():
 def test_a_judge_who_always_takes_the_one_on_top_settles_nothing():
     first = judge(lambda one, other: {**heavier(one, other), "winner": "A", "by": 2})
     assert asyncio.run(compare_scenes([LIGHT, LIGHT], [LIGHT, HEAVY], MATTERS, {}, first))["winner"] == "tie"
+
+
+def test_two_votes_that_cancel_leave_no_remainder():
+    """2 for one of them and 1 for the other settled whole chapters: whichever stood on top got a little more."""
+    turns = iter((2, 1, 1, 2))
+    first = judge(lambda one, other: {**heavier(one, other), "winner": "A", "by": next(turns)})
+    found = asyncio.run(compare_scenes([LIGHT, LIGHT], [LIGHT, HEAVY], MATTERS, {}, first))
+    assert found["winner"] == "tie" and found["points"] == 0 and len(found["votes"]) == 4
+
+
+def test_a_scene_heard_from_one_side_only_does_not_count():
+    calls = iter(range(4))
+
+    def half(one: str, other: str) -> dict:
+        answer = heavier(one, other)
+        return {**answer, "weak": {"A": "这句话哪一份里都没有写过", "B": answer["weak"]["B"]}} if next(calls) == 2 else answer
+
+    found = asyncio.run(compare_scenes([LIGHT, LIGHT], [LIGHT, HEAVY], MATTERS, {}, judge(half)))
+    assert found["points"] == 0 and len(found["errors"]) == 1 and found["winner"] == "tie"
+
+
+def test_the_weakest_sentence_may_be_a_very_short_one():
+    drafts = [LIGHT + "他没答。", LIGHT + "“嗯。”"]
+    short = judge(lambda one, other: {
+        **heavier(one, other), "weak": {"A": "他没答。" if "他没答。" in one else "“嗯。”", "B": "“嗯。”" if "“嗯。”" in other else "他没答。"},
+    })
+    assert not asyncio.run(compare_scenes(drafts[:1], drafts[1:], MATTERS[:1], {}, short))["errors"]
 
 
 def test_a_quotation_that_stands_nowhere_is_refused():
