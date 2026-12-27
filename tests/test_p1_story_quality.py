@@ -269,14 +269,15 @@ def test_the_digest_of_a_volume_is_written_from_its_arcs_and_read_only_when_they
         chapter["summary"] *= 4
     asked = []
 
-    async def completion(_settings, messages, **options):
-        asked.append((messages[1]["content"], options["max_tokens"]))
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[1]["content"])
+        if "【概要】" in asked[-1]:
+            return {"people": [], "wrong": []}, []
         return {"digest": f"第{len(asked)}段概要，写到这里为止的来龙去脉都在里头。" * 4}, []
 
     updated, _notes = asyncio.run(run_arc_upkeep(project, 14, completion))
-    assert len(asked) == 3 and "第15章：" in asked[1][0]
-    volume, room = asked[2]
-    assert "第1-10章：第1段概要" in volume and "第11-15章：第2段概要" in volume and "第3章：" not in volume and room > asked[0][1]
+    assert len(asked) == 4 and "第15章：" in asked[2], "each arc is written and checked, the volume put together from them"
+    assert valid_digest(updated, 1, 15) == valid_digest(updated, 1, 10) + valid_digest(updated, 11, 15) != ""
     recap = derive_story_so_far(updated)
     assert "第1-10章概要" in recap and "第11-15章概要" in recap and "第1-15章概要" not in recap, "as long as there is room for it"
     short = derive_story_so_far(updated, 2000)

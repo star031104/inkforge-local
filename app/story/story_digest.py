@@ -122,16 +122,11 @@ def pending_digests(project: dict[str, Any], through: int) -> list[tuple[int, in
     ]
 
 
-def digest_sources(project: dict[str, Any], start: int, end: int) -> list[str]:
-    """What the digest of this range is written from: the digests of its arcs, or the summaries of its chapters.
-
-    Fifteen summaries did not go into one paragraph; two finished ones do.
-    """
+def arc_digests(project: dict[str, Any], start: int, end: int) -> list[str]:
+    """The digests of the arcs a volume is made of; none when it has only one, or lacks one of them."""
     arcs = [(first, last) for first, last in arc_ranges(project) if start <= first and last <= end and (first, last) != (start, end)]
     digests = [valid_digest(project, first, last) for first, last in arcs]
-    if len(arcs) > 1 and all(digests):
-        return [f"第{first}-{last}章：{text}" for (first, last), text in zip(arcs, digests, strict=True)]
-    return [f"第{number}章：{_written_summary(project, number)}" for number in range(start, end + 1)]
+    return digests if len(arcs) > 1 and all(digests) else []
 
 
 def _shorten(summary: str, limit: int) -> str:

@@ -50,13 +50,18 @@ CONFLICT_SCHEMA = object_schema({
 
 
 def _behind_note(line: str) -> tuple[str, str]:
-    """``(note, rest)`` of a line that begins with a bracket and a colon; brackets inside the note are part of it."""
+    """``(note, rest)`` of a line that begins with a bracket and a colon; brackets inside the note are part of it.
+
+    A bracket copied without its opening sign is one as well: it ends where the
+    first one closes that was never opened.
+    """
+    opened = line[:1] in ("（", "(")
     depth = 0
     for place, sign in enumerate(line):
         depth += (sign in "（(") - (sign in "）)")
-        if not depth:
+        if depth < 0 or opened and not depth:
             rest = line[place + 1:].lstrip()
-            return (line[1:place], rest[1:].lstrip()) if place and rest[:1] in tuple("：:") else ("", line)
+            return (line[opened:place], rest[1:].lstrip()) if rest[:1] in tuple("：:") else ("", line)
     return "", line
 
 

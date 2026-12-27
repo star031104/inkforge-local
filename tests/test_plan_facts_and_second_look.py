@@ -190,7 +190,11 @@ def test_the_bracket_a_line_is_shown_with_does_not_lose_its_correction():
     line, better = "宋九对着纸茬认出三页，韩敬斋来查历，翻了翻就走", "宋九对着纸茬认出三页，韩敬斋来查历，翻到那一叠废纸，问是谁写的"
     rows, settled = [("12.scene", "第12章现场", "潮房"), ("12.event", label, line)], "韩敬斋做事仔细，见纸必问是谁写的"
     good = {"code": "12.event", "quote": "翻了翻就走", "fact": "见纸必问是谁写的", "rewrite": better}
-    shown = (f"{label}：", f"（定波七年七月初八；这一章必须写成：{bound}）：", f"（{bound}）：", f"第12章要发生的事（定波七年七月初八）：{label}：", "定波七年七月初八，", "七月初八，", "")
+    shown = (
+        f"{label}：", f"（定波七年七月初八；这一章必须写成：{bound}）：", f"（{bound}）：", f"第12章要发生的事（定波七年七月初八）：{label}：",
+        f"定波七年七月初八；这一章必须写成：{bound}）：",  # without the sign that opens it: this one stood in the plan of a volume
+        "定波七年七月初八，", "七月初八，", "",
+    )
     for front in shown:
         accepted, = accepted_conflicts({"conflicts": [{**good, "rewrite": front + better}]}, rows, settled)
         assert accepted["after"] == better, front
