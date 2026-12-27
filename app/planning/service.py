@@ -46,6 +46,7 @@ from app.story.near_text import NEAR_TITLE, near_chapters, render_near
 from app.story.retrieval import render_memories, retrieve_memories
 from app.story.story_digest import render_story_digest
 from app.story.thread_ledger import open_threads
+from app.story.told_since import rules_by_now
 from app.review.literary_review import literary_advice
 from app.review.volume_review import volume_advice
 from app.writing.craft_study import render_structure_hints
@@ -240,7 +241,7 @@ def build_planning_handlers(
     【近期焦点】
     {bounded_excerpt(focus, 2500) or '没有另外写，照本章路线走。'}
     【不可违背规则】
-    {bounded_excerpt(project.get('book_rules', ''), 5000)}
+    {rules_by_now(project, index + 1, bounded_excerpt(project.get('book_rules', ''), 5000))}
     【本章人物（设定与现状；身份、伤残、识字与否、年龄和数字不得改写）】
     {render_people(project, scene_text, index + 1, 5000 if local else 9000, secrets=True)}
     【已经用过的配角名字（同一个人照旧用；新的人另起名字，不能重名，也不能同姓又同一个字）】

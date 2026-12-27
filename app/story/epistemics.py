@@ -20,6 +20,8 @@ from app.story.memory import lexical_similarity, nearness, terms
 
 LIMITED_POV = {"first", "third_limited"}
 _HIDING = re.compile(r"隐瞒|瞒着|瞒住|没有告诉|未告诉|没告诉|不知|未察觉|没有察觉|不敢告诉")
+# 没有交给周监院 is no sign that he has it.
+_NOT_DONE = "".join(f"(?<!{word})" for word in ("没", "未", "不", "没有", "不曾", "未曾", "不肯", "不敢"))
 # The extraction books what somebody says of where he comes from as 谁对谁说：……
 _SAID = re.compile(r"(?:当面|亲口|又|也)?[对向跟和同](?P<to>[^，。；：:“”]{1,16}?)(?:说过|说|讲|称|承认)[：:]")
 # Who speaks and who listens stands at the very beginning.
@@ -53,6 +55,9 @@ KEPT_TABLE = {
 }
 HIDDEN_SHOWN = 6
 _QUOTED = re.compile(r"“[^“”]*”|「[^「」]*」")
+# What somebody has laid before others he hides from them no longer: 孟川当众摊开潮簿和推算窄纸.
+_LAID_OUT = re.compile(r"(?:摊[开在出到]|摆[出开在到]|亮出|[掏拿]出|呈[上出]|交[出给上]|递[给上出])(?P<what>[^，。；]{2,24})")
+_COUNT = re.compile(r"[零〇一二两三四五六七八九十百千半初正刻时日月年]+")
 _ASKED = re.compile(r"谁|哪|什么|多少|几|为何|怎么|还是|是不是|有没有")
 _UNSURE = re.compile(r"不知|不晓得|不清楚|不记得|不明白|没听|没人(?:告诉|说)|说不[上准清]|谁知")
 
@@ -210,7 +215,7 @@ def knows_fact(
     if any(text.startswith(name) for name in names) and not _HIDING.search(text):
         return True
     if any(
-        re.search(rf"(?:告诉|告知|转告|提醒|对|向|交给|递给|留给|写给){re.escape(name)}", text) for name in names
+        re.search(rf"{_NOT_DONE}(?:告诉|告知|转告|提醒|对|向|交给|递给|留给|写给){re.escape(name)}", text) for name in names
     ) and not _HIDING.search(text):
         return True
     source = str(fact.get("source_chapter_id") or fact.get("chapter_id") or "")
@@ -250,10 +255,48 @@ def kept_from_him(character: dict[str, Any], fact: dict[str, Any], pages: str) -
         return ""
     if _KEPT.search(text):
         return HIDDEN_LABEL
-    names, told = names_of(character), _QUOTED.sub("", pages)
-    if any(name in text for name in names):
+    if any(name in text for name in names_of(character)):
         return ""
-    return UNHEARD_LABEL if sum(told.count(name) for name in names) < THERE else ""
+    return "" if _was_there(character, pages) else UNHEARD_LABEL
+
+
+def _was_there(character: dict[str, Any], pages: str) -> bool:
+    """Whether the narration of a chapter, ``pages``, has him in it, and not only talk of him."""
+    told = _QUOTED.sub("", pages)
+    return sum(told.count(name) for name in names_of(character)) >= THERE
+
+
+def _laid_open(
+    facts: list[dict[str, Any]], numbers: dict[str, int], words: Callable[[str], set[str]], people: list[list[str]],
+) -> Callable[[dict[str, Any]], list[str]]:
+    """``fact -> the chapters`` after it in which whoever keeps it laid the thing it is about before others.
+
+    He put the sheet with his reckoning up his sleeve in one chapter and spread it out before the prefect twelve
+    chapters on.  The first memory stayed, so the plan for the day after had everybody who had read the sheet
+    forbidden to know of it.
+    """
+    def source(fact: dict[str, Any]) -> str:
+        return str(fact.get("source_chapter_id") or fact.get("chapter_id") or "")
+
+    shown = []
+    for fact in facts:
+        text = str(fact.get("text", "") or "").strip()
+        if str(fact.get("visibility", "objective")) == "private" or fact.get("author_only", False):
+            continue
+        whose = next((names for names in people if any(text.startswith(name) for name in names)), None)
+        things = {word for match in _LAID_OUT.finditer(text) for word in words(match["what"]) if not _COUNT.fullmatch(word)}
+        if whose and things:
+            shown.append((source(fact), whose, things))
+
+    def opened(fact: dict[str, Any]) -> list[str]:
+        text, first = str(fact.get("text", "") or "").strip(), numbers.get(source(fact), 0)
+        about = words(text)
+        return [
+            chapter for chapter, whose, things in shown
+            if numbers.get(chapter, 0) > first and any(text.startswith(name) for name in whose) and things & about
+        ]
+
+    return opened
 
 
 def _kept_lines(hidden: dict[str, dict[str, tuple[tuple[float, int], list[str]]]], several: bool) -> list[str]:
@@ -364,6 +407,7 @@ def render_epistemic_context(
     )
     # What everybody lives by is no secret from anybody.
     rules = [words(line) for line in f"{project.get('book_rules') or ''}\n{project.get('premise') or ''}".split("\n") if line.strip()]
+    opened = _laid_open(facts, chapter_numbers, words, [names_of(item) for item in project.get("characters", []) if isinstance(item, dict)])
     character_blocks: list[str] = []
     hidden: dict[str, dict[str, tuple[tuple[float, int], list[str]]]] = {HIDDEN_LABEL: {}, UNHEARD_LABEL: {}}
     for character in project.get("characters", []):
@@ -414,7 +458,9 @@ def render_epistemic_context(
             close, importance = near[id(item)], int(item.get("importance", 3) or 3)
             if not label or not (close > 0 or importance >= 5) or knows_fact(character, item, confirmed + suspected, pov_by_chapter):
                 continue
-            if item.get("author_only", False) or not has_it(item):
+            if item.get("author_only", False) or not (
+                has_it(item) or any(_was_there(character, pages.get(chapter, "")) for chapter in opened(item))
+            ):
                 hidden[label].setdefault(text, ((close, importance), []))[1].append(name)
         lines = [f"【{name}】"]
         lines.append("可作为行动依据：" + ("；".join(pick_ledger(confirmed, query, 14)) or "暂无明确记录"))

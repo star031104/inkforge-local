@@ -20,6 +20,8 @@ from app.story.lore import activate_lore
 from app.story.matters import render_reckoning
 from app.story.memory import nearness
 from app.story.minor_people import render_minor_people
+from app.story.outlived import outlived
+from app.story.told_since import secrets_by_now
 
 LEDGER_ITEMS = 8
 # Everything settled this many chapters back is listed; older events by how near they are.
@@ -72,9 +74,12 @@ def _clause(value: Any, limit: int) -> str:
 
 def character_card(
     character: dict[str, Any], chapter_number: int = 0, *, secrets: bool = False, scene_text: str = "",
-    claims: Sequence[str] = (),
+    claims: Sequence[str] = (), project: dict[str, Any] | None = None,
 ) -> str:
-    """One full card.  State saved by a later chapter is left out and said so."""
+    """One full card.  State saved by a later chapter is left out and said so.
+
+    With ``project`` it says as well what on it has ceased to be true since: whom he has told, which day is over.
+    """
     lines = [f"【{_text(character.get('name'), 24)}】{_text(character.get('role'), 80)}"]
 
     def add(label: str, value: Any, limit: int) -> None:
@@ -94,6 +99,8 @@ def character_card(
     add("说话方式", character.get("voice"), 180)
     if secrets:
         add(OWN_SECRETS, character.get("secrets"), 360)
+        if project and (told := secrets_by_now(project, chapter_number, character.get("secrets") or "")):
+            lines.append(told)
     state_chapter = _number(character.get("last_state_chapter_number"))
     if chapter_number and state_chapter > chapter_number:
         lines.append(f"现状：保存的状态来自后面的第 {state_chapter} 章，此处不提供，以此前已发生的事为准。")
@@ -106,7 +113,7 @@ def character_card(
         # What the whole book is about is nothing he can want on its first morning.
         if chapter_number == 1 and character.get("first_goal"):
             add("这时候想的", character["first_goal"], 140)
-        elif wants := goal_line(character, chapter_number):
+        elif wants := goal_line(character, chapter_number, project):
             lines.append(wants)
     add("开篇所知", character.get("knowledge_baseline") or character.get("knowledge"), 200)
     ledger = pick_ledger([
@@ -130,7 +137,7 @@ def character_card(
 GOAL_HOLDS = 10
 
 
-def goal_line(character: dict[str, Any], chapter_number: int | None) -> str:
+def goal_line(character: dict[str, Any], chapter_number: int | None, project: dict[str, Any] | None = None) -> str:
     """What he is after by now, and what it was at first.
 
     The debt collector's card said 六月三十前收齐四十贯 in the middle of August:
@@ -145,13 +152,16 @@ def goal_line(character: dict[str, Any], chapter_number: int | None) -> str:
     ]
     if reached:
         now = reached[-1]
-        return f"当前目标（第{now.get('chapter_number')}章起）：{_text(now['text'], 140)}" + (f"（一开始想要的：{first}）" if first else "")
+        over = outlived(project, chapter_number, str(now["text"]), _number(now.get("chapter_number"))) if project and chapter_number else ""
+        return f"当前目标（第{now.get('chapter_number')}章起）：{_text(now['text'], 140)}{over}" + (f"（一开始想要的：{first}）" if first else "")
     if first and chapter_number and chapter_number > GOAL_HOLDS:
         return f"开篇设定的目标（可能已经实现或改变，以当前状态和已发生事件为准）：{first}"
     return f"当前目标：{first}" if first else ""
 
 
-def brief_card(character: dict[str, Any], chapter_number: int = 0, *, secrets: bool = False) -> str:
+def brief_card(
+    character: dict[str, Any], chapter_number: int = 0, *, secrets: bool = False, project: dict[str, Any] | None = None,
+) -> str:
     """Who somebody is, how he speaks and what he is after: the card where there is no room for all of it."""
     held_later = chapter_number and _number(character.get("last_state_chapter_number")) > chapter_number
     rows = (
@@ -162,7 +172,9 @@ def brief_card(character: dict[str, Any], chapter_number: int = 0, *, secrets: b
     unknown = "；".join(not_yet_known(character, chapter_number)) if chapter_number > 1 else ""
     if unknown:
         written.insert(1, f"{NOT_YET_KNOWN}：{_clause(unknown, 160)}")
-    wants = "" if held_later else goal_line(character, chapter_number)
+    if secrets and project and (told := secrets_by_now(project, chapter_number, character.get("secrets") or "")):
+        written.append(told)
+    wants = "" if held_later else goal_line(character, chapter_number, project)
     return "\n".join([f"【{_text(character.get('name'), 24)}】{_clause(character.get('role'), 80)}", *written, *([wants] if wants else [])])
 
 
@@ -196,9 +208,9 @@ def render_people(
         (
             character_card(
                 item, chapter_number, secrets=secrets, scene_text=scene_text,
-                claims=claims_of(project.get("memory", {}), item, chapter_number or None, scene_text),
+                claims=claims_of(project.get("memory", {}), item, chapter_number or None, scene_text), project=project,
             ),
-            brief_card(item, chapter_number, secrets=secrets),
+            brief_card(item, chapter_number, secrets=secrets, project=project),
             character_line(item),
         )
         for item in present

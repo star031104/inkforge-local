@@ -56,6 +56,7 @@ from app.story.clock import shifted_notes
 from app.story.core_facts import render_core_facts
 from app.story.memory import lexical_similarity
 from app.story.scales import TITLE as SCALES_TITLE, render_scales
+from app.story.told_since import told_note
 
 # People beyond this get a plain card made of the author's sentences.
 DETAILED_CARDS = 10
@@ -102,8 +103,10 @@ def author_block(project: dict[str, Any], seed: Any, cloud: int = 8000, local: i
     # Models know the old hours by heart and still count them wrong.
     sums = shifted_notes(text)
     facts, scales = render_core_facts(project, number), render_scales(project, days=True)
+    told = told_note(project, number, text, "原文") if number else ""
     return (
         "【作者原文（最高依据；与下面任何摘要不一致时，以这里为准）】\n" + text
+        + (f"\n{told}" if told else "")
         + (f"\n（时刻换算，已经算好，直接照用：{'；'.join(sums)}）" if sums else "")
         + (f"\n【不能写反的底】\n{facts}" if facts else "")
         + (f"\n【{SCALES_TITLE}】\n{scales}" if scales else "")

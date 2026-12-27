@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.story.memory import normalize_thread_status, terms, thread_lifecycle
+from app.story.told_since import told_since
 
 KIND_LABELS = {
     "chapter": "前文摘要", "passage": "前文原文", "fact": "事实", "thread": "线索", "timeline": "经过",
@@ -79,7 +80,7 @@ def _qualifier(visibility: str, confidence: str = "confirmed") -> str:
     }.get(visibility, "")
 
 
-def _facts(memory: dict[str, Any], number: int) -> Iterator[_Candidate]:
+def _facts(project: dict[str, Any], memory: dict[str, Any], number: int) -> Iterator[_Candidate]:
     for fact in memory.get("facts", []):
         if not isinstance(fact, dict) or not fact.get("active", True):
             continue
@@ -89,9 +90,10 @@ def _facts(memory: dict[str, Any], number: int) -> Iterator[_Candidate]:
         text = str(fact.get("text", "") or "")
         importance = min(5, max(1, int(fact.get("importance", 3))))
         confidence, visibility = str(fact.get("confidence", "confirmed")), str(fact.get("visibility", "objective"))
+        told = "".join(f"（{row.since}）" for row in told_since(project, number, text)[:1])
         doubt = (0.25 if confidence == "suspected" else 0) + (0.15 if visibility == "rumor" else 0)
         yield _Candidate(
-            MemoryHit("fact", "事实", _qualifier(visibility, confidence) + text, 0.0, str(fact.get("id", ""))),
+            MemoryHit("fact", "事实", _qualifier(visibility, confidence) + text + told, 0.0, str(fact.get("id", ""))),
             text, " ".join([text, *map(str, fact.get("tags", []) or [])]),
             bonus=0.1 * (importance - 3) - doubt, always=importance >= 5,
         )
@@ -260,7 +262,7 @@ def retrieve_memories(
     number = current_chapter_index + 1
     # The project's own records come first: where the index holds the same one, it says less.
     candidates = _once([
-        *_chapters(project, current_chapter_index), *_facts(memory, number), *_threads(project, memory, current_chapter_index),
+        *_chapters(project, current_chapter_index), *_facts(project, memory, number), *_threads(project, memory, current_chapter_index),
         *_events(memory), *_relations(memory), *_indexed(project, indexed_hits or [], number),
     ], shown, pages)
     worth = _weigh(candidates, query)

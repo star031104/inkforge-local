@@ -43,6 +43,7 @@ from app.story.near_text import copied_from, render_near
 from app.story.recalls import render_recalls
 from app.story.history import apply_history_issues, character_names, check_history, render_story_date
 from app.story.power_system import check_power_system, payoff_gap_issue
+from app.story.told_since import rules_by_now
 from app.story.world_rules import check_world_rules, render_world_rules
 from app.review.manuscript_quality import jargon_policy, prior_manuscript_text
 from app.story.memory import render_thread_agenda, select_thread_agenda
@@ -360,7 +361,7 @@ def install_audit_routes(ctx: Any) -> None:
         context = f"""【叙事策略】
     {route_guidance(project, False)[0]}
     【不可违背规则】
-    {bounded_excerpt(project.get('book_rules', ''), 5000)}
+    {rules_by_now(project, index + 1, bounded_excerpt(project.get('book_rules', ''), 5000))}
     【人物状态】
     {render_people(project, scene_text, index + 1, 8000)}
     【人物与读者知情边界】
@@ -453,7 +454,7 @@ def install_audit_routes(ctx: Any) -> None:
                     "threads": thread_agenda,
                     "hooks": render_hooks_for_audit(hooks_due),
                     "rules": "\n".join(
-                        part for part in (str(project.get("book_rules", "")), render_world_rules(project, draft)) if part
+                        part for part in (rules_by_now(project, index + 1), render_world_rules(project, draft)) if part
                     ),
                     "world": render_lore(project, draft, index, block_cap("world", roomy=roomy)),
                     "near": _near_block(project, index, draft) if roomy and craft_setting(project, "near_text", body.config) else "",

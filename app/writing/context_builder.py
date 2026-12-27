@@ -49,6 +49,7 @@ from app.story.story_systems import render_professional_context
 from app.writing.style_engine import render_fingerprint, render_style_context
 from app.story.story_digest import render_story_digest
 from app.story.temporal_context import chapter_context
+from app.story.told_since import rules_by_now, secrets_by_now
 from app.writing.skills import (
     WRITING_SKILL_BOUNDARY,
     activate_writing_skills,
@@ -340,10 +341,11 @@ def _pov_name(project: dict[str, Any], plan: dict[str, Any]) -> str:
 
 def _character_core(
     character: dict[str, Any], current_chapter_number: int | None = None,
-    query: str = "", pov: bool = False, claims: Sequence[str] = (),
+    query: str = "", pov: bool = False, claims: Sequence[str] = (), project: dict[str, Any] | None = None,
 ) -> str:
     name = str(character.get("name", "")).strip()
     secret = str(character.get("secrets", "") or "").strip() if pov else ""
+    told = secrets_by_now(project, current_chapter_number or 0, secret) if secret and project else ""
     ledger = [
         item
         for item in character.get("knowledge_ledger", [])
@@ -367,7 +369,7 @@ def _character_core(
         f"【{name}】｜{character.get('importance', 'supporting')}\n"
         + (f"同一个人的其他叫法：{others}\n" if others else "")
         + f"身份与不可变背景：{character.get('role', '')}；{character.get('description', '')}\n"
-        + (f"只有{name}自己知道的事（可以写进{name}的念头让读者看懂，旁人不知道，也不得说漏）：{secret}\n" if secret else "")
+        + (f"只有{name}自己知道的事（可以写进{name}的念头让读者看懂，旁人不知道，也不得说漏）：{secret}{told}\n" if secret else "")
         + f"人格内核：{character.get('personality', '')}\n"
         f"价值观与底线：{character.get('values', '')}\n"
         f"恐惧/软肋：{character.get('fears', '')}\n"
@@ -377,7 +379,7 @@ def _character_core(
         f"习惯动作：{character.get('mannerisms', '')}\n"
         f"绝不可写偏：{character.get('hard_limits', '')}\n"
         f"关系视角：{character.get('relationships', '')}\n"
-        f"{goal_line(character, current_chapter_number)}\n"
+        f"{goal_line(character, current_chapter_number, project)}\n"
         f"当前状态：{character.get('state', '')}\n"
         f"所在位置：{character.get('location', '')}\n"
         f"开篇/人工维护的知情边界：{character.get('knowledge_baseline', character.get('knowledge', ''))}\n"
@@ -402,7 +404,7 @@ def _character_context(
         if not name or not char.get("active", True):
             continue
         claims = claims_of(project.get("memory", {}), char, current_chapter_number, query)
-        text = _character_core(char, current_chapter_number, query, pov=name == pov_name, claims=claims)
+        text = _character_core(char, current_chapter_number, query, pov=name == pov_name, claims=claims, project=project)
         boost = importance_scores.get(str(char.get("importance", "supporting")), 2.0)
         if name in active_names:
             boost += 20.0
@@ -917,7 +919,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             98,
             required=True,
         ),
-        PromptSection("本书不可违背规则", project.get("book_rules", ""), 99, required=True),
+        PromptSection("本书不可违背规则", rules_by_now(project, current_index + 1), 99, required=True),
         PromptSection("叙事与篇幅契约", _narrative_contract(project, current_index), 98, required=True),
         PromptSection("阶段推进硬门", _stage_progression_guard(project, current_index), 100, required=True),
         PromptSection(
