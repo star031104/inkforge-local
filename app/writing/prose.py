@@ -50,6 +50,30 @@ def _prose_looks_truncated(text: str) -> bool:
     return any(last.count(left) > last.count(right) for left, right in (("“", "”"), ("‘", "’"), ("（", "）"), ("【", "】")))
 
 
+# 他说， before a speech; 你回去跟他说， belongs to the speech itself.
+_HE_SAYS = re.compile(r"[^，。！？!?…你我咱您]{0,14}[说道问答喊叫骂应][，：:]")
+_SPOKEN_TO = re.compile(r"[你我咱您]")
+
+
+def _begun_again(line: str) -> str:
+    """“旧册核完，我叫人来传你。”你回去说，新册我收了。”: a speech closed twice, and opened once.
+
+    What stands between the two marks is spoken on, and the first one goes; or it says who speaks, and
+    the speech behind it gets its beginning back.  Anything else is left to whoever reads the page.
+    """
+    marks = list(re.finditer("[“”]", line))
+    if not marks or marks[0].group() != "“" or line.count("”") != line.count("“") + 1:
+        return line
+    for first, second in zip(marks, marks[1:]):
+        if first.group() == second.group() == "”":
+            between = line[first.end():second.start()]
+            if says := _HE_SAYS.match(between):
+                begins = first.end() + says.end()
+                return line[:begins] + "“" + line[begins:]
+            return line[:first.start()] + line[first.end():] if _SPOKEN_TO.search(between) else line
+    return line
+
+
 def close_quotes(text: str) -> str:
     """Put back the closing mark a finished speech has lost: “你去。“我不去。” is two speeches.
 
@@ -57,6 +81,7 @@ def close_quotes(text: str) -> str:
     """
     lines = re.sub(r"(“[^“”\n]*[。！？!?…—，])(?=“)", r"\1”", str(text or "")).split("\n")
     for place, line in enumerate(lines):
+        line = lines[place] = _begun_again(line)
         marks = [match.start() for match in re.finditer("[“”]", line)]
         if marks and len(marks) % 2 == 0 and line.count("“") != line.count("”") and line[marks[0]] == "“" and line[marks[-1]] == "”":
             pointed = list(line)
