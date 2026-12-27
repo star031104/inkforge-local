@@ -34,7 +34,7 @@ from app.planning.opening import author_block
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
 from app.story.authority_text import render_settled
-from app.story.cast import card_names, named_in, person_meant
+from app.story.cast import card_names, names_of, person_meant
 from app.story.chapter_contract import render_contract
 from app.story.chapter_moves import move_kind
 from app.story.evidence import verify_quote
@@ -52,6 +52,8 @@ LINES, SECOND = ("takes", "asks", "answer", "after"), ("then", "then_asks", "the
 AS_PLANNED = 0.4
 # So much of what he asks stands in what he was stopping the other one with all along.
 ASKED_BEFORE = 0.5
+# So much of the second thing stands in the first answer: it is out already.
+OUT_ALREADY = 0.6
 _WANTS_PROOF = re.compile(r"凭什么[^，。；？]{0,6}[信听]|凭据|凭证|作证|拿什么[^，。；？]{0,4}[担保赔]|谁[来去]?担|担责")
 # Somebody opens his mouth there; whether it is news or a secret is for the model to say.
 _SAYS = re.compile(r"[说讲答]|告诉|开口")
@@ -83,8 +85,8 @@ CONFIDED_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 - what：先出口的是哪一件事，照资料写，30 字以内。计划里他有两件要说（自己是谁，又做过什么），别让他一口气说完：what 只写头一件，另一件写在 then；
 - takes：听的人头一个念头把它当成什么。从他自己过的日子、他懂的事去想；他没见过的，他只会往他见过的上面靠。10 到 40 字；
 - asks：他当场追问这一件的哪一处：他最听不懂的，或者和他自己最要紧的那件事碰上了的。对方说自己不是他以为的那个人，他多半先问原来那个人呢。他先前拿来拦人的话（凭什么信、谁担责、要什么凭据）不算追问，那等于没有听见。写意思，不写台词，10 到 45 字；
-- answer：说的人怎么答这一问：只用听的人懂的东西讲，讲得比他想说的短；资料里没有的、要留到后面的，他照实说不知道，或者只说一半，不编。说到时候长短，换成听的人用的说法，不能算错：一个时辰是两小时，一刻约十五分钟。10 到 45 字；
-- then：答完这一问，跟着说出来的第二件，照资料写，30 字以内；计划里只有一件，then、then_asks、then_answer 都留空；
+- answer：说的人怎么答这一问：只用听的人懂的东西讲，讲得比他想说的短；资料里他这时候已经知道的，照实说，资料里没有的、要留到后面的，他说不知道，或者只说一半，不编。第二件不在这里说出来；第二件要是正好就是这一问的答案，这里写他停住了、没有接上话。说到时候长短，换成听的人用的说法，不能算错：一个时辰是两小时，一刻约十五分钟。10 到 45 字；
+- then：停了一停，他自己接着说出来的第二件，照资料写，30 字以内；计划里只有一件，then、then_asks、then_answer 都留空；
 - then_asks、then_answer：第二件他追问哪一处，说的人怎么答，规矩和 asks、answer 一样；
 - after：从这一刻起，听的人待他哪一样和先前不同，要当场看得见：一个动作，一个叫法，给他或者不再给他的一样东西。他还瞒着别人的，当着别人一切照旧，写明只在没有旁人的时候。10 到 40 字。
 守住：计划写好的结果不改；资料里没有的人、东西、数目不要添，资料里写定的数目和东西的样子不要动；谁还不知道的事，他不能拿来问；后面的章才揭开的事，碰都不碰。
@@ -180,6 +182,9 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
                     f"第 {number} 场的 {key}“{lines[key][:24]}”是他先前就拿来拦人的话，等于没有听见；换成他对刚听见的这件事的一问"
                     for key in ("asks", "then_asks") if key in lines and _asked_before(lines[key], scene, f"{lines['what']}；{lines.get('then', '')}")
                 ]
+                second = _chinese_bigrams(lines.get("then", ""))
+                if second and len(second & _chinese_bigrams(f"{lines['what']}；{lines['answer']}")) >= OUT_ALREADY * len(second):
+                    faults.append(f"第 {number} 场的第二件（{lines['then'][:24]}）前面已经说出来了：换成资料里他还没有说的那一件；没有就把 then、then_asks、then_answer 留空")
         held[:] = rows[:AT_MOST]
         if faults:
             raise ValueError("；".join(faults[:6]))
@@ -203,19 +208,17 @@ def confided_in(plan: dict[str, Any], number: int) -> dict[str, Any]:
 
 
 def others_there(project: dict[str, Any], scene: dict[str, str], row: dict[str, Any]) -> str:
-    """Who else the plan has in that scene, by the names on their cards."""
+    """Who else the plan names in that scene; whether he is there to hear it, it does not say.  一个潮房书手 is not 邬书手."""
     beat = scene_beat(scene)
-    return "、".join(dict.fromkeys(
-        str(item.get("name", "")) for item in project.get("characters", []) or []
-        if isinstance(item, dict) and item.get("name") not in ("", None, row["who"], row["to"]) and named_in(item, beat)
-    ))
+    named = [names_of(item) for item in project.get("characters", []) or [] if isinstance(item, dict)]
+    return "、".join(names[0] for names in named if names and names[0] not in (row["who"], row["to"]) and any(name in beat for name in names))
 
 
 def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") -> tuple[str, ...]:
     """The moves of a scene in which it comes out, the odd ones his who stands in the way: six, and eight where he has two things to say."""
     who, to = row["who"], row["to"]
     held_by_hearer = to in obstacle if (to in obstacle) != (who in obstacle) else who == pov
-    aside = f"。{others}也在，写明他怎么只让{to}一个人听见" if others else ""
+    aside = f"。{others}这时候要是在跟前听得见，先有一件看得见的事把人支开，或者两个人挪到听不见的地方，再开口；不靠一路咬耳朵" if others else ""
     takes = f"{to}先接这件事本身，不许当没听见、转去谈别的：头一个念头是{row['takes']}，追问的是{row['asks']}"
     begun = (
         "拦的人拿计划里“受阻”写的那一样拦住他",
@@ -231,15 +234,18 @@ def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") ->
         )
         if row.get("then"):
             moves = (
-                *moves[:-1], f"{moves[-1]}。跟着才说出第二件（{row['then']}），也只说最短的一句",
+                *moves[:-1], f"{moves[-1]}。停一停，才说出第二件（{row['then']}），也只说最短的一句",
                 f"{to}接这第二件，不转去谈别的，追问的是{row['then_asks']}。这一手最难接", f"{who}答：{row['then_answer']}",
             )
-        return (*moves[:-1], f"{moves[-1]}；计划里的“结果”就是靠说出来的这些来的，“代价”写的那一样也在这时候丢掉")
+        return (
+            *moves[:-1], f"{moves[-1]}；计划里“代价”写的那一样也在这时候丢掉。计划里的“结果”就是靠说出来的这些来的，"
+            f"{to}听完是什么样子、怎么答应的，写在 yields 里，不挤进这一手",
+        )
     said = f"{who}把一直瞒着的事说出了口（{row['what']}），说得最短，不是服了，是再瞒不下去{aside}"
     begun = (*begun, "拦的人加码：换一样凭的，或者不说话先动手", "他拿出真正管用的那一样，拦的人守不住了", said)
     if row.get("then"):
         return (
-            *begun, takes, f"{who}答：{row['answer']}。跟着才说出第二件（{row['then']}），也只说最短的一句",
+            *begun, takes, f"{who}答：{row['answer']}。停一停，才说出第二件（{row['then']}），也只说最短的一句",
             f"{to}接这第二件，追问的是{row['then_asks']}；{who}答：{row['then_answer']}",
         )
     return (*begun, f"{takes}；{who}答：{row['answer']}")
@@ -252,7 +258,7 @@ def confided_note(plan: dict[str, Any], number: int) -> str:
         return ""
     who, to = row["who"], row["to"]
     second = (
-        f"- 答完这一问，{who}才说出第二件：{row['then']}，也说得短；{to}追问：{row['then_asks']}；{who}答：{row['then_answer']}。两件不要一口气说完；\n"
+        f"- 答完停一停，{who}才说出第二件：{row['then']}，也说得短；{to}追问：{row['then_asks']}；{who}答：{row['then_answer']}。两件不要一口气说完；\n"
     ) if row.get("then") else ""
     return (
         f"这一场里{who}把一直瞒着的一件事头一回说给了{to}：{row['what']}。这是读者等了很久的一下，给它留够地方。\n"
@@ -260,7 +266,8 @@ def confided_note(plan: dict[str, Any], number: int) -> str:
         f"- {to}先接这件事本身，再谈别的。头一个念头：{row['takes']}；追问的：{row['asks']}；\n"
         f"- {who}答：{row['answer']}；\n"
         f"{second}"
-        f"- 从这一刻起{to}待{who}有一样和先前不同：{row['after']}。\n"
+        f"- {to}听完，先给一下反应：一个动作、半句话，或者一时没有出声；从这一刻起待{who}有一样和先前不同：{row['after']}；\n"
+        "- 旁边有听不得的人，开口以前先写他离了跟前，说完他再回来；不写成两个人一路咬耳朵。\n"
         "这里写的是意思，话由你来写，不照抄；写成话、停顿和动作，旁白不解释他们心里怎么想。"
     )
 

@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.director.prose import scene_instruction
-from app.planning.confided import ASKS_HIM, CONFIDED_SYSTEM, FIRST_TIME, KNOWN, NEWS, UNSAID, confided_in, confided_note, course_of, own_part, settle_confidences
+from app.planning.confided import ASKS_HIM, CONFIDED_SYSTEM, FIRST_TIME, KNOWN, NEWS, UNSAID, confided_in, confided_note, course_of, others_there, own_part, settle_confidences
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import COURSES, HEARD_SYSTEM, KNOWN_SYSTEM, OUT_WITH_IT, STANDOFF_SYSTEM, contested, settle_rounds
 from app.storage.schema.project import ensure_project_defaults
@@ -106,6 +106,19 @@ def test_half_an_answer_goes_back(answer, fault):
     assert _settled(answer)[0] == [], "and without a better one the scene is written as planned"
 
 
+def test_the_second_thing_is_not_out_with_the_first():
+    early = TOLD | TWO | {"answer": "六年前报晚了的是他，老梁没有回来的也是因为他"}
+    rows, asked = _settled({"scenes": [SPOKEN], "told": [early]}, {"scenes": [SPOKEN], "told": [TOLD | TWO]})
+    assert "第二件（六年前他报晚了，老梁没有回来）前面已经说出来了" in asked[0]["faults"][0] and rows[0]["answer"] == TWO["answer"]
+
+
+def test_only_who_is_named_in_the_scene_can_overhear_it():
+    project = _project()
+    project["characters"].append({"name": "邬书手", "role": "管收页的书手"})
+    assert others_there(project, _scene("孟川说出自己是谁", obstacle="塘丁坐在门槛上，钟四娘不信一个书手"), ROW) == "塘丁", "any clerk is not 邬书手"
+    assert others_there(project, SCENES[1], ROW) == ""
+
+
 def test_the_words_of_the_plan_may_be_put_into_his_mouth():
     assert _settled({"scenes": [SPOKEN | {"quote": "我不是原来的宋九"}], "told": [TOLD]})[0] == [ROW], "说出自己不是原来的宋九"
 
@@ -123,7 +136,7 @@ def test_two_things_do_not_come_out_in_one_breath():
     row = rows[0]
     assert {key: row[key] for key in TWO} == TWO
     hers = course_of(row, SCENES[1]["obstacle"], "孟川", "塘丁")
-    assert len(hers) == 8 and hers[3].endswith("塘丁也在，写明他怎么只让钟四娘一个人听见") and TWO["asks"] in hers[4]
+    assert len(hers) == 8 and "塘丁这时候要是在跟前听得见，先有一件看得见的事把人支开" in hers[3] and TWO["asks"] in hers[4]
     assert TWO["then"] in hers[5] and TWO["then"] not in "".join(hers[:5]) and TWO["then_asks"] in hers[6] and TWO["then_answer"] in hers[7]
     his = course_of({**row, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")
     assert len(his) == 8 and his[6].startswith("钟四娘答") and TWO["then"] in his[6] and TWO["then_asks"] in his[7]
@@ -135,7 +148,7 @@ def test_two_things_do_not_come_out_in_one_breath():
 
 def test_the_one_in_the_way_is_not_to_wave_it_aside():
     hers = course_of(ROW, SCENES[1]["obstacle"], "孟川")
-    assert len(hers) == 6 and "说出了口" in hers[3] and "一个人听见" not in hers[3] and hers[4].startswith("钟四娘先接这件事本身") and TOLD["asks"] in hers[4] and TOLD["answer"] in hers[5]
+    assert len(hers) == 6 and "说出了口" in hers[3] and "支开" not in hers[3] and hers[4].startswith("钟四娘先接这件事本身") and TOLD["asks"] in hers[4] and TOLD["answer"] in hers[5]
     his = course_of({**ROW, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")
     assert his[4].startswith("钟四娘把一直瞒着的事说出了口") and his[5].startswith("孟川先接这件事本身"), "whoever stands in the way has the odd moves"
 
@@ -180,7 +193,7 @@ def test_the_scene_in_which_it_comes_out_is_the_one_to_work_out():
 def test_the_writer_the_critics_and_both_of_them_know_of_it():
     plan = {**deepcopy(PLAN), "confided": [ROW]}
     note = confided_note(plan, 2)
-    assert note in scene_instruction("写", SCENES, 2, plan=plan) and "追问的：老梁叫什么" in note and "从这一刻起钟四娘待孟川" in note
+    assert note in scene_instruction("写", SCENES, 2, plan=plan) and "追问的：老梁叫什么" in note and "钟四娘听完，先给一下反应" in note and "从这一刻起待孟川" in note
     assert confided_note(plan, 1) == "" and confided_in({"confided": None}, 2) == {}
     tasks = [task for task in build_contract({"plan": plan})["tasks"] if task["kind"] == "说破以后"]
     assert len(tasks) == 1 and "钟四娘头一回听孟川说出这件事" in tasks[0]["text"] and tasks[0]["text"] in render_contract({"plan": plan})
