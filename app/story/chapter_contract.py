@@ -11,8 +11,11 @@ import re
 from typing import Any
 
 from app.story.memory import normalize_thread_status
+from app.story.taken_out import KEPT, speaks_of
 
 CORE_KEYS = ("goal", "conflict", "turning_point", "ending_hook")
+# What a task says beside itself when part of it was taken out of the chapter on request.
+LET_GO = "（里面有一处已经照要求删去，见“删去的”那几行：那一处没写到不算缺失，不要补）"
 STATUS_LABELS = {"done": "完成", "partial": "部分完成", "missing": "未完成"}
 # What the checks of a plan noted on it; a line they have corrected still stands there as it was.
 PLAN_NOTES = ("review", "warnings", "fallback", "reminders", "known_before", "told_by", "stands", "weighed")
@@ -90,11 +93,15 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
 
     core = {key: str(first(key) or "").strip() for key in CORE_KEYS}
     core["goal"] = core["goal"] or str(chapter.get("scene_goal", "") or "").strip()
-    tasks: list[dict[str, str]] = []
+    tasks: list[dict[str, Any]] = []
+    gone = _strings(chapter.get("taken_out"), KEPT)
+
+    def let_go(text: str) -> bool:
+        return any(speaks_of(text, passage) for passage in gone)
 
     def task(kind: str, text: str) -> None:
         if text and all(text != item["text"] for item in tasks):
-            tasks.append({"id": f"C{len(tasks) + 1}", "kind": kind, "text": text})
+            tasks.append({"id": f"C{len(tasks) + 1}", "kind": kind, "text": text, **({"let_go": True} if let_go(text) else {})})
 
     task("目标", core["goal"])
     task("读者要知道", "；".join(still_to_learn(route, plan)))
@@ -135,7 +142,8 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
         "forbid": _strings(first("must_avoid"), 8),
         "reserved": _strings(plan.get("reserved"), 4),
         "defer": _strings(plan.get("may_defer"), 3),
-        "remind": _strings(plan.get("reminders"), 2),
+        "remind": [line for line in _strings(plan.get("reminders"), 2) if not let_go(line)],
+        "gone": gone,
     }
 
 
@@ -147,7 +155,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
         lines.append("作者读完这一章以后要求改过的，和下面哪一条对不上，都以这里为准：\n- " + "\n- ".join(asked))
     if contract["tasks"]:
         lines.append("要完成的事（评审会逐项核对）：")
-        lines.extend(f"{item['id']} {item['kind']}：{item['text']}" for item in contract["tasks"])
+        lines.extend(f"{item['id']} {item['kind']}：{item['text']}{LET_GO if item.get('let_go') else ''}" for item in contract["tasks"])
     if contract["conflict"]:
         lines.append(f"主要阻力：{contract['conflict']}")
     if contract["stake"]:
@@ -163,6 +171,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
         ("unsaid", "什么话不能当着谁说（心里可以清楚，嘴上说出来就是说漏了）"),
         ("forbid", "本章不能发生"),
         ("reserved", "后面的章才发生，本章不能提前写到（人物身上带着相关的东西，也还没有发现）"),
+        ("gone", "读完以后照要求从这一章删去的（没写到不算缺失，也不要换个地方补回来）"),
         ("defer", "可以留到后面（没写到不算缺失）"),
         ("remind", "读者快忘了的事，合适时用一个动作、一样东西或一个念头带到（不解释设定；没写到不算缺失）"),
     ):
@@ -197,9 +206,9 @@ def contract_report(chapter: dict[str, Any], statuses: Any) -> list[dict[str, An
 
 
 def unfinished_items(report: Any) -> list[str]:
-    """Revision instructions for contract items that are not done."""
+    """Revision instructions for contract items that are not done, but for what was taken out on purpose."""
     return [
         f"{item.get('kind', '')}“{item.get('text', '')}”{STATUS_LABELS[item['status']]}，请在正文里写出来"
         for item in (report if isinstance(report, list) else [])
-        if isinstance(item, dict) and item.get("status") in {"partial", "missing"}
+        if isinstance(item, dict) and item.get("status") in {"partial", "missing"} and not item.get("let_go")
     ]

@@ -398,6 +398,7 @@ def test_a_task_for_several_chapters_stands_on_the_list_of_each():
 
 def _refine(
     tmp_path, readers, *, source: str = "整卷回顾", instruction: str = "", score=None, approved: bool = True, chosen: bool = False,
+    entry: dict | None = None,
 ):
     """``(the chapter, its entry on the list, what was said, the drafts that were judged with their contracts)``."""
     store = ProjectStore(tmp_path / "list.db")
@@ -407,7 +408,7 @@ def _refine(
     if approved:
         lock_chapter(chapter, actor="test", audit={"score": 94, "verdict": "pass"}, contract_scan={})
     if source:
-        enqueue_repair(project, chapter, {**ASKS, "category": source}, source=source)
+        enqueue_repair(project, chapter, entry or {**ASKS, "category": source}, source=source)
     project = store.save(project["id"], project, reason="seed")
     task = store.create_director_task(project["id"], {
         "phase": "refinement", "task_type": "refinement", "refinement_targets": ["c1"], "refine_index": 0, "quality_debts": [],

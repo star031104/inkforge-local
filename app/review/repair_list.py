@@ -24,7 +24,8 @@ Then the chapter is judged like any other, and when it no longer passes because
 of what was asked for, it stays as it was.
 
 What the author noted while reading goes before the plan of the chapter, so it
-is written into the contract that everybody who works on the chapter reads.
+is written into the contract that everybody who works on the chapter reads, and
+so is what was taken out, whoever asked for it (``app.story.taken_out``).
 """
 from __future__ import annotations
 
@@ -44,6 +45,7 @@ from app.review.editorial_workflow import ON_PURPOSE, READER
 from app.review.side_by_side import MOST as AFTERTHOUGHTS
 from app.review.side_by_side import not_asked_for, said_twice
 from app.story.evidence import split_draft_units, verify_quote
+from app.story.taken_out import came_back, what_left
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -66,6 +68,7 @@ SHOWN = 1200
 DONE, HALF, NOT_DONE = "做到了", "做了一半", "没做到"
 GONE = "已删"
 UNCHECKED = "改过了，没有核对成"
+BACK_AGAIN = "后来的改动又改回去了"
 SPOILED = "照要求改到了，可是改完"
 # An editor who has nothing to do here says so in his own words.
 _NOT_HERE = re.compile(r"本章不用[动改]|(?:本章|这一章)[^。；]{0,12}(?:保留|不用[动改]|不动|没有要[动改])")
@@ -153,6 +156,11 @@ class Carried:
     def notes(self) -> list[str]:
         """What the author asked for and got, in his words."""
         return [str(item["message"]) for item in self.done if item.get("source") in BY_THE_AUTHOR and item.get("now")]
+
+    @property
+    def taken_out(self) -> list[str]:
+        """What the chapter tells nowhere any more, because somebody asked for it."""
+        return [passage for item in self.done if item.get("now") == GONE and (passage := what_left(item["was"], self.draft))]
 
 
 def _packed(text: Any) -> str:
@@ -527,19 +535,23 @@ async def carry_out(
 
 
 def kept_until_the_end(carried: Carried, final: str) -> Carried:
-    """The same, for the text the chapter ended up with: a later correction may have put the old words back."""
+    """The same, for the text the chapter ended up with: a later correction may have put the old words back, or their matter."""
     text = _packed(final)
 
-    def stands(item: dict[str, Any]) -> bool:
+    def undone(item: dict[str, Any]) -> str:
         if not item.get("now"):
-            return True
+            return ""
         if item["now"] == GONE:
-            return not all(_packed(old) in text for old in item["was"])
-        return _packed(item["now"]).strip("“”「」") in text or not any(_packed(old) in text for old in item["was"])
+            if all(_packed(old) in text for old in item["was"]):
+                return BACK_AGAIN
+            elsewhere = came_back(item["was"], carried.draft, final)
+            return f"原处删了，后来的改动又在别处写了一遍：“{elsewhere[:AROUND]}”" if elsewhere else ""
+        stands = _packed(item["now"]).strip("“”「」") in text or not any(_packed(old) in text for old in item["was"])
+        return "" if stands else BACK_AGAIN
 
+    found = [(item, undone(item)) for item in carried.done]
     return Carried(
-        final, [item for item in carried.done if stands(item)],
-        [*carried.left, *({**item, "why": "后来的改动又改回去了"} for item in carried.done if not stands(item))],
+        final, [item for item, why in found if not why], [*carried.left, *({**item, "why": why} for item, why in found if why)],
     )
 
 

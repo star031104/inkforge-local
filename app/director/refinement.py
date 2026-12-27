@@ -44,6 +44,7 @@ from app.review.audit_votes import voted_audit
 from app.story.chapter_contract import render_contract, unfinished_items
 from app.story.lead_names import one_man_line
 from app.story.standing_errors import note_standing_errors
+from app.story.taken_out import KEPT
 from app.writing.craft_settings import craft_setting
 from app.director.draft_choice import (
     average_audit_score,
@@ -157,8 +158,8 @@ def install(ctx: DirectorContext) -> None:
     ) -> tuple[dict[str, Any], Carried]:
         """The chapter with its repair list done, before anybody judges it.
 
-        What the author asked for stands in the contract from here on, or the
-        next critic wants the scene back that the author had taken out.
+        What the author asked for stands in the contract from here on, and what
+        was taken out, or the next critic wants back what somebody had cut.
         """
         items = asked_for(project, str(chapter.get("id", "")), str(task["config"].get("instruction", "")))
         if not items:
@@ -169,6 +170,8 @@ def install(ctx: DirectorContext) -> None:
         )
         if carried.notes:
             chapter["asked_for"] = [*chapter.get("asked_for", []), *(note[:200] for note in carried.notes)][-KEPT_NOTES:]
+        if carried.taken_out:
+            chapter["taken_out"] = [*chapter.get("taken_out", []), *carried.taken_out][-KEPT:]
         return _save_director_task(task, *list_event(index + 1, carried)), carried
 
     async def _remember(
@@ -300,7 +303,7 @@ def install(ctx: DirectorContext) -> None:
                 else:
                     target_chars = max(300, min(5000, original_chars))
                 task["config"]["target_words"] = target_chars
-                approved, noted = _is_locked_text(chapter), list(chapter.get("asked_for", []))
+                approved, noted = _is_locked_text(chapter), {key: list(chapter.get(key, [])) for key in ("asked_for", "taken_out")}
                 task, carried = await _do_what_was_asked(task, project, chapter, chapter_index, original)
                 draft = carried.draft
                 best_draft = original
@@ -576,7 +579,7 @@ def install(ctx: DirectorContext) -> None:
                 elif approved and carried.asked and draft.strip() != original:
                     # It had passed as it stood, and with what was asked for it no longer does.
                     why = failure_summary([*audit_failure_reasons(audit, contract_result, int(config["quality_threshold"])), *gate_failures])
-                    chapter["asked_for"] = noted
+                    chapter.update(noted)
                     tick_off(project, carried, nothing_kept=f"照着改了以后审校没有过：{why}")
                     project = store.save(project["id"], project, reason=f"auto-refine-chapter-{chapter_index + 1}-stays")
                     task = _save_director_task(
