@@ -98,6 +98,27 @@ def test_what_an_earlier_chapter_told_is_not_taught_again():
     assert known_before(project, 3, lesson) == []
 
 
+def test_a_lesson_is_known_only_with_whoever_it_names():
+    """另半块宇十七牌是废闸闸官半牌，收存人韩敬斋 was 已经知道 four chapters early: without the name three letters were left, too few to look for."""
+    project, lesson = _project(3), "那半块旧牌是废闸的牌子，收存人韩敬斋"
+    project["characters"].append({"name": "韩敬斋", "aliases": ["韩通判"]})
+    project["chapters"][0]["content"] = "“那半块旧牌，是废闸的牌子。”塘丁说，“牌账挂在值房。”"
+    assert known_before(project, 3, lesson) == []
+    project["chapters"][1]["content"] = "塘丁压低了声音。\n\n“那半块旧牌是废闸的牌子，收存的人是韩通判。”"
+    assert known_before(project, 3, lesson) == [(lesson, 2)], "under any of his names"
+    # The lead is 他 in the narration, and is not asked for by name.
+    assert known_before(project, 3, "孟川六年前想再核一遍读数，晚报二十分钟") == []
+    project["chapters"][2]["content"] = TOLD_ONCE
+    assert known_before(project, 3, "孟川六年前想再核一遍读数，晚报二十分钟") == [("孟川六年前想再核一遍读数，晚报二十分钟", 3)]
+
+
+def test_a_chapter_that_is_not_written_yet_has_told_nothing():
+    """Whoever plans chapter four by hand before chapter three is written got an error."""
+    project = _project(3)
+    project["chapters"][0]["content"], project["chapters"][1]["content"] = "", TOLD_ONCE
+    assert known_before(project, 3, PAST) == [(PAST, 2)]
+
+
 # -- how a chapter closes ------------------------------------------------------------
 
 def _closing(*endings: str, days: tuple[str, ...] = ("五月初七", "五月初九", "五月十二", "五月十五")) -> dict:

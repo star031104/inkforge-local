@@ -24,7 +24,7 @@ from app.planning.standoff import is_contested
 from app.planning.validation import _chinese_bigrams
 from app.story.anchors import anchor_today, lead_past, reader_anchors, shows_side, side_given, speaks_of, touches
 from app.story.calendar import days_between, find_dates, parse_story_dates
-from app.story.cast import cast_names, names_of, on_stage
+from app.story.cast import card_names, cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
 from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
@@ -100,15 +100,32 @@ def known_before(project: dict[str, Any], index: int, lesson: Any) -> list[tuple
     Every route is laid out before the first line is written.  The first
     chapter told of the twenty minutes that cost a man his life; the second
     was still to teach the reader just that, and told it again word for word.
+
+    Every clause has to stand there, a short one as well, and with whoever it
+    names.  Of 另半块宇十七牌是废闸闸官半牌，收存人韩敬斋 only the first half was
+    looked for, because without the name the second is three letters long: the
+    chapter that finds out who has kept it was told that its reader knew.
     """
-    names, rows = _longest_first(project), []
+    names, cards, rows = _longest_first(project), card_names(project), []
+    lead = next(iter(names_of(lead_of(project))), "")
+
+    def people(text: str) -> set[str]:
+        low = text.casefold()
+        return {name for alias, name in cards.items() if alias in low}
+
+    def asked(clause: str) -> tuple[set[str], set[str]]:
+        pairs = _pairs(clause, names)
+        # The narration calls the lead 他 for pages on end; nobody else is meant when he is not named.
+        return pairs if len(pairs) >= FEWEST_PAIRS else {pair for pair in pairs if not _LITTLE.search(pair)}, people(clause) - {lead}
+
     for part in still_to_learn({"reader_learns": lesson}, None):
-        if not (clauses := _clauses(part, names)):
+        if not _clauses(part, names):
             continue
+        clauses = [asked(clause) for clause in _BRACKETS.sub("", part).split("，")]
         for number, chapter in enumerate(project.get("chapters", [])[:index], start=1):
             pages = [line for line in str(chapter.get("content", "") or "").split("\n") if line.strip()]
-            near = [_pairs(line + after, names) for line, after in zip(pages, [*pages[1:], ""], strict=True)]
-            if any(all(len(clause & words) >= KNOWN * len(clause) for clause in clauses) for words in near):
+            beside = [line + after for line, after in zip(pages, [*pages[1:], ""], strict=False)]
+            if any(all(who <= people(text) and len(words & _pairs(text, names)) >= KNOWN * len(words) for words, who in clauses) for text in beside):
                 rows.append((part, number))
                 break
     return rows
