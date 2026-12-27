@@ -6,52 +6,53 @@ list every chapter is given, and the lists are short: with six such copies the
 last three chapters of a book were no longer told of the debt, nor of the roll
 nobody had opened.
 
-So the open questions are laid side by side, and of each it is asked which
-earlier one it repeats.  Whatever speaks of the same people looks the same at
-first sight, and a question folded away by mistake is never answered.  Every
-pair named is therefore put once more: with the one answered, what is still
-missing for the other.  Only where that is nothing do the two become one.
-What the author asked is never folded away.
+Which questions are near each other the program can tell, so it picks the pairs.
+Asked which earlier one a question repeats, the model named others every time;
+asked what one still lacks once the other is answered, it copied the question
+out.  So it writes down what the reader waits for in either and picks one of
+three words, three times over where that costs no time, and two of the three
+have to agree.  Nothing gets lost in a fold: what the copy wanted answered goes
+along with it.  What the author asked is never folded away.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterable
+from functools import partial
+from itertools import combinations
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.llm.together import all_answers, is_roomy
+from app.story.cast import names_of
 from app.story.memory import normalize_thread_status
 from app.story.thread_ledger import fold_thread, open_threads
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
-MOST_ROWS, MOST_PAIRS = 40, 12
+ONE, NEXT, TWO = "一件事", "一前一后", "两件事"
+MOST_ROWS, MOST_PAIRS, MOST_KEPT = 40, 12, 300
+# So much of one question stands in the other: worth asking about.
+NEAR = 0.15
+# So much, and it wants nothing else.
+WANTS_THE_SAME = 0.8
+READINGS = 3
+_SAYS_NOTHING = re.compile(r"为何|为什么|回答|是否|如何|会不会|什么|怎么|究竟|到底|\W+")
 _TEXT, _NUMBER = {"type": "string"}, {"type": "integer"}
-SAME_SCHEMA = object_schema({"rows": {"type": "array", "items": object_schema({"n": _NUMBER, "same": _NUMBER}, ["n", "same"])}}, ["rows"])
-LEFT_SCHEMA = object_schema(
-    {"pairs": {"type": "array", "items": object_schema({"pair": _NUMBER, "second_lacks": _TEXT, "first_lacks": _TEXT}, ["pair", "second_lacks", "first_lacks"])}},
-    ["pairs"],
-)
-NOTHING = "不缺"
-_LACKS_NOTHING = re.compile(r"(?:一样也|都)?不缺了?|没有|无")
+SAME_SCHEMA = object_schema({"pairs": {"type": "array", "items": object_schema(
+    {"pair": _NUMBER, "first": _TEXT, "second": _TEXT, "kind": {"type": "string", "enum": [ONE, NEXT, TWO]}}, ["pair", "first", "second", "kind"],
+)}}, ["pairs"])
 _SYSTEM = "你是长篇小说的连续性编辑，管着一本书里所有还没有答案的问题。只依据给出的文字判断，只输出严格 JSON。"
 
-SAME_TASK = """下面是这本书记着的、还没有答案的问题，先记的在前，编了号：
-{rows}
-
-同一件事换了个说法，有时会记成两条。要看的是第 {numbers} 条，一条一条看：它问的，和另外哪一条是不是同一件事？
-那一条有了答案，这一条也就跟着有了答案，才算同一件事。人一样、东西一样、前后有牵连，各要各的答案，不算。
-要看的每一条都写一行：n 是它的号，same 是那一条的号，没有就写 0。
-只返回 JSON：{{"rows":[{{"n":2,"same":0}}]}}"""
-
-LEFT_TASK = """下面每一对是同一本书里记着的两个问题，也许是一件事记了两遍：
+SAME_TASK = """下面每一对是同一本书里记着的两个问题，都还没有答案。一件事换了个说法，有时会被记成两条。{names}
 {pairs}
 
-每一对写两样：
-- second_lacks：读者只知道了甲的答案，乙问的还有哪一样他不知道；一样也不缺，只写“{nothing}”两个字；
-- first_lacks：反过来，读者只知道了乙的答案，甲问的还有哪一样他不知道；一样也不缺，只写“{nothing}”两个字。
-每一样不超过 30 字。
-只返回 JSON：{{"pairs":[{{"pair":1,"second_lacks":"","first_lacks":""}}]}}"""
+一对一对看。先写 first、second：甲、乙两问，读者往后读，各在等哪一样东西，各写 8 到 25 字。再从三个里选一个写进 kind：
+- “{one}”：等的是同一样东西，或者一问只是另一问里的一部分。把其中一问答清楚，另一问也就跟着清楚了；
+- “{next}”：等的是两样，一样有了结果，才轮得到另一样；
+- “{two}”：人一样、东西一样、前后有牵连，等的却是两个答案。
+每一对都要答。只返回 JSON：{{"pairs":[{{"pair":1,"first":"","second":"","kind":"{two}"}}]}}"""
 
 
 def _asks(thread: dict[str, Any]) -> str:
@@ -60,74 +61,90 @@ def _asks(thread: dict[str, Any]) -> str:
     return title + (f"（要答上：{payoff[:80]}）" if payoff and payoff != title else "") + (f"（写到：{latest}）" if latest else "")
 
 
-async def _pairs(
-    threads: list[dict[str, Any]], numbers: list[int], completion: Completion, settings: dict[str, Any]
-) -> list[tuple[int, int]]:
-    """``(earlier, later)`` places of the questions that seem to be one; ``numbers`` are the ones not looked at before."""
-    def validate(answer: dict[str, Any]) -> None:
-        named = {row.get("n") for row in answer.get("rows") or [] if isinstance(row, dict)}
-        if missing := [number for number in numbers if number not in named]:
-            raise ValueError(f"第 {'、'.join(map(str, missing[:8]))} 条没有写")
+def _words(text: str, names: Iterable[str]) -> set[str]:
+    """What it is about, without the people who are in every question of the book."""
+    for name in names:
+        text = text.replace(name, " ")
+    return {part[at:at + 2] for part in _SAYS_NOTHING.split(text) for at in range(len(part) - 1)}
 
-    listed = "\n".join(f"{number}. {_asks(thread)}" for number, thread in enumerate(threads, start=1))
-    answer, _warnings = await completion(
-        settings, [
-            {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": SAME_TASK.format(rows=listed, numbers="、".join(map(str, numbers)))},
-        ],
-        temperature=0.1, max_tokens=1400, timeout_seconds=120, workload="extraction", schema=SAME_SCHEMA, validate=validate,
-    )
-    found = {
-        tuple(sorted((row["n"], row["same"]))) for row in answer.get("rows") or []
-        if isinstance(row, dict) and row.get("n") in numbers and row.get("same") in range(1, len(threads) + 1) and row["same"] != row["n"]
+
+def _share(one: set[str], other: set[str]) -> float:
+    return len(one & other) / min(len(one), len(other)) if one and other else 0.0
+
+
+def _near(threads: list[dict[str, Any]], names: list[str]) -> list[tuple[int, int]]:
+    """Places of the questions that may be one, the nearest first."""
+    asked = [_words(f"{thread.get('title') or ''}。{thread.get('expected_payoff') or ''}", names) for thread in threads]
+    told = [asked[place] | _words(str(thread.get("latest") or ""), names) for place, thread in enumerate(threads)]
+    near = {
+        pair: max(_share(asked[pair[0]], asked[pair[1]]), _share(told[pair[0]], told[pair[1]])) for pair in combinations(range(len(threads)), 2)
+        if any(threads[place].get("source") != "author" for place in pair)
     }
-    # What the author asked stays as he asked it, even next to another question of his.
-    return [(first - 1, second - 1) for first, second in sorted(found) if threads[second - 1].get("source") != "author"][:MOST_PAIRS]
+    return sorted((pair for pair, share in near.items() if share >= NEAR), key=lambda pair: -near[pair])
 
 
-async def _left(
-    pairs: list[tuple[dict[str, Any], dict[str, Any]]], completion: Completion, settings: dict[str, Any]
-) -> dict[int, tuple[str, str]]:
-    """``{pair: (what the second still lacks, what the first still lacks)}``."""
+def _wanted(kept: dict[str, Any], gone: dict[str, Any], names: list[str]) -> str:
+    """What is to be answered now that both are one."""
+    first, second = (str(item.get("expected_payoff") or item.get("title") or "").strip().rstrip("。；？") for item in (kept, gone))
+    if _share(_words(first, names), _words(second, names)) >= WANTS_THE_SAME:
+        return max(first, second, key=len)
+    return "；".join(part for part in (first, second) if part)[:400]
+
+
+async def _reading(
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]], known_as: str, completion: Completion, settings: dict[str, Any]
+) -> dict[int, str]:
+    """``{pair: one of the three words}``; nothing where no answer came."""
     def validate(answer: dict[str, Any]) -> None:
-        named = {row.get("pair") for row in answer.get("pairs") or [] if isinstance(row, dict)}
+        named = {row.get("pair") for row in answer.get("pairs") or [] if isinstance(row, dict) and row.get("kind") in (ONE, NEXT, TWO)}
         if missing := [number for number in range(1, len(pairs) + 1) if number not in named]:
-            raise ValueError(f"第 {'、'.join(map(str, missing))} 对没有写")
+            raise ValueError(f"第 {'、'.join(map(str, missing))} 对没有答")
 
     listed = "\n".join(f"第 {number} 对\n甲：{_asks(first)}\n乙：{_asks(second)}" for number, (first, second) in enumerate(pairs, start=1))
-    answer, _warnings = await completion(
-        settings, [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": LEFT_TASK.format(pairs=listed, nothing=NOTHING)}],
-        temperature=0.1, max_tokens=1400, timeout_seconds=120, workload="extraction", schema=LEFT_SCHEMA, validate=validate,
-    )
-    return {
-        row["pair"]: tuple(str(row.get(key) or "").strip().strip("。") for key in ("second_lacks", "first_lacks"))
-        for row in answer.get("pairs") or [] if isinstance(row, dict)
-    }
+    try:
+        answer, _warnings = await completion(
+            settings, [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": SAME_TASK.format(
+                names=known_as, pairs=listed, one=ONE, next=NEXT, two=TWO,
+            )}],
+            temperature=0.3, max_tokens=300 + 130 * len(pairs), timeout_seconds=120, workload="extraction", schema=SAME_SCHEMA, validate=validate,
+        )
+    except Exception:  # noqa: BLE001 - the others may have answered, and a question kept twice is no fault
+        return {}
+    return {row["pair"]: row["kind"] for row in answer.get("pairs") or [] if isinstance(row, dict) and isinstance(row.get("pair"), int)}
 
 
 async def fold_same_questions(project: dict[str, Any], completion: Completion) -> list[tuple[str, str]]:
     """Make one row of every question that is kept twice, in place; ``[(title that went, title that stayed)]``."""
-    memory = project.get("memory", {})
+    memory, settings = project.get("memory", {}), project.get("settings", {})
     threads = sorted(open_threads(memory.get("plot_threads", [])), key=lambda item: int(item.get("created_chapter_number", 0) or 0))[-MOST_ROWS:]
-    compared = set(memory.get("questions_compared") or [])
-    numbers = [number for number, thread in enumerate(threads, start=1) if thread.get("id") not in compared and thread.get("source") != "author"]
-    if len(threads) < 2 or not numbers:
+    called = [names_of(item) for item in project.get("characters") or [] if isinstance(item, dict)]
+    names = sorted({name for row in called for name in row if name}, key=len, reverse=True)
+    apart = {tuple(pair) for pair in memory.get("questions_told_apart") or [] if isinstance(pair, (list, tuple))}
+    pairs = [
+        (threads[one], threads[other]) for one, other in _near(threads, names)
+        if (threads[one].get("id"), threads[other].get("id")) not in apart
+    ][:MOST_PAIRS]
+    if not pairs:
         return []
-    settings, folded = project.get("settings", {}), []
-    pairs = await _pairs(threads, numbers, completion, settings)
-    left = await _left([(threads[first], threads[second]) for first, second in pairs], completion, settings) if pairs else {}
-    for number, (first, second) in enumerate(pairs, start=1):
-        second_lacks, first_lacks = left.get(number, ("", ""))
-        contained = [bool(_LACKS_NOTHING.fullmatch(lacks)) for lacks in (second_lacks, first_lacks)]
-        kept, gone = threads[first], threads[second]
+    text = "".join(_asks(thread) for pair in pairs for thread in pair)
+    known_as = "".join(f"{'、'.join(row)}是同一个人。" for row in called if sum(name in text for name in row) > 1)
+    count = READINGS if is_roomy(settings) else 1
+    readings = await all_answers(settings, [partial(_reading, pairs, known_as, completion, settings)] * count)
+    folded: list[tuple[str, str]] = []
+    for number, (kept, gone) in enumerate(pairs, start=1):
+        said = Counter(reading[number] for reading in readings if number in reading)
+        if said[ONE] <= count // 2:
+            if said.total() > count // 2:
+                apart.add((kept.get("id"), gone.get("id")))
+            continue
+        kept, gone = (gone, kept) if gone.get("source") == "author" else (kept, gone)
         while kept.get("merged_into"):
             kept = next(item for item in threads if item.get("id") == kept["merged_into"])
-        if not any(contained) or kept is gone or normalize_thread_status(gone.get("status")) == "closed":
+        if kept is gone or normalize_thread_status(gone.get("status")) == "closed":
             continue
+        wanted = _wanted(kept, gone, names)
         fold_thread(kept, gone)
-        if second_lacks and not contained[0]:
-            # The later one asked for more: that is still to be answered.
-            kept["expected_payoff"] = f"{str(kept.get('expected_payoff') or kept.get('title') or '').rstrip('。')}；{second_lacks}"[:400]
+        kept["expected_payoff"] = wanted
         folded.append((str(gone.get("title", "")), str(kept.get("title", ""))))
-    memory["questions_compared"] = [thread.get("id") for thread in open_threads(threads)]
+    memory["questions_told_apart"] = [list(pair) for pair in sorted(apart, key=str)][-MOST_KEPT:]
     return folded

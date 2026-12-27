@@ -321,7 +321,7 @@ async def tell_apart(project: dict[str, Any], index: int, plan: dict[str, Any], 
             project.get("settings", {}),
             [
                 {"role": "system", "content": THINGS_SYSTEM},
-                {"role": "user", "content": f"{render_settled(project, listed, index, scale=0.6)}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}"},
+                {"role": "user", "content": f"{render_settled(project, listed, index)}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}"},
             ],
             temperature=0.3, max_tokens=4000, timeout_seconds=180, workload="planning", schema=THINGS_SCHEMA, validate=validate,
         )
@@ -468,7 +468,7 @@ async def _put_right(project: dict[str, Any], index: int, plan: dict[str, Any], 
             [
                 {"role": "system", "content": PUT_RIGHT_SYSTEM},
                 {"role": "user", "content": "\n\n".join([
-                    _setting_out(mix), render_settled(project, listed, index, scale=0.6), f"【整份计划】\n{listed}", f"【要改的几处】\n{offered}",
+                    _setting_out(mix), render_settled(project, listed, index), f"【整份计划】\n{listed}", f"【要改的几处】\n{offered}",
                 ])},
             ],
             temperature=0.3, max_tokens=3000, timeout_seconds=240, workload="planning", schema=PUT_RIGHT_SCHEMA, validate=validate, think=PLAN,

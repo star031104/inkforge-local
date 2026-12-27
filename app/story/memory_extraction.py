@@ -386,7 +386,8 @@ async def extract_staged_memory(
                     max_tokens=stage.max_tokens,
                     timeout_seconds=call_timeout,
                     validate=_stage_validator(stage),
-                    token_ceiling=stage.max_tokens + 300,
+                    # A list that did not fit gets room for all of it: made to fit, it loses what moved least.
+                    token_ceiling=stage.max_tokens * 2,
                     workload="extraction",
                     schema=memory_stage_schema(stage.fields),
                 )

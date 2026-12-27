@@ -37,6 +37,15 @@ def test_a_visit_from_morning_to_night_is_noticed():
     assert long_stay(_project(), _scenes(*SPREAD)) == ("陈娘子", 1, 3)
     message = next(item["message"] for item in review_plan(_project(), 0, {"scenes": _scenes(*SPREAD), "key_choice": "说出瞒过的事"}, 2500) if item["kind"] == ALL_DAY)
     assert "第 1 场（三月初五清早）" in message and "第 3 场（三月初五入夜）" in message and "1.when" in message
+    assert message.endswith("opening_beat 一并改"), "nothing else speaks of an hour"
+
+
+def test_the_lines_that_speak_of_the_old_hour_are_named():
+    """Moved to the afternoon, she still went home 当夜."""
+    scenes = _scenes(*SPREAD)
+    scenes[1]["obstacle"], scenes[2]["tells"] = "陈娘子等到晌午，不信纸上的数", "读者知道陈娘子当夜回了河边，三笔要在午时以前对完"
+    message = next(item["message"] for item in review_plan(_project(), 0, {"scenes": scenes, "key_choice": "说出瞒过的事"}, 2500) if item["kind"] == ALL_DAY)
+    assert message.endswith("；2.obstacle 的“晌午”、3.tells 的“当夜”，和新定的时候对不上的也一并改")
 
 
 def test_scenes_that_follow_at_once_or_soon_are_one_visit_already():

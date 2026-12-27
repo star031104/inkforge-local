@@ -271,7 +271,7 @@ async def check_plan_facts(
     settings = project.get("settings", {})
     settled = "\n".join(part for part in (
         author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700),
-        render_settled(project, listed, index, scale=0.55 if is_local_endpoint(settings) else 1.0),
+        render_settled(project, listed, index),
     ) if part)
     if slips:
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)

@@ -45,6 +45,7 @@ DEPENDENCY_NAMES = {
     "director_card_answers": "director_card_answers",
     "director_voices": "director_voices",
     "director_old_days": "director_old_days",
+    "director_learned": "director_learned",
     "director_agree_volumes": "director_agree_volumes",
     "director_question_plan": "director_question_plan",
     "director_seed_brief": "director_seed_brief",

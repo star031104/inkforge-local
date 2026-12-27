@@ -40,7 +40,7 @@ from app.planning.rolling_replan import rolling_replan
 from app.planning.route_validation import guarded_outcomes, volume_beat
 from app.review.focused_critics import block_cap
 from app.storage.schema.project import ensure_project_defaults
-from app.story.authority_text import render_people
+from app.story.authority_text import NOT_NAMED, SHORT_OF_ROOM, render_people
 from app.story.calendar import countdown_lines, days_between, parse_story_dates, runs_backwards
 from app.story.epistemics import pick_ledger
 
@@ -383,6 +383,38 @@ def test_people_of_the_chapter_come_first_and_whole():
     assert text.index("【宋九】") < text.index("【钟四娘】") < text.index("路人0号") and "不识字。" in text and "他是孟川" in text
     assert "已经离开" not in text and "来自后面的第 9 章" in text and len(text) <= 1500
     assert "他是孟川" not in render_people(project, "钟四娘拦住宋九", 5, 1500)
+
+
+def test_nobody_in_the_scene_loses_his_card_and_who_has_least_to_do_gets_the_short_one():
+    """She was told who he is, and the step that worked out how she takes it had the guard's card and not hers."""
+    def person(name: str, **extra) -> dict:
+        return {
+            "id": name, "name": name, "role": "塘上的人", "description": f"{name}在塘上过了二十年，识得水。" * 14, "voice": f"{name}说话短",
+            "personality": f"{name}不肯轻信", "goal": f"{name}要守住塘", "secrets": f"{name}藏着一页纸",
+            "knowledge_ledger": [{"text": f"{name}听说过第{number}件事" * 3, "chapter_number": number} for number in (1, 2, 3)], **extra,
+        }
+
+    project = ensure_project_defaults({"id": "p", "title": "书", "characters": [
+        person("宋九"), person("闸官"), person("塘丁"), person("钟四娘"), person("路人"),
+    ]})
+    scene = "塘丁坐在门槛上，闸官走了。钟四娘拦住宋九，钟四娘问他，钟四娘不信，塘丁探头看"
+
+    def cards(limit: int) -> dict[str, str]:
+        text = render_people(project, scene, 5, limit, secrets=True)
+        assert len(text) <= limit
+        return {part[1:].split("】")[0]: part for part in text.split("\n\n") if part.startswith("【")} | {"": text}
+
+    whole = cards(9000)
+    assert list(whole)[:4] == ["宋九", "钟四娘", "塘丁", "闸官"] and all("后来得知" in whole[name] for name in list(whole)[:4])
+    tight = cards(1450)
+    assert list(tight)[:4] == ["宋九", "钟四娘", "塘丁", "闸官"], "nobody the scene names is left out"
+    assert "后来得知" in tight["宋九"] and "后来得知" in tight["钟四娘"] and "后来得知" not in tight["闸官"]
+    for kept in ("闸官说话短", "闸官不肯轻信", "闸官要守住塘", "闸官藏着一页纸"):
+        assert kept in tight["闸官"], kept
+    assert "识得水\n" in tight["闸官"], "cut where a clause ends"
+    narrow = cards(900)[""]
+    short, absent = narrow.index(SHORT_OF_ROOM), narrow.find(NOT_NAMED)
+    assert short < narrow.index("- 闸官：塘上的人") and (absent < 0 or narrow.index("- 闸官：塘上的人") < absent), "he is in the chapter"
 
 
 def test_knowledge_is_picked_by_the_scene_and_the_latest():

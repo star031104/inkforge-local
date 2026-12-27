@@ -134,6 +134,7 @@ def install(ctx: DirectorContext) -> None:
     _director_settle_scales = ctx._director_settle_scales
     director_read_routes = ctx.director_read_routes
     director_old_days = ctx.director_old_days
+    director_learned = ctx.director_learned
     _director_chapter_memory = ctx._director_chapter_memory
     _director_generate_prose = ctx._director_generate_prose
     _director_initial_draft = ctx._director_initial_draft
@@ -391,6 +392,17 @@ def install(ctx: DirectorContext) -> None:
         _save_director_task(task)
         return project
 
+    async def _look_up_learned(task: dict[str, Any], project: dict[str, Any], config: dict[str, Any], index: int) -> dict[str, Any]:
+        """The book with what everybody has found out by now written on his card, so that nobody speaks of what he has not been told."""
+        if not index or not craft_setting(project, "plan_facts", config):
+            return project
+        characters, notes = await director_learned(project, index)
+        if characters == project.get("characters"):
+            return project
+        for note in notes:
+            _director_event(task, note, "success")
+        return store.save(project["id"], {**project, "characters": characters}, reason=f"director-chapter-{index + 1}-learned")
+
     async def _plan_chapter(task: dict[str, Any], project: dict[str, Any], config: dict[str, Any], index: int) -> dict[str, Any]:
         """The book with the detailed plan of the chapter that is to be written next."""
         chapter = project["chapters"][index]
@@ -491,6 +503,7 @@ def install(ctx: DirectorContext) -> None:
                     _director_event(task, f"第 {index + 1} 章：正文是照存好的计划写的，计划不重排")
                 else:
                     project = await _stock_old_days(task, project, config, index)
+                    project = await _look_up_learned(task, project, config, index)
                     project = await _plan_chapter(task, project, config, index)
                 chapter = project["chapters"][index]
                 draft_checkpoint = task.get("chapter_draft_checkpoint", {})

@@ -3,16 +3,19 @@
 Both used to receive JSON cut to a length: the first and last cards of the
 cast survived and the ones in between were lost, often the very people the
 chapter is about.  Here the people named in the chapter come first and
-complete, everyone else gets one line, and a limit drops whole entries from
-the end instead of the middle of a card.
+complete, everyone else gets one line, and a limit shortens the cards of
+those the chapter names least instead of cutting one in the middle.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
+from app.llm.together import is_roomy
+from app.story.cast import names_of
 from app.story.continuity_state import INJURY_STATE_LABELS, injury_states, render_items
-from app.story.epistemics import CLAIMS_LABEL, _active_character_names, claims_of, pick_ledger
+from app.story.epistemics import CLAIMS_LABEL, NOT_YET_KNOWN, _active_character_names, claims_of, not_yet_known, pick_ledger
 from app.story.lore import activate_lore
 from app.story.matters import render_reckoning
 from app.story.memory import nearness
@@ -23,9 +26,13 @@ LEDGER_ITEMS = 8
 RECENT_EVENT_CHAPTERS = 4
 OLDER_EVENTS = 10
 SETTLED_FACTS = 24
+# A model on the user's own machine reads slowly, and little at a time.
+LOCAL_SCALE = 0.55
 # So much more a fact of the last chapter counts.
 FRESH = 0.3
 OWN_SECRETS = "只有本人知道的事"
+SHORT_OF_ROOM = "这一章也出场，篇幅不够，只写要点"
+NOT_NAMED = "本章没有提到的人物"
 
 
 def _text(value: Any, limit: int) -> str:
@@ -46,10 +53,21 @@ def people_named(project: dict[str, Any], text: str) -> set[str]:
     return _active_character_names(project, text)
 
 
-def _first_mention(character: dict[str, Any], text: str) -> int:
-    aliases = character.get("aliases") if isinstance(character.get("aliases"), list) else []
-    found = [text.find(name) for name in (str(character.get("name", "")).strip(), *map(str, aliases)) if name.strip()]
-    return min((position for position in found if position >= 0), default=len(text))
+def _mentions(character: dict[str, Any], text: str) -> tuple[int, int]:
+    """How often ``text`` names somebody, and where it does so first."""
+    names = sorted((name for name in names_of(character) if name), key=len, reverse=True)
+    found = [match.start() for match in re.finditer("|".join(map(re.escape, names)), text)] if names else []
+    return len(found), min(found, default=len(text))
+
+
+def _clause(value: Any, limit: int) -> str:
+    """Up to ``limit`` characters of it, ended where one of its clauses ends."""
+    text = _text(value, 4000)
+    if len(text) <= limit:
+        return text
+    ends = [max(text.rfind(mark, 0, limit) for mark in marks) for marks in ("。；", "，、")]
+    end = next((place for place in ends if place > limit // 2), 0)
+    return text[:end or limit]
 
 
 def character_card(
@@ -66,6 +84,9 @@ def character_card(
 
     add("别名", character.get("aliases"), 40)
     add("设定（不可改写）", character.get("description"), 520)
+    # The first chapter has it in its list of who knows what, beside everything else of that morning.
+    if chapter_number > 1:
+        add(NOT_YET_KNOWN, "；".join(not_yet_known(character, chapter_number)), 400)
     add("外貌", character.get("appearance"), 160)
     add("绝不可写偏", character.get("hard_limits"), 200)
     add("性格", character.get("personality"), 160)
@@ -130,41 +151,75 @@ def goal_line(character: dict[str, Any], chapter_number: int | None) -> str:
     return f"当前目标：{first}" if first else ""
 
 
+def brief_card(character: dict[str, Any], chapter_number: int = 0, *, secrets: bool = False) -> str:
+    """Who somebody is, how he speaks and what he is after: the card where there is no room for all of it."""
+    held_later = chapter_number and _number(character.get("last_state_chapter_number")) > chapter_number
+    rows = (
+        ("设定（不可改写）", "description", 160), ("绝不可写偏", "hard_limits", 200), ("性格", "personality", 100),
+        ("说话方式", "voice", 140), (OWN_SECRETS, "secrets" if secrets else "", 200), ("现状", "" if held_later else "state", 140),
+    )
+    written = [f"{label}：{text}" for label, key, limit in rows if key and (text := _clause(character.get(key), limit))]
+    unknown = "；".join(not_yet_known(character, chapter_number)) if chapter_number > 1 else ""
+    if unknown:
+        written.insert(1, f"{NOT_YET_KNOWN}：{_clause(unknown, 160)}")
+    wants = "" if held_later else goal_line(character, chapter_number)
+    return "\n".join([f"【{_text(character.get('name'), 24)}】{_clause(character.get('role'), 80)}", *written, *([wants] if wants else [])])
+
+
 def character_line(character: dict[str, Any]) -> str:
-    return f"- {_text(character.get('name'), 24)}：{_text(character.get('role'), 60)}。{_text(character.get('description'), 80)}"
+    return f"- {_text(character.get('name'), 24)}：{_clause(character.get('role'), 60)}。{_clause(character.get('description'), 80)}"
 
 
 def render_people(
     project: dict[str, Any], scene_text: str, chapter_number: int, limit: int, *, secrets: bool = False
 ) -> str:
-    """People of the chapter in full, the rest of the cast in one line each."""
+    """People of the chapter in full, the rest of the cast in one line each.
+
+    Where they do not all fit, those the chapter names least are shortened.  A card
+    that did not fit used to be left out, and its owner stood among those the chapter
+    does not mention: so the woman a confession was made to had no card in the step
+    that worked out how she takes it.
+    """
     cast = [
         item for item in project.get("characters", [])
         if isinstance(item, dict) and item.get("active", True) and str(item.get("name", "")).strip()
     ]
     named = people_named(project, scene_text)
-    # The lead anchors every chapter; the others in the order the scene names them.
+    # The lead anchors every chapter; the others by how much of it is theirs.
     present = cast[:1] + sorted(
         (item for item in cast[1:] if str(item.get("name", "")).strip() in named),
-        key=lambda item: _first_mention(item, scene_text),
+        key=lambda item: (-(mentions := _mentions(item, scene_text))[0], mentions[1]),
     )
-    absent = [item for item in cast if item not in present]
-    lines = [character_line(item) for item in absent]
-    room = limit - min(sum(len(line) + 1 for line in lines), limit // 4)
-    cards: list[str] = []
-    for item in present:
-        card = character_card(
-            item, chapter_number, secrets=secrets, scene_text=scene_text,
-            claims=claims_of(project.get("memory", {}), item, chapter_number or None, scene_text),
+    absent = [character_line(item) for item in cast if item not in present]
+    room = limit - min(sum(len(line) + 1 for line in absent), limit // 8)
+    shapes = [
+        (
+            character_card(
+                item, chapter_number, secrets=secrets, scene_text=scene_text,
+                claims=claims_of(project.get("memory", {}), item, chapter_number or None, scene_text),
+            ),
+            brief_card(item, chapter_number, secrets=secrets),
+            character_line(item),
         )
-        if len(card) > room:
-            lines.insert(0, character_line(item))
-            continue
-        cards.append(card)
-        room -= len(card) + 2
-    text = "\n\n".join(cards)
+        for item in present
+    ]
+    chosen = [0] * len(present)
+
+    def size() -> int:
+        return sum(len(shape[choice]) + 2 for shape, choice in zip(shapes, chosen, strict=True))
+
+    for choice in (1, 2):
+        for place in reversed(range(len(present))):
+            if size() <= room:
+                break
+            if len(shapes[place][choice]) < len(shapes[place][chosen[place]]):
+                chosen[place] = choice
+    text = "\n\n".join(shape[choice] for shape, choice in zip(shapes, chosen, strict=True) if choice < 2)
+    short = [shape[2] for shape, choice in zip(shapes, chosen, strict=True) if choice == 2]
+    if short:
+        text += f"\n\n{SHORT_OF_ROOM}：\n" + "\n".join(short)
     others = ""
-    for line in lines:
+    for line in absent:
         if len(text) + len(others) + len(line) + 20 > limit:
             break
         others += line + "\n"
@@ -172,7 +227,7 @@ def render_people(
     minor = render_minor_people(project, chapter_number - 1, scene_text, named_only=True) if chapter_number else ""
     if minor and len(text) + len(others) + len(minor) + 40 <= limit:
         text += f"\n\n没有卡片的配角（身份照旧）：\n{minor}"
-    return (text + (f"\n\n本章没有提到的人物：\n{others}" if others else "")).strip()
+    return (text + (f"\n\n{NOT_NAMED}：\n{others}" if others else "")).strip()
 
 
 def render_relationships(project: dict[str, Any], scene_text: str, limit: int) -> str:
@@ -275,8 +330,10 @@ def render_injuries(project: dict[str, Any], index: int) -> str:
     )
 
 
-def render_settled(project: dict[str, Any], scene_text: str, index: int, *, scale: float = 1.0) -> str:
+def render_settled(project: dict[str, Any], scene_text: str, index: int) -> str:
     """Everything already decided that a chapter plan could contradict, one fact per line."""
+    scale = 1.0 if is_roomy(project.get("settings", {})) else LOCAL_SCALE
+
     def size(value: int) -> int:
         return int(value * scale)
 

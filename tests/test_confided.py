@@ -119,8 +119,19 @@ def test_the_second_thing_is_not_out_with_the_first():
 def test_only_who_is_named_in_the_scene_can_overhear_it():
     project = _project()
     project["characters"].append({"name": "邬书手", "role": "管收页的书手"})
-    assert others_there(project, _scene("孟川说出自己是谁", obstacle="塘丁坐在门槛上，钟四娘不信一个书手"), ROW) == "塘丁", "any clerk is not 邬书手"
-    assert others_there(project, SCENES[1], ROW) == ""
+    guarded = normalize_scenes([_scene("孟川说出自己是谁", obstacle="塘丁坐在门槛上，钟四娘不信一个书手")])
+    assert others_there(project, guarded, 1, ROW) == "塘丁", "any clerk is not 邬书手"
+    assert others_there(project, SCENES, 1, ROW) == "塘丁"
+
+
+def test_whoever_was_there_a_moment_ago_is_there_still():
+    """The guard was on the threshold before and after; nobody asked how he was not to hear what came between."""
+    guard, told = _scene("孟川不出院", obstacle="塘丁坐在门槛上"), _scene("孟川说出自己是谁")
+    scenes = normalize_scenes([guard, told | {"when": "入夜，紧接着上一场"}, _scene("孟川送她出去", when="四更")])
+    assert others_there(_project(), scenes, 2, ROW) == "塘丁"
+    assert others_there(_project(), normalize_scenes([told, guard | {"when": "紧接着上一场"}]), 1, ROW) == "塘丁", "who sits there afterwards has not just come"
+    for elsewhere in ({"place": "闸口"}, {"when": "次日清早"}):
+        assert others_there(_project(), normalize_scenes([guard, told | elsewhere]), 2, ROW) == "", elsewhere
 
 
 def test_the_words_of_the_plan_may_be_put_into_his_mouth():

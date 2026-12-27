@@ -50,7 +50,7 @@ from app.story.authority_text import render_settled
 from app.story.cast import card_names, person_meant, named_in, names_of
 from app.story.chapter_contract import render_contract, unsaid_lines
 from app.story.clock import clock_times
-from app.story.epistemics import claim_heard_by
+from app.story.epistemics import gives_away, lines_about, not_yet_known
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
 from app.story.lead_names import seen_by
@@ -299,7 +299,7 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str, co
     return faults
 
 
-def _blemishes(row: dict[str, Any], table: str, today: str, told_there: dict[str, Any]) -> list[str]:
+def _blemishes(row: dict[str, Any], table: str, today: str, told_there: dict[str, Any], unknown: dict[str, list[str]]) -> list[str]:
     """What is asked for once more, and does not cost the scene its exchange when it is still there."""
     blocks, moves, faults = row["blocks"], row["moves"], []
     his = [move for move in moves if _one_of(move["who"], blocks)]
@@ -311,6 +311,9 @@ def _blemishes(row: dict[str, Any], table: str, today: str, told_there: dict[str
     for move in moves:
         if not DOES_CHARS[0] <= len(move["does"]) <= DOES_CHARS[1]:
             faults.append(f"“{move['does'][:24]}”要写 15 到 45 个字")
+        for name, things in unknown.items():
+            if _one_of(move["who"], name) and (not_told := gives_away(move["does"], things)):
+                faults.append(f"“{move['does'][:24]}”里{name}说出了他自己还不知道的事（{not_told}），没有人告诉过他：他知道多少说多少")
         for slip in gap_slips(f"{move['does']}。{move['with']}", table, today)[:1]:
             faults.append(f"“{move['does'][:24]}”里的“{slip['said']}”不对，照尺度表，{slip['fact']}")
         if told_there.get(LENGTHS) and (strange := MODERN.search(move["does"])):
@@ -318,23 +321,6 @@ def _blemishes(row: dict[str, Any], table: str, today: str, told_there: dict[str
     if not YIELDS_CHARS[0] <= len(row["yields"]) <= YIELDS_CHARS[1]:
         faults.append("yields 要写 20 到 50 个字")
     return faults
-
-
-def _about(project: dict[str, Any], index: int, name: str) -> list[str]:
-    """What one of the cast knows, and what the book has of him before this chapter, oldest first; not what two others said to each other."""
-    card = next((item for item in project.get("characters", []) or [] if name in names_of(item)[:1]), {})
-    known = [(0, str(card.get("knowledge_baseline") or card.get("knowledge") or ""))]
-    known += [
-        (int(item.get("chapter_number", 0) or 0), str(item.get("text", "") or "")) for item in card.get("knowledge_ledger") or []
-        if isinstance(item, dict) and item.get("active", True) and item.get("certainty", "confirmed") == "confirmed"
-    ]
-    known += [
-        (int(fact.get("valid_from_chapter", 0) or 0), str(fact.get("text", "") or ""))
-        for fact in project.get("memory", {}).get("facts", []) or [] if isinstance(fact, dict) and fact.get("active", True)
-        and name in (claim_heard_by(project.get("characters"), str(fact.get("text", "") or "")) or [name])
-        and any(alias in f"{fact.get('text', '')}、{'、'.join(map(str, [*(fact.get('tags') or []), *(fact.get('known_by') or [])]))}" for alias in names_of(card))
-    ]
-    return list(dict.fromkeys(f"第{number}章：{text}" if number else text for number, text in sorted(known, key=lambda item: item[0]) if text and number <= index))
 
 
 async def _still_kept(project: dict[str, Any], index: int, row: dict[str, Any], names: dict[str, str], completion: Completion) -> list[Unsaid | None]:
@@ -345,7 +331,9 @@ async def _still_kept(project: dict[str, Any], index: int, row: dict[str, Any], 
     asked: list[tuple[int, str, list[str]]] = []
     for place, item in enumerate(row["unsaid"]):
         for part in () if _NOT_LONG_AGO.search(item["what"]) else _LISTED.split(item["before"]):
-            lines = _about(project, index, listener) if (listener := person_meant(names, part)) in names.values() else []
+            lines = [
+                f"第{number}章：{text}" if number else text for number, text in lines_about(project, index, listener)
+            ] if (listener := person_meant(names, part)) in names.values() else []
             near = nearness(item["what"], lines)
             if kept := sorted(sorted(range(len(lines)), key=lambda number: -near[number])[:HEARD_LINES]):
                 asked.append((place, part, [lines[number] for number in kept]))
@@ -426,12 +414,13 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     steps, holder = COURSES[course], ""
     if told_there := confided_in(plan, numbers[0]):
         there = scenes[numbers[0] - 1]
-        steps, holder = course_of(told_there, there["obstacle"], pov, others_there(project, there, told_there)), in_the_way(told_there, there["obstacle"], pov)
+        steps, holder = course_of(told_there, there["obstacle"], pov, others_there(project, scenes, numbers[0], told_there)), in_the_way(told_there, there["obstacle"], pov)
         course, instead, numbers = OUT_WITH_IT, "", numbers[:1]
     today, contract = _lines_of_today(project, index, plan), render_contract(chapter)
+    unknown = {name: not_yet_known(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) for name in names_of(card)}
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600),
-        render_settled(project, listed, index, scale=0.6),
+        render_settled(project, listed, index),
         f"【第{index + 1}章的合同】\n{contract}",
         f"【这一章的场次】\n{listed}",
         f"【时长换算】说给{told_there['to']}听的，照这个说：{told_there[LENGTHS]}" if told_there.get(LENGTHS) else "",
@@ -472,7 +461,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 "scene": number, "course": course, "blocks": blocks, "unsaid": stands or unsaid_in(item),
                 "moves": _rows(item.get("moves"), ("who", "does", "with"), ("who", "does")), "yields": yields,
             }
-            broken, found = _faults(row, user, names, pov, len(steps)), _blemishes(row, table, day, told_there)
+            broken, found = _faults(row, user, names, pov, len(steps)), _blemishes(row, table, day, told_there, unknown)
             if broken or found:
                 faults += [f"第 {number} 场：{fault}" for fault in (*broken, *found)]
                 if not broken:

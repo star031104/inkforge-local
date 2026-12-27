@@ -44,7 +44,8 @@ LONGEST_NAME = 12
 WHOLE, SENTENCES = 0.75, 3
 # So much of a sentence stands in the correction when it is retold there, and so much in the reason when it is the wrong one.
 RETOLD, SPOKEN_OF = 0.35, 0.2
-THINK_TOKENS = 12000
+# With 12000 one check in four was cut off in the middle of its thoughts and asked again.
+THINK_TOKENS = 20000
 # Reasoning over a whole chapter does not fit into less.
 MIN_SECONDS = 60.0
 

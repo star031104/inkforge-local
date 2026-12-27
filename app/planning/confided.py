@@ -46,6 +46,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.planning.amounts import figures
+from app.planning.long_stay import goes_on
 from app.planning.opening import author_block
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
@@ -53,6 +54,7 @@ from app.story.authority_text import render_settled
 from app.story.cast import card_names, names_of, person_meant
 from app.story.chapter_contract import render_contract
 from app.story.chapter_moves import move_kind
+from app.story.epistemics import gives_away, not_yet_known
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
 from app.story.lead_names import seen_by
@@ -233,7 +235,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     lengths, today = conversions(f"{listed}\n{contract}", table) if "时辰" in table else "", chapter_day(project, index)
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600),
-        render_settled(project, listed, index, scale=0.6),
+        render_settled(project, listed, index),
         f"【第{index + 1}章的合同】\n{contract}",
         f"【这一章的场次】\n{listed}",
         f"【时长换算】听的人不懂的说法，照这个换：{lengths}" if lengths else "",
@@ -242,6 +244,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     ) if part)
     held: list[dict[str, Any]] = []
     pov = seen_by(project, plan, names)
+    unknown = {names_of(card)[0]: not_yet_known(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) and names_of(card)}
 
     def validate(result: dict[str, Any]) -> None:
         spoken = {row.get("scene"): row for row in result.get("scenes") or [] if isinstance(row, dict) and row.get("scene") in numbers}
@@ -277,6 +280,11 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
             elif wrong_day:
                 faults.append(f"第 {number} 场里的“{wrong_day['said']}”不对，照尺度表，{wrong_day['fact']}")
             else:
+                for key in SAID_BY_HIM:
+                    if not_told := gives_away(lines.get(key, ""), unknown.get(who, [])):
+                        faults.append(f"第 {number} 场的 {key} 里，{who}说出了他自己还不知道的事（{not_told}）：没有人告诉过他。他知道多少说多少，问到这里就说不知道")
+                        if key != "what":
+                            lines[key] = f"{who}照实说，这个他也不知道，没有人告诉过他"
                 rows.append(row := {"scene": number, "who": who, "to": to, "lead": who == pov, **lines})
                 faults += [
                     f"第 {number} 场的 {key}“{lines[key][:24]}”是他先前就拿来拦人的话，等于没有听见；换成他对刚听见的这件事的一问"
@@ -311,9 +319,17 @@ def confided_in(plan: dict[str, Any], number: int) -> dict[str, Any]:
     return next((row for row in rows if isinstance(row, dict) and row.get("scene") == number and row.get("asks")), {})
 
 
-def others_there(project: dict[str, Any], scene: dict[str, str], row: dict[str, Any]) -> str:
-    """Who else the plan names in that scene; whether he is there to hear it, it does not say.  一个潮房书手 is not 邬书手."""
-    beat = scene_beat(scene)
+def others_there(project: dict[str, Any], scenes: list[dict[str, str]], number: int, row: dict[str, Any]) -> str:
+    """Who else the plan names in that scene; whether he is there to hear it, it does not say.  一个潮房书手 is not 邬书手.
+
+    The guard sat on the threshold in the scene before and in the one after; that
+    of the confession did not name him, so nobody asked how he is not to hear it.
+    """
+    around = scenes[max(0, number - 2) : number + 1]
+    there = [scenes[number - 1], *(one for one, other in zip(around, around[1:], strict=False) if goes_on(one, other)), *(
+        other for one, other in zip(around, around[1:], strict=False) if goes_on(one, other)
+    )]
+    beat = "\n".join(map(scene_beat, there))
     named = [names_of(item) for item in project.get("characters", []) or [] if isinstance(item, dict)]
     return "、".join(names[0] for names in named if names and names[0] not in (row["who"], row["to"]) and any(name in beat for name in names))
 

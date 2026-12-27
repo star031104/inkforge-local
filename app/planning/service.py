@@ -61,6 +61,7 @@ from app.planning.beats import (
 from app.planning.core_facts import settle_bible
 from app.planning.danger import danger_task
 from app.planning.opening import author_block
+from app.planning.learned import look_up
 from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
@@ -178,6 +179,9 @@ def build_planning_handlers(
         project = ensure_project_defaults(body.project)
         index, chapter = find_chapter(project, body.chapter_id)
         project = chapter_context(project, index)
+        if craft_setting(project, "plan_facts", body.config):
+            # The director has looked it up already, and kept it; whoever plans a chapter by hand has not.
+            project["characters"], _notes = await look_up(project, index, structured_completion)
         chapter = project["chapters"][index]
         volume, route = find_planning_for_chapter(project, index)
         beat = volume_beat(volume or {}, index + 1)

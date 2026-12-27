@@ -25,6 +25,7 @@ LONGEST_WHEN = 24
 _COMES = r"[绕钻摸翻溜走闯挤迈跨踏爬]进|进(?:来|门|屋|院|了门)|推门|掀帘|[上登]门|[找寻赶]来|赶到|来到|到来|露面"
 _GOES = r"走了|离开|告辞|[回出]去|退出|[钻翻绕溜走]出|动身|回[到家村府衙]|送走|打发|赶走"
 _AGAIN = r"又来|再来|[折转返]回|回来|重新|再次|又[进到]"
+_HOUR = re.compile(r"当[夜晚]|入夜|夜里|半夜|天[黑亮]|掌灯|清早|清晨|早上|晌午|午[前后]|下午|傍晚|黄昏")
 
 
 def _does(person: dict[str, Any], others: list[str], scene: dict[str, str], deeds: str) -> bool:
@@ -42,6 +43,12 @@ def _hours(scenes: list[dict[str, str]]) -> list[tuple[int, int] | None]:
     for scene in scenes:
         hours.append(_stretch(scene["when"]) or (hours[-1] if hours and NEXT[:2] in scene["when"] else None))
     return hours
+
+
+def goes_on(before: dict[str, str], scene: dict[str, str]) -> bool:
+    """Whether a scene goes on where the one before it was, without a break: whoever was there is there still."""
+    at_once = NEXT[:2] in scene["when"] or scene["when"] in ("", before["when"])
+    return at_once and bool(_chinese_bigrams(before["place"]) & _chinese_bigrams(scene["place"]))
 
 
 def long_stay(project: dict[str, Any], scenes: list[dict[str, str]]) -> tuple[str, int, int] | None:
@@ -71,10 +78,16 @@ def long_stay(project: dict[str, Any], scenes: list[dict[str, str]]) -> tuple[st
 
 def stay_message(scenes: list[dict[str, str]], who: str, first: int, last: int) -> str:
     follow = "、".join(f"第 {number} 场" for number in range(first + 1, last + 1))
+    # Moved to the afternoon, she still went home 当夜.
+    said = "、".join(
+        f"{number}.{key} 的“{found[0]}”" for number in range(first, last + 1) for key in ("want", "obstacle", "choice", "outcome", "tells", "by")
+        if (found := _HOUR.search(scenes[number - 1].get(key, "")))
+    )
     return (
         f"{who}在第 {first} 场（{scenes[first - 1]['when']}）才进来，到第 {last} 场（{scenes[last - 1]['when']}）还在原处，"
         f"中间隔了大半天，却是一回说话。定下{who}究竟是什么时候来的，写进 {first}.when：日子照旧，只写一个时候，"
         f"天色、换班、潮水这些后面几场说到的都要对得上；{follow}会自动接着它往下写，不用改。开场写着别的时候的，opening_beat 一并改"
+        + (f"；{said}，和新定的时候对不上的也一并改" if said else "")
     )
 
 

@@ -1,4 +1,12 @@
-"""Author / reader / character knowledge boundaries rendered for one chapter."""
+"""Author / reader / character knowledge boundaries rendered for one chapter.
+
+A card is written by somebody who knows the whole story: beside what its owner
+is stands what he only learns later.  That list was shown in the first chapter
+and never again, so in the twenty-fourth the lead told a woman that the man whose
+name he bears had been pushed off the tower.  Nobody had told him.  What he has
+learned of it by now is written on the card with its chapter
+(``planning.learned``), and what is left is said in every chapter.
+"""
 from __future__ import annotations
 
 import re
@@ -14,7 +22,14 @@ _SAID = re.compile(r"(?:当面|亲口|又|也)?[对向跟和同](?P<to>[^，。�
 # Who speaks and who listens stands at the very beginning.
 CLAIM_HEAD = 32
 CLAIMS = 5
+NOT_YET_SHOWN = 12
 CLAIMS_LABEL = "亲口说过的来历（真话谎话都算，再提起时要和那次说得一样）"
+# Of most people the book says little; that nobody wrote it down is all that can be said for certain.
+NOT_YET_KNOWN = "书里还没有写过他知道的事（他自己不说、不想，也不据此行动；要用到，先写他怎么知道的）"
+# So much of a thing he has not learned yet stands in what he says: he gives it away.
+GIVES_AWAY = 0.4
+_ASKED = re.compile(r"谁|哪|什么|多少|几|为何|怎么|还是|是不是|有没有")
+_UNSURE = re.compile(r"不知|不晓得|不清楚|不记得|不明白|没听|没人(?:告诉|说)|说不[上准清]|谁知")
 
 
 def pick_ledger(entries: list[Any], query: str, limit: int = 16) -> list[Any]:
@@ -35,6 +50,62 @@ def pick_ledger(entries: list[Any], query: str, limit: int = 16) -> list[Any]:
     ranked = sorted(range(len(older)), key=lambda index: (near[index], index), reverse=True)
     chosen = sorted(ranked[: limit - recent])
     return [older[index] for index in chosen] + entries[-recent:]
+
+
+def not_yet_known(character: dict[str, Any], chapter_number: int) -> list[str]:
+    """What his card says he learns later, and he has not when chapter ``chapter_number`` begins.
+
+    Nothing where nobody has looked it up as far as that: a man who is told he does
+    not know what he has long known forgets it on the page.
+    """
+    later = [text for item in character.get("learns_later") or [] if (text := str(item).strip())]
+    if chapter_number <= 1:
+        return later
+    if int(character.get("learned_upto", 0) or 0) < chapter_number - 1:
+        return []
+    learned = {
+        str(item.get("text", "")).strip(): int(item.get("chapter_number", 0) or 0)
+        for item in character.get("learned") or [] if isinstance(item, dict)
+    }
+    return [text for text in later if text not in learned or learned[text] >= chapter_number]
+
+
+def gives_away(said: str, unknown: list[str]) -> str:
+    """The thing he cannot know yet that somebody says as if he did, judged by its words.
+
+    A question (另外半块牌在谁手里) says nothing of its answer, and may be asked.
+    """
+    def pairs(text: str) -> set[str]:
+        packed = re.sub(r"\W+", "", text)
+        return {packed[at:at + 2] for at in range(len(packed) - 1)}
+
+    spoken = pairs(said)
+    for item in () if _UNSURE.search(said) else unknown:
+        thing = re.split(r"[：:]", item)[0]
+        words = pairs(thing)
+        if not _ASKED.search(thing) and len(words) > 2 and len(words & spoken) >= GIVES_AWAY * len(words):
+            return thing
+    return ""
+
+
+def lines_about(project: dict[str, Any], index: int, name: str) -> list[tuple[int, str]]:
+    """What one of the cast knows, and what the book has of him before this chapter, each with its chapter, oldest first.
+
+    What two others said to each other is not among it.
+    """
+    card = next((item for item in project.get("characters", []) or [] if name in names_of(item)[:1]), {})
+    known = [(0, str(card.get("knowledge_baseline") or card.get("knowledge") or ""))]
+    known += [
+        (int(item.get("chapter_number", 0) or 0), str(item.get("text", "") or "")) for item in card.get("knowledge_ledger") or []
+        if isinstance(item, dict) and item.get("active", True) and item.get("certainty", "confirmed") == "confirmed"
+    ]
+    known += [
+        (int(fact.get("valid_from_chapter", 0) or 0), str(fact.get("text", "") or ""))
+        for fact in project.get("memory", {}).get("facts", []) or [] if isinstance(fact, dict) and fact.get("active", True)
+        and name in (claim_heard_by(project.get("characters"), str(fact.get("text", "") or "")) or [name])
+        and any(alias in f"{fact.get('text', '')}、{'、'.join(map(str, [*(fact.get('tags') or []), *(fact.get('known_by') or [])]))}" for alias in names_of(card))
+    ]
+    return list(dict.fromkeys((number, text) for number, text in sorted(known, key=lambda item: item[0]) if text and number <= index))
 
 
 def claim_heard_by(characters: list[Any] | None, text: str) -> list[str]:
@@ -223,9 +294,8 @@ def render_epistemic_context(
         lines.append("可作为行动依据：" + ("；".join(pick_ledger(confirmed, query, 14)) or "暂无明确记录"))
         if suspected:
             lines.append("仅可当作猜测：" + "；".join(suspected[-8:]))
-        if current_number <= 1 and (later := [str(text).strip() for text in character.get("learns_later") or [] if str(text).strip()]):
-            # From the second chapter on the ledger says what has been learned, in words of its own.
-            lines.append("这一章开始时还不知道（要用到，先写他怎么知道的）：" + "；".join(later[:10]))
+        if later := not_yet_known(character, current_number):
+            lines.append(f"{NOT_YET_KNOWN}：" + "；".join(later[:NOT_YET_SHOWN]))
         if forbidden:
             lines.append("明确不可知/不可据此行动：" + "；".join(forbidden))
         character_blocks.append("\n".join(lines))

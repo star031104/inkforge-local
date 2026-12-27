@@ -8,7 +8,7 @@ from app.planning.author_facts import drop_dated_events
 from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.read_through import _limits
 from app.story.authority_text import character_card
-from app.story.epistemics import render_epistemic_context
+from app.story.epistemics import NOT_YET_KNOWN, render_epistemic_context
 
 SEED = "孟川醒来时成了书手宋九，二十三岁。宋九是被人推下望潮台的。崔守拙六十四岁，看见了是谁推的，却一直不说。那年的潮簿缺了三页。"
 FACTS = {
@@ -197,9 +197,9 @@ def test_the_first_chapter_is_told_what_he_does_not_know_yet():
     project = _director_project_from_option({"id": "p", "title": "潮信"}, {"title": "潮信", "characters": cards}, {"seed": SEED})
     project["chapters"].append({**project["chapters"][0], "id": "second"})
     first = render_epistemic_context(project, 0, active_character_names={"宋九"})
-    assert "还不知道（要用到，先写他怎么知道的）：有人推了他：崔守拙后来说出来；潮簿缺三页：翻旧簿时发现" in first
+    assert f"{NOT_YET_KNOWN}：有人推了他：崔守拙后来说出来；潮簿缺三页：翻旧簿时发现" in first
     assert "可作为行动依据：自己是水文观测员孟川" in first
-    assert "还不知道（要用到" not in render_epistemic_context(project, 1, active_character_names={"宋九"}), "the ledger takes over"
+    assert NOT_YET_KNOWN not in render_epistemic_context(project, 1, active_character_names={"宋九"}), "some of it he has learned, and nobody has looked it up"
     assert "开书时还不知道：有人推了他" in _limits(project)
 
 

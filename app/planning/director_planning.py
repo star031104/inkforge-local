@@ -75,6 +75,7 @@ from app.planning.danger import let_him_think
 from app.planning.endings import LAST_CHAPTER, check_last_chapter, ending_wish, ends_on_words
 from app.planning.first_knowledge import settle_first_knowledge
 from app.planning.first_volume import owed_notes, owed_text
+from app.planning.learned import look_up
 from app.planning.old_days import stock_old_days
 from app.planning.opening import author_anchors, author_block, create_opening_steps
 from app.planning.own_questions import others
@@ -140,6 +141,7 @@ class DirectorPlanningService:
     card_answers: Callable[..., Any]
     voices: Callable[..., Any]
     old_days: Callable[..., Any]
+    learned: Callable[..., Any]
     agree_volumes: Callable[..., Any]
     question_plan: Callable[..., Any]
     full_outline: Callable[..., str]
@@ -170,6 +172,9 @@ def create_director_planning_service(
 
     async def director_old_days(project: dict[str, Any], index: int) -> tuple[list[dict[str, Any]], list[str]]:
         return await stock_old_days(project, index, structured_completion)
+
+    async def director_learned(project: dict[str, Any], index: int) -> tuple[list[dict[str, Any]], list[str]]:
+        return await look_up(project, index, structured_completion)
 
     async def director_agree_volumes(
         project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]], fresh: Iterable[str] = ()
@@ -1191,6 +1196,7 @@ def create_director_planning_service(
         card_answers=director_card_answers,
         voices=director_voices,
         old_days=director_old_days,
+        learned=director_learned,
         agree_volumes=director_agree_volumes,
         question_plan=director_question_plan,
         full_outline=_director_full_outline,
