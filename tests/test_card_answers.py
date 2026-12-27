@@ -345,3 +345,7 @@ def test_the_director_reads_cards_before_the_volumes_and_volumes_before_the_plan
     assert saved["project"]["planning"]["volumes"][0]["synopsis"] == saved["project"]["outline"] == "没有漏底"
     assert task["cards_agreed"] and task["volumes_agreed"] and task["plan_heard"] and task["phase"] == "volumes"
     assert saved["project"]["narrative"] == {"target_chapters": 4, "ending_direction": "周怀安刺配"}, "what the first step guessed is gone"
+    order.clear()
+    saved["project"].update(planning={}, characters=CAST, chapters=[{"content": "雨停了。"}])
+    asyncio.run(found["_run_master_phase"]({"project_id": "p", "seed_character_cards": seeds}, {"preferred_volume_count": 1}))
+    assert "contract" in order and "voices" not in order, "the reader has heard them already"

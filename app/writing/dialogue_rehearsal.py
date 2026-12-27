@@ -31,6 +31,9 @@ from app.writing.craft_settings import craft_setting
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
+# How much a scene counts for who is heard in it.
+_WEIGHT = {"重头戏": 3, "普通": 2, "过场": 1}
+
 REHEARSAL_SYSTEM = (
     "你现在是小说中的一个人物，用第一人称为即将发生的场景做即兴排演。"
     "你只知道下面“你确实知道的事”，绝不能说出或暗示你不知道的信息；"
@@ -60,21 +63,48 @@ def scene_beat(chapter: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
+def _parts(project: dict[str, Any], chapter: dict[str, Any]) -> dict[str, float]:
+    """How large a part everybody has in the scenes of this chapter's plan.
+
+    Whoever sets a scene going, or is the first to be named where it says what
+    stands in the way, faces the lead there.  The others may only be talked
+    about: 以钟四娘全家连坐相逼 does not bring her into the room.
+    """
+    people = [(names[0], names) for item in project.get("characters", []) or [] if (names := names_of(item))]
+    parts = {name: 0.0 for name, _names in people}
+    plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
+    for scene in (scene for scene in plan.get("scenes") or [] if isinstance(scene, dict)):
+        weight = _WEIGHT.get(str(scene.get("size", "")), 2)
+        for key in ("starts", "obstacle"):
+            text = str(scene.get(key, "") or "")
+            found = {name: min(text.index(one) for one in names if one in text) for name, names in people if any(one in text for one in names)}
+            if found:
+                parts[min(found, key=found.__getitem__)] += 2 * weight
+        text = "\n".join(str(scene.get(key, "") or "") for key in ("want", "choice", "outcome"))
+        for name, names in people:
+            parts[name] += weight / 2 * any(one in text for one in names)
+    return parts
+
+
 def rehearsal_cast(project: dict[str, Any], chapter: dict[str, Any], limit: int = 4) -> list[dict[str, Any]]:
-    """Major characters in this chapter's scenes, or else in its route and plan (needs at least two)."""
+    """The lead and those with the largest parts in this chapter's scenes, or else in its route and plan (needs at least two)."""
     route_text = " ".join(
         str(chapter.get(key, "")) for key in ("route", "plan", "scene_goal", "summary")
     )
     pov = str((chapter.get("plan") or {}).get("pov_character", "")) if isinstance(chapter.get("plan"), dict) else ""
     named = on_stage(project, chapter) or people_named(project, f"{route_text}\n{pov}")
-    cast = []
+    parts, cast = _parts(project, chapter), []
     for character in project.get("characters", []):
-        if str(character.get("name", "")).strip() not in named or not character.get("active", True):
+        name = str(character.get("name", "")).strip()
+        if name not in named or not character.get("active", True):
             continue
+        lead = any(one in pov for one in names_of(character))
         major = str(character.get("importance", "supporting")) in {"main", "major"}
-        cast.append((0 if major else 1, character))
+        cast.append(((not lead, -parts.get(name, 0.0), not major), character))
+    # In card order the four that were left were the lead's friends, and the official who has him in for questioning was not heard.
     cast.sort(key=lambda item: item[0])
-    selected = [item[1] for item in cast][:limit]
+    there = [item[1] for item in cast if not item[0][0] or item[0][1]]
+    selected = (there if len(there) >= 2 else [item[1] for item in cast])[:limit]
     return selected if len(selected) >= 2 else []
 
 

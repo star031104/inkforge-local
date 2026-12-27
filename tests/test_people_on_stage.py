@@ -53,7 +53,23 @@ def test_without_scenes_the_named_people_keep_their_cards():
 
 def test_nobody_rehearses_a_scene_they_are_not_in():
     book = _book()
-    assert [item["name"] for item in rehearsal_cast(book, book["chapters"][0])] == ["孟川", "崔守拙", "豆子"]
+    assert [item["name"] for item in rehearsal_cast(book, book["chapters"][0])] == ["崔守拙", "孟川", "豆子"]
+
+
+def test_whoever_faces_the_lead_is_heard_before_his_friends():
+    """Chapter 6 was rehearsed with the lead, two friends and the woman they talked about; the official who questions him was the fifth card."""
+    book = _book()
+    book["characters"].append({"id": "x", "name": "邬书手", "importance": "supporting", "aliases": [], "active": True})
+    book["chapters"][0]["plan"].update(pov_character="孟川（宋九）", conflict="韩敬斋逼他停测，豆子在外头等", scenes=[
+        {"size": "过场", "starts": "孟川", "want": "宋九要听一回鼓", "obstacle": "崔守拙守在台口", "choice": "宋九改在台口听", "outcome": "崔守拙收下册子"},
+        {"size": "普通", "starts": "邬书手", "want": "交清页", "obstacle": "邬书手翻到背面，看见他替崔守拙记的数", "choice": "不抢回", "outcome": "邬书手报给韩敬斋"},
+        {"size": "重头戏", "starts": "韩敬斋", "want": "不让钟四娘被提", "obstacle": "韩敬斋拿钟四娘全家连坐相逼", "choice": "应下停测，不牵钟四娘", "outcome": "暂缓提钟四娘"},
+    ])
+    chosen = [item["name"] for item in rehearsal_cast(book, book["chapters"][0])]
+    assert chosen == ["孟川", "韩敬斋", "邬书手", "崔守拙"], "钟四娘 is talked about, and 豆子 is in none of the scenes"
+    book["chapters"][0]["plan"].pop("scenes")
+    without = [item["name"] for item in rehearsal_cast(book, book["chapters"][0])]
+    assert without[0] == "孟川" and {"豆子", "韩敬斋"} <= set(without), "a plan without scenes says no more than who is named"
 
 
 def test_a_note_counts_only_with_the_words_that_clash():
