@@ -163,10 +163,40 @@ def test_matters_keep_their_code_their_day_and_their_progress():
 
     project = _project([_chapter(number) for number in range(1, 5)] + [first, later, _chapter(7, "定波七年六月廿六")], memory=memory)
     lines = render_matters(project, 6, "定波七年六月廿六")
-    assert "搬走十七册旧簿（第5章，定波七年六月十五定下；宋九来办，韩敬斋在等）；六月十九到期，已经过期 7 天；到第6章：捆好十六册" in lines
+    assert "搬走十七册旧簿（第5章，定波七年六月十五定下；宋九来办，韩敬斋在等）；六月十九到期，已经过期 7 天，那天怎么样前面已经写过；到第6章：捆好十六册" in lines
     assert "数到第 3，照每天都算，今天是第 14" in lines and "抄四月的旧簿" not in lines
     assert "已经过期" not in render_matters(project, 5, "定波七年六月十五"), "chapter 6 does not see its own result"
     assert open_matters(project, 25) and all(item.get("due") for item in open_matters(project, 25)), "quiet ones drop out"
+
+
+def _stretch(**extra) -> dict:
+    return {
+        "code": "K4", "what": "每天涨潮时上台听鼓，连测十五日", "who": "孟川", "to": "崔守拙", "due": "定波七年五月廿八", "status": "open",
+        "progress": "已测一回", "date": "定波七年五月十三", "chapter_number": 1, "set_chapter": 1, "set_date": "定波七年五月十三", "count": 0, **extra,
+    }
+
+
+def test_daily_work_whose_last_day_is_past_and_told_is_over():
+    """64 days late, said every plan, and one chapter told the reader of a stretch gone wrong that nobody had heard of."""
+    days = ["定波七年五月十三", "定波七年五月十八", "定波七年六月初二", "定波七年八月初二"]
+    project = _project([_chapter(number, day) for number, day in enumerate(days, start=1)], memory={"matters": [_stretch()]})
+    assert "连测十五日" in render_matters(project, 1, days[1]), "its days are not over yet"
+    assert "那天的结果正文还没有交代" in render_matters(project, 2, days[2]), "the fifteenth day came, and no page has said what it brought"
+    project["memory"]["matters"].append(_stretch(date=days[2], chapter_number=3, progress="十五天测满，记在册子里"))
+    assert "连测十五日" not in render_matters(project, 3, days[3]) and "连测十五日" not in render_matters(project, 3, days[3], codes=True)
+    assert unsaid(project, 3, {"孟川"}) == []
+    # A debt is no work for every day: it is late until somebody has paid.
+    project["memory"]["matters"] = [_stretch(code="K5", what="还廖三四十贯", date=days[2], chapter_number=3, progress="没有还，利钱照加")]
+    assert "已经过期 64 天，那天怎么样前面已经写过；到第3章：没有还，利钱照加" in render_matters(project, 3, days[3])
+
+
+def test_whoever_settles_a_chapter_sees_every_open_matter():
+    """What never stood on the list of twelve was never closed: five pages were owed long after all of them were handed in."""
+    matters = [{"code": f"K{number}", "what": f"第{number}件差事", "status": "open", "chapter_number": number, "set_chapter": number} for number in range(1, 9)]
+    matters += [{**item, "code": f"K{number + 8}", "what": f"另一件事{number}"} for number, item in enumerate(matters, start=1)]
+    project = _project([_chapter(number) for number in range(1, 10)], memory={"matters": matters})
+    assert len(render_matters(project, 8, "").split("\n")) == 12
+    assert len(render_matters(project, 8, "", codes=True).split("\n")) == 16
 
 
 def test_one_debt_is_not_entered_twice():

@@ -33,6 +33,9 @@ Keys (settings):
     tighten                 bool  – in a chapter that passes, an editor strikes out what is told twice or
                                     explained after it was seen; a cut stays only when a blind reader prefers
                                     it twice; cloud endpoints, not with the light budget (default True)
+    weigh_choice            bool  – in a chapter that passes, a line goes in before the lead's key choice when
+                                    nothing shows the reader what it costs him; cloud endpoints, not with the
+                                    light budget (default True)
     think_checks            bool  – let DeepSeek and GLM reason before they answer a check that
                                     compares many lines; prose is never affected (default True)
     think_plans             bool  – the same before the story bible, a volume's synopsis, its beat sheet, a
@@ -76,6 +79,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "critic_second_look": True,
     "proof_pages": True,
     "tighten": True,
+    "weigh_choice": True,
     "think_checks": True,
     "think_plans": True,
     "think_prose": True,

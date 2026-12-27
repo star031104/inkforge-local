@@ -71,6 +71,7 @@ from app.story.chapter_contract import build_contract, plan_itself, render_contr
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
 from app.review.tightening import Tighter, tighten
+from app.review.weighing import Weighed, lately_weighed, show_what_it_costs
 from app.planning.danger import kept_in_mind
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.writing.prose_recovery import receive_prose
@@ -979,15 +980,40 @@ def install(ctx: DirectorContext) -> None:
             craft_setting(project, "critic_budget", config) == "light"
         ):
             return Tighter(draft)
+        weighed = str((chapter.get("plan") or {}).get("weighed", "") or "")
         try:
             return await tighten(
                 str(chapter.get("title", "")), draft, settings=settings, completion=run_structured_completion,
-                contract=render_contract(chapter), least=int(SHORTEST * target_chars), mind=kept_in_mind(project), names=cast_names(project),
+                contract=render_contract(chapter), least=int(SHORTEST * target_chars), names=cast_names(project),
+                # The line that shows what his choice costs him looks like one that explains it.
+                mind=[*kept_in_mind(project), *([{"text": weighed, "words": []}] if weighed and weighed in draft else [])],
             )
         except Exception as exc:  # noqa: BLE001 - the chapter passes without it
             if not recoverable_model_error(exc):
                 raise
             return Tighter(draft)
+
+    async def _director_weigh(
+        project: dict[str, Any], chapter: dict[str, Any], index: int, draft: str, refused: list[str], config: dict[str, Any] | None = None
+    ) -> Weighed:
+        """A sound chapter with a line in which the lead weighs his choice, or as it is where he does, or where nobody asks."""
+        settings, plan = project.get("settings", {}), chapter.get("plan") or {}
+        if not craft_setting(project, "weigh_choice", config) or not is_roomy(settings) or (
+            craft_setting(project, "critic_budget", config) == "light"
+        ):
+            return Weighed(draft)
+        before = project.get("chapters", [])[:index]
+        try:
+            return await show_what_it_costs(
+                draft, str(plan.get("key_choice", "") or ""), str(plan.get("pov_character", "") or "") or "主角",
+                settings=settings, completion=run_structured_completion, contract=render_contract(chapter),
+                known="\n".join(str(item.get("content", "") or "") for item in before), names=cast_names(project),
+                lately=lately_weighed(project, index), refused=refused,
+            )
+        except Exception as exc:  # noqa: BLE001 - the chapter passes without it
+            if not recoverable_model_error(exc):
+                raise
+            return Weighed(draft)
 
     ctx.register(
         _director_generate_prose_raw,
@@ -997,4 +1023,5 @@ def install(ctx: DirectorContext) -> None:
         _director_initial_draft,
         _director_mend_chapter,
         _director_tighten,
+        _director_weigh,
     )

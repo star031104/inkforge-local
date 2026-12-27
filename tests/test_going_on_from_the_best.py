@@ -12,6 +12,7 @@ from app.review.editorial_workflow import lock_chapter
 from app.review.focused_critics import with_what_was_there
 from app.review.second_look import second_look_messages
 from app.review.tightening import Tighter
+from app.review.weighing import Weighed
 from app.storage.project_store import ProjectStore
 from app.story.evidence import number_draft
 
@@ -69,6 +70,9 @@ def _refine(tmp_path, steps: list[tuple[str, ...]], *, approved: int = 0, attemp
     async def tighten(_project, _chapter, text, *_rest):
         return Tighter(text)
 
+    async def weigh(_project, _chapter, _index, text, *_rest):
+        return Weighed(text)
+
     async def memory(request):
         return {"summary": "他挂上了灯", "warnings": []}
 
@@ -87,6 +91,7 @@ def _refine(tmp_path, steps: list[tuple[str, ...]], *, approved: int = 0, attemp
         _director_candidate_gate_failures=lambda *_args: [], _save_director_task=note, _quality_debt_index=lambda *_args: -1,
         _remove_quality_debt=lambda *_args: False, _director_repair_memory=nothing, _director_after_audit=lambda *_args: "",
         _director_settle_hooks=lambda *_args: None, _director_generate_prose=the_same_again, _director_mend_chapter=mend, _director_tighten=tighten,
+        _director_weigh=weigh,
     ))
     asyncio.run(ctx._run_auto_refinement(task, project))
     return store.get(project["id"])["chapters"][0], task, said, read, warned

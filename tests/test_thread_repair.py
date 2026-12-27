@@ -149,7 +149,7 @@ def test_refinement_repairs_threads_before_release_gate(tmp_path):
 
     names = ["chapter_audit", "chapter_memory", "find_chapter", "_director_candidate_gate_failures",
              "_quality_debt_index", "_remove_quality_debt", "_director_repair_memory", "_director_after_audit",
-             "_director_settle_hooks", "_director_generate_prose", "_director_mend_chapter", "_director_tighten"]
+             "_director_settle_hooks", "_director_generate_prose", "_director_mend_chapter", "_director_tighten", "_director_weigh"]
     ctx = DirectorContext(
         store=store,
         run_structured_completion=fake,

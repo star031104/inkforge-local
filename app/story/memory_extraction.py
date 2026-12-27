@@ -170,7 +170,7 @@ item_updates 最多{items}项，injury_updates 最多{injuries}项；只写本�
 新的事先和旧事比一比，只是换了说法的就用旧编号。新的事最多{matters}条。""",
         caps={"matters": 5},
         state_keys=("matters",),
-        max_tokens=1700,
+        max_tokens=2800,
         settled=True,
     ),
     MemoryStage(

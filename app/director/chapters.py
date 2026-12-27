@@ -41,7 +41,7 @@ from app.story.temporal_context import finish_memory_rebuild
 from app.director.arc_upkeep import run_arc_upkeep
 from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
-from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event
+from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event, weighed_draft, weighed_event
 from app.planning.model import apply_volume_routes
 from app.planning.plan_facts import plan_facts_events, route_changes
 from app.planning.rolling_replan import apply_replan_changes
@@ -135,6 +135,7 @@ def install(ctx: DirectorContext) -> None:
     _director_initial_draft = ctx._director_initial_draft
     _director_mend_chapter = ctx._director_mend_chapter
     _director_tighten = ctx._director_tighten
+    _director_weigh = ctx._director_weigh
 
     def _ranked(candidate: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         return {**candidate, "rank": _refinement_candidate_rank(
@@ -710,6 +711,13 @@ def install(ctx: DirectorContext) -> None:
                     )
                     if cuts:
                         task = _save_director_task(task, *tightened_event(index + 1, cuts))
+                    best, shown = await weighed_draft(
+                        best, threshold, read=in_place["read"],
+                        weigh=lambda text, refused: _director_weigh(project, chapter, index, text, refused, config),
+                    )
+                    chapter["plan"] = {**(chapter.get("plan") or {}), "weighed": shown.added or shown.seen}
+                    if shown.added:
+                        task = _save_director_task(task, *weighed_event(index + 1, shown))
                 draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
                 failure_reasons = audit_failure_reasons(audit, contract_result, threshold)
                 passed = not failure_reasons

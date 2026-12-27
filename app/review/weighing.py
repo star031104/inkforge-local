@@ -1,0 +1,195 @@
+"""Let the reader see what a choice costs the one who makes it.
+
+A plan names the choice of a chapter and what is lost by it.  The chapter then
+shows him do it and goes on: he hands in the sheet with the false hour, gives
+up his key, lays his half of a plate on the stone, and not a word says that he
+would rather not.  Six chapters of seventeen did so, and they were the ones a
+reader called flat.  So a chapter that has passed is asked one question that
+wants a place to point at: where does he weigh it?  Where no such sentence
+stands near the choice, a line or two go in before it and nothing else is
+touched; the audit reads them like any correction.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
+from app.review.chapter_edits import CONTRACT_CHARS
+from app.story.evidence import number_draft, split_draft_units
+
+Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
+
+# How far from the choice the weighing may stand, in paragraphs: 差事丢了，值房住不成 forty paragraphs
+# earlier is about another matter, and what he feels when the box is shut on it comes too late.
+BEFORE, AFTER = 25, 6
+# The line goes in right before the choice, or this many paragraphs earlier.
+ROOM = 3
+LINE_CHARS = (12, 80)
+# He does not think of the same loss in every chapter.
+LATELY = 4
+_ID = re.compile(r"P(\d+)\s*-\s*S(\d+)")
+_QUOTED = re.compile(r"“[^”]*”?")
+_TOLD = re.compile(r"[他她](?:知道|明白|意识到|清楚|懂得)|心里明白|心中明白")
+# 一口气, 一张脸: a single one of something is hardly ever a figure.
+_NUMERAL = "零〇一二两三四五六七八九十百千万"
+_FIGURE = re.compile(
+    rf"(?!一[^\d{_NUMERAL}])[\d{_NUMERAL}]+(?:贯|两|文|元|块|册|张|页|石|斤|亩|户|人|口|刻|更|岁|年|月|日|天|夜|分钟|小时|里|丈|尺)"
+)
+
+ASK = """你是小说编辑，只看一件事：这一章里{lead}做出关键选择时，读者看不看得见他知道自己要丢掉什么。
+输入是计划里写的关键选择，和编了号的正文。
+- choice：正文里他做出这个选择的那一句的编号：开口、动手、写下、交出、转身去了；
+- weighs：在这一句前后，写出他心里掂量这件事的那一句的编号：他想到会丢掉什么、舍不得什么、怕连累谁，或者想起一件让他犹豫的事。别人的警告、对话、只写动作和东西的句子、推算数目的句子都不算。没有这样的句子就写“没有”；
+- about：weighs 那一句说的是他怕丢掉什么，不超过 15 字；没有就留空。
+只输出 JSON：{{"choice":"P3-S2","weighs":"P2-S4","about":""}}"""
+
+PUT_IN = """你是中文长篇小说的定稿编辑。这一章里{lead}做了一个要紧的选择，读者却看不出他知道自己要丢掉什么：事情办了，心里怎么过的没有写。你来补一两句，别的一个字不动。
+先想清楚两样，写进 JSON：
+- loses：他这样做，会丢掉哪一样具体的东西、对不住哪一个人、少了哪一次机会。只挑一样，挑读者在正文里见过、又最疼的那一样；
+- easier：不这样做有多省事，或者他差一点就怎么做了。
+再写 line，补进去的一两句，一共 20 到 60 字，放在他开口、动手以前：
+- 写成他那一刻的一个念头，或者一个做到一半的动作，口气、人称和正文的叙述一样；
+- 要落在一样东西、一个人身上，让读者自己掂出轻重；不讲道理，不下结论，不写“他知道”“他明白”，不把后面的结果提前说出来；
+- 不重复正文里已经写过的话、比方和动作；不新添人物、数目、日子；他这时候还不知道的事、还没有发生的事不能写；和前后几句写的时候、地方、谁在场都要合得上。
+before：这一两句插在哪一句前面，写那一句的编号，从“可以插的地方”里挑。插进去以后从上一句读到下一句要顺，不能把一问一答拆开。
+只输出 JSON：{{"loses":"","easier":"","line":"","before":"P3-S2"}}"""
+
+_TEXT = {"type": "string"}
+ASK_SCHEMA = object_schema({"choice": _TEXT, "weighs": _TEXT, "about": _TEXT})
+LINE_SCHEMA = object_schema({"loses": _TEXT, "easier": _TEXT, "line": _TEXT, "before": _TEXT})
+
+
+@dataclass(frozen=True)
+class Weighed:
+    """The chapter, and the words in which he weighs his choice: found in it, or put into it."""
+
+    draft: str
+    seen: str = ""
+    added: str = ""
+
+
+def _unit(value: Any) -> str:
+    found = _ID.search(str(value or ""))
+    return f"P{int(found[1])}-S{int(found[2])}" if found else ""
+
+
+def _paragraph(unit_id: str) -> int:
+    return int(unit_id[1:].split("-", 1)[0])
+
+
+def _in_speech(draft: str, start: int) -> bool:
+    return draft.rfind("“", 0, start) > draft.rfind("”", 0, start)
+
+
+def lately_weighed(project: dict[str, Any], index: int) -> list[str]:
+    """What he thought of when he had to choose in the last chapters."""
+    plans = [chapter.get("plan") for chapter in project.get("chapters", [])[max(0, index - LATELY):index]]
+    return [said for plan in plans if isinstance(plan, dict) and (said := str(plan.get("weighed", "") or "").strip())]
+
+
+async def _asked(draft: str, choice: str, lead: str, settings: dict[str, Any], completion: Completion) -> tuple[str, str]:
+    """``(where he makes the choice, the sentence in which he weighs it)``; the second is empty when nothing near shows it."""
+    units = {unit_id: (start, sentence) for unit_id, start, sentence in split_draft_units(draft)}
+
+    def validate(result: dict[str, Any]) -> None:
+        if _unit(result.get("choice")) not in units:
+            raise ValueError("choice 要写正文里有的编号，例如 P3-S2")
+
+    answer, _notes = await completion(
+        settings,
+        [
+            {"role": "system", "content": ASK.format(lead=lead)},
+            {"role": "user", "content": f"【关键选择】{choice}\n\n【正文】\n{number_draft(draft)}"},
+        ],
+        temperature=0.1, max_tokens=300, timeout_seconds=240, workload="audit", schema=ASK_SCHEMA, validate=validate, think=CHECK,
+    )
+    place, weighs = _unit(answer.get("choice")), _unit(answer.get("weighs"))
+    if weighs not in units or not -BEFORE <= _paragraph(weighs) - _paragraph(place) <= AFTER:
+        return place, ""
+    start, sentence = units[weighs]
+    # What is said aloud is said to somebody.
+    thought = _QUOTED.sub("", f"“{sentence}" if _in_speech(draft, start) else sentence).strip()
+    return place, sentence if len(thought) >= 6 else ""
+
+
+def _faults(line: str, draft: str, known: str, names: Iterable[str]) -> str:
+    """What keeps a new line out before anybody has read it."""
+    if not LINE_CHARS[0] <= len(line) <= LINE_CHARS[1]:
+        return "line 要 20 到 60 字"
+    if "“" in line or "”" in line:
+        return "line 写他心里的念头或者动作，不是说出口的话，不用引号"
+    if told := _TOLD.search(line):
+        return f"line 里不写“{told[0]}”，直接写他想到的那样东西、那个人"
+    if new := next((figure for figure in _FIGURE.findall(line) if figure not in known), ""):
+        return f"line 里的“{new}”前文没有，不新添数目和日子"
+    if new := next((name for name in names if name in line and name not in known), ""):
+        return f"{new}在前文里还没有出现过，换一样"
+    if line.rstrip("。！？…") in draft:
+        return "line 正文里已经有了，换一句"
+    return ""
+
+
+async def show_what_it_costs(
+    draft: str,
+    choice: str,
+    lead: str,
+    *,
+    settings: dict[str, Any],
+    completion: Completion,
+    contract: str = "",
+    known: str = "",
+    names: Iterable[str] = (),
+    lately: list[str] | None = None,
+    refused: list[str] | None = None,
+) -> Weighed:
+    """The draft as it is where the reader sees him weigh the choice; else with a line or two before it.
+
+    ``known`` is what the book has said so far, ``names`` are those of all its people, ``refused`` is what was
+    wrong with the line that was tried before.
+    """
+    if len(choice.strip()) < 6:
+        return Weighed(draft)
+    place, seen = await _asked(draft, choice, lead, settings, completion)
+    if seen:
+        return Weighed(draft, seen=seen)
+    units = split_draft_units(draft)
+    order = [unit_id for unit_id, _start, _sentence in units]
+    room = [
+        unit_id for unit_id, start, _sentence in units[:order.index(place) + 1]
+        if _paragraph(place) - _paragraph(unit_id) <= ROOM and not _in_speech(draft, start)
+    ]
+    if not room:
+        return Weighed(draft)
+    said_so_far = f"{known}\n{draft}\n{contract}"
+
+    def validate(result: dict[str, Any]) -> None:
+        if _unit(result.get("before")) not in room:
+            raise ValueError("before 要从“可以插的地方”里挑一个编号")
+        if fault := _faults(str(result.get("line", "") or "").strip(), draft, said_so_far, names):
+            raise ValueError(fault)
+
+    answer, _notes = await completion(
+        settings,
+        [
+            {"role": "system", "content": PUT_IN.format(lead=lead)},
+            {"role": "user", "content": "\n\n".join(part for part in (
+                f"【关键选择】{choice}",
+                f"【这一章要做到的事】\n{contract.strip()[:CONTRACT_CHARS]}" if contract.strip() else "",
+                "【前几章他到了这种时候想的是这些，这一章换一样】\n- " + "\n- ".join(lately) if lately else "",
+                "【上一次补的没有采用，因为】\n- " + "\n- ".join(refused) if refused else "",
+                f"【可以插的地方】{'、'.join(room)}（他做出选择的是 {place}）",
+                f"【正文】\n{number_draft(draft)}",
+            ) if part)},
+        ],
+        temperature=0.5, max_tokens=500, timeout_seconds=240, workload="audit", schema=LINE_SCHEMA, validate=validate, think=CHECK,
+    )
+    line = str(answer["line"]).strip()
+    line += "" if line[-1] in "。！？…" else "。"
+    start = next(begin for unit_id, begin, _sentence in units if unit_id == _unit(answer["before"]))
+    # Before a paragraph it stands alone, inside one it joins it.
+    apart = ("\n\n" if "\n\n" in draft else "\n") if start == 0 or draft[start - 1] == "\n" else ""
+    return Weighed(f"{draft[:start]}{line}{apart}{draft[start:]}", added=line)

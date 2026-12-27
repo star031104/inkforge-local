@@ -45,6 +45,8 @@ _IN_ALL = re.compile(
 # 五根竹片 on the ninth night: what grows with the work was copied from the chapter before.
 GROWS = "跟着这件事一天天多起来的数（几条、几根、几页）也照天数加上去，不照抄前面写过的"
 LINES = 12
+# Whoever settles a chapter answers for every one of them: 补欠清页五张 was never on a list of twelve again, and never closed.
+ALL_LINES = 30
 # Without a deadline, a matter nobody has touched for this many chapters is no longer pressing.
 QUIET_CHAPTERS = 10
 MAX_DAYS = 400
@@ -200,6 +202,24 @@ def _untold(item: dict[str, Any]) -> bool:
     return left > 0 or int(item.get("chapter_number", 0) or 0) == int(item.get("due_chapter", 0) or 0)
 
 
+def _told(item: dict[str, Any], today: str) -> bool:
+    """Whether its day lies behind and the pages have said what came of it."""
+    gap = days_between(today, item.get("due")) if item.get("due") else None
+    return gap is not None and gap < 0 and not _untold(item)
+
+
+def _over(item: dict[str, Any], today: str) -> bool:
+    """Whether it was to be done every day until a day that is past and told.
+
+    连测十五日 stood open for two months after its fifteenth day.  Every plan heard
+    that it was 64 days late and that a word was owed about the nights since; a new
+    task of the same kind was booked under it, and in the end a chapter told the
+    reader of a stretch gone wrong that nobody had ever heard of.
+    """
+    what = str(item.get("what", "") or "")
+    return _told(item, today) and bool(_EACH.search(what) or _IN_ALL.search(what))
+
+
 def _day_of(item: dict[str, Any], today: str) -> tuple[int, int]:
     """``(day, days in all)`` of a stretch with a number and an end: 连测十五日, set on the thirteenth, is in its tenth on the twenty-third.
 
@@ -241,7 +261,7 @@ def _due_text(item: dict[str, Any], today: str) -> str:
     if gap >= 0:
         return f"{due}到期，{distance_label(gap)}"
     return f"{due}到期，已经过期 {-gap} 天" + (
-        "；那天的结果正文还没有交代，本章要带一句：办成了、宽限了，还是误了" if _untold(item) else ""
+        "；那天的结果正文还没有交代，本章要带一句：办成了、宽限了，还是误了" if _untold(item) else "，那天怎么样前面已经写过"
     )
 
 
@@ -348,9 +368,10 @@ def matter_line(item: dict[str, Any], today: str) -> str:
 def open_matters(project: dict[str, Any], index: int, focus: str = "", limit: int = LINES) -> list[dict[str, Any]]:
     """What is still open before chapter ``index + 1``: the chapter's own things first."""
     memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
+    today = chapter_day(project, index)
     rows = [
         item for item in matter_states(memory, index + 1).values()
-        if item.get("status") == "open"
+        if item.get("status") == "open" and not _over(item, today)
         and (item.get("due") or index + 1 - int(item.get("chapter_number", 0) or 0) <= QUIET_CHAPTERS)
     ]
     rows.sort(
@@ -362,9 +383,9 @@ def open_matters(project: dict[str, Any], index: int, focus: str = "", limit: in
 
 
 def render_matters(project: dict[str, Any], index: int, today: str, focus: str = "", *, codes: bool = False) -> str:
-    """One line per open matter, with its days counted from ``today``."""
+    """One line per open matter, with its days counted from ``today``; with ``codes``, all of them, to be answered for."""
     lines = []
-    for item in open_matters(project, index, focus):
+    for item in open_matters(project, index, focus, ALL_LINES if codes else LINES):
         code = f"[{item['code']}] " if codes else ""
         lines.append(f"- {code}{matter_line(item, today)}")
     return "\n".join(lines)

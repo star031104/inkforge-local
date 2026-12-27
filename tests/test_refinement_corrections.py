@@ -10,6 +10,7 @@ from app.director.context import DirectorContext
 from app.review.chapter_edits import ChapterEdit
 from app.review.next_chapter import CATEGORY
 from app.review.tightening import Tighter
+from app.review.weighing import Weighed
 from app.storage.project_store import ProjectStore
 
 TEXT = "他把白灯挂上桅杆，潮还在涨。\n\n" + "\n\n".join(f"第{number}级台阶上有水，他扶着墙慢慢往下走。" for number in range(9))
@@ -21,7 +22,7 @@ WRONG = {
 
 
 def _refine(
-    tmp_path, *, score: int, later: str = "", corrected: str = RIGHT, both: bool = False, reader=None, cut=None, judge=None,
+    tmp_path, *, score: int, later: str = "", corrected: str = RIGHT, both: bool = False, reader=None, cut=None, judge=None, line="",
 ) -> tuple[dict, list[str], list[str]]:
     """``(the book, what was said, the drafts that were read)`` after a refinement of the first of two chapters, or of both."""
     store = ProjectStore(tmp_path / "refine.db")
@@ -55,6 +56,9 @@ def _refine(
     async def tighten(_project, _chapter, text, _target, _config):
         return cut(text) if cut else Tighter(text)
 
+    async def weigh(_project, _chapter, _index, text, _refused, _config):
+        return Weighed(f"{line}\n\n{text}", added=line) if line else Weighed(text, seen="他舍不得那盏灯。")
+
     async def memory(request):
         return {"summary": f"他挂上了{'红' if '红灯' in request.draft else '白'}灯", "warnings": []}
 
@@ -75,7 +79,7 @@ def _refine(
         _director_candidate_gate_failures=lambda *_args: [], _save_director_task=note, _quality_debt_index=lambda *_args: -1,
         _remove_quality_debt=lambda *_args: False, _director_repair_memory=nothing, _director_after_audit=lambda *_args: "",
         _director_settle_hooks=lambda *_args: None, _director_generate_prose=None, _director_mend_chapter=mend,
-        _director_tighten=tighten,
+        _director_tighten=tighten, _director_weigh=weigh,
     ))
     asyncio.run(ctx._run_auto_refinement(task, project))
     return store.get(project["id"]), said, read
@@ -189,6 +193,23 @@ def test_what_could_not_be_put_right_is_not_tried_again_after_the_cut(tmp_path):
     book, said, read = _refine(tmp_path, score=92, corrected=TEXT, cut=cut)
     assert book["chapters"][0]["content"] == TEXT.replace(old, "") and read == [TEXT, TEXT.replace(old, "")]
     assert any("改过一次没有改好，已留作提醒" in line for line in said) and any("第 1 章删去 1 处" in line for line in said)
+
+
+def test_a_line_that_shows_what_his_choice_costs_goes_in_and_is_remembered(tmp_path):
+    line = "红灯是师父留下的，挂出去就收不回来了。"
+    book, said, read = _refine(tmp_path, score=92, line=line)
+    assert book["chapters"][0]["content"] == f"{line}\n\n{RIGHT}" == read[-1] and book["chapters"][0]["plan"]["weighed"] == line
+    assert any(f"第 1 章：主角做关键选择以前补了一笔他舍不得什么：{line}" in line_said for line_said in said)
+
+
+def test_where_the_reader_sees_it_already_the_place_is_remembered(tmp_path):
+    book, said, _read = _refine(tmp_path, score=92)
+    assert book["chapters"][0]["plan"]["weighed"] == "他舍不得那盏灯。" and not any("舍不得" in line for line in said)
+
+
+def test_a_line_that_brings_a_fault_is_left_out(tmp_path):
+    book, _said, _read = _refine(tmp_path, score=92, line="白灯是师父留下的，挂出去就收不回来了。")
+    assert book["chapters"][0]["content"] == RIGHT and not book["chapters"][0]["plan"].get("weighed")
 
 
 def test_a_cut_that_breaks_something_is_put_back(tmp_path):

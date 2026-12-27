@@ -38,7 +38,7 @@ from app.review.next_chapter import told_the_old_way
 from app.llm.errors import planning_exception_detail, recoverable_model_error
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
-from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event
+from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event, weighed_draft, weighed_event
 from app.review.audit_votes import voted_audit
 from app.story.chapter_contract import unfinished_items
 from app.story.standing_errors import note_standing_errors
@@ -101,6 +101,7 @@ def install(ctx: DirectorContext) -> None:
     _director_generate_prose = ctx._director_generate_prose
     _director_mend_chapter = ctx._director_mend_chapter
     _director_tighten = ctx._director_tighten
+    _director_weigh = ctx._director_weigh
     run_structured_completion = ctx.run_structured_completion
 
     async def _read_again(
@@ -490,6 +491,13 @@ def install(ctx: DirectorContext) -> None:
                         )
                         if cuts:
                             task = _save_director_task(task, *tightened_event(chapter_index + 1, cuts))
+                        best, shown = await weighed_draft(
+                            best, int(config["quality_threshold"]), read=in_place["read"],
+                            weigh=lambda text, refused: _director_weigh(project, chapter, chapter_index, text, refused, config),
+                        )
+                        chapter["plan"] = {**(chapter.get("plan") or {}), "weighed": shown.added or shown.seen}
+                        if shown.added:
+                            task = _save_director_task(task, *weighed_event(chapter_index + 1, shown))
                     draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
                 gate_failures = _director_candidate_gate_failures(draft, target_chars)
                 if passed and not gate_failures:

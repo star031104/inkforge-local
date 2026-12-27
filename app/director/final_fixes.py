@@ -43,6 +43,7 @@ from app.review.editorial_policy import _refinement_candidate_passes, accepted_c
 from app.review.local_quality import TOLD_AGAIN
 from app.review.page_reading import as_it_was, by_the_edit, taken_back, was_there
 from app.review.tightening import Tighter
+from app.review.weighing import Weighed
 from app.story.chapter_contract import unfinished_items
 from app.story.echoes import PLAYED_TWICE
 from app.story.evidence import CONTRADICTION_CHECKERS, split_draft_units
@@ -54,6 +55,8 @@ Candidate = dict[str, Any]
 # So a chapter that has passed is corrected once, and once more for that; one that has not may be worth a third.
 ROUNDS = 3
 ROUNDS_ONCE_SOUND = 2
+# How often a line is tried that shows what his choice costs him.
+LINES_TRIED = 2
 
 
 def _missing(audit: dict[str, Any]) -> list[dict[str, Any]]:
@@ -186,6 +189,13 @@ async def correct_in_place(
     return best, corrected, _points(best["audit"])
 
 
+def _as_sound(best: Candidate, candidate: Candidate, threshold: int) -> bool:
+    """Whether a passed chapter that was changed for its style is as right as it was before."""
+    real = [item for item in _points(candidate["audit"]) if not _in_both(best, candidate, item)]
+    broken = [item for item in _brought(best, candidate) if str(item.get("severity", "")).lower() != "low"]
+    return not broken and len(real) <= len(_points(best["audit"])) and _passes(candidate, threshold)
+
+
 async def tightened_draft(
     best: Candidate,
     threshold: int,
@@ -200,23 +210,46 @@ async def tightened_draft(
     is no longer sound is not kept for being shorter.  Nothing is mended here:
     what was left over from the corrections had its turn there.
     """
-    def sound(candidate: Candidate) -> bool:
-        real = [item for item in _points(candidate["audit"]) if not _in_both(best, candidate, item)]
-        broken = [item for item in _brought(best, candidate) if str(item.get("severity", "")).lower() != "low"]
-        return not broken and len(real) <= len(_points(best["audit"])) and _passes(candidate, threshold)
-
     shorter = await tighten(best["draft"])
     if not shorter.changed:
         return best, []
     candidate = await read(shorter.draft)
-    if not sound(candidate):
+    if not _as_sound(best, candidate, threshold):
         whole = _without_the_break(best, candidate)
         if whole in {candidate["draft"], best["draft"]}:
             return best, []
         candidate = await read(whole)
-        if not sound(candidate):
+        if not _as_sound(best, candidate, threshold):
             return best, []
     return candidate, [row for row in shorter.kept if row["old"].strip() not in candidate["draft"]]
+
+
+async def weighed_draft(
+    best: Candidate,
+    threshold: int,
+    *,
+    weigh: Callable[[str, list[str]], Awaitable[Weighed]],
+    read: Callable[[str], Awaitable[Candidate]],
+) -> tuple[Candidate, Weighed]:
+    """``(draft to keep, where he weighs his choice)``: a sound chapter in which the reader sees what the choice costs.
+
+    A line that is at odds with the pages around it is tried once more, with what was wrong with it.
+    """
+    refused: list[str] = []
+    for _attempt in range(LINES_TRIED):
+        shown = await weigh(best["draft"], refused)
+        if not shown.added:
+            return best, shown
+        candidate = await read(shown.draft)
+        if _as_sound(best, candidate, threshold):
+            return candidate, shown
+        why = "；".join(str(item.get("message", "")) for item in _brought(best, candidate)[:2]) or "放进去以后和前后文对不上"
+        refused.append(f"“{shown.added}”：{why}")
+    return best, Weighed(best["draft"])
+
+
+def weighed_event(number: int, shown: Weighed) -> tuple[str, str]:
+    return f"第 {number} 章：主角做关键选择以前补了一笔他舍不得什么：{shown.added}", "success"
 
 
 def tightened_event(number: int, cuts: list[dict[str, Any]]) -> tuple[str, str]:
