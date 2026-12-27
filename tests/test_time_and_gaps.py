@@ -6,7 +6,7 @@ import pytest
 from app.planning.amounts import figures
 from app.storage.schema.project import ensure_project_defaults
 from app.story.fact_slips import check_fact_slips, slip_lines
-from app.story.gap_slips import gap_slips
+from app.story.gap_slips import gap_slips, gaps_named
 from app.story.time_words import conversions, in_old_words
 
 TABLE = (
@@ -68,3 +68,11 @@ def test_the_plan_and_the_page_are_told_the_right_one():
     assert any("七月初十官颁潮历比实际晚五刻，不是差十刻" in fact for fact in slip_lines(project, 0, line))
     issue = next(item for item in check_fact_slips(project, 0, "“七月初十和今日两回实测，都差十刻。”孟川说。") if "尺度表" in item["message"])
     assert issue["severity"] == "medium" and "差数改成五刻" in issue["suggestion"]
+
+
+def test_two_days_in_one_breath_are_told_apart_beforehand():
+    """凭两回实测差十刻: without the days nobody can tell which of the two it is wrong for."""
+    plan = "八月十二，值房。孟川拿七月初十、八月十一两回实测给她看，要她八月十八以前上墩；定波四年八月十七的旧事他不提。"
+    assert gaps_named(plan, TABLE, TODAY) == "官颁潮历比实际晚：七月初十是五刻，八月十一是十刻，八月十二是十刻，八月十八是十一刻"
+    assert gaps_named("八月十一量过，八月十二再量", TABLE, TODAY) == "", "alike on both days"
+    assert gaps_named(plan, "一个时辰：八刻", TODAY) == ""

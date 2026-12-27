@@ -60,6 +60,8 @@ def test_what_was_due_the_same_evening_is_asked_for_too():
     [line] = unsaid(project, 1, {"孟川"})
     assert line.startswith("戌时来收抄好的册子：定波七年五月初三已经过了，那天的结果还没有交代")
     assert "那天的结果正文还没有交代" in render_reckoning(project, 1)
+    # 宽限 among the outcomes to choose from became 底下批的是“宽限一日” in a chapter where nobody had granted anything.
+    assert "前文写过缘由的照前文说" in line and "宽限" not in line and "宽限" not in render_reckoning(project, 1)
     project["memory"]["matters"] = [evening, {**evening, "code": "K2", "what": "今日把剩下两张抄齐"}, {**evening, "code": "K3", "who": "廖三", "what": "来收利钱"}]
     assert [line.partition("：")[0] for line in unsaid(project, 1, {"孟川"})] == ["戌时来收抄好的册子", "来收利钱"], "one outcome for the two of them"
     # Written about on a later day: whoever told it told the outcome.

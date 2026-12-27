@@ -42,7 +42,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, PLAN
 from app.llm.together import all_answers
 from app.planning.amounts import figures
-from app.planning.confided import confided_in, course_of, others_there
+from app.planning.confided import LENGTHS, confided_in, course_of, in_the_way, others_there
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat
@@ -52,11 +52,12 @@ from app.story.chapter_contract import render_contract, unsaid_lines
 from app.story.clock import clock_times
 from app.story.epistemics import claim_heard_by
 from app.story.evidence import verify_quote
-from app.story.gap_slips import gap_slips
+from app.story.gap_slips import gap_slips, gaps_note
 from app.story.lead_names import seen_by
 from app.story.matters import chapter_day
 from app.story.memory import nearness
 from app.story.scales import render_scales
+from app.story.time_words import MODERN
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -298,7 +299,7 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str, co
     return faults
 
 
-def _blemishes(row: dict[str, Any], table: str, today: str) -> list[str]:
+def _blemishes(row: dict[str, Any], table: str, today: str, told_there: dict[str, Any]) -> list[str]:
     """What is asked for once more, and does not cost the scene its exchange when it is still there."""
     blocks, moves, faults = row["blocks"], row["moves"], []
     his = [move for move in moves if _one_of(move["who"], blocks)]
@@ -310,8 +311,10 @@ def _blemishes(row: dict[str, Any], table: str, today: str) -> list[str]:
     for move in moves:
         if not DOES_CHARS[0] <= len(move["does"]) <= DOES_CHARS[1]:
             faults.append(f"“{move['does'][:24]}”要写 15 到 45 个字")
-        for slip in gap_slips(move["does"], table, today)[:1]:
+        for slip in gap_slips(f"{move['does']}。{move['with']}", table, today)[:1]:
             faults.append(f"“{move['does'][:24]}”里的“{slip['said']}”不对，照尺度表，{slip['fact']}")
+        if told_there.get(LENGTHS) and (strange := MODERN.search(move["does"])):
+            faults.append(f"“{move['does'][:24]}”里的“{strange[0]}”{told_there['to']}听不懂，照【时长换算】说，也不提原来的说法")
     if not YIELDS_CHARS[0] <= len(row["yields"]) <= YIELDS_CHARS[1]:
         faults.append("yields 要写 20 到 50 个字")
     return faults
@@ -419,24 +422,26 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
     instead = f"。这一场要是没有人拦在前面，就改排第 {numbers[1]} 场" if len(numbers) > 1 else ""
     names, course = card_names(project), course_for(project, index, [scenes[number - 1] for number in numbers])
-    pov = seen_by(project, plan, names)
-    steps = COURSES[course]
+    pov, table, day = seen_by(project, plan, names), render_scales(project), chapter_day(project, index)
+    steps, holder = COURSES[course], ""
     if told_there := confided_in(plan, numbers[0]):
         there = scenes[numbers[0] - 1]
-        steps = course_of(told_there, there["obstacle"], pov, others_there(project, there, told_there))
+        steps, holder = course_of(told_there, there["obstacle"], pov, others_there(project, there, told_there)), in_the_way(told_there, there["obstacle"], pov)
         course, instead, numbers = OUT_WITH_IT, "", numbers[:1]
-    today = _lines_of_today(project, index, plan)
+    today, contract = _lines_of_today(project, index, plan), render_contract(chapter)
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600),
         render_settled(project, listed, index, scale=0.6),
-        f"【第{index + 1}章的合同】\n{render_contract(chapter)}",
+        f"【第{index + 1}章的合同】\n{contract}",
         f"【这一章的场次】\n{listed}",
+        f"【时长换算】说给{told_there['to']}听的，照这个说：{told_there[LENGTHS]}" if told_there.get(LENGTHS) else "",
+        gaps_note(f"{listed}\n{contract}", table, day),
+        f"【拦的人】{holder}：blocks 就写这个名字，单数的手都归他。别的在场的人做了什么，写进要过关的人那几手里" if holder else "",
         "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
         f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
     ) if part)
     settled: dict[int, dict[str, Any]] = {}
     nearly: list[tuple[int, dict[str, Any]]] = []  # an exchange that holds, with a blemish or two
-    table, day = render_scales(project), chapter_day(project, index)
     stands: list[dict[str, str]] = []  # what may not be said, once the first answer has said it
 
     def unsaid_in(item: dict[str, Any]) -> list[dict[str, str]]:
@@ -452,11 +457,14 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
 
     def validate(result: dict[str, Any]) -> None:
         faults = []
-        for item in result.get("scenes") if isinstance(result.get("scenes"), list) else []:
-            number = item.get("scene") if isinstance(item, dict) else None
+        given = [item for item in result.get("scenes") if isinstance(item, dict)] if isinstance(result.get("scenes"), list) else []
+        for item in given:
+            # Asked for one scene, and given one: it is that one, whatever number stands on it.
+            number = numbers[0] if len(numbers) == len(given) == 1 else item.get("scene")
             if number not in numbers or number in settled:
                 continue
             blocks, yields = (str(item.get(key, "") or "").strip() for key in ("blocks", "yields"))
+            blocks = holder or blocks
             if not blocks or NOBODY in blocks:
                 settled[number] = {}
                 continue
@@ -464,7 +472,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 "scene": number, "course": course, "blocks": blocks, "unsaid": stands or unsaid_in(item),
                 "moves": _rows(item.get("moves"), ("who", "does", "with"), ("who", "does")), "yields": yields,
             }
-            broken, found = _faults(row, user, names, pov, len(steps)), _blemishes(row, table, day)
+            broken, found = _faults(row, user, names, pov, len(steps)), _blemishes(row, table, day, told_there)
             if broken or found:
                 faults += [f"第 {number} 场：{fault}" for fault in (*broken, *found)]
                 if not broken:

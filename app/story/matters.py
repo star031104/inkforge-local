@@ -61,6 +61,8 @@ SAME_START, SAME_DAY = 0.5, 0.25
 MAX_UNSAID = 2
 # A chapter that was asked for a word and did not give it leaves the next ones in peace, and nobody asks a third time.
 ASKED_LATELY, ASKED_AT_MOST = 2, 2
+# Offered 办成了、宽限了，还是误了 to choose from, an editor took the one in the middle: 底下批的是“宽限一日”, which nobody in the book had granted.
+CAME_OF_IT = "办成了没有、因为什么，写明白；前文写过缘由的照前文说，不另编一个结果"
 # What a chapter closed on, or began between two people when most of it was over, is what its reader turns the page for.
 LEFT_BEHIND = "上一章留下的事"
 AT_THE_END, LATE = 0.9, 0.6
@@ -266,7 +268,7 @@ def _due_text(item: dict[str, Any], today: str) -> str:
     if gap >= 0:
         return f"{due}到期，{distance_label(gap)}"
     return f"{due}到期，已经过期 {-gap} 天" + (
-        "；那天的结果正文还没有交代，本章要带一句：办成了、宽限了，还是误了" if _untold(item) else "，那天怎么样前面已经写过"
+        f"；那天的结果正文还没有交代，本章要带一句：{CAME_OF_IT}" if _untold(item) else "，那天怎么样前面已经写过"
     )
 
 
@@ -338,7 +340,7 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
             between = (due, str(item.get("who", "") or ""), str(item.get("to", "") or ""))
             if _untold(item) and not tired(what, due) and between not in told:
                 told.add(between)
-                lines.append(f"{what}：{due}已经过了，那天的结果还没有交代，写明是办成了、宽限了，还是误了")
+                lines.append(f"{what}：{due}已经过了，那天的结果还没有交代：{CAME_OF_IT}")
         elif (
             passed >= SKIPPED and (count or _EACH.search(what)) and _has_an_end(item) and not tired(what, seen)
             and any(name in str(item.get("who", "") or "") for name in who)

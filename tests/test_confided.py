@@ -154,7 +154,7 @@ def test_two_things_do_not_come_out_in_one_breath():
     ({"cue": ""}, "没有写 cue：钟四娘哪一句话逼得孟川把第二件也说出来"),
     ({"cue": "那老梁没有回来，是不是也怪他"}, "的 cue 里有“老梁没有”，这时候钟四娘还没有听孟川说起第二件"),
     ({"then_answer": "是他想再核一遍，老梁没有回来"}, "的 then_answer 又说了一遍“老梁没有回来”"),
-    ({"then": "六年前他晚报二十分钟，老梁没有回来", "then_asks": "一个数怎么就要了一条命"}, "“二十分钟”钟四娘听不懂"),
+    ({"then": "六年前他晚报二十分钟，老梁没有回来", "then_asks": "一个数怎么就要了一条命"}, "“二十分钟”钟四娘听不懂：孟川一出口就换成钟四娘的说法（说成“一刻多”）"),
 ])
 def test_the_second_thing_is_drawn_out_of_him_and_told_once(change, fault):
     """为什么非再核一遍不可, she asked, before he had said that he ever checked anything twice."""
@@ -174,12 +174,15 @@ def test_without_what_draws_it_out_it_comes_after_a_pause():
     assert "答完停一停" in confided_note({**PLAN, "confided": [row]}, 2)
 
 
-def test_minutes_are_asked_about_or_put_into_quarters():
+def test_he_says_it_her_way_from_the_start():
+    """How long 二十分钟 is was all she asked about a man who had died of it."""
     project = _project()
     project["premise"] += "一个时辰分八刻，二十分钟是一刻多。"
-    late = {"then": "六年前他晚报二十分钟，老梁没有回来"}
-    for change in (late | {"then_asks": "二十分钟是多久，够不够跑上来"}, late | {"then": "六年前他晚报了一刻多，老梁没有回来"}):
-        assert not _settled({"scenes": [SPOKEN], "told": [TOLD | TWO | change]}, project=project)[1][0].get("faults")
+    late = {"then": "六年前他晚报二十分钟，老梁没有回来", "then_asks": "二十分钟是多久，够不够跑上来"}
+    rows, asked = _settled({"scenes": [SPOKEN], "told": [TOLD | TWO | late]}, project=project)
+    assert "也就不用问这是多久，追问这件事本身" in asked[0]["faults"][0] and rows, "asked about once, and tolerated"
+    hers = late | {"then": "六年前他晚报了一刻多，老梁没有回来", "then_asks": "他当时为什么没有先喊人"}
+    assert not _settled({"scenes": [SPOKEN], "told": [TOLD | TWO | hers]}, project=project)[1][0].get("faults")
 
 
 def test_the_one_in_the_way_is_not_to_wave_it_aside():
@@ -207,12 +210,16 @@ def test_what_the_minutes_come_to_stands_in_the_question():
     assert "【时长换算】" not in _settled(plan=plan, project=project)[1][0]["user"], "a book without 时辰 has minutes of its own"
     project["world_entries"].append({"id": "s", "title": "尺度", "content": "一个时辰：八刻；一支线香燃半个时辰，合四刻。", "source": "scales", "enabled": True})
     assert "二十分钟＝一刻多（一支线香烧掉三分之一的工夫）" in _settled(plan=plan, project=project)[1][0]["user"]
+    (row,), _asked = _settled({"scenes": [SPOKEN | {"scene": 1}], "told": [TOLD | TWO | {"scene": 1}]}, plan=plan, project=project)
+    note = confided_note({**plan, "confided": [row]}, 1)
+    assert "照钟四娘的说法：二十分钟＝一刻多" in note and "不说出口" in note, "whoever writes the scene has them before him"
+    assert "的说法：" not in confided_note({**PLAN, "confided": [ROW]}, 2)
 
 
 def test_what_he_tells_her_answers_what_she_had_asked():
     """凭什么信你, and he told her how a man had died."""
     demands = {"cue": "你一个外头来的，凭什么叫一塘的人听你的"}
-    back = {"back": "有过那一回，这回他没有等到十足把握，先来告诉她"}
+    back = {"back": "这一回他没有等到十足把握，先来告诉她，错了他去挨板子"}
     rows, asked = _settled({"scenes": [SPOKEN], "told": [TOLD | TWO | demands]}, {"scenes": [SPOKEN], "told": [TOLD | TWO | demands | back]})
     assert "还没有答上：写 back" in asked[0]["faults"][0] and rows[0]["back"] == back["back"]
     assert not _settled({"scenes": [SPOKEN], "told": [TOLD | TWO]})[1][0].get("faults"), "whatever else draws it out of him it is an answer to"
@@ -222,6 +229,7 @@ def test_what_he_tells_her_answers_what_she_had_asked():
     last = course_of(rows[0], SCENES[1]["obstacle"], "孟川")[-1]
     assert back["back"] in last and back["back"] in confided_note(plan, 2)
     assert "接回" not in confided_note({**PLAN, "confided": [{**ROW, **TWO}]}, 2)
+    assert back["back"] in own_part(plan, ["孟川"])[0] and "有过那一回" not in CONFIDED_SYSTEM, "seven of eight answers began with it"
 
 
 def test_the_exchange_is_worked_out_around_it():
@@ -252,6 +260,50 @@ def test_the_exchange_is_worked_out_around_it():
     steps = seen[0][1].split("【走法】\n")[1]
     assert "第 5 手，钟四娘先接这件事本身" in steps and not any(line in steps for line in COURSES["亮得晚"][3:]) and "【要排的】第 2 场" in steps
     assert plan["rounds"][0]["course"] == OUT_WITH_IT and len(plan["rounds"][0]["moves"]) == 6, "what he says to her alone is no slip before the guard"
+
+
+MOVES = [
+    {"who": "钟四娘", "does": "说官历写着未时，她凭什么听一个书手的", "with": "官历"}, {"who": "孟川", "does": "翻开册子，说前两回都对得上", "with": "册子"},
+    {"who": "钟四娘", "does": "不看册子，问他从前不会量潮，怎么忽然会了", "with": "认得宋九"},
+    {"who": "孟川", "does": "压低声音说自己不是原来的宋九，六年前晚报一刻多，老梁没有回来", "with": "老梁的事"},
+    {"who": "钟四娘", "does": "问老梁家里还有谁，有没有人替他记过", "with": "她绳上的结"}, {"who": "孟川", "does": "答没有人记，只有他自己记得，把册子推到她手边", "with": "册子"},
+]
+
+
+def test_the_guard_on_the_threshold_does_not_take_her_place():
+    """The guard got every odd move, and she one of ten; nobody made him speak of the dead man."""
+    scenes = normalize_scenes([SCENES[0], _scene("孟川对她说出自己不是原来的宋九，也说出老梁的事", obstacle="钟四娘只认绳结；塘丁坐在门槛上")])
+    row = {**ROW, "lengths": "二十分钟＝一刻多"}
+    minutes = [move | {"does": move["does"].replace("一刻多", "二十分钟")} for move in MOVES]
+    asked = []
+
+    def exchange(moves: list[dict], blocks: str = "塘丁") -> dict:
+        return {"scenes": [{"scene": 1, "blocks": blocks, "unsaid": [], "moves": moves, "yields": "她也有一根绳子记着没有人记的人，不能再问下去"}]}
+
+    def settle(*answers: dict) -> dict:
+        left = list(answers)
+
+        async def completion(_settings, messages, *, validate=None, **_options):
+            asked.append(messages[1]["content"])
+            while True:
+                try:
+                    validate(answer := left.pop(0))
+                    return answer, []
+                except ValueError as exc:
+                    asked.append(str(exc))
+                    if not left:
+                        raise
+
+        return asyncio.run(settle_rounds(_project(), 0, {**deepcopy(PLAN), "scenes": scenes, "confided": [row]}, completion))
+
+    plan = settle(exchange(MOVES))
+    assert "【拦的人】钟四娘：blocks 就写这个名字" in asked[0] and "【时长换算】说给钟四娘听的，照这个说：二十分钟＝一刻多" in asked[0]
+    assert plan["rounds"][0]["blocks"] == "钟四娘" and plan["rounds"][0]["scene"] == 2, "one scene was asked for, whatever number stands on it"
+    guards = [move | {"who": "塘丁"} if place in (0, 4) else move for place, move in enumerate(MOVES)]
+    asked.clear()
+    assert settle(exchange(guards), exchange(MOVES, "钟四娘"))["rounds"] and "手是钟四娘" in asked[1]
+    asked.clear()
+    assert settle(exchange(minutes), exchange(minutes))["rounds"][0]["moves"] == minutes and "“二十分钟”钟四娘听不懂" in asked[1], "asked about once"
 
 
 def test_the_scene_in_which_it_comes_out_is_the_one_to_work_out():

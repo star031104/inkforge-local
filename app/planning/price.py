@@ -32,8 +32,9 @@ _STEPS_ASIDE = re.compile(r"不(?:去|再|肯)?(?:争|辩|抢|夺|吵|催|顶撞
 ASIDE, ASIDE_BACK, ASIDE_OFTEN = "总在让", 5, 3
 _NOTHING = re.compile(r"^(?:无|没有|暂无|不必|[—\-/]+$)")
 # Somebody writes it down, or passes it on: it will hurt him one day, and nobody in the scene has lost anything.
+# 她记住了 is no entry in anybody's book: that he had told her who he is counted as one, and was to cost him a paper instead.
 _WRITTEN_DOWN = re.compile(
-    r"记(?:下|进|在|走|了|住|入|名|成)|登记|笔下|画押|手印|报(?:往|去|给|上|到)|抄目|案卷|纸卷|[入上]册|(?:册|簿|账|纸)页?[上里]"
+    r"记(?:下|进|在|走|了|入|名|成)(?![心情])|登记|笔下|画押|手印|报(?:往|去|给|上|到)|抄目|案卷|纸卷|[入上]册|(?:册|簿|账|纸)页?[上里]"
 )
 _CLAUSES = re.compile(r"[，,；;。！？\n]+")
 # With this much said besides, the writing down is only a part of it.

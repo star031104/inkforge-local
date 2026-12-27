@@ -30,6 +30,7 @@ _LONG_AGO = re.compile(r"[零〇元一二三四五六七八九十\d]年(?:前|�
 _TODAY, _YESTERDAY = re.compile(r"今[日天早晨晚夜儿]"), re.compile(r"昨[日天早晨晚夜儿]")
 # The table is rounded to a quarter, and so is what anybody measures.
 SLACK = 1
+MOST_DAYS = 6
 
 
 def _names(what: str) -> set[str]:
@@ -95,3 +96,29 @@ def gap_slips(text: Any, table: str, today: str = "", slack: int = SLACK) -> lis
                             "quote": sentence, "said": claim[0], "day": day, "right": said, "fact": f"{day}{what}{said}",
                         })
     return list(slips.values())
+
+
+def gaps_note(text: Any, table: str, today: str = "") -> str:
+    """The line for whoever works out what is said of them; empty when there is nothing to tell apart."""
+    found = gaps_named(text, table, today)
+    return f"【那几天各差多少】{found}。几天放在一句里说，各说各的" if found else ""
+
+
+def gaps_named(text: Any, table: str, today: str = "") -> str:
+    """``官颁潮历比实际晚：七月初十是五刻，八月十一是十刻`` for the days a text names, when they are not all alike.
+
+    凭两回实测差十刻, he was to say to her, of two days that he did not name.
+    Nothing can find that afterwards; whoever writes it has the two figures before him.
+    """
+    year, days = _year(today), {}
+    for date, first, last in find_dates(str(text or "")):
+        if date.exact and not (date.year and year and date.year != year):
+            days.setdefault((date.month, date.day), str(text)[first:last].strip())
+    found: dict[str, dict[str, str]] = {}
+    for _place, day in sorted(days.items()):
+        for what, _amount, said in gaps_on(table, day):
+            found.setdefault(what, {})[day] = said
+    return "；".join(
+        f"{what}：" + "，".join(f"{day}是{said}" for day, said in list(amounts.items())[:MOST_DAYS])
+        for what, amounts in found.items() if len(set(amounts.values())) > 1
+    )

@@ -48,6 +48,7 @@ def test_the_thing_lies_ready_and_she_goes_home_without_it():
 @pytest.mark.parametrize("said", [
     "秦婶把方子全本收进怀里", "秦婶不拿全本，说雨天带在身上要湿，改到明早让伙计送去",
     "陆安说全本这会儿给不成，掌柜在跟前，定十三由伙计送去", "全本约好明早送到茶棚",
+    "他答全本抄好了还没有送。伙计守着门，改到十五由掌柜送去", "他答全本抄好了还没有送；雨里出不了门，十三他送",
 ])
 def test_given_or_put_off_with_a_word_is_settled(said):
     scenes = deepcopy(SCENES)
@@ -61,6 +62,12 @@ def test_given_or_put_off_with_a_word_is_settled(said):
 def test_nobody_is_asked_about_what_is_not_ready_or_not_owed_to_who_is_there(matter):
     assert not still_to_hand_over(_project(**matter), 1, normalize_scenes(SCENES))
     assert not still_to_hand_over(_project(), 1, normalize_scenes(SCENES[:1])), "she is not there"
+
+
+def test_who_is_to_go_where_on_that_day_is_another_matter():
+    scenes = deepcopy(SCENES)
+    scenes[1]["outcome"] = "她问起全本，他说在柜台底下。秦婶应下十八午前带六户人下山"
+    assert still_to_hand_over(_project(), 1, normalize_scenes(scenes))
 
 
 def test_the_plan_is_put_right_before_anything_is_written():

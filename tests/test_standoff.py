@@ -357,6 +357,7 @@ def test_an_entry_in_a_book_is_not_what_it_costs():
     assert only_written_down("差役在纸卷上记下他的名字") and only_written_down("牌号报往塘务厅，登记入册")
     assert not only_written_down("记下他的名字，叫塘丁把门从外头闩上")
     assert not only_written_down("鞋掉在泥里")
+    assert not only_written_down("自己是谁交到了她手里，她记住了"), "she has it in her head, and he has lost it"
 
     def chapter(*costs: str) -> dict:
         return {"id": "".join(costs), "content": "写成的正文。", "plan": _plan([_scene("闸口", "普通", cost) for cost in costs])}
