@@ -1,0 +1,71 @@
+"""Whoever has waited for something and comes himself does not go home without a word about it."""
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+
+import pytest
+
+from app.planning.face_to_face import still_to_hand_over
+from app.planning.plan_review import NOT_GIVEN, REVIEW_SYSTEM, improve_plan, review_plan
+from app.planning.scenes import normalize_scenes
+from app.storage.schema.project import ensure_project_defaults
+
+PROMISED = {
+    "code": "K1", "what": "抄好药方全本，送到南门茶棚", "who": "陆安", "to": "秦婶", "status": "open", "due": "",
+    "progress": "药方全本昨夜已抄好，压在柜台底下，雨大没有送去南门茶棚", "chapter_number": 1, "set_chapter": 1,
+}
+
+
+def _scene(who: str, choice: str, outcome: str, **extra: str) -> dict:
+    return {
+        "when": "上午", "place": "药铺", "want": f"陆安想让{who}答应今晚不进山", "obstacle": f"{who}不信他看的天色", "choice": choice, "outcome": outcome,
+        "by": "", "starts": who, "cost": "他把唯一一盏灯借了出去", "size": "普通", "tells": "", **extra,
+    }
+
+
+SCENES = [_scene("伙计", "陆安把灯借给他", "伙计留在铺子里"), _scene("秦婶", "陆安说方子抄好了，在柜台底下", "秦婶答应今晚不进山")]
+
+
+def _project(**matter: str) -> dict:
+    return ensure_project_defaults({
+        "title": "药铺", "characters": [{"name": "陆安", "importance": "main"}, {"name": "秦婶"}, {"name": "伙计"}],
+        "chapters": [{"id": "one", "title": "雨夜", "content": "他抄了一夜。"}, {"id": "two", "title": "来人", "content": ""}],
+        "memory": {"matters": [PROMISED | matter]},
+    })
+
+
+def _plan(scenes: list[dict]) -> dict:
+    return {"goal": "秦婶答应今晚不进山", "key_choice": "陆安把灯借出去，自己摸黑", "scenes": normalize_scenes(scenes)}
+
+
+def test_the_thing_lies_ready_and_she_goes_home_without_it():
+    found = still_to_hand_over(_project(), 1, normalize_scenes(SCENES))
+    assert found.startswith("第 2 场里秦婶就站在陆安面前") and "抄好药方全本" in found
+    assert [item["kind"] for item in review_plan(_project(), 1, _plan(SCENES), 1200)].count(NOT_GIVEN) == 1 and f"“{NOT_GIVEN}”" in REVIEW_SYSTEM
+
+
+@pytest.mark.parametrize("said", ["秦婶把方子全本收进怀里", "秦婶不拿全本，说雨天带在身上要湿，改到明早让伙计送去"])
+def test_given_or_put_off_with_a_word_is_settled(said):
+    scenes = deepcopy(SCENES)
+    scenes[1]["outcome"] += f"；{said}"
+    assert not still_to_hand_over(_project(), 1, normalize_scenes(scenes))
+
+
+@pytest.mark.parametrize("matter", [
+    {"status": "done"}, {"progress": "药方抄了一半，没有送去"}, {"what": "不把药方交给外人看"}, {"to": "掌柜"}, {"to": "陆安"},
+])
+def test_nobody_is_asked_about_what_is_not_ready_or_not_owed_to_who_is_there(matter):
+    assert not still_to_hand_over(_project(**matter), 1, normalize_scenes(SCENES))
+    assert not still_to_hand_over(_project(), 1, normalize_scenes(SCENES[:1])), "she is not there"
+
+
+def test_the_plan_is_put_right_before_anything_is_written():
+    async def completion(_settings, messages, **_options):
+        user = messages[1]["content"]
+        number = next(line.partition(".")[0] for line in user.splitlines() if f". {NOT_GIVEN}：" in line)
+        return {"changes": [{"problem": int(number), "code": "2.outcome", "rewrite": "秦婶答应今晚不进山，把方子全本收进怀里带走"}]}, []
+
+    plan = asyncio.run(improve_plan(_project(), 1, _plan(SCENES), 1200, completion))
+    assert "收进怀里带走" in plan["scenes"][1]["outcome"] and plan["review"]["revised"]
+    assert not any(item["kind"] == NOT_GIVEN for item in plan["review"]["findings"])
