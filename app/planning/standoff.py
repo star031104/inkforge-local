@@ -41,6 +41,8 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, PLAN
 from app.llm.together import all_answers
+from app.planning.amounts import FIGURE
+from app.planning.confided import confided_in, course_of
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat
@@ -72,6 +74,8 @@ HEARD_LINES = 12
 NOBODY = "没有人"
 # How a quarrel can go, the odd moves his who stands in the way.  One of them for a chapter, or they all read alike.
 BY_ANOTHER = "旁人插手"
+# Somebody says at last what he has kept back: that scene has a course of its own (confided.py).
+OUT_WITH_IT = "说破"
 COURSES: dict[str, tuple[str, ...]] = {
     "亮得晚": (
         "拦的人拿计划里“受阻”写的那一样拦住他",
@@ -107,8 +111,6 @@ COURSES: dict[str, tuple[str, ...]] = {
     ),
 }
 _WORDS = re.compile(r"\W+")
-# 三名, 六十二户, 十刻: a number of these comes from the book, or somebody has made it up.  One and two of a thing are only things.
-FIGURE = re.compile(r"(?:[零〇三四五六七八九十百千万\d][零〇一二两三四五六七八九十百千万\d]*)(?:多|来|几)?(?:年|岁|个月|日|天|夜|人|名|户|条|张|页|册|本|贯|文|两|钱|刻|尺|丈|里|步|级|车|船|桶|袋)")
 # 他没有交, 还打算接着记: two things that somebody keeps back.
 _AND_ALSO = re.compile(r"[；;]|，(?=还|又|也|另|并|且)")
 _LISTED = re.compile(r"\s*[、，,/／|]\s*")
@@ -165,11 +167,14 @@ KNOWN_SYSTEM = f"""下面每一条是一个人瞒着另一个人的一件事，�
 
 
 def contested(plan: dict[str, Any]) -> list[int]:
-    """The numbers of the scenes to work out: the main one first, and the one to take when nobody stands in the way there."""
+    """The numbers of the scenes to work out: the main one first, and the one to take when nobody stands in the way there.
+
+    Where somebody says at last what he has kept back, that is the main one, whatever the plan makes of it.
+    """
     scenes = normalize_scenes(plan.get("scenes"))
     if plan.get("debate") or not any(scene["size"] or scene["cost"] for scene in scenes):
         return []  # a debate has its own order of arguments; a plan without these fields is from before them, or the author's
-    main = main_scene(scenes, plan)
+    main = next((number for number in range(1, len(scenes) + 1) if confided_in(plan, number)), 0) or main_scene(scenes, plan)
     held = [
         number for number, scene in enumerate(scenes, start=1)
         if scene["obstacle"] and (number == main or PASSING not in scene["size"])
@@ -299,7 +304,7 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str) ->
             faults.append(f"“{move['does'][:24]}”要写 15 到 45 个字")
         if figure := next((found for found in FIGURE.findall(move["does"] + "，" + move["with"]) if found not in known), ""):
             faults.append(f"“{move['does'][:24]}”里的“{figure}”资料里没有，数目不要自己添")
-        if told := next((item for item in row["unsaid"] if _slips_out(move, item, names)), None):
+        if row["course"] != OUT_WITH_IT and (told := next((item for item in row["unsaid"] if _slips_out(move, item, names)), None)):
             faults.append(f"“{move['does'][:24]}”把{told['who']}不能当着{told['before']}说的说出了口（{told['what'][:30]}），换一个说法")
     if not YIELDS_CHARS[0] <= len(row["yields"]) <= YIELDS_CHARS[1]:
         faults.append("yields 要写 20 到 50 个字")
@@ -409,13 +414,16 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     instead = f"。这一场要是没有人拦在前面，就改排第 {numbers[1]} 场" if len(numbers) > 1 else ""
     names, course = card_names(project), course_for(project, index, [scenes[number - 1] for number in numbers])
     pov = _seen_by(project, plan, names)
+    steps = COURSES[course]
+    if told_there := confided_in(plan, numbers[0]):
+        course, steps, instead, numbers = OUT_WITH_IT, course_of(told_there, scenes[numbers[0] - 1]["obstacle"], pov), "", numbers[:1]
     today = _lines_of_today(project, index, plan)
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600),
         render_settled(project, listed, index, scale=0.6),
         f"【第{index + 1}章的合同】\n{render_contract(chapter)}",
         f"【这一章的场次】\n{listed}",
-        "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(COURSES[course], start=1)),
+        "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
         f"【要排的】第 {numbers[0]} 场{instead}",
     ) if part)
     settled: dict[int, dict[str, Any]] = {}

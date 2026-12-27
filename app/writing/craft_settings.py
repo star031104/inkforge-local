@@ -40,7 +40,8 @@ Keys (settings):
                                     light budget; over a whole book these lines come out of one mould
                                     (default False)
     standoffs               bool  – before a chapter is written, the exchange with whoever stands in the way is worked
-                                    out move by move for its two hardest scenes (default True)
+                                    out move by move, and how somebody takes it who is told at last what was kept
+                                    from him (default True)
     old_days                bool  – when the lead has a past, or a life before this one, he is given a list of small
                                     things to remember, one for each chapter that has to come back to it (default True)
     think_checks            bool  – let DeepSeek and GLM reason before they answer a check that

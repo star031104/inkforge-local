@@ -1,0 +1,167 @@
+"""Somebody is told at last what was kept from him: he takes it up before anybody speaks of anything else."""
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+
+import pytest
+
+from app.director.prose import scene_instruction
+from app.planning.confided import CONFIDED_SYSTEM, FIRST_TIME, KNOWN, NEWS, UNSAID, confided_in, confided_note, course_of, own_part, settle_confidences
+from app.planning.scenes import normalize_scenes
+from app.planning.standoff import COURSES, HEARD_SYSTEM, KNOWN_SYSTEM, OUT_WITH_IT, STANDOFF_SYSTEM, contested, settle_rounds
+from app.storage.schema.project import ensure_project_defaults
+from app.story.chapter_contract import build_contract, render_contract
+from app.writing.dialogue_rehearsal import rehearse_dialogue
+
+
+def _scene(choice: str, **extra: str) -> dict:
+    return {
+        "when": "入夜", "place": "值房", "want": "请钟四娘带人提前上墩", "obstacle": "钟四娘不肯听一个书手的", "choice": choice,
+        "outcome": "钟四娘答应十八那天上墩", "by": "", "starts": "钟四娘", "cost": "把柄交到她手里", "size": "重头戏", "tells": "", **extra,
+    }
+
+
+SCENES = normalize_scenes([
+    _scene("孟川不出院，守着铜漏", obstacle="塘丁坐在门槛上", want="守准这一回潮时", outcome="记下一回", size="过场", cost=""),
+    _scene("孟川对她说出自己不是原来的宋九，也说出老梁的事"),
+])
+PLAN = {"goal": "钟四娘答应上墩", "scenes": SCENES, "pov_character": "孟川", "must_avoid": [], "ending_hook": "钟四娘走到门外回头说：报晚了，我绳上添结。"}
+TOLD = {
+    "scene": 2, "what": "他不是原来的宋九，六年前报晚了，老梁没有回来", "takes": "当他是替宋九顶名逃命的人",
+    "asks": "老梁叫什么、家里还有谁，有没有人替他记过", "answer": "没有人记，只有他自己记得", "after": "她不再叫他书手，把绳头递到他手边",
+}
+SPOKEN = {"scene": 2, "who": "宋九", "to": "钟四娘", "quote": "说出自己不是原来的宋九", "kind": FIRST_TIME}
+ROW = {"scene": 2, "who": "孟川", "to": "钟四娘", **{key: value for key, value in TOLD.items() if key != "scene"}}
+
+
+def _project(plan: dict | None = None) -> dict:
+    return ensure_project_defaults({
+        "title": "说破", "premise": "孟川借了宋九的名字，六年来没有对人说过老梁的事。", "settings": {"target_words": 3000},
+        "characters": [
+            {"name": "孟川", "aliases": ["宋九"], "importance": "main", "role": "书手"},
+            {"name": "钟四娘", "role": "段长"}, {"name": "塘丁", "role": "看门的"},
+        ],
+        "chapters": [{"id": "one", "title": "夜话", "content": "", "plan": plan or deepcopy(PLAN)}],
+    })
+
+
+def _settled(*answers: dict, plan: dict = PLAN) -> tuple[list[dict], list[dict]]:
+    asked, left = [], list(answers)
+
+    async def completion(_settings, messages, *, validate=None, **options):
+        asked.append({"system": messages[0]["content"], "user": messages[1]["content"], **options})
+        for place, answer in enumerate(left):
+            try:
+                validate(answer)
+            except ValueError as exc:
+                asked[-1].setdefault("faults", []).append(str(exc))
+                if place:
+                    raise
+            else:
+                return answer, []
+        raise RuntimeError("nobody answers")
+
+    return asyncio.run(settle_confidences(_project(), 0, plan, completion))["confided"], asked
+
+
+def test_how_it_is_taken_is_settled_with_the_words_of_the_plan():
+    rows, asked = _settled({"scenes": [SPOKEN], "told": [TOLD]})
+    assert rows == [ROW], "by the names on the cards"
+    assert asked[0]["system"] == CONFIDED_SYSTEM and "think" in asked[0], "what she makes of it has to be thought up"
+    assert "【要答的】第 2 场" in asked[0]["user"], "nobody speaks up in the first scene"
+    quiet = {**PLAN, "scenes": [SCENES[0]]}
+    assert _settled(plan=quiet) == ([], []), "and nobody is asked where nobody says anything"
+
+
+def test_in_a_chapter_that_answers_something_it_takes_no_more_than_that_he_says_it():
+    plain = {**PLAN, "scenes": normalize_scenes([_scene("孟川说这些年报潮的是他自己", outcome="钟四娘坐下来听完")])}
+    assert _settled(plan=plain)[1] == [], "somebody says something in every chapter"
+    for answers in ({"chapter_type": "revelation"}, {"means_kind": "谈心交底"}, {"thread_actions": ["谁在报潮：payoff 他自己说了"]}):
+        assert "【要答的】第 1 场" in _settled(plan={**plain, **answers})[1][0]["user"]
+
+
+@pytest.mark.parametrize("change", [
+    {"kind": KNOWN}, {"kind": NEWS}, {"kind": UNSAID}, {"quote": "说他是京里来的人"}, {"to": "孟川"}, {"to": "过路的客人"},
+])
+def test_only_what_really_comes_out_for_the_first_time_counts(change):
+    assert _settled({"scenes": [SPOKEN | change], "told": [TOLD]})[0] == []
+
+
+@pytest.mark.parametrize("answer, fault", [
+    ({"scenes": [], "told": []}, "第 2 场没有答"),
+    ({"scenes": [SPOKEN], "told": []}, "第 2 场的 what、takes、asks、answer、after 没有写"),
+    ({"scenes": [SPOKEN], "told": [TOLD | {"asks": "谁？"}]}, "第 2 场的 asks 没有写"),
+    ({"scenes": [SPOKEN], "told": [TOLD | {"after": "她在绳上给老梁添了三十个结，三十户都看见"}]}, "“三十户”资料里没有"),
+])
+def test_half_an_answer_goes_back(answer, fault):
+    rows, asked = _settled(answer, {"scenes": [SPOKEN], "told": [TOLD]})
+    assert fault in asked[0]["faults"][0] and rows == [ROW]
+    assert _settled(answer)[0] == [], "and without a better one the scene is written as planned"
+
+
+def test_the_one_in_the_way_is_not_to_wave_it_aside():
+    hers = course_of(ROW, SCENES[1]["obstacle"], "孟川")
+    assert len(hers) == 6 and "说出了口" in hers[3] and hers[4].startswith("钟四娘先接这件事本身") and TOLD["asks"] in hers[4] and TOLD["answer"] in hers[5]
+    his = course_of({**ROW, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")
+    assert his[4].startswith("钟四娘把一直瞒着的事说出了口") and his[5].startswith("孟川先接这件事本身"), "whoever stands in the way has the odd moves"
+
+
+def test_the_exchange_is_worked_out_around_it():
+    moves = [
+        {"who": "钟四娘", "does": "说官历写着未时，她凭什么听一个书手的", "with": "官历"},
+        {"who": "孟川", "does": "翻开册子，说前两回都对得上", "with": "册子"},
+        {"who": "钟四娘", "does": "不看册子，问他从前不会量潮，怎么忽然会了", "with": "认得宋九"},
+        {"who": "孟川", "does": "压低声音说自己不是原来的宋九，六年前报晚了，老梁没有回来", "with": "老梁的事"},
+        {"who": "钟四娘", "does": "问老梁家里还有谁，有没有人替他记过", "with": "她绳上的结"},
+        {"who": "孟川", "does": "答没有人记，只有他自己记得，把册子推到她手边", "with": "册子"},
+    ]
+    seen = []
+
+    async def completion(_settings, messages, *, validate=None, **_options):
+        system = messages[0]["content"]
+        seen.append((system, messages[1]["content"]))
+        if system == STANDOFF_SYSTEM:
+            unsaid = [{"kind": "身份来历", "who": "孟川", "before": "塘丁", "what": "他不是原来的宋九，六年前报晚了"}]
+            validate(answer := {"scenes": [{"scene": 2, "blocks": "钟四娘", "unsaid": unsaid, "moves": moves, "yields": "她也有一根绳子记着没有人记的人，塘丁就在外头，不能再问下去"}]})
+            return answer, []
+        if system == HEARD_SYSTEM:
+            validate(answer := {"pairs": [{"n": number, "hears": "", "verdict": "听不出"} for number in range(1, 4)]})
+            return answer, []
+        assert system == KNOWN_SYSTEM
+        return {}, []
+
+    plan = asyncio.run(settle_rounds(_project(), 0, {**deepcopy(PLAN), "confided": [ROW]}, completion))
+    steps = seen[0][1].split("【走法】\n")[1]
+    assert "第 5 手，钟四娘先接这件事本身" in steps and not any(line in steps for line in COURSES["亮得晚"][3:]) and "【要排的】第 2 场" in steps
+    assert plan["rounds"][0]["course"] == OUT_WITH_IT and len(plan["rounds"][0]["moves"]) == 6, "what he says to her alone is no slip before the guard"
+
+
+def test_the_scene_in_which_it_comes_out_is_the_one_to_work_out():
+    scenes = normalize_scenes([_scene("孟川翻开册子给她看"), _scene("孟川对她说出自己不是原来的宋九", size="普通", cost="")])
+    plan = {**PLAN, "scenes": scenes}
+    assert contested(plan)[0] == 1 and contested({**plan, "confided": [ROW]})[0] == 2
+
+
+def test_the_writer_the_critics_and_both_of_them_know_of_it():
+    plan = {**deepcopy(PLAN), "confided": [ROW]}
+    note = confided_note(plan, 2)
+    assert note in scene_instruction("写", SCENES, 2, plan=plan) and "追问的：老梁叫什么" in note and "从这一刻起钟四娘待孟川" in note
+    assert confided_note(plan, 1) == "" and confided_in({"confided": None}, 2) == {}
+    tasks = [task for task in build_contract({"plan": plan})["tasks"] if task["kind"] == "说破以后"]
+    assert len(tasks) == 1 and "钟四娘头一回听孟川说出这件事" in tasks[0]["text"] and tasks[0]["text"] in render_contract({"plan": plan})
+    assert own_part(plan, ["钟四娘"])[0].startswith("头一回听孟川说") and own_part(plan, ["孟川", "宋九"])[0].startswith("把一直瞒着的事说给钟四娘")
+    assert own_part(plan, ["塘丁"]) == []
+
+
+def test_nobody_rehearses_the_last_words_of_another():
+    heard = {}
+
+    async def completion(_settings, messages, **_options):
+        user = messages[1]["content"]
+        heard[user.split("【你是】")[1][:3]] = user
+        return {"intent": "过这一关", "lines": ["你听我说。"], "actions": []}, []
+
+    asyncio.run(rehearse_dialogue(_project({**deepcopy(PLAN), "confided": [ROW]}), 0, {}, completion))
+    assert "收束：钟四娘走到门外回头说" in heard["钟四娘"] and "头一回听孟川说" in heard["钟四娘"]
+    assert "收束" not in heard["孟川（"] and "本场目标" in heard["孟川（"], "told of it he says it before she does"

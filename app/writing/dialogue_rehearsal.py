@@ -23,6 +23,7 @@ from typing import Any
 
 from app.llm.json_schemas import REHEARSAL_SCHEMA
 from app.llm.together import all_answers
+from app.planning.confided import own_part
 from app.planning.standoff import own_moves
 from app.story.authority_text import people_named
 from app.story.cast import names_of, on_stage
@@ -35,6 +36,7 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 # How much a scene counts for who is heard in it.
 _WEIGHT = {"重头戏": 3, "普通": 2, "过场": 1}
+LAST_LINE = "收束"
 
 REHEARSAL_SYSTEM = (
     "你现在是小说中的一个人物，用第一人称为即将发生的场景做即兴排演。"
@@ -57,7 +59,7 @@ def scene_beat(chapter: dict[str, Any]) -> str:
     plan = chapter.get("plan", {}) if isinstance(chapter.get("plan"), dict) else {}
     parts = []
     for key, label in (
-        ("goal", "本场目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "收束"),
+        ("goal", "本场目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", LAST_LINE),
     ):
         value = _text(route.get(key) or plan.get(key))
         if value:
@@ -191,6 +193,8 @@ async def rehearse_dialogue(
         # Heard apart from the others he would answer like any of them: his own words on the card say how he sounds.
         samples = _voice_samples(view, name) or [str(line).strip() for line in character.get("dialogue_examples") or [] if str(line).strip()][:3]
         others = "、".join(names_of(character)[1:4])
+        # What another one says last in the chapter he has not heard yet: told of it, he says it first.
+        ahead = "\n".join(line for line in beat.split("\n") if not line.startswith(LAST_LINE) or any(one in line for one in names_of(character)))
         user = (
             f"【你是】{name}{f'（旁人也叫你 {others}）' if others else ''}｜身份：{_text(character.get('role'))}\n"
             f"【性格】{_text(character.get('personality'))}\n"
@@ -201,9 +205,9 @@ async def rehearse_dialogue(
             + f"【你确实知道的事（截至本章开始）】\n{knows[name]}\n"
             # The sign the plan chose for him; without it he meets the man as he would meet a stranger.
             + "".join(f"【这一场你会露出来的一点，写进 actions】\n{line}\n" for line in map(str, unspoken or []) if line.startswith(name))
-            + (f"【这一章里你要走的几步，一步想一句台词】\n{steps}\n" if (steps := "\n".join(own_moves(plan, names_of(character)))) else "")
+            + (f"【这一章里你要走的几步，一步想一句台词】\n{steps}\n" if (steps := "\n".join([*own_moves(plan, names_of(character)), *own_part(plan, names_of(character))])) else "")
             + "".join(f"【哪一句台词里都不能说漏的】\n{line}\n" for line in unsaid_lines(plan) if line.startswith(tuple(names_of(character))))
-            + f"【即将发生的场景】\n{beat or '按本章路线推进。'}"
+            + f"【即将发生的场景】\n{ahead or '按本章路线推进。'}"
         )
         try:
             return await completion(

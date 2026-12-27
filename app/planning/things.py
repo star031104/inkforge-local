@@ -45,8 +45,8 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.llm.together import all_answers, is_roomy
+from app.planning.amounts import FIGURE
 from app.planning.plan_facts import plan_rows, rewritten, route_stands
-from app.planning.standoff import FIGURE
 from app.story.authority_text import render_settled
 from app.story.cast import card_names, person_meant
 
