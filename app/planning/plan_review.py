@@ -212,7 +212,7 @@ def review_plan(
         add(OPEN, left)
     for number, chapter, result in played_before(project, index, scenes):
         add(PLAYED, f"第 {number} 场和第 {chapter} 章的一场几乎是同一件事，那时的结果是“{result[:80]}”，读者刚读过")
-    for kind, message in price_findings(project, plan, scenes):
+    for kind, message in price_findings(project, index, plan, scenes):
         add(kind, message)
     drifted = _drifts_to_paper(project, index, scenes)
     if drifted:

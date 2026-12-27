@@ -6,7 +6,10 @@ after one question, whoever had grown suspicious did nothing about it, and
 the lead waited to be asked.  The plan was to blame: 廖三 wants a hand-print,
 he gives it, 廖三 leaves.  So a scene of the plan names what was paid for its
 outcome and who set it going, one of them gets half the room, and what is
-owed from earlier chapters is laid before the planner again.
+owed from earlier chapters is laid before the planner again.  And in ten of
+the next fourteen chapters the lead met whoever stopped him with 不争 or 不辩:
+no single one was wrong, and all of them together made a man who never stands
+for anything.
 """
 from __future__ import annotations
 
@@ -23,6 +26,10 @@ OWED_BACK, OWED_LINES = 3, 6
 # This share of a planned price has to stand in the chapter: what was not written is not owed.
 WRITTEN = 0.3
 FEWEST_CHARS = 4
+# 不争, 不辩, 不夺灯绳: whoever is in his way gets it, and he does some small thing of his own beside him.
+_STEPS_ASIDE = re.compile(r"不(?:去|再|肯)?(?:争|辩|抢|夺|吵|催|顶撞|回嘴|还嘴|强求|硬闯|硬拦)")
+# Good for a careful man once in a while, and not for three of the last five chapters and this one.
+ASIDE_BACK, ASIDE_OFTEN = 5, 3
 _NOTHING = re.compile(r"^(?:无|没有|暂无|不必|[—\-/]+$)")
 
 
@@ -46,8 +53,28 @@ def main_scene(scenes: list[dict[str, str]], plan: dict[str, Any]) -> int:
     return max(marked or range(1, len(scenes) + 1), key=lambda number: (len(turn & _chinese_bigrams(staged_text(scenes[number - 1]))), number))
 
 
-def price_findings(project: dict[str, Any], plan: dict[str, Any], scenes: list[dict[str, str]]) -> list[tuple[str, str]]:
-    """``(kind, message)`` for a chapter nobody makes difficult, or in which the lead only answers."""
+def _always_aside(project: dict[str, Any], index: int, scenes: list[dict[str, str]], main: int) -> str:
+    """The scene in which he gives way once more, after most of the last chapters went by like that."""
+    again = [number for number, scene in enumerate(scenes, start=1) if _STEPS_ASIDE.search(scene.get("choice", ""))]
+    before = []
+    for number in range(max(0, index - ASIDE_BACK), index):
+        chapter = project["chapters"][number]
+        plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
+        staged = [scene for scene in plan.get("scenes") or [] if isinstance(scene, dict)] if str(chapter.get("content", "") or "").strip() else []
+        if any(_STEPS_ASIDE.search(str(scene.get("choice", "") or "")) for scene in staged):
+            before.append(number + 1)
+    if not again or len(before) < ASIDE_OFTEN:
+        return ""
+    number = main if main in again else again[0]
+    return (
+        f"第 {number} 场有人拦他，他又让开了（“{scenes[number - 1]['choice'][:60]}”），第 {'、'.join(map(str, before))} 章都是这样过来的。"
+        "这一场让他站住：当面顶一句、开一个条件、拿手里的一样东西去换，或者明知要担后果也照做；"
+        "结果照旧，他因此多担的那一样写进 cost"
+    )
+
+
+def price_findings(project: dict[str, Any], index: int, plan: dict[str, Any], scenes: list[dict[str, str]]) -> list[tuple[str, str]]:
+    """``(kind, message)`` for a chapter nobody makes difficult, or in which the lead only answers or only gives way."""
     if not any(scene.get("cost") or scene.get("starts") for scene in scenes):
         return []  # a plan from before these fields, or the author's own
     found = []
@@ -58,10 +85,14 @@ def price_findings(project: dict[str, Any], plan: dict[str, Any], scenes: list[d
             "或者干脆没有让；写明换走了什么、落下什么把柄（写进 cost），不动后面各章还要用的东西"
         )))
     names = names_of(lead_of(project))
-    if names and told_by_him(project, {"plan": plan}, names) and not any(name in scene.get("starts", "") for name in names for scene in scenes):
+    if not names or not told_by_him(project, {"plan": plan}, names):
+        return found
+    if not any(name in scene.get("starts", "") for name in names for scene in scenes):
         found.append(("一直在应付", (
             f"没有一场是{names[0]}先动手的：至少改一场，由他去要、去换、去套话、去拦，哪怕没有成（starts 写他的名字）"
         )))
+    if aside := _always_aside(project, index, scenes, main_scene(scenes, plan)):
+        found.append(("总在让", aside))
     return found
 
 

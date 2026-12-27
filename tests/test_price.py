@@ -45,6 +45,28 @@ def test_a_chapter_that_costs_nothing_and_only_answers_is_staged_again():
     assert not {"太顺", "一直在应付"} & _kinds(_plan(bare)), "a plan without these fields is the author's own"
 
 
+def _gives_way(*choices: str) -> dict:
+    """A written chapter in which he met whoever stopped him like this."""
+    return {"id": "".join(choices), "content": "写成的正文。", "plan": {"goal": "过关", "scenes": [_scene("过了关", choice=choice) for choice in choices]}}
+
+
+def test_a_lead_who_gives_way_chapter_after_chapter_has_to_stand_for_once():
+    softly = [_gives_way("宋九不辩，左手把纸收了"), _gives_way("不争香位，改在台口听"), _gives_way("先问一句", "不再争，退到门外")]
+    plan = _plan([SCENES[0], {**SCENES[1], "choice": "孟川不辩旧账，认下补不齐"}, SCENES[2]])
+
+    def found(chapters: list[dict], staged: dict = plan) -> list[str]:
+        project = _project(*chapters)
+        return [item["message"] for item in review_plan(project, len(chapters), staged, 3000) if item["kind"] == "总在让"]
+
+    (message,) = found(softly)
+    assert message.startswith("第 2 场") and "孟川不辩旧账" in message and "第 1、2、3 章" in message
+    assert not found(softly[:2]), "twice is his way of being careful"
+    assert not found(softly, _plan()), "this time he does not give way"
+    assert not found([*softly[:2], {**softly[2], "content": ""}]), "a chapter nobody has read has not happened"
+    assert not found([*softly, *(_gives_way("当面把价钱说死") for _ in range(4))]), "long ago"
+    assert not found(softly, {**plan, "pov_character": "廖三"}), "that is how another one deals with it"
+
+
 @pytest.mark.parametrize(("sizes", "main"), [
     (("过场", "重头戏", "普通"), 2), (("普通", "普通", "普通"), 2), (("重头戏", "重头戏", "普通"), 2), (("", "", ""), 0),
 ])
