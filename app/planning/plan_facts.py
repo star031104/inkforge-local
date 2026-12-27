@@ -143,7 +143,7 @@ def _count_days(project: dict[str, Any], index: int, plan: dict[str, Any]) -> tu
     changed = [
         {"code": code, "label": label, "before": text, "after": right, "fact": f"本章是{today}，天数由程序算出"}
         for code, label, text in plan_rows(plan)
-        if (right := correct_day_counts(text, today)) != text and not (route_field(code) and route_is_locked(project, project["chapters"][index]))
+        if (right := correct_day_counts(text, today)) != text and not route_stands(project, index, code)
     ]
     return (rewritten(plan, {item["code"]: item["after"] for item in changed}) if changed else plan), changed
 
@@ -157,6 +157,12 @@ def route_field(code: str) -> str:
          if key in ROUTE_FIELDS and code.startswith(prefix) and code[len(prefix):].isdigit()),
         "",
     )
+
+
+def route_stands(project: dict[str, Any], index: int, code: str) -> bool:
+    """Whether a row comes from a route the author has locked or rewritten; where there is no route the planner made it up."""
+    chapter = project["chapters"][index]
+    return bool(route_field(code) and chapter.get("route")) and route_is_locked(project, chapter)
 
 
 def _without_cause(project: dict[str, Any], conflicts: list[dict[str, str]]) -> dict[str, list[dict[str, str]]]:
@@ -297,8 +303,7 @@ async def check_plan_facts(
     conflicts = [item for item in conflicts if item not in kept_silent]
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
-    locked = bool(conflicts) and route_is_locked(project, project["chapters"][index])
-    kept = [item for item in conflicts if locked and route_field(item["code"])]
+    kept = [item for item in conflicts if route_stands(project, index, item["code"])]
     applied = [item for item in conflicts if item not in kept]
     figures = settled_figures(result, f"{settled}\n{listed}")
     return {

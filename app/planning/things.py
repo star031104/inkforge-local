@@ -14,9 +14,10 @@ three plans out of six, because that is where the plan has it found.  So it is
 asked two questions about every page that hangs in the air, and each by itself:
 what was he doing who wrote on it, and where has that been kept all along; and
 what had the other one come to look through when he found it.  The comparing is
-done here.  The pages come before the list of things: a list of what the plan
-names, made first, has no line for the one book it fails to name, and the page
-goes to the wrong one again.
+done here.  The list of things may hold what the plan does not name: told to keep
+to the plan, the model left out the one book the plan had forgotten, and put the
+page into the wrong one again.  Asked for the pages before the things, it
+answered both questions with the same book in every third plan.
 
 It is not to think it over.  With time to think it makes everything agree with
 the plan, and saw the one page in one answer out of six; answering at once it
@@ -36,7 +37,6 @@ What the plan's words stand for goes to the writer and the critics as well.
 from __future__ import annotations
 
 import re
-from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from functools import partial
@@ -45,8 +45,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.llm.together import all_answers, is_roomy
-from app.planning.plan_facts import plan_rows, rewritten, route_field
-from app.planning.rolling_replan import route_is_locked
+from app.planning.plan_facts import plan_rows, rewritten, route_stands
 from app.planning.standoff import FIGURE
 from app.story.authority_text import render_settled
 from app.story.cast import card_names, person_meant
@@ -71,38 +70,39 @@ _POINTING = re.compile(r"[那这的]")
 _COUNT = re.compile(r"^[零〇一二两三四五六七八九十百千万\d]+(?:多|来|几)?")
 _SENTENCE, _CLAUSE = re.compile(r"(?<=[；。])"), re.compile(r"(?<=[，：])")
 _ENDING = "，；。"
+_HE = re.compile(r"[他她](?!们|人)")
 # The title of the thread and what is done to it, and then what happens in this chapter.
 _THREAD = re.compile(r"(?s)(.*?(?:plant|advance|payoff)[\s—+：:，-]*)(.+)")
 _TEXT = {"type": "string"}
 _TEXTS = {"type": "array", "items": _TEXT}
 THINGS_SCHEMA = object_schema({
-    "pages": {"type": "array", "items": object_schema({
-        "said": _TEXTS, "made": _TEXT, "doing": _TEXT, "of": _TEXT, "found": _TEXT, "who": _TEXT, "inside": _TEXT,
-    })},
     "things": {"type": "array", "items": object_schema({
         "name": _TEXT, "whose": _TEXT, "marks": {"type": "string", "enum": [WRITTEN, BLANK]}, "holds": _TEXT, "called": _TEXTS,
     })},
-}, ["pages", "things"])
+    "pages": {"type": "array", "items": object_schema({
+        "said": _TEXTS, "made": _TEXT, "doing": _TEXT, "of": _TEXT, "found": _TEXT, "who": _TEXT, "inside": _TEXT,
+    })},
+}, ["things", "pages"])
 PUT_RIGHT_SCHEMA = object_schema({
     "instead": _TEXT, "gone": _TEXTS, "lines": {"type": "array", "items": object_schema({"code": _TEXT, "rewrite": _TEXT})},
 }, ["instead", "gone", "lines"])
 
-THINGS_SYSTEM = f"""你替长篇小说管书里的东西。输入是已经写定的事实，和一章还没有动笔的计划，计划每一行前面有编号。写得长了，两样差不多的东西常常混成一样：来取甲的人翻开的是乙，乙里的一页说成了甲里的。请把这份计划里写着字、存着内容的东西（本子、单子、信、字条、契据、照片、录音之类）认清楚，不评好坏，不改计划。
-先写 pages，最多 6 处。计划里只说一页、一行、一处记号，没说它是哪一样里的，每一处写一条；自己就是一整样的（一封信、一张字条）不写。每一条分两头想，前一头想完再想后一头：
-- said：计划里对它、对写在它上面的字和记号的各种叫法，逐字照抄，一种叫法一次；
-- made：写上去、画上去、作废掉它的是哪一行，抄编号；计划里没有这一行，留空；
-- doing：写它的人那时正在办什么事，10 字以内；
-- of：办这种事，前面几章一直记在哪一样里。到事实里去找，写它的全名；计划里没有点它的名，也照事实写。后来谁翻到了它，这里不管；
-- found：另一个人自己翻到它、指着它问话的是哪一行，抄编号；没有这样的人，后面三格都留空；
-- who：那个人是谁，只写名字；
-- inside：他这一趟是来点、来取、来查哪一样，才翻到它的，写那一样的全名。of 和 inside 各写各的，对不上就照实写，不要凑成一样。
-再写 things，最多 8 样：pages 里 of 和 inside 写到的，各写一条；再写计划里别的有人拿着、翻看、写、念、点数、交出、收下、藏起的，每样一条。计划和 pages 都没有提到的，不从事实里抄过来。一本里的某一页不单列成一样。
-- name：全名，写明是谁的、记什么的，4 到 16 字；pages 里写过的，一字不差照抄。计划里怎么叫、有几件，就照计划写：计划写三封信，就是三封，不拿事实里早先的几封来顶。一样写一条，两样不能同名；
+THINGS_SYSTEM = f"""你替长篇小说管书里的东西。输入是已经写定的事实，和一章还没有动笔的计划，计划每一行前面有编号。写得长了，两样差不多的东西常常混成一样：来取甲的人翻开的是乙，乙里的一页说成了甲里的。请把计划里写着字、存着内容的东西（本子、单子、信、字条、契据、照片、录音之类）一样一样认清楚，不评好坏，不改计划。
+先写 things，计划里有人拿着、翻看、写、念、点数、交出、收下、藏起的，每样一条。一本里的某一页不单列成一样，放到 pages 里。计划里没有点名、可是 pages 里那一页其实写在它里面的那一本，也补一条：
+- name：一看就知道是哪一样的名字，写明是谁的、记什么的，4 到 16 字，事实里有叫法的照着叫；一样写一条，两样不能同名；
 - whose：它是谁的、归谁管，只写名字；
 - marks：上面有字、有内容，写“{WRITTEN}”；灯、钥匙、碗、钟表这样的，写“{BLANK}”；
 - holds：里面写着什么，15 字以内；没字的留空；
 - called：计划里对它的各种叫法，逐字照抄，一种叫法一次；计划里没有点名的，留空。
-只输出 JSON：{{"pages":[{{"said":[""],"made":"","doing":"","of":"","found":"","who":"","inside":""}}],"things":[{{"name":"","whose":"","marks":"{WRITTEN}","holds":"","called":[""]}}]}}"""
+再写 pages。计划里只说一页、一行、一处记号，没说它是哪一样里的，每一处写一条；自己就是一整样的（一封信、一张字条）不写。每一条分两头想，前一头想完再想后一头：
+- said：计划里对它、对写在它上面的字和记号的各种叫法，逐字照抄，一种叫法一次；
+- made：写上去、画上去、作废掉它的是哪一行，抄编号；计划里没有这一行，留空；
+- doing：写它的人那时正在办什么事，10 字以内；
+- of：办这种事，前面几章一直记在哪一样里，抄 name。只看事实和 made 那一行，后来谁翻到了它，这里不管；
+- found：另一个人自己翻到它、指着它问话的是哪一行，抄编号；没有这样的人，后面三格都留空；
+- who：那个人是谁，只写名字；
+- inside：他这一趟是来点、来取、来查哪一样，才翻到它的，抄 name。of 和 inside 各写各的，对不上就照实写，不要凑成一样。
+只输出 JSON：{{"things":[{{"name":"","whose":"","marks":"{WRITTEN}","holds":"","called":[""]}}],"pages":[{{"said":[""],"made":"","doing":"","of":"","found":"","who":"","inside":""}}]}}"""
 
 PUT_RIGHT_SYSTEM = """一章的计划（还没有动笔）把两样东西写混了：有人是冲着甲来的，计划却让他翻到了乙里的一页。输入先写明这个人、甲和乙，再是已经写定的事实、整份计划，最后是要改的几处，每处前面有编号。请把这几处改成他从头到尾只看见甲。
 先写 instead：他翻看甲的时候，真会按住不放的是哪一处。从他自己的算盘想：他怕吃什么亏，照前面讲定的规矩他能拿什么说事；这一处得是甲自己身上的，写明是怎么来的，对方当场拿什么答他。只用输入里有的人、事和规矩；事实里早先交出去、收走的，不是甲；数目不添。60 字以内。
@@ -128,6 +128,7 @@ class MixUp:
 
     who: str
     people: list[str]  # all his names
+    others: list[str]  # and those of everybody else
     came_for: dict[str, Any]
     stands_in: dict[str, Any]
     said: list[str]  # what the plan calls the page
@@ -149,28 +150,44 @@ class MixUp:
     def _all_his(self, code: str) -> bool:
         return _scene(code) in self.found
 
-    def _cut(self, sentence: str, words: list[str] | None = None) -> int:
-        """Where the clause begins that names him, or has one of ``words``."""
-        clauses = _CLAUSE.split(sentence)
-        first = next((place for place, clause in enumerate(clauses) if self.names(clause) or any(word in _plain(clause) for word in words or [])), len(clauses))
-        return sum(map(len, clauses[:first]))
+    def _first(self, sentence: str, known: bool, words: list[str] | None = None) -> int:
+        """Where the clause begins that speaks of him, or has one of ``words``; its length when none does.
+
+        Once he is ``known`` he may be called 他, as long as nobody else has been named since.
+        """
+        start = 0
+        for clause in _CLAUSE.split(sentence):
+            he = _HE.search(clause) if known else None
+            if self.names(clause) or he and not any(name in sentence[:start + he.start()].casefold() for name in self.others):
+                return start
+            if any(word in _plain(clause) for word in words or []):
+                return start
+            start += len(clause)
+        return start
+
+    def _sentences(self, text: str) -> list[tuple[str, bool, int]]:
+        """Every sentence with whether he has been named before it, and where it begins to speak of him."""
+        found, known = [], False
+        for sentence in _SENTENCE.split(text):
+            found.append((sentence, known, self._first(sentence, known)))
+            known = known or self.names(sentence)
+        return found
 
     def told(self, code: str, text: str) -> str:
         """What a line says of him; in a scene in which he finds the page that is all of it."""
-        if self._all_his(code):
-            return text
-        return "".join(sentence[self._cut(sentence):] for sentence in _SENTENCE.split(text) if self.names(sentence))
+        return text if self._all_his(code) else "".join(sentence[start:] for sentence, _known, start in self._sentences(text))
 
     def part(self, code: str, text: str) -> tuple[str, str, str]:
         """A line in three pieces, with all that is about him in the middle."""
         if self._all_his(code):
             return "", text, ""
-        sentences = _SENTENCE.split(text)
-        his = [place for place, sentence in enumerate(sentences) if self.names(sentence)]
+        sentences = self._sentences(text)
+        his = [place for place, (sentence, _known, start) in enumerate(sentences) if start < len(sentence)]
         if not his:
             return text, "", ""
-        start = sum(map(len, sentences[:his[0]])) + self._cut(sentences[his[0]], self.words())
-        end = sum(map(len, sentences[:his[-1] + 1]))
+        first, known, _start = sentences[his[0]]
+        lengths = [len(sentence) for sentence, _known, _start in sentences]
+        start, end = sum(lengths[:his[0]]) + self._first(first, known, self.words()), sum(lengths[:his[-1] + 1])
         return text[:start], text[start:end], text[end:]
 
     def codes(self, rows: list[Row], least: int = SHORT) -> list[str]:
@@ -294,7 +311,7 @@ async def tell_apart(project: dict[str, Any], index: int, plan: dict[str, Any], 
                 {"role": "system", "content": THINGS_SYSTEM},
                 {"role": "user", "content": f"{render_settled(project, listed, index, scale=0.6)}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}"},
             ],
-            temperature=0.3, max_tokens=2600, timeout_seconds=180, workload="planning", schema=THINGS_SCHEMA, validate=validate,
+            temperature=0.3, max_tokens=4000, timeout_seconds=180, workload="planning", schema=THINGS_SCHEMA, validate=validate,
         )
     except Exception:  # noqa: BLE001 - what holds of the last answer is better than nothing
         pass
@@ -330,23 +347,22 @@ def mixed_up(project: dict[str, Any], plan: dict[str, Any], listing: Listing) ->
     for (who, of, inside), same in pages.items():
         alone = things[of]["called"] if _ONE_PAGE.search(_bare(of)) else []
         mix = MixUp(
-            who, [who.casefold(), *(alias for alias, name in cards.items() if name == who)], things[inside], things[of],
-            list(dict.fromkeys([*(said for page in same for said in page["said"]), *alone])), same[0]["doing"],
+            who, [who.casefold(), *(alias for alias, name in cards.items() if name == who)], [alias for alias, name in cards.items() if name != who],
+            things[inside], things[of], list(dict.fromkeys([*(said for page in same for said in page["said"]), *alone])), same[0]["doing"],
             next((_scene(page["made"]) for page in same if _scene(page["made"])), ""), frozenset(_scene(page["found"]) for page in same) - {""},
         )
-        found.append(replace(mix, found=mix.found or _where(mix, rows)))
+        found.append(_placed(mix, rows))
     return [mix for mix in found if mix.codes(rows)]
 
 
-def _where(mix: MixUp, rows: list[Row]) -> frozenset[str]:
-    """The scenes in which he is named and the page is spoken of, but for the one in which it is written on."""
+def _placed(mix: MixUp, rows: list[Row]) -> MixUp:
+    """The mix-up with the scenes nobody has given: a page is written before it is found, and found where he is."""
     lines: dict[str, str] = {}
     for code, _label, text in rows:
         lines[_scene(code)] = lines.get(_scene(code), "") + text
-    return frozenset(
-        scene for scene, text in lines.items()
-        if scene and scene != mix.made and mix.names(text) and any(word in _plain(text) for word in mix.words(SHORT))
-    )
+    spoken = [scene for scene, text in lines.items() if scene and any(word in _plain(text) for word in mix.words(SHORT))]
+    made = mix.made or next((scene for scene in spoken if len(spoken) > 1 and scene not in mix.found), "")
+    return replace(mix, made=made, found=mix.found or frozenset(scene for scene in spoken if scene != made and mix.names(lines[scene])))
 
 
 def _rows(plan: dict[str, Any]) -> list[Row]:
@@ -381,12 +397,12 @@ def _setting_out(mix: MixUp) -> str:
 
 async def _put_right(project: dict[str, Any], index: int, plan: dict[str, Any], mix: MixUp, completion: Completion) -> dict[str, Any]:
     """The plan in which he sees only what he has come for; of a line that cannot be put right the old one stays."""
-    rows, locked, held = _rows(plan), route_is_locked(project, project["chapters"][index]), {}
+    rows, held = _rows(plan), {}
     his = mix.codes(rows)
     listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     parts = {
         code: (label, *mix.part(code, text)) for code, label, text in rows
-        if _happens(code) and mix.part(code, text)[1] and not (locked and route_field(code))
+        if _happens(code) and mix.part(code, text)[1] and not route_stands(project, index, code)
     }
 
     def validate(result: dict[str, Any]) -> None:
@@ -439,21 +455,21 @@ async def _put_right(project: dict[str, Any], index: int, plan: dict[str, Any], 
 def thing_lines(plan: dict[str, Any], listing: Listing) -> list[str]:
     """What the plan's words for them stand for, for the writer and the critics; nothing when there is only one to speak of.
 
-    A word used for two of them says nothing about either.
+    A word used for two of them, or for part of another, says nothing about either.
     """
     texts = [text for _code, _label, text in plan_rows(plan)]
     pages = {said: page["of"] for page in listing.pages for said in page["said"]}
-    used = Counter(word for item in listing.things for word in item["called"])
     named: list[tuple[int, str]] = []
     for item in listing.things:
-        words = [word for word in item["called"] if used[word] == 1 and pages.get(word, item["name"]) == item["name"]]
+        others = [word for other in listing.things if other is not item for word in (other["name"], *other["called"])]
+        words = [word for word in item["called"] if pages.get(word, item["name"]) == item["name"] and not any(word in other or other in word for other in others)]
         parts = [said for said, of in pages.items() if of == item["name"] and len(said) > SHORT]
         times = sum(any(word in text for word in (item["name"], *item["called"], *parts)) for text in texts)
         standing = [[word for word in some if any(word in text for text in texts)][:3] for some in ([word for word in words if word not in item["name"] and word not in parts], parts)]
         notes = [f"“{'”“'.join(some)}”{what}" for some, what in zip(standing, ("就是它", "写在它里面"), strict=True) if some]
-        if times and (item["holds"] or notes):
-            holds = f"：{item['holds'][:HOLDS_CHARS]}" if item["holds"] else ""
-            named.append((times, item["name"] + holds + (f"（计划里说的{'，'.join(notes)}）" if notes else "")))
+        holds = item["holds"][:HOLDS_CHARS] or (f"{item['whose']}的" if item["whose"] and item["whose"] not in item["name"] else "")
+        if times:
+            named.append((times, item["name"] + (f"：{holds}" if holds else "") + (f"（计划里说的{'，'.join(notes)}）" if notes else "")))
     kept = sorted(named, key=lambda row: -row[0])[:MOST]
     return [line for _times, line in kept] if len(kept) > 1 else []
 

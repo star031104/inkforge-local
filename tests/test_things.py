@@ -182,6 +182,16 @@ def test_the_words_before_his_name_are_offered_only_when_they_are_of_that_page()
     assert "fault" not in asked[1] and plan["conflict"] == own["conflict"], "that is the lead writing in his own book"
 
 
+def test_he_is_meant_too_where_he_is_only_called_he():
+    he = {**PLAN, "conflict": "廖三催着点数；点数的时候他翻到画叉那页，问这是什么意思，孟川说是抄串了行，廖三才作罢"}
+    plan, asked = _kept(LISTED, _right("conflict"), _right(conflict="廖三催着点数；点数的时候他翻到一行划掉重写的，问算不算抄错一册，孟川说是看串了行，廖三才作罢"), plan=he)
+    assert "[conflict] 廖三催着点数；点数的时候他翻到画叉那页" in asked[1]["user"] and "conflict 里还有“画叉页”" in asked[1]["fault"]
+    assert "划掉重写的" in plan["conflict"] and not plan.get("warnings")
+    lead = {**PLAN, "conflict": "廖三催着点数；孟川怕他看见画叉那页，先收进衣里，廖三没有留意"}
+    plan, asked = _kept(LISTED, _right("conflict"), plan=lead)
+    assert "fault" not in asked[1] and plan["conflict"] == lead["conflict"], "somebody else has been named since"
+
+
 @pytest.mark.parametrize("answer, fault", [
     (_right("scene2.obstacle"), "scene2.obstacle 里还有“画叉页”"),
     (_right("scene2.choice"), "scene2.choice 里还有“缘由念给他听”"),
