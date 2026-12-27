@@ -12,7 +12,7 @@ from app.story.clock import clock_notes, clock_orders
 from app.story.day_count import correct_day_counts, day_names, day_slips, day_table, han_number, read_number
 from app.story.deadlines import countdown_doubts, deadlines_set
 from app.story.fact_slips import check_fact_slips
-from app.story.matters import apply_matter_updates, matter_states, open_matters, render_matters, render_reckoning, unsaid
+from app.story.matters import apply_matter_updates, heard_since, matter_states, open_matters, render_matters, render_reckoning, unsaid
 from app.story.memory_extraction import MEMORY_STAGES, build_stage_inputs, extract_staged_memory
 from app.story.recalls import recall_sentences, render_recalls
 
@@ -190,6 +190,24 @@ def test_a_day_agreed_on_chapters_ago_comes_back_when_it_is_near_and_is_asked_ab
         assert [line.partition("：")[0] for line in unsaid(project, index, {"顾平"})] == ["当众验木匣"], "nobody has said what came of it"
     assert not unsaid(project, 9, {"顾平"}), "so long after its day nobody waits for a word about it"
     assert "K1" not in {item["code"] for item in open_matters(project, 9)}
+
+
+def test_what_the_chapters_since_say_of_it_is_handed_over_with_the_question():
+    """A plan made up an outcome, 牌上旧水痕与私记合, for a plate the reader had seen held against its slip a day later."""
+    chapters = [_chapter(number, f"定波七年八月{day}", summary=text) for number, day, text in (
+        (1, "初七", "主管定下初九当众验宇十七木匣的封条。"), (2, "初九", "顾平守着门，没有出去"),
+        (3, "初十", "顾平把宇十七木匣的封条对上旧签，缺口正合；掌柜锁柜走了。顾平去看水"), (4, "十一", "主管取出宇十七木匣，只记待查"), (5, "十二", "")
+    )]
+    box = {
+        "code": "K1", "what": "初九当众验宇十七木匣", "who": "主管", "to": "顾平", "due": "八月初九", "progress": "", "status": "open",
+        "date": "定波七年八月初七", "chapter_number": 1, "set_chapter": 1, "set_date": "定波七年八月初七",
+    }
+    project = _project(chapters, memory={"matters": [box]})
+    [line] = unsaid(project, 4, {"顾平"})
+    assert line.endswith("那天以后前文里和它有关的：第3章，顾平把宇十七木匣的封条对上旧签，缺口正合；第4章，主管取出宇十七木匣，只记待查。写的结果要和这些合得上")
+    assert "第3章，顾平把宇十七木匣的封条对上旧签" in render_matters(project, 4, "定波七年八月十二")
+    assert "那天以后前文里" not in unsaid(project, 2, {"顾平"})[0], "nobody has said a word of it yet"
+    assert heard_since(project, 1, box) == ""
 
 
 def _stretch(**extra) -> dict:

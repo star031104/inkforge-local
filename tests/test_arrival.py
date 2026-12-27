@@ -15,6 +15,7 @@ from app.planning.arrival import (
     BY_ITSELF,
     IN_REACH,
     NOT_HERE,
+    OUT_OF_REACH,
     SAFE,
     STEPS,
     WITH_IT,
@@ -45,8 +46,14 @@ PLAN = {
     "turning_point": "知府低头看见水痕，才合上官历。", "ending_hook": "他把左手按在湿沙上。",
     "thread_actions": ["大潮何时到？：payoff + 八月十八大潮午时初刻到，只冲走祭器。"],
 }
+
+
+def _sorts(*kinds: str) -> list[dict]:
+    return [{"no": number, "kind": kind} for number, kind in enumerate(kinds, start=1)]
+
+
 COMES = {
-    "kind": BY_ITSELF, "results": [BEFORE, BEFORE, WITH_IT, BEFORE], "when": "午时初刻", "over": "潮头退后",
+    "kind": BY_ITSELF, "sorts": _sorts(BEFORE, BEFORE, WITH_IT, BEFORE, BEFORE, BEFORE, BEFORE, BEFORE, WITH_IT, BEFORE, WITH_IT), "when": "午时初刻", "over": "潮头退后",
     "stands": [
         {"who": "孟川", "where": "塘后的高坡上，左臂还被差役架着", "reach": SAFE},
         {"who": "知府、裴让之", "where": "坡顶的石栏边，看得见整段塘面", "reach": SAFE}, {"who": "韩敬斋", "where": "坡道半腰，走在最后一个", "reach": SAFE},
@@ -105,7 +112,8 @@ def test_what_was_half_a_line_of_an_outcome_becomes_a_scene():
     assert (row["scene"], row["since"], row["date"], row["who"]) == (2, 3, "八月十八", "孟川") and all(row[key] == COMES[key] for key in STEPS)
     assert [item["who"] for item in row["stands"]] == ["孟川", "知府", "裴让之", "韩敬斋"], "one by one, though they stand together"
     assert asked["system"] == ARRIVAL_SYSTEM and asked["workload"] == "planning" and asked["think"]
-    assert "【这一场里的事】\n1. 知府喝令敲锣\n2. 民夫退尽，六十二户上高墩\n3. 大潮午时初刻到，只冲走祭器\n4. 他做的：把铜漏的浮箭指给裴让之看" in asked["user"]
+    assert "【这一场里的事】\n1. 知府喝令敲锣\n2. 民夫退尽，六十二户上高墩\n3. 大潮午时初刻到，只冲走祭器\n4. 他做的：把铜漏的浮箭指给裴让之看\n5. 他要的：让知府下令撤人" in asked["user"]
+    assert "\n9. 凭什么办成：铜漏的浮箭指到午时初刻\n10. 读者弄明白的：知府因水痕才撤典\n11. 读者弄明白的：大潮午时初刻到，只冲走祭器" in asked["user"]
     assert "【在场的人】孟川、裴让之、韩敬斋；" in asked["user"] and "老梁没能撤下来" in asked["user"], "and what he has carried about with him"
 
 
@@ -133,7 +141,7 @@ def test_what_people_bring_about_themselves_is_left_to_the_exchange(kind):
 
 def test_a_scene_with_nothing_else_in_it_stays_one_and_gets_its_order():
     alone = {**PLAN, "scenes": normalize_scenes([{**ORDER, "outcome": "大潮午时初刻到，只冲走祭器"}, CONFESSES])}
-    plan, _asked = _settle({**COMES, "results": [WITH_IT, WITH_IT, WITH_IT]}, plan=alone)
+    plan, _asked = _settle({**COMES, "sorts": _sorts(WITH_IT, WITH_IT, WITH_IT)}, plan=alone)
     assert plan["scenes"] == alone["scenes"] and plan["arrival"]["scene"] == 1
     assert results_of("大潮午时初刻到，只冲走祭器。") == ["大潮午时初刻到", "只冲走祭器"] and results_of("") == []
 
@@ -147,24 +155,54 @@ FLOOD = {
 
 def test_what_he_does_when_it_has_passed_is_a_scene_after_it():
     alone = {**PLAN, "scenes": normalize_scenes([{**ORDER, "outcome": "知府喝令敲锣；民夫退尽，六十二户上高墩"}, FLOOD])}
-    stands = [*COMES["stands"], {"who": "钟四娘", "where": "内高墩上", "reach": SAFE}]
-    plan, [asked] = _settle({**COMES, "results": [WITH_IT, AFTER, AFTER], "stands": stands}, plan=alone)
+    plan, [asked] = _settle({**COMES, "sorts": _sorts(WITH_IT, AFTER, AFTER)}, plan=alone)
     order, tide, confession = plan["scenes"]
     assert plan["arrival"]["scene"] == 2 and order == alone["scenes"][0] and not asked["faults"]
     assert tide["outcome"] == "潮头午时初刻到，只冲走祭器" and tide["choice"].startswith("孟川不去看韩敬斋") and tide["by"] == "孟川看铜漏的浮箭正指午时初刻"
-    assert (confession["when"], confession["cost"], confession["choice"]) == ("潮头退后", "罪名落实", FLOOD["choice"])
+    assert (confession["when"], confession["cost"], confession["choice"], confession["starts"]) == ("潮头退后", "罪名落实", FLOOD["choice"], "孟川")
     assert confession["outcome"] == "知府见与所报相合，没应声，只叫两名差役站到他两边" and confession["by"] == "知府看见潮头与所报相合" and confession["tells"] == FLOOD["tells"]
-    both = {**PLAN, "scenes": normalize_scenes([{**FLOOD, "outcome": f"知府喝令敲锣；{FLOOD['outcome']}"}])}
-    order, tide, confession = _settle({**COMES, "results": [BEFORE, WITH_IT, AFTER, AFTER]}, plan=both)[0]["scenes"]
-    assert order["choice"] == order["outcome"] == "知府喝令敲锣" and tide["outcome"] == "潮头午时初刻到，只冲走祭器" and confession["choice"] == FLOOD["choice"]
+
+
+CLEARED = {
+    **FLOOD, "when": "八月十八午时初刻前后", "want": "锣响后让人退尽", "obstacle": "百姓挤在坡道口", "starts": "知府", "tells": "三千人都避开了；宋九当众认下私潮",
+    "choice": "他把左手按在湿沙上，认下私潮", "outcome": f"三千人退尽，六十二户上高墩；{FLOOD['outcome']}", "cost": "两名差役站到他两边",
+}
+ALL_THREE = _sorts(BEFORE, WITH_IT, AFTER, AFTER, BEFORE, BEFORE, AFTER, WITH_IT, AFTER, BEFORE, AFTER)
+
+
+def test_the_last_steps_before_it_belong_to_the_scene_before():
+    """不到一刻退尽 was choice and outcome of one small scene, and 两名差役站到他两边 its price, before the flood and again after it."""
+    order = {**ORDER, "outcome": "知府喝令敲锣"}
+    plan, [asked] = _settle({**COMES, "sorts": ALL_THREE}, plan={**PLAN, "scenes": normalize_scenes([order, CLEARED])})
+    first, tide, confession = plan["scenes"]
+    assert not asked["faults"] and plan["arrival"]["scene"] == 2
+    assert first["outcome"] == "知府喝令敲锣；三千人退尽，六十二户上高墩" and first["choice"] == ORDER["choice"] and first["tells"].endswith("；三千人都避开了")
+    assert (tide["want"], tide["obstacle"], tide["cost"]) == ("", "", "") and tide["outcome"] == "潮头午时初刻到，只冲走祭器"
+    assert (confession["cost"], confession["obstacle"], confession["tells"]) == ("两名差役站到他两边", "", "宋九当众认下私潮")
+
+
+def test_without_a_scene_before_it_that_day_they_are_one():
+    eve = {**ORDER, "when": "八月十七夜里", "outcome": "知府喝令备锣"}
+    plan, _asked = _settle({**COMES, "sorts": ALL_THREE}, plan={**PLAN, "scenes": normalize_scenes([eve, CLEARED])})
+    night, cleared, tide, confession = plan["scenes"]
+    assert night["outcome"] == "知府喝令备锣" and plan["arrival"]["scene"] == 3
+    assert (cleared["when"], cleared["outcome"], cleared["want"], cleared["cost"]) == ("八月十八午时初刻以前", "三千人退尽，六十二户上高墩", "锣响后让人退尽", "")
+    assert tide["when"] == "午时初刻" and confession["choice"] == CLEARED["choice"] and confession["starts"] == ""
+
+
+def test_a_time_of_day_is_a_few_words():
+    long = "潮头撞过祭台石脚往坡下泄开，水势一落，人又迈得动步；午时初刻潮到，随即过去"
+    alone = {**PLAN, "scenes": normalize_scenes([FLOOD])}
+    [_tide, confession] = _settle({**COMES, "sorts": _sorts(WITH_IT, AFTER, AFTER), "over": long}, plan=alone)[0]["scenes"]
+    assert confession["when"] == "潮头撞过祭台石脚往坡下泄开"
+    [_tide, confession] = _settle({**COMES, "sorts": _sorts(WITH_IT, AFTER, AFTER), "over": long.replace("，", "")}, plan=alone)[0]["scenes"]
+    assert confession["when"] == "潮头撞过祭台石脚往坡下泄开水势一落人又迈得动步" or confession["when"] == "午时初刻以后"
 
 
 def test_a_last_line_of_the_flood_makes_no_scene_of_its_own():
     alone = {**PLAN, "scenes": normalize_scenes([{**ORDER, "outcome": "大潮午时初刻到，只冲走祭器；知府没有作声"}, CONFESSES])}
-    plan, _asked = _settle({**COMES, "results": [WITH_IT, AFTER, WITH_IT]}, plan=alone)
+    plan, _asked = _settle({**COMES, "sorts": _sorts(WITH_IT, AFTER, WITH_IT)}, plan=alone)
     assert plan["scenes"] == alone["scenes"] and plan["arrival"]["scene"] == 1
-    plan, _asked = _settle({**COMES, "results": [BEFORE, BEFORE, WITH_IT, AFTER]})
-    assert [scene["outcome"] for scene in plan["scenes"][:2]] == ["知府喝令敲锣；民夫退尽，六十二户上高墩", "大潮午时初刻到，只冲走祭器"], "nothing comes of the deed after it"
 
 
 def test_the_day_is_known_by_the_question_too_and_somebody_looks_at_it_where_no_word_is_shared():
@@ -180,10 +218,9 @@ def test_the_day_is_known_by_the_question_too_and_somebody_looks_at_it_where_no_
 
 
 @pytest.mark.parametrize(("change", "fault"), [
-    ({"results": [BEFORE, WITH_IT]}, "results 要正好 4 个词"),
-    ({"results": [BEFORE, BEFORE, BEFORE, BEFORE]}, "第 3 条“大潮午时初刻到，只冲走祭器”写的就是它到了"),
-    ({"results": [BEFORE, BEFORE, AFTER, AFTER]}, "第 3 条“大潮午时初刻到，只冲走祭器”写的就是它到了"),
-    ({"stands": COMES["stands"][:2]}, "stands 里没有韩敬斋"), ({"stands": []}, "stands 里没有孟川、裴让之、韩敬斋"),
+    ({"sorts": _sorts(BEFORE, WITH_IT)}, "sorts 里没有第 3、4 条"),
+    ({"sorts": _sorts(BEFORE, BEFORE, BEFORE, BEFORE)}, "第 3 条“大潮午时初刻到，只冲走祭器”写的就是它到了"),
+    ({"sorts": _sorts(BEFORE, BEFORE, AFTER, AFTER)}, "第 3 条“大潮午时初刻到，只冲走祭器”写的就是它到了"),
     ({"near": ""}, "near 没有写"), ({"does": "看"}, "does 没有写"),
     ({"here": "潮头高出塘面三丈，眨眼就到了祭台跟前"}, "“三丈”资料里没有"),
 ])
@@ -197,8 +234,6 @@ def test_a_coming_that_does_not_hold_goes_back(change, fault):
     ({"strikes": "水头不高，撞在祭台的石脚上闷响一声"}, "是在说它来得轻"), ({"takes": "祭台上只冲走三只供碗，别的都在原处"}, "是在说它来得轻"),
     ({"here": "潮头如万马奔腾，压到了祭台跟前"}, "“万马奔腾”写哪一回都行"),
     ({"near": "坡下的狗不叫了，豆子转过脸去看"}, "near 把 far 又写了一遍"),
-    ({"here": "潮头从塘那头压过来，快得像有人一把扯走案上的铺布"}, "“像有人一把扯走案上”是个比方"),
-    ({"stands": [*COMES["stands"][:2], {"who": "韩敬斋", "where": "祭台侧，没有退", "reach": IN_REACH}]}, "韩敬斋还在它够得着的地方"),
 ])
 def test_what_is_only_a_blemish_is_asked_for_once_more(change, fault):
     slight = {**COMES, **change}
@@ -206,16 +241,43 @@ def test_what_is_only_a_blemish_is_asked_for_once_more(change, fault):
     assert len(asked["faults"]) == 1 and fault in asked["faults"][0] and plan["arrival"]["here"] == COMES["here"]
     [(key, given)] = change.items()
     for second in (slight, {**COMES, "far": ""}):
-        kept = _settle(slight, second)[0]["arrival"][key]
-        assert (kept[-1] == given[-1]) if key == "stands" else (kept == given)
+        assert _settle(slight, second)[0]["arrival"][key] == given
 
 
-def test_one_may_stay_behind_and_a_crowd_with_reasons_may_not():
+def test_whoever_is_given_no_place_is_out_of_its_way():
+    fewer = {**COMES, "stands": COMES["stands"][:2]}
+    _plan, [asked] = _settle(fewer, COMES)
+    assert "stands 里没有韩敬斋" in asked["faults"][0]
+    kept = _settle(fewer, fewer)[0]["arrival"]["stands"]
+    assert kept[-1] == {"who": "韩敬斋", "where": OUT_OF_REACH, "reach": SAFE}
+
+
+def test_everybody_who_was_there_that_day_has_a_place():
+    alone = {**PLAN, "scenes": normalize_scenes([ORDER, FLOOD])}
+    _plan, [asked] = _settle({**COMES, "sorts": _sorts(WITH_IT, AFTER, AFTER)}, plan=alone)
+    assert "【在场的人】孟川、裴让之、韩敬斋；" in asked["user"], "though the scene itself does not speak of them"
+
+
+def test_nobody_stays_in_its_way_whatever_reason_he_has():
+    """要把午时初刻认在自己身上: with two broken fingers he held on to a step under twice his height of water."""
     crowd = [{"who": who, "where": f"祭台前，为主持祭典没有退，{who}只湿了脚", "reach": IN_REACH} for who in ("孟川", "裴让之", "韩敬斋")]
-    kept = _settle({**COMES, "stands": crowd}, {**COMES, "stands": crowd})[0]["arrival"]["stands"]
-    assert {item["where"] for item in kept} == {"已经退到它够不着的地方"}
-    kept = _settle({**COMES, "stands": [COMES["stands"][0], *crowd[1:]]}, {**COMES, "stands": [COMES["stands"][0], *crowd[1:]]})[0]["arrival"]["stands"]
-    assert [item["where"] for item in kept] == [COMES["stands"][0]["where"]] * 3 and {item["reach"] for item in kept} == {SAFE}
+    plan, [asked] = _settle({**COMES, "stands": crowd}, {**COMES, "stands": crowd})
+    assert {item["where"] for item in plan["arrival"]["stands"]} == {OUT_OF_REACH} and "还在它够得着的地方，计划里没有写它伤着他" in asked["faults"][0]
+    alone = [*COMES["stands"][:2], {"who": "韩敬斋", "where": "祭台石脚前", "reach": IN_REACH}]
+    kept = _settle({**COMES, "stands": alone}, {**COMES, "stands": alone})[0]["arrival"]["stands"]
+    assert kept[-1] == {"who": "韩敬斋", "where": COMES["stands"][0]["where"], "reach": SAFE}
+    buried = {**PLAN, "scenes": normalize_scenes([{**ORDER, "outcome": "知府喝令敲锣；民夫退尽；大潮午时初刻到，卷倒了韩敬斋"}, CONFESSES])}
+    plan, [asked] = _settle({**COMES, "stands": alone}, plan=buried)
+    assert plan["arrival"]["stands"][-1]["reach"] == IN_REACH and not asked["faults"], "the plan says what becomes of him"
+
+
+@pytest.mark.parametrize(("given", "kept"), [
+    ("潮头高过祭台，白沫先扑上石阶，整面墙似的从海面压到石脚", "潮头高过祭台，白沫先扑上石阶，从海面压到石脚"),
+    ("潮头从塘那头压过来，快得像有人一把扯走案上的铺布", "潮头从塘那头压过来"), ("潮头像一堵墙压到祭台跟前", "潮头像一堵墙压到祭台跟前"),
+])
+def test_a_likeness_that_comes_back_is_taken_out(given, kept):
+    plan, [asked] = _settle({**COMES, "here": given}, {**COMES, "here": given})
+    assert "是个比方" in asked["faults"][0] and plan["arrival"]["here"] == kept
 
 
 def test_what_he_is_still_kept_from_does_not_come_with_it():

@@ -73,6 +73,9 @@ SOON = 3
 CAME_OF_IT = "办成了没有、因为什么，写明白；写没办成，约好的后果就跟着来，后面的场次不能照办成了写；前文写过缘由的照前文说，不另编一个结果"
 # What a chapter closed on, or began between two people when most of it was over, is what its reader turns the page for.
 LEFT_BEHIND = "上一章留下的事"
+# So many pairs of characters of an old appointment, its day and its people aside, make a line of a later chapter one about it.
+ABOUT_IT = 3
+HEARD_LINES = 2
 AT_THE_END, LATE = 0.9, 0.6
 SPOKEN_OF = 0.4
 _HAN = re.compile(r"[\u3400-\u9fff]+")
@@ -280,6 +283,29 @@ def _pressing(item: dict[str, Any], today: str) -> bool:
     return gap is not None and (0 <= gap <= SOON or gap < 0 and _untold(item) and not _long_settled(item))
 
 
+def heard_since(project: dict[str, Any], index: int, item: dict[str, Any]) -> str:
+    """What the chapters since its day say of the same thing, word for word; empty while its day is not over or its end is told.
+
+    The plate was to be tried before everybody on 八月十三.  No page said what came of it, and a plan made it up, 牌上旧水痕与私记合,
+    when two chapters before the plate had been held against its slip in a cupboard, on the fourteenth.
+    """
+    due, what = str(item.get("due", "") or ""), str(item.get("what", "") or "")
+    today = chapter_day(project, index)
+    if not due or (days_between(today, due) or 0) >= 0 or not _untold(item) or _long_settled(item, index + 1):
+        return ""
+    own = _runs(what, 2) - _runs(due, 2) - _runs(item.get("who"), 2) - _runs(item.get("to"), 2)
+    found = []
+    for place, chapter in enumerate((project.get("chapters") or [])[:index]):
+        gap = days_between(due, chapter_day(project, place))
+        if gap is None or gap < 0:
+            continue
+        for line in re.split(r"[。；;\n]", str(chapter.get("summary", "") or "")):
+            if (share := len(own & _runs(line, 2))) >= ABOUT_IT:
+                found.append((share, place, line.strip()))
+    best = sorted(sorted(found, key=lambda row: (-row[0], -row[1]))[:HEARD_LINES], key=lambda row: row[1])
+    return f"。那天以后前文里和它有关的：{'；'.join(f'第{place + 1}章，{line}' for _share, place, line in best)}。写的结果要和这些合得上" if best else ""
+
+
 def _due_text(item: dict[str, Any], today: str, number: int = 0) -> str:
     """How far off its day is; a day nobody has written to its end needs a word, from the chapters that come next.
 
@@ -371,7 +397,7 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
             between = (due, str(item.get("who", "") or ""), str(item.get("to", "") or ""))
             if _untold(item) and not _long_settled(item) and not tired(what, due) and between not in told:
                 told.add(between)
-                lines.append(f"{what}：{due}已经过了，那天的结果还没有交代：{CAME_OF_IT}")
+                lines.append(f"{what}：{due}已经过了，那天的结果还没有交代：{CAME_OF_IT}{heard_since(project, index, item)}")
         elif (
             passed >= SKIPPED and (count or _EACH.search(what)) and _has_an_end(item) and not tired(what, seen)
             and any(name in str(item.get("who", "") or "") for name in who)
@@ -473,7 +499,7 @@ def render_matters(project: dict[str, Any], index: int, today: str, focus: str =
     lines = []
     for item in open_matters(project, index, focus, ALL_LINES if codes else LINES):
         code = f"[{item['code']}] " if codes else ""
-        lines.append(f"- {code}{matter_line(item, today, index + 1)}")
+        lines.append(f"- {code}{matter_line(item, today, index + 1)}{heard_since(project, index, item)}")
     return "\n".join(lines)
 
 

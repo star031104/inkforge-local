@@ -28,6 +28,17 @@ def _on(when: str, day: str, before: list[Any]) -> tuple[bool, list[Any]]:
     return bool(fixed) and any(gap_days(date, fixed[0]) == 0 for date in dates), dates
 
 
+def falls_on(project: dict[str, Any], index: int, scenes: list[dict[str, str]], date: str) -> list[int]:
+    """The numbers of the scenes of chapter ``index`` that fall on ``date``."""
+    chapters = project.get("chapters") or []
+    dates = parse_story_dates(chapters[index].get("story_date", "") if index < len(chapters) and isinstance(chapters[index], dict) else "")
+    there = []
+    for number, scene in enumerate(scenes, start=1):
+        on, dates = _on(scene["when"], date, dates)
+        there += [number] if on else []
+    return there
+
+
 def awaited(project: dict[str, Any], index: int, plan: dict[str, Any], *, loosely: bool = False) -> dict[str, Any]:
     """``{"scene", "since", "date", "event", "deed"}`` where one of the author's fixed days comes in chapter ``index``; else ``{}``.
 
@@ -41,17 +52,13 @@ def awaited(project: dict[str, Any], index: int, plan: dict[str, Any], *, loosel
 
     settled = coming(plan)
     chapters, scenes = project.get("chapters") or [], normalize_scenes(plan.get("scenes"))
-    today = chapters[index].get("story_date", "") if index < len(chapters) and isinstance(chapters[index], dict) else ""
     for item in (project.get("planning") or {}).get("fixed_dates") or []:
         date, event = (str(item.get(key, "") or "").strip() for key in ("date", "event")) if isinstance(item, dict) else ("", "")
         named = found[0] if (found := _MONTH_ON.search(date)) else date
         since = next((number for number, chapter in enumerate(chapters[:index], start=1) if named and named in str(chapter.get("content", "") or "")), 0)
         if not event or not since or index + 1 - since < WAITED or any(coming(chapter.get("plan")).get("date") == date for chapter in chapters[:index]):
             continue
-        there, dates = [], parse_story_dates(today)
-        for number, scene in enumerate(scenes, start=1):
-            on, dates = _on(scene["when"], date, dates)
-            there += [number] if on else []
+        there = falls_on(project, index, scenes, date)
         words = _chinese_bigrams(f"{date}，{event}")
         # The day may stand in the question alone: 八月十八大潮究竟何时到？：payoff + 潮头午时初刻到.
         deeds = [(str(action), found["deed"].strip()) for action in plan.get("thread_actions") or [] if (found := _PAYOFF.search(str(action)))]
