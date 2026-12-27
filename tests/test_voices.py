@@ -4,8 +4,10 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 
+import pytest
+
 from app.planning import prompts
-from app.planning.voices import CURT, SHAPES, curt_ones, free_voices, set_voices, spoken
+from app.planning.voices import CURT, SHAPES, WEARING, curt_ones, free_voices, set_voices
 from app.writing import dialogue_rehearsal
 
 CAST = [
@@ -15,24 +17,24 @@ CAST = [
     {"name": "裴让之", "role": "巡使", "personality": "客气，先问日子和天气", "voice": "句子短，爱用“劳烦”。", "active": True},
 ]
 ANSWERS = {
-    "孟川": ("算账", "先报数目再说事，一件一件往下排，问到自己头上就改口去核数。管人叫全名，开口常是“两件事”。",
-           "两件事，头一件今日的数还没核，第二件你要的那一页不在我手里。", "你先说清是哪一天，隔着六日的两笔账，我不能混着答。", "三样东西，灯油一罐，香两支，酉时以前送到台下。"),
-    "崔守拙": (CURT, "话短，一个字能答的不说两个，要紧的事只说半句，剩下的叫人自己看。管孩子叫小子，别人一概不叫。",
-             "不成。", "风大了。", "去，把槌拿来。"),
-    "豆子": ("话密", "一句赶一句，说到一半想起别的事就先说别的，绕一圈再回来，末了总要添一句“你可别告诉他”。",
-           "这个我可不敢，上回我替阿六拿了一根绳，崔爷爷三天没跟我说话，后来绳还回去了，绳头还叫老鼠咬过，反正不成的。",
-           "你问这个呀，哎你看那只船，帆上补了三块，昨日还是两块呢，准是又叫风撕了，你刚才说什么来着，我都忘了。",
-           "九哥你快去把灯摘下来，我腿疼上不去，那只灯的钩子是歪的，要先往左边拧一下，不然要掉，上回就掉过一回。"),
-    "裴让之": ("客气", "先问日子和天气，再把要办的事说成劳人大驾，不答应也不说不行，只说改日再请教。管谁都叫先生。",
-            "今日这风倒是凉快。先生这件事我记下了，只是眼下箱子封了，改日再请教。", "说来惭愧，来的路上光顾着看海了。先生这茶是哪里的？", "天色不早，本不该再劳动先生，那几册簿子若是顺手，请先抬到车上。"),
+    "孟川": ("算账", "先报数目再说事，一件一件往下排，问到自己头上就改口去核数；逼急了反而慢下来，一个数一个数地顶回去。",
+           "三样东西我只借得出一样，伞骨断了一根，你拿去也撑不开。", "两件事，先把门轴卸下来，再去寻半罐油。", "一样一样来，你问了四句，我先答头一句。"),
+    "崔守拙": (CURT, "话短，一个字能答的不说两个，要紧的事只说半句，剩下的叫人自己看；逼急了就不出声，起身去做活。",
+             "不成。", "去，把门闩上。", "随你。"),
+    "豆子": ("话密", "一句赶一句，说到一半想起别的事就先说别的，绕一圈再回来；怕的事躲着讲；逼急了越说越快，自己把底漏出来。",
+           "这个我可不敢，上回借出去一把伞，回来伞面少了一块，补伞的说要三天，三天里头天天下雨，反正不成的。",
+           "你快去把饭端来，锅边上那碗是凉的别拿错了，要底下那碗，端的时候垫块布，不然烫手，上回就烫过一回。",
+           "我没有拿，我就看了一眼，那一眼也不算看，是它自己掉下来的，掉下来我才捡的，捡了我就放回去了，真的放回去了。"),
+    "裴让之": ("客气", "先问日子和天气，再把要办的事说成劳人大驾，不答应也不说不行，只推改日；逼急了更客气，句子也更长。",
+            "今日这风倒是凉快。伞是有一把，只是前日许给了隔壁，改日再替你留意。", "说来惭愧，这扇门响了半夜，若是顺手，劳你先看一看门轴。", "你说得在理，是我想得不周全，只是今日实在晚了，明日一早再请教。"),
 }
 
 
 def _answer(**changes: tuple) -> dict:
     given = {**ANSWERS, **changes}
     return {"people": [
-        {"name": name, "shape": shape, "voice": voice, "refuse": refuse, "dodge": dodge, "order": order}
-        for name, (shape, voice, refuse, dodge, order) in given.items()
+        {"name": name, "shape": shape, "voice": voice, "refuse": refuse, "order": order, "pressed": pressed}
+        for name, (shape, voice, refuse, order, pressed) in given.items()
     ]}
 
 
@@ -71,15 +73,15 @@ def test_everybody_gets_a_way_of_talking_nobody_else_has():
     assert cards["豆子"]["personality"] == "话多，见人先笑" and "豆子 话密" in notes[0]
     messages, options = asked[0]
     assert "崔守拙话很短。" in messages[1]["content"] and "卡上原来写的说话方式：短句，孩子气。" in messages[1]["content"]
-    assert "书里已经说过的话：" not in messages[1]["content"] and options["think"]
+    assert "（“惜字”“讲理”“话密”）" in messages[0]["content"] and options["think"]
     assert all(f"- {name}：{shape.way}" in messages[0]["content"] for name, shape in SHAPES.items())
 
 
 def test_a_voice_that_fits_everybody_or_does_not_sound_like_itself_goes_back():
     """短句，直来直去 was on nine cards of ten."""
     same = ("客气", *ANSWERS["豆子"][1:])
-    curt = (ANSWERS["裴让之"][0], "句子短，先问日子天气再问事，爱用劳烦、请教，把疑处说成请教别人。", *ANSWERS["裴让之"][2:])
-    unlike = ("话密", ANSWERS["豆子"][1], "不成。", "你看那船。", "九哥快去。")
+    curt = (ANSWERS["裴让之"][0], "句子短，先问日子天气再问事，把疑处说成请教别人，逼急了更客气。", *ANSWERS["裴让之"][2:])
+    unlike = ("话密", ANSWERS["豆子"][1], "不成。", "你看那船。", "快去。")
     cards, _notes, _asked, refused = _run(_project(), EVERYBODY, _answer(豆子=same), _answer(裴让之=curt, 豆子=unlike), _answer())
     assert "豆子和裴让之都挑了“客气”" in refused[0]
     assert "裴让之的 voice 里“句子短”谁都用得上" in refused[1] and "豆子挑的是“话密”，三句话不像：三句平均要有 36 个字以上" in refused[1]
@@ -111,12 +113,38 @@ def test_a_line_of_the_author_stays_and_the_others_make_room_for_it():
     assert curt_ones(different) == ["崔守拙"] and free_voices(_project(characters=different), different) == [], "these can be told apart"
 
 
-def test_in_a_book_under_way_the_new_voice_grows_out_of_the_old_one():
-    told = "豆子把灯绳攥紧。“我数了，四十一级。”他说。\n“孟川哥。”豆子叫了一声孟川。\n“嗯。”崔守拙说。\n豆子蹲下：“今日换了灯芯，亮些。”"
-    project = _project(chapters=[{"content": told}, {"content": ""}])
-    assert spoken(project, CAST[2], ["孟川", "宋九", "崔守拙", "裴让之"]) == ["我数了，四十一级。", "今日换了灯芯，亮些。"]
-    _cards, _notes, asked, _refused = _run(project, EVERYBODY, _answer())
-    assert "脾气：话多，见人先笑\n  卡上原来写的说话方式：短句，孩子气。\n  书里已经说过的话：我数了，四十一级。／今日换了灯芯，亮些。" in asked[0][0][1]["content"]
+@pytest.mark.parametrize("voice, why", [
+    ("先报日子再报数，每回都用“记上了”收尾，不绕弯，逼急了只把期限再说一遍。", "记上了"),
+    ("先报日子再报数，口头话是记上了，不绕弯，逼急了只把期限再说一遍。", "口头话"),
+    ("先报日子再报数，管孩子叫小子，不绕弯，逼急了只把期限再说一遍。", "管孩子叫"),
+])
+def test_a_card_says_how_somebody_talks_and_not_with_which_words(voice, why):
+    """今日初几 opened every scene the inspector had, once it stood on his card."""
+    wrong = _answer(裴让之=("客气", voice, *ANSWERS["裴让之"][2:]))
+    _cards, _notes, _asked, refused = _run(_project(), EVERYBODY, wrong, _answer())
+    assert f"裴让之的 voice 里写了固定的话或者称呼（{why}）" in refused[0]
+
+
+@pytest.mark.parametrize("line, why", [
+    ("今日这风倒是凉快。那四十贯的事，改日再请教罢，眼下实在不得空。", "四十"),
+    ("今日这风倒是凉快。宋九那里我去说，改日再请教罢，眼下实在不得空。", "宋九"),
+    ("今日这风倒是凉快。夜里挂在台上的灯，改日再请教罢，眼下实在不得空。", "夜里挂在台"),
+])
+def test_a_sample_is_about_nothing_that_happens_in_the_book(line, why):
+    """六十二户少一千八百六十文 was meant to show how she talks, and would have been believed."""
+    shape, voice, _refuse, *others = ANSWERS["裴让之"]
+    project = _project(production_spec="崔守拙话很短。宋九欠赌坊四十贯。豆子把灯在夜里挂在台上。")
+    _cards, _notes, _asked, refused = _run(project, EVERYBODY, _answer(裴让之=(shape, voice, line, *others)), _answer())
+    assert refused == [f"裴让之的三句话里有书里的“{why}”，换成跟这本书不相干的小事"]
+
+
+def test_the_lead_does_not_wear_the_reader_out_unless_the_author_says_so():
+    lines = [line * 2 for line in ANSWERS["豆子"][2:]]
+    long = _answer(孟川=("讲理", ANSWERS["孟川"][1], *lines))
+    _cards, _notes, _asked, refused = _run(_project(), EVERYBODY, long, _answer())
+    assert "孟川是主角，读者要听他说一整本书，不用“讲理”，换一种" in refused[0] and "讲理" in WEARING
+    cards, _notes, _asked, refused = _run(_project(production_spec="孟川说话一板一眼，总要把道理讲完。"), EVERYBODY, long)
+    assert not refused and cards["孟川"]["voice_shape"] == "讲理"
 
 
 def test_the_rehearsal_hears_how_somebody_sounds():
@@ -129,7 +157,7 @@ def test_the_rehearsal_hears_how_somebody_sounds():
         return {"intent": "拦住他", "lines": ["不成。"], "actions": []}, []
 
     asyncio.run(dialogue_rehearsal.rehearse_dialogue(project, 0, {}, completion))
-    assert any("【你是】崔守拙" in text and "【声纹样本】\n- “不成。”\n- “风大了。”" in text for text in heard)
+    assert any("【你是】崔守拙" in text and "【声纹样本】\n- “不成。”\n- “去，把门闩上。”" in text for text in heard)
 
 
 def test_the_prompt_names_no_book_and_every_way_of_talking_can_be_checked():

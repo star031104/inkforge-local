@@ -282,8 +282,11 @@ def install(ctx: DirectorContext) -> None:
         return project
 
     async def _director_settle_voices(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
-        """Give the people whose cards the director wrote voices of their own; asked for once per run, and never stops it."""
-        if task.get("voices_set"):
+        """Give the people whose cards the director wrote voices of their own; asked for once per run, and never stops it.
+
+        Whom the reader has heard already keeps the voice he was heard with.
+        """
+        if task.get("voices_set") or any(str(chapter.get("content", "") or "").strip() for chapter in project.get("chapters", [])):
             return project
         task["voices_set"] = True
         if not (free := free_voices(project, task.get("seed_character_cards"))):
@@ -449,7 +452,6 @@ def install(ctx: DirectorContext) -> None:
 
     ctx.register(
         _director_settle_scales,
-        _director_settle_voices,
         _run_master_phase,
         _run_volumes_phase,
     )

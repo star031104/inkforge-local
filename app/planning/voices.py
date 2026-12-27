@@ -7,11 +7,19 @@ Seventeen chapters on, everybody spoke in clauses of five characters and only
 the tag said who it was.  So the cards are read together once more, everybody
 takes another way of talking out of a short list, and shows it in the same
 three moments, where the program can see whether they really differ.
+
+What is on a card comes back in every scene.  A word he is fond of, or a way
+to begin, is said thirty times over; a sample line about the plot is taken for
+something that happened.  So the card says how somebody talks and never with
+which words, and the samples are about an umbrella or a door.
+
+This is for a book nobody has read yet.  In one under way the pages before set
+the tone, and people who changed it in chapter 18 would be somebody else.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from statistics import mean
 from typing import Any
@@ -25,13 +33,18 @@ from app.story.cast import names_of
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 _NUMBER = re.compile(r"[零〇一二两三四五六七八九十百千万半\d]")
+_FIGURE = re.compile(r"[零〇一二两三四五六七八九十百千万\d]{2,}")
 _WORDS = re.compile(r"\W+")
-_SAID = re.compile(r"“([^”]*)”")
 # What fits every curt man tells nobody apart.
 _CURT = re.compile(r"短句|话短|话不多|句子(?:很|偏|较)?短|短而|简短|言简意赅|少用虚词")
-MOMENTS = ("refuse", "dodge", "order")
+# Words he always says, and ways he always begins.
+_ALWAYS = re.compile(r"[“「‘][^”」’]*|口头(?:禅|话)|起头|(?:常|总|爱)说|称呼|管.{0,6}叫")
+# Whoever wrote about the lead's way of talking has settled it.
+_TALKS = re.compile(r"说话|开口|话[多少短长]|寡言|健谈|口气|嘴[快碎硬]")
+MOMENTS = ("refuse", "order", "pressed")
 VOICE_CHARS = (20, 120)
-SAMPLES, SAMPLE_CHARS = 5, 60
+# So much of a line in the author's own words is no line about an umbrella.
+BORROWED = 5
 # With fewer people than this there is nobody to be mistaken for.
 FEWEST = 3
 # The mark on a card nobody but the program has written.
@@ -60,6 +73,8 @@ def _in_most(pattern: str | re.Pattern[str]) -> Callable[[list[str]], bool]:
 
 
 CURT = "惜字"
+# The lead talks on every page: the shortest and the longest ways wear the reader out.
+WEARING = (CURT, "讲理", "话密")
 SHAPES = {
     CURT: Shape("能用一两个字、一个动作答的就不说整句；要紧的事也只说一半，剩下的让对方自己想", lambda lines: max(map(_length, lines)) <= 14, "每句不超过 14 个字"),
     "讲理": Shape("一句话有头有尾，先说缘故，再说要怎么办，把道理讲完才停，不怕长", _at_least(28), "三句平均要有 28 个字以上"),
@@ -76,19 +91,6 @@ _TEXT = {"type": "string"}
 VOICES_SCHEMA = object_schema({"people": {"type": "array", "items": object_schema({
     "name": _TEXT, "shape": _TEXT, "voice": _TEXT, **dict.fromkeys(MOMENTS, _TEXT),
 })}})
-
-
-def spoken(project: dict[str, Any], person: dict[str, Any], others: list[str]) -> list[str]:
-    """Some of what somebody has said so far, from the paragraphs that name nobody else."""
-    names = names_of(person)
-    found = [
-        "".join(said) for chapter in project.get("chapters", []) or []
-        for part in str(chapter.get("content", "") or "").split("\n")
-        if (said := _SAID.findall(part)) and any(name in (tag := _SAID.sub("", part)) for name in names) and not any(name in tag for name in others)
-    ]
-    found = [line for line in found if _length(line) >= 4]
-    step = max(1, len(found) // SAMPLES)
-    return [line[:SAMPLE_CHARS] for line in found[::step][:SAMPLES]]
 
 
 def _people(project: dict[str, Any]) -> list[dict[str, Any]]:
@@ -113,8 +115,31 @@ def free_voices(project: dict[str, Any], seeds: Any) -> list[str]:
     return [str(card["name"]) for card in free] if len(free) >= FEWEST and 2 * len(curt_ones(free)) >= len(free) else []
 
 
-def _taken(raw: Any, free: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    """``({name: the new parts of his card}, what is wrong with the others)``."""
+def _borrowed(lines: list[str], text: str, names: Iterable[str]) -> str:
+    """The first thing out of the book that a sample line is about, or an empty string."""
+    for line in lines:
+        if name := next((name for name in names if name in line), ""):
+            return name
+        if figure := next((found for found in _FIGURE.findall(line) if found in text), ""):
+            return figure
+        if part := next((line[at:at + BORROWED] for at in range(len(line) - BORROWED + 1) if line[at:at + BORROWED] in text), ""):
+            return part
+    return ""
+
+
+def _left_open(text: str, lead: dict[str, Any]) -> bool:
+    """Whether the author has not said how the lead talks."""
+    return not any(
+        _TALKS.search(sentence) and any(name in sentence for name in ("主角", *names_of(lead))) for sentence in re.split(r"[。！？\n]", text)
+    )
+
+
+def _taken(raw: Any, free: list[dict[str, Any]], text: str, names: Iterable[str], lead: str = "") -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """``({name: the new parts of his card}, what is wrong with the others)``.
+
+    ``text`` is what the author wrote, ``names`` are all the people of the book, ``lead`` is the one whose way of
+    talking the author has left open.
+    """
     taken: dict[str, dict[str, Any]] = {}
     faults, used = [], {}
     given = {str(item.get("name", "")).strip(): item for item in raw if isinstance(item, dict)} if isinstance(raw, list) else {}
@@ -129,14 +154,20 @@ def _taken(raw: Any, free: list[dict[str, Any]]) -> tuple[dict[str, dict[str, An
             faults.append(f"{name}的 shape 要从说话样子里照抄一个名称")
         elif shape in used and len(free) <= len(SHAPES):
             faults.append(f"{used[shape]}和{name}都挑了“{shape}”，留一个，另一个换一种")
+        elif name == lead and shape in WEARING:
+            faults.append(f"{name}是主角，读者要听他说一整本书，不用“{shape}”，换一种")
         elif not all(lines):
-            faults.append(f"{name}的 refuse、dodge、order 三句都要写")
+            faults.append(f"{name}的 {'、'.join(MOMENTS)} 三句都要写")
         elif not SHAPES[shape].fits(lines):
             faults.append(f"{name}挑的是“{shape}”，三句话不像：{SHAPES[shape].wants}")
+        elif found := _borrowed(lines, text, names):
+            faults.append(f"{name}的三句话里有书里的“{found}”，换成跟这本书不相干的小事")
         elif not VOICE_CHARS[0] <= len(voice) <= VOICE_CHARS[1]:
             faults.append(f"{name}的 voice 要写 40 到 70 字")
         elif shape != CURT and (curt := _CURT.search(voice)):
             faults.append(f"{name}的 voice 里“{curt[0]}”谁都用得上，写只有他才这样的")
+        elif always := _ALWAYS.search(voice):
+            faults.append(f"{name}的 voice 里写了固定的话或者称呼（{always[0].lstrip('“「‘')}），只写他怎么说，不写他说哪几个字")
         else:
             taken[name] = {"voice": voice, "voice_shape": shape, "dialogue_examples": [f"“{line}”" for line in lines]}
         used.setdefault(shape, name)
@@ -149,18 +180,18 @@ async def set_voices(project: dict[str, Any], free: list[str], completion: Compl
     own = [card for card in people if card["name"] in free][:len(SHAPES)]
     if len(own) < FEWEST:
         return cards, []
-    rows = []
-    for card in own:
-        lines = spoken(project, card, [name for other in people if other is not card for name in names_of(other)])
-        rows.append(
-            f"- {card['name']}：{card.get('role', '')}。{card.get('description', '')}\n  脾气：{card.get('personality', '')}\n  卡上原来写的说话方式：{card.get('voice', '')}"
-            + ("\n  书里已经说过的话：" + "／".join(lines) if lines else "")
-        )
+    rows = [
+        f"- {card['name']}：{card.get('role', '')}。{card.get('description', '')}\n  脾气：{card.get('personality', '')}\n  卡上原来写的说话方式：{card.get('voice', '')}"
+        for card in own
+    ]
     kept = [f"- {card['name']}：{card['voice']}" for card in people if card not in own and card.get("voice")]
+    author = str(project.get("production_spec", "") or project.get("premise", "") or "")
+    lead = str(own[0]["name"]) if own[0] is people[0] and _left_open(author, own[0]) else ""
+    names = [name for card in people for name in names_of(card) if len(name) > 1]
     taken: dict[str, dict[str, Any]] = {}
 
     def validate(result: dict[str, Any]) -> None:
-        found, faults = _taken(result.get("people"), own)
+        found, faults = _taken(result.get("people"), own, author, names, lead)
         taken.update(found)
         if faults:
             raise ValueError("；".join(faults[:8]))
@@ -169,9 +200,11 @@ async def set_voices(project: dict[str, Any], free: list[str], completion: Compl
         await completion(
             project.get("settings", {}),
             [
-                {"role": "system", "content": DIRECTOR_VOICES_PROMPT.format(shapes="\n".join(f"- {name}：{shape.way}" for name, shape in SHAPES.items()), curt=CURT)},
+                {"role": "system", "content": DIRECTOR_VOICES_PROMPT.format(
+                    shapes="\n".join(f"- {name}：{shape.way}" for name, shape in SHAPES.items()), wearing="".join(f"“{name}”" for name in WEARING), curt=CURT,
+                )},
                 {"role": "user", "content": "\n\n".join(part for part in (
-                    author_block(project, project.get("production_spec", "") or project.get("premise", ""), 6000, 2000),
+                    author_block(project, author, 6000, 2000),
                     "【要定说话方式的人，头一个是主角】\n" + "\n".join(rows),
                     "【这几个人的说话方式已经定了，别的人让开】\n" + "\n".join(kept) if kept else "",
                 ) if part)},
