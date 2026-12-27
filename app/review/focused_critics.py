@@ -25,6 +25,7 @@ from app.llm.json_schemas import _ISSUE, object_schema
 from app.llm.providers import settings_for_workload
 from app.llm.structured_output import CHECK, reasons_first
 from app.llm.together import all_answers, is_roomy
+from app.review.in_hearing import listen
 from app.review.page_reading import PROOF, Change, changes, page_messages, page_ranges, proof_findings, seam_messages, stood_here
 from app.review.same_findings import come_back, merge_same, without_the_rest
 from app.review.second_look import second_look
@@ -1330,7 +1331,8 @@ async def _full_audit(
 ) -> dict[str, Any]:
     """The checkers over the whole draft and, beside them, those who read it as readers do.
 
-    One has the last chapters in mind, the others go through the page itself.
+    One has the last chapters in mind, the others go through the page itself,
+    and one stands beside whoever is not to know yet and listens.
     """
     jobs = [partial(
         _check_families, settings, blocks, numbered_draft, completion=completion, prepare=prepare, draft=draft,
@@ -1343,6 +1345,8 @@ async def _full_audit(
         ))
     if pages and draft and is_roomy(settings):
         jobs.append(partial(_read_pages, settings, numbered_draft, draft, completion=completion, prepare=prepare))
+        if kept := str(blocks.get("hearing", "") or "").strip():
+            jobs.append(partial(listen, settings, kept, numbered_draft, draft, system=CHECKER_SYSTEM, completion=completion, prepare=prepare))
     full, *beside = await all_answers(settings, jobs)
     for near in beside:
         # The run is whole without this reading, so a failed one is told and no reason to audit all over again.

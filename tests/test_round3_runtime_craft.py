@@ -195,15 +195,37 @@ def test_hook_becomes_debt_after_window_and_is_injected(tmp_path):
     assert outstanding_debts(project, 5) == []
 
 
-def test_advanced_hook_resets_window_and_resettle_is_idempotent(tmp_path):
+def test_a_hook_the_next_chapter_took_up_never_becomes_a_debt(tmp_path):
+    """An ending is there to be gone on from; what is still open of the matter is a thread."""
     project = _hook_project(tmp_path)
     record_chapter_hook(project, project["chapters"][0], 1, window=1)
     hook_id = project["memory"]["hook_ledger"][0]["id"]
     settle_hooks(project, 2, "", [{"id": hook_id, "status": "advanced"}])
-    settle_hooks(project, 3, "", [{"id": hook_id, "status": "ignored"}])
+    assert due_hooks(project, 3) == []  # nobody is asked about it again
+    assert settle_hooks(project, 3, "", [{"id": hook_id, "status": "ignored"}]) == []
+    assert outstanding_debts(project, 4) == [] and outstanding_debts(project, 6) == []
+    assert render_hook_debts_for_prompt(project, 4) == ""
+
+
+def test_settling_a_chapter_again_replaces_its_verdict(tmp_path):
+    project = _hook_project(tmp_path)
+    record_chapter_hook(project, project["chapters"][0], 1, window=1)
+    hook_id = project["memory"]["hook_ledger"][0]["id"]
+    settle_hooks(project, 2, "", [{"id": hook_id, "status": "ignored"}])
+    assert len(outstanding_debts(project, 3)) == 1
+    settle_hooks(project, 2, "", [{"id": hook_id, "status": "advanced"}])  # chapter 2 written once more
+    assert outstanding_debts(project, 3) == []
+
+
+def test_a_debt_that_is_taken_up_late_is_closed_too(tmp_path):
+    project = _hook_project(tmp_path)
+    record_chapter_hook(project, project["chapters"][0], 1, window=2)
+    hook_id = project["memory"]["hook_ledger"][0]["id"]
+    for number in (2, 3):
+        settle_hooks(project, number, "", [{"id": hook_id, "status": "ignored"}])
     assert len(outstanding_debts(project, 4)) == 1
-    settle_hooks(project, 3, "", [{"id": hook_id, "status": "paid"}])  # chapter 3 re-settled
-    assert outstanding_debts(project, 4) == []
+    settle_hooks(project, 4, "", [{"id": hook_id, "status": "advanced"}])
+    assert outstanding_debts(project, 5) == [] and due_hooks(project, 5) == []
 
 
 def test_hook_debts_enter_the_per_chapter_prompt_not_the_system_prefix(tmp_path):

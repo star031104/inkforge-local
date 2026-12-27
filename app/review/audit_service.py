@@ -54,6 +54,7 @@ from app.review.local_quality import local_quality_check
 from app.writing.craft_settings import craft_setting
 from app.review.experience_bank import record_audit_issues
 from app.review.focused_critics import block_cap, choose_budget, run_focused_critics, score_critic_risk
+from app.review.in_hearing import kept_from, render_kept
 from app.story.hook_ledger import due_hooks, hook_ending_check, planned_hook, render_hooks_for_audit
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.story.temporal_context import chapter_context
@@ -448,6 +449,7 @@ def install_audit_routes(ctx: Any) -> None:
                     ),
                     "world": render_lore(project, draft, index, block_cap("world", roomy=roomy)),
                     "near": _near_block(project, index, draft) if roomy and craft_setting(project, "near_text", body.config) else "",
+                    "hearing": render_kept(kept_from(project, chapter, draft)),
                 }
                 debate_context = render_debate_for_audit(chapter)
                 if debate_context:  # debate checker runs only for debate scenes

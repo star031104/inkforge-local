@@ -31,7 +31,8 @@ Keys (settings):
                                     a page written in one of them is not found in another (default True)
     critic_second_look      bool  – a second reading of serious findings before they count (default True)
     proof_pages             bool  – a first draft, and the lines around every correction, are read sentence by
-                                    sentence too; cloud endpoints, not with the light budget (default True)
+                                    sentence too, and once more for what is said in front of somebody who is not
+                                    to know it yet; cloud endpoints, not with the light budget (default True)
     tighten                 bool  – in a chapter that passes, an editor strikes out what is told twice or
                                     explained after it was seen; a cut stays only when a blind reader prefers
                                     it twice; cloud endpoints, not with the light budget (default True)

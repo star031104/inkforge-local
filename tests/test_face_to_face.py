@@ -41,8 +41,20 @@ def _plan(scenes: list[dict]) -> dict:
 
 def test_the_thing_lies_ready_and_she_goes_home_without_it():
     found = still_to_hand_over(_project(), 1, normalize_scenes(SCENES))
-    assert found.startswith("第 2 场里秦婶就站在陆安面前") and "抄好药方全本" in found
+    assert found.startswith("秦婶等着陆安办的这件事：抄好药方全本") and "第 2 场里秦婶自己来了" in found
     assert [item["kind"] for item in review_plan(_project(), 1, _plan(SCENES), 1200)].count(NOT_GIVEN) == 1 and f"“{NOT_GIVEN}”" in REVIEW_SYSTEM
+
+
+@pytest.mark.parametrize("progress", [
+    "药方全本昨夜已抄好，压在柜台底下，雨大没有送去南门茶棚", "药方全本昨夜已抄好，压在柜台底下，因伙计守着门，未送南门茶棚",
+])
+def test_why_it_was_not_taken_to_her_is_no_reason_once_she_has_come(progress):
+    """Shown the old reason, the model gave it a second time: she went home without it because somebody sat at the front door."""
+    found = still_to_hand_over(_project(progress=progress), 1, normalize_scenes(SCENES))
+    assert "药方全本昨夜已抄好，压在柜台底下）" in found
+    assert not any(word in found for word in ("雨", "守着门", "没有送", "未送", "为什么"))
+    line = next(line for line in REVIEW_SYSTEM.splitlines() if line.startswith(f"说“{NOT_GIVEN}”"))
+    assert "交到他手里" in line and "不作数" in line and not any(word in line for word in ("给不成", "改到", "不肯"))
 
 
 @pytest.mark.parametrize("said", [
@@ -62,6 +74,12 @@ def test_given_or_put_off_with_a_word_is_settled(said):
 def test_nobody_is_asked_about_what_is_not_ready_or_not_owed_to_who_is_there(matter):
     assert not still_to_hand_over(_project(**matter), 1, normalize_scenes(SCENES))
     assert not still_to_hand_over(_project(), 1, normalize_scenes(SCENES[:1])), "she is not there"
+
+
+def test_sent_for_in_the_first_scene_she_is_there_in_the_second():
+    scenes = deepcopy(SCENES)
+    scenes[0]["choice"] = "陆安托伙计带话，请秦婶来铺子一趟"
+    assert "第 2 场里秦婶自己来了" in still_to_hand_over(_project(), 1, normalize_scenes(scenes))
 
 
 def test_who_is_to_go_where_on_that_day_is_another_matter():

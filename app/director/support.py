@@ -152,11 +152,12 @@ def install(ctx: DirectorContext) -> None:
             {"id": item["id"], "origin_chapter": item["origin_chapter"], "text": item["text"]}
             for item in debts
         ]
-        paid = [item for item in settled if item["status"] == "paid"]
-        if paid or debts:
+        taken = [item for item in settled if item["status"] in {"paid", "advanced"}]
+        if taken or debts:
             _director_event(
                 task,
-                f"第 {index + 1} 章钩子账本：兑现 {len(paid)} 个，未承接的钩子债 {len(debts)} 个",
+                f"第 {index + 1} 章：前面章末留下的事，这一章接住 {len(taken)} 件"
+                + (f"；一直没有哪一章接的还有 {len(debts)} 件" if debts else ""),
                 "warning" if debts else "info",
             )
         ending = audit.get("hook_ending") if isinstance(audit.get("hook_ending"), dict) else {}

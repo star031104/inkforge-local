@@ -7,6 +7,13 @@ chapter ``paid`` it off, ``advanced`` it, or ``ignored`` it.  A hook ignored
 until its window has passed becomes a *hook debt*; the most recent debts are
 injected into the writing context of the following chapter.
 
+A chapter that has gone on from an ending has kept its promise, and the hook is
+closed; what is still open of the matter is a thread, and the threads have a
+ledger of their own.  Counted from the last chapter that had touched it, every
+ending that was not settled for good came back as a debt two chapters later:
+after twenty-four chapters, each of them picked up by the next, seven were owed,
+and the writer was told not to raise any new question before he had paid them.
+
 State lives in ``memory["hook_ledger"]`` as one record per origin chapter
 (keyed by chapter id; positions are re-derived from the current chapter
 order) with evaluations keyed by the evaluating chapter's id, so re-settling a chapter simply replaces
@@ -24,7 +31,7 @@ HOOK_STATUSES = ("paid", "advanced", "ignored")
 LEDGER_LIMIT = 200
 DEFAULT_WINDOW = 2
 MAX_PROMPT_DEBTS = 3
-# A debt expires after this many windows without being advanced or paid.
+# A debt expires after this many windows without being taken up.
 DEBT_LIFETIME = 3
 
 # Endings that leave the reader with a question or an unresolved tension.
@@ -221,7 +228,6 @@ def hook_state(
     if origin is None:
         origin = int(record.get("origin_chapter", 0) or 0)
     window = max(1, int(record.get("window", DEFAULT_WINDOW) or DEFAULT_WINDOW))
-    anchor = origin
     status = "open"
     closed_at = None
     evaluations = record.get("evaluations", {}) if isinstance(record.get("evaluations"), dict) else {}
@@ -232,18 +238,16 @@ def hook_state(
     for number, verdict in folded:
         if before_number and number >= before_number:
             continue
-        if verdict == "paid":
-            status, closed_at = "paid", number
+        if verdict in {"paid", "advanced"}:
+            status, closed_at = "paid" if verdict == "paid" else "taken_up", number
             break
-        if verdict == "advanced":
-            anchor, status = number, "open"
-        elif verdict == "ignored" and number - anchor >= window:
+        if verdict == "ignored" and number - origin >= window:
             status = "debt"
-    if status == "debt" and before_number and before_number - anchor > window * DEBT_LIFETIME:
+    if status == "debt" and before_number and before_number - origin > window * DEBT_LIFETIME:
         status = "expired"
     return {
         "id": record.get("id"), "text": record.get("text", ""), "origin_chapter": origin,
-        "status": status, "anchor": anchor, "window": window, "closed_at": closed_at,
+        "status": status, "window": window, "closed_at": closed_at,
     }
 
 
@@ -265,7 +269,7 @@ def due_hooks(project: dict[str, Any], number: int) -> list[dict[str, Any]]:
             continue
         state = hook_state(record, number, positions)
         if state["status"] == "debt" or (
-            state["status"] == "open" and number - state["anchor"] <= state["window"]
+            state["status"] == "open" and number - origin <= state["window"]
         ):
             due.append(state)
     due.sort(key=lambda item: (item["status"] == "debt", -item["origin_chapter"]))
