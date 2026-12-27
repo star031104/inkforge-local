@@ -127,24 +127,28 @@ def _set_row(plan: dict[str, Any], code: str, text: str) -> None:
     plan[code] = text
 
 
+def rewritten(plan: dict[str, Any], lines: dict[str, str]) -> dict[str, Any]:
+    """The plan with these lines, by their codes, in place of its own."""
+    fixed = deepcopy(plan)
+    for code, text in lines.items():
+        _set_row(fixed, code, text)
+    if fixed.get("scenes"):
+        fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
+    return fixed
+
+
 def _count_days(project: dict[str, Any], index: int, plan: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
     """The plan with every 只剩几天 worked out from the chapter's own day."""
     today = chapter_day(project, index)
-    fixed, changed = deepcopy(plan), []
-    for code, label, text in plan_rows(plan):
-        right = correct_day_counts(text, today)
-        if right == text or (_route_field(code) and route_is_locked(project, project["chapters"][index])):
-            continue
-        _set_row(fixed, code, right)
-        changed.append({"code": code, "label": label, "before": text, "after": right, "fact": f"本章是{today}，天数由程序算出"})
-    if not changed:
-        return plan, []
-    if fixed.get("scenes"):
-        fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
-    return fixed, changed
+    changed = [
+        {"code": code, "label": label, "before": text, "after": right, "fact": f"本章是{today}，天数由程序算出"}
+        for code, label, text in plan_rows(plan)
+        if (right := correct_day_counts(text, today)) != text and not (route_field(code) and route_is_locked(project, project["chapters"][index]))
+    ]
+    return (rewritten(plan, {item["code"]: item["after"] for item in changed}) if changed else plan), changed
 
 
-def _route_field(code: str) -> str:
+def route_field(code: str) -> str:
     """The route field a row belongs to, or ``""`` for the planner's own lines."""
     if code in ROUTE_FIELDS:
         return code
@@ -236,27 +240,27 @@ def settled_figures(result: Any, known: str) -> list[tuple[str, str]]:
 
 async def check_plan_facts(
     project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion,
-    later: list[str] | None = None, early: list[str] | None = None, mixed: list[str] | None = None,
+    later: list[str] | None = None, early: list[str] | None = None,
 ) -> dict[str, Any]:
     """The plan with contradicting lines corrected; ``plan["review"]`` says what changed.
 
     ``project`` is the chapter-local view, ``later`` what the volume keeps for
-    the chapters after this one, ``early`` the scenes that seem to spend
-    some of it here, and ``mixed`` where the plan makes one thing of two.
-    Lines of a route the author locked are reported and left alone.  ``plan["figures"]`` holds the numbers settled
-    for this chapter before it is written, without how they were found: the
-    inspector set his day by a difference only the lead had measured, because
-    the sum stood behind it, and no critic objected to what the contract said.
+    the chapters after this one, and ``early`` the scenes that seem to spend
+    some of it here.  Lines of a route the author locked are reported and left
+    alone.  ``plan["figures"]`` holds the numbers settled for this chapter
+    before it is written, without how they were found: the inspector set his
+    day by a difference only the lead had measured, because the sum stood
+    behind it, and no critic objected to what the contract said.
     """
     plan, counted = _count_days(project, index, plan)
     rows = plan_rows(plan)
     review = dict(plan.get("review") or {})
-    # A plan that comes a second time keeps what was changed and settled the first time.
+    # What was put right before this check stays on record.
     counted = [*(review.get("facts") or []), *counted]
     listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     slips = slip_lines(project, index, listed)
     hours = missed_hours(project, index, plan)
-    if not rows or (index == 0 and not later and not slips and not hours and not mixed):
+    if not rows or (index == 0 and not later and not slips and not hours):
         return {**plan, "review": {**review, "facts": counted}} if counted else plan
     settings = project.get("settings", {})
     settled = "\n".join(part for part in (
@@ -267,8 +271,6 @@ async def check_plan_facts(
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if hours:
         settled += "\n【钟点（程序照尺度表算的）】\n" + "\n".join(hours)
-    if mixed:
-        settled += "\n【两样东西混成了一样（程序对出来的，说到它的每一行都改正）】\n" + "\n".join(mixed)
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
     # It repeats lines of the plan, which prove nothing against the plan.
@@ -296,22 +298,14 @@ async def check_plan_facts(
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
     locked = bool(conflicts) and route_is_locked(project, project["chapters"][index])
-    fixed = deepcopy(plan)
-    applied, kept = list(counted), []
-    for item in conflicts:
-        if locked and _route_field(item["code"]):
-            kept.append(item)
-            continue
-        _set_row(fixed, item["code"], item["after"])
-        applied.append(item)
-    if applied and fixed.get("scenes"):
-        fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
+    kept = [item for item in conflicts if locked and route_field(item["code"])]
+    applied = [item for item in conflicts if item not in kept]
     figures = settled_figures(result, f"{settled}\n{listed}")
     return {
-        **fixed, "figures": plan.get("figures") or [line for line, _how in figures],
+        **rewritten(plan, {item["code"]: item["after"] for item in applied}), "figures": [line for line, _how in figures],
         "review": {
-            **review, "facts": applied, "facts_locked": kept, "facts_needed": sorted(needed),
-            "figures": review.get("figures") or [f"{line}（{how}）" for line, how in figures],
+            **review, "facts": [*counted, *applied], "facts_locked": kept, "facts_needed": sorted(needed),
+            "figures": [f"{line}（{how}）" for line, how in figures],
         },
     }
 
@@ -320,9 +314,9 @@ def route_changes(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Route fields this check rewrote, as ``{field: {"before", "after"}}``."""
     changes: dict[str, dict[str, Any]] = {}
     for item in (plan.get("review") or {}).get("facts", []):
-        key = _route_field(item["code"])
+        key = route_field(item["code"])
         if key in {"goal", "conflict", "turning_point", "ending_hook"}:
-            changes[key] = {"before": item["before"], "after": item["after"]}
+            changes[key] = {"before": changes.get(key, item)["before"], "after": item["after"]}
     return changes
 
 

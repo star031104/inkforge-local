@@ -37,7 +37,8 @@ Keys (settings):
                                     it twice; cloud endpoints, not with the light budget (default True)
     weigh_choice            bool  – in a chapter that passes, a line goes in before the lead's key choice when
                                     nothing shows the reader what it costs him; cloud endpoints, not with the
-                                    light budget (default True)
+                                    light budget; over a whole book these lines come out of one mould
+                                    (default False)
     standoffs               bool  – before a chapter is written, the exchange with whoever stands in the way is worked
                                     out move by move for its two hardest scenes (default True)
     old_days                bool  – when the lead has a past, or a life before this one, he is given a list of small
@@ -86,7 +87,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "critic_second_look": True,
     "proof_pages": True,
     "tighten": True,
-    "weigh_choice": True,
+    "weigh_choice": False,
     "standoffs": True,
     "old_days": True,
     "think_checks": True,

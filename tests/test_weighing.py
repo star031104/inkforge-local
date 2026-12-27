@@ -214,7 +214,9 @@ def _book(**settings):
     }
 
 
-@pytest.mark.parametrize("settings, asks", [({}, True), ({"weigh_choice": False}, False), ({"critic_budget": "light"}, False), ({"base_url": ""}, False)])
+@pytest.mark.parametrize("settings, asks", [
+    ({"weigh_choice": True}, True), ({}, False), ({"weigh_choice": True, "critic_budget": "light"}, False), ({"weigh_choice": True, "base_url": ""}, False),
+])
 def test_the_director_asks_with_what_the_book_has_said(settings, asks):
     seen = []
 

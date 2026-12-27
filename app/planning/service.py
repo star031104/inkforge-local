@@ -382,19 +382,14 @@ def build_planning_handlers(
                 )
                 plan = await improve_plan(project, index, plan, target_words, structured_completion)
 
-            async def with_the_facts(planned: dict[str, Any], mixed: list[str]) -> dict[str, Any]:
-                if not craft_setting(project, "plan_facts", body.config):
-                    return planned
-                checked = await check_plan_facts(
-                    project, index, planned, structured_completion, later_events(volume or {}, index + 1),
-                    spent_early(project, volume or {}, index + 1, planned["scenes"]), mixed,
-                )
-                return {**checked, "told_by": still_told(checked)}
-
             if craft_setting(project, "tell_apart", body.config):
-                plan = await keep_apart(project, index, plan, structured_completion, with_the_facts)
-            else:
-                plan = await with_the_facts(plan, [])
+                plan = await keep_apart(project, index, plan, structured_completion)
+            if craft_setting(project, "plan_facts", body.config):
+                plan = await check_plan_facts(
+                    project, index, plan, structured_completion, later_events(volume or {}, index + 1),
+                    spent_early(project, volume or {}, index + 1, plan["scenes"]),
+                )
+                plan["told_by"] = still_told(plan)
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
             fixed = json.dumps(project.get("planning", {}).get("fixed_dates", []), ensure_ascii=False)

@@ -108,7 +108,7 @@ COURSES: dict[str, tuple[str, ...]] = {
 }
 _WORDS = re.compile(r"\W+")
 # 三名, 六十二户, 十刻: a number of these comes from the book, or somebody has made it up.  One and two of a thing are only things.
-_FIGURE = re.compile(r"(?:[零〇三四五六七八九十百千万\d][零〇一二两三四五六七八九十百千万\d]*)(?:多|来|几)?(?:年|岁|个月|日|天|夜|人|名|户|条|张|页|册|本|贯|文|两|钱|刻|尺|丈|里|步|级|车|船|桶|袋)")
+FIGURE = re.compile(r"(?:[零〇三四五六七八九十百千万\d][零〇一二两三四五六七八九十百千万\d]*)(?:多|来|几)?(?:年|岁|个月|日|天|夜|人|名|户|条|张|页|册|本|贯|文|两|钱|刻|尺|丈|里|步|级|车|船|桶|袋)")
 # 他没有交, 还打算接着记: two things that somebody keeps back.
 _AND_ALSO = re.compile(r"[；;]|，(?=还|又|也|另|并|且)")
 _LISTED = re.compile(r"\s*[、，,/／|]\s*")
@@ -274,7 +274,7 @@ def _slips_out(move: dict[str, str], item: dict[str, str], names: dict[str, str]
     """Whether he says in this move what he may not: the very hour, the very number, or the thing nearly word for word."""
     if not _one_of(person_meant(names, move["who"]), person_meant(names, item["who"])) or _KEEPS_IT.search(move["does"]):
         return False
-    exact = [time.text for time, _start, _end in clock_times(item["what"]) if time.exact] + _FIGURE.findall(item["what"])
+    exact = [time.text for time, _start, _end in clock_times(item["what"]) if time.exact] + FIGURE.findall(item["what"])
     return any(text in move["does"] for text in exact) or _same(move["does"], item["what"])
 
 
@@ -297,7 +297,7 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str) ->
     for move in moves:
         if not DOES_CHARS[0] <= len(move["does"]) <= DOES_CHARS[1]:
             faults.append(f"“{move['does'][:24]}”要写 15 到 45 个字")
-        if figure := next((found for found in _FIGURE.findall(move["does"] + "，" + move["with"]) if found not in known), ""):
+        if figure := next((found for found in FIGURE.findall(move["does"] + "，" + move["with"]) if found not in known), ""):
             faults.append(f"“{move['does'][:24]}”里的“{figure}”资料里没有，数目不要自己添")
         if told := next((item for item in row["unsaid"] if _slips_out(move, item, names)), None):
             faults.append(f"“{move['does'][:24]}”把{told['who']}不能当着{told['before']}说的说出了口（{told['what'][:30]}），换一个说法")
