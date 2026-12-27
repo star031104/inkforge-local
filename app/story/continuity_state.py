@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
@@ -63,6 +64,15 @@ WINDOW = 14
 STATE_LINES = 30
 # More tracked things than this and readers stop following who holds what.
 CROWDED_ITEMS = 8
+# So many of a kind are listed one by one: the clerk's eleven fair pages are two pages and a line.
+OF_A_KIND = 2
+# So much of its name is enough to say that a text is about a thing.
+NAMED = 0.6
+# Somebody a text names so often is there and not only spoken of; what the lead carries counts for so much of it.
+THERE, LEAD_SHARE = 4, 0.7
+# After so many chapters a thing nobody touched counts for half.
+LATELY = 4
+_DETAIL = re.compile(r"[（(]")
 # Characters around an item mention searched for a recovery/repair word.
 RECOVERY_WINDOW = 30
 NEGATIONS = (
@@ -264,16 +274,71 @@ def _item_line(name: str, state: dict[str, Any]) -> str:
     return f"- 【{name}】{'；'.join(parts)}（第{state.get('chapter_number')}章）"
 
 
-def render_items(project: dict[str, Any], current_index: int, focus: str = "", limit: int = STATE_LINES) -> str:
-    """Where every tracked thing is now: the ones ``focus`` is about first, then the latest."""
+def _head(name: str) -> str:
+    """The thing itself, without what tells it from others like it: 清页 of 清页（八月初三，一张）."""
+    return _DETAIL.split(name, maxsplit=1)[0].strip() or name
+
+
+def _said_of(name: str, focus: str) -> float:
+    """How much of what a thing is called ``focus`` says in one piece, and nothing when it is less than most of it.
+
+    All of 铜漏, two characters of three of 新欠据; the 官历 in 半册官历 is a word of the whole book.
+    """
+    head = _head(name)
+    size = next((size for size in range(len(head), 1, -1) if any(head[at:at + size] in focus for at in range(len(head) - size + 1))), 0)
+    return size / len(head) if size >= NAMED * len(head) else 0.0
+
+
+def _holder(state: dict[str, Any]) -> str:
+    holder = str(state.get("holder", "") or "").strip()
+    return "" if holder in {"无", "没有"} else holder
+
+
+def _in_play(project: dict[str, Any], current_index: int, focus: str) -> list[tuple[str, dict[str, Any]]]:
+    """Every tracked thing, the likeliest to be wanted first.
+
+    Counting the words a name shares with a plan put eleven pages with dates in
+    their names in front, and left out the five books the chapter was about,
+    which a visitor held, and the one its lead was writing: the writer made one
+    book of the two.  So a thing counts for being named, for being in the hands
+    of somebody who is there, a visitor's before those the lead always carries,
+    and for having been touched lately.
+    """
     memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
     states = item_states(memory, current_index + 1)
-    ranked = sorted(
-        states.items(),
-        key=lambda row: (relevance(focus, row[0]) if focus else 0, int(row[1].get("chapter_number", 0) or 0)),
-        reverse=True,
-    )
-    return "\n".join(_item_line(name, state) for name, state in ranked[:limit])
+    present = Counter({holder: focus.count(holder) for holder in map(_holder, states.values()) if len(holder) > 1})
+    lead = max(present, key=present.__getitem__, default="")
+
+    def rank(row: tuple[str, dict[str, Any]]) -> tuple[float, int]:
+        name, state = row
+        last, holder = int(state.get("chapter_number", 0) or 0), _holder(state)
+        there = min(present[holder], THERE) / THERE * (LEAD_SHARE if holder == lead else 1)
+        return (2 * _said_of(name, focus) + there if focus else 0) + 1 / (1 + max(0, current_index - last) / LATELY), last
+
+    return sorted(states.items(), key=rank, reverse=True)
+
+
+def _others_line(head: str, states: list[dict[str, Any]]) -> str:
+    """The older ones of a kind in one line."""
+    holders = list(dict.fromkeys(holder for state in states if (holder := _holder(state))))
+    last = max(int(state.get("chapter_number", 0) or 0) for state in states)
+    return f"- 【{head}】第{last}章为止另有 {len(states)} 件" + (f"，在{'、'.join(holders[:3])}手里" if holders else "")
+
+
+def render_items(project: dict[str, Any], current_index: int, focus: str = "", limit: int = STATE_LINES) -> str:
+    """Where every tracked thing is now, what ``focus`` is about first; of a kind the latest few, the rest in a line."""
+    shown: list[str] = []
+    others: dict[str, list[dict[str, Any]]] = {}
+    met: Counter[str] = Counter()
+    for name, state in _in_play(project, current_index, focus):
+        head = _head(name)
+        met[head] += 1
+        if met[head] <= OF_A_KIND:
+            shown.append(_item_line(name, state))
+        else:
+            others.setdefault(head, []).append(state)
+    rest = [_others_line(head, states) for head, states in others.items()]
+    return "\n".join([*shown[:max(1, limit - len(rest))], *rest][:limit])
 
 
 def crowded_items_note(project: dict[str, Any], current_index: int) -> str:
@@ -289,22 +354,20 @@ def crowded_items_note(project: dict[str, Any], current_index: int) -> str:
 
 
 def render_continuity_state(project: dict[str, Any], current_index: int, focus: str = "") -> str:
+    """The wounds that have not healed and where the things are; in a long book the things never push out the wounds."""
     memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
-    lines = [line for line in render_items(project, current_index, focus).splitlines() if line]
-    for _key, state in sorted(injury_states(memory, current_index + 1).items()):
-        if state.get("state") == "healed":
-            continue
-        label = INJURY_STATE_LABELS.get(str(state.get("state")), str(state.get("state")))
-        lines.append(
-            f"- {state.get('character')}的{state.get('injury')}：{label}"
-            f"（第{state.get('first_chapter')}章受伤）"
-        )
+    wounds = [
+        f"- {state.get('character')}的{state.get('injury')}："
+        f"{INJURY_STATE_LABELS.get(str(state.get('state')), str(state.get('state')))}（第{state.get('first_chapter')}章受伤）"
+        for _key, state in sorted(injury_states(memory, current_index + 1).items()) if state.get("state") != "healed"
+    ]
+    lines = [*wounds, *(line for line in render_items(project, current_index, focus).splitlines() if line)]
     if not lines:
         return ""
     return (
         "以下为截至本章开始时有证据的物品与伤势状态。已经交出、封存或藏起来的东西不会自己回到谁手里："
         "再用到时，要写出它从哪里、经谁的手、怎样拿到；已遗失/已毁坏的道具不得无交代地再次使用，"
-        "新伤不得无故消失。\n" + "\n".join(lines[:STATE_LINES])
+        "新伤不得无故消失。\n" + "\n".join(lines)
     )
 
 

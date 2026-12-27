@@ -7,7 +7,7 @@ import pytest
 
 from app.director.prose import HANDS_NOTE, scene_instruction
 from app.planning.plan_facts import check_plan_facts
-from app.planning.plan_review import GROUNDLESS, OPEN, improve_plan, review_plan
+from app.planning.plan_review import GROUNDLESS, OPEN, UNSTAGED, improve_plan, review_plan
 from app.planning.scenes import normalize_scenes, scene_beat
 from tests.test_plan_facts_and_second_look import _plan, _project
 
@@ -53,6 +53,21 @@ def test_a_word_given_for_a_case_is_asked_after():
     assert _findings(TIDE, BET, {**CAME, "outcome": "水晚两刻漫过石槛，她把条子贴上闸柱"}, kind=OPEN) == []
     assert _findings(TIDE, CAME, BET, kind=OPEN) == [], "what the last scene arranges belongs to later chapters"
     assert _findings({**TIDE, "outcome": "掌柜限他三日还清，否则扣下箱子"}, CAME, kind=OPEN) == [], "a day that has not come yet"
+
+
+def test_what_the_chapter_does_for_a_thread_is_done_in_a_scene():
+    def found(*actions: str, scenes: tuple = (TIDE, BET)) -> list[str]:
+        plan = _plan(scenes=normalize_scenes(list(scenes)), thread_actions=list(actions))
+        return [item["message"] for item in review_plan(_project(), 4, plan, 3000) if item["kind"] == UNSTAGED]
+
+    (nowhere,) = found("谁撕了那三页？：advance + 掌柜问起旧箱子的下落，他说早已上了锁")
+    assert nowhere.startswith("这一章要办的“掌柜问起旧箱子的下落，他说早已上了锁”，没有哪一场写谁在哪里把它做出来")
+    asked = {**TIDE, "outcome": "掌柜问起旧箱子，他说箱子早上了锁"}
+    assert found("谁撕了那三页？：advance + 掌柜问起旧箱子的下落，他说早已上了锁", scenes=(asked, BET)) == []
+    assert found("水来得早不早？：advance——子时初刻水到，记差三刻") == [], "however the planner joins the two"
+    assert found("水来得早不早？", "谁撕了那三页？：payoff") == [], "nothing is said of what is to be done"
+    plan = _plan(scenes=[], thread_actions=["谁撕了那三页？：advance + 掌柜问起旧箱子的下落，他说早已上了锁"])
+    assert UNSTAGED not in {item["kind"] for item in review_plan(_project(), 4, plan, 3000)}, "a plan without scenes has another fault first"
 
 
 def test_the_missing_ground_is_put_into_its_own_line():

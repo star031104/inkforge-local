@@ -1,0 +1,350 @@
+"""Whoever stands in the way comes back twice before he gives way, and what it costs him is lost on the spot."""
+from __future__ import annotations
+
+import asyncio
+from copy import deepcopy
+
+import pytest
+
+from app.director.prose import scene_instruction
+from app.planning.service import build_planning_handlers
+from app.planning.plan_review import improve_plan, review_plan
+from app.planning.price import LEDGER, main_note, only_written_down
+from app.planning.reader_tasks import scene_lengths
+from app.planning.scenes import normalize_scenes
+from app.planning.standoff import (
+    BY_ANOTHER, COURSES, HEARD_SYSTEM, QUIET, STANDOFF_SYSTEM, TELLS, contested, course_for, own_moves, rounds_note, settle_rounds,
+)
+from app.storage.schema.project import ensure_project_defaults
+from app.story.chapter_contract import render_contract
+from app.writing.dialogue_rehearsal import rehearse_dialogue
+from app.writing.requests import ChapterActionRequest
+
+
+def _scene(place: str, size: str, cost: str = "", **extra) -> dict:
+    return {
+        "when": "巳时", "place": place, "want": "把半块旧牌留在自己手里", "obstacle": "韩敬斋带两名塘丁来收牌", "choice": f"在{place}攥住牌不放",
+        "outcome": f"韩敬斋在{place}改口先寄他处", "by": "", "starts": "韩敬斋", "cost": cost, "size": size, "tells": "", **extra,
+    }
+
+
+SCENES = [_scene("值房", "重头戏", "铺盖翻散，藏牌的事当众说破"), _scene("案前", "普通", "出屋一步跟一步"), _scene("后檐", "过场", "塘丁把他出屋记在纸上")]
+MOVES = [
+    {"who": "韩敬斋", "does": "要他把牌交出来，说牌账三年没有销", "with": "塘务厅管着牌账"},
+    {"who": "孟川", "does": "把牌塞进衣里，用左手压住，说不知道有牌账", "with": "左手还能使力"},
+    {"who": "韩敬斋", "does": "不听他的，叫塘丁把铺盖抖开一样一样翻", "with": "两名塘丁"},
+    {"who": "裴让之", "does": "翻开登记簿，指出这块牌已经在复核的册子里", "with": "登记簿"},
+    {"who": "韩敬斋", "does": "说写了待核不等于收存，问邬书手丢了东西算在谁头上", "with": "邬书手怕担干系"},
+    {"who": "孟川", "does": "认下夹层里藏过东西，牌还攥着不放", "with": "铺盖已经翻散"},
+]
+UNSAID = [{"kind": "心里的数", "who": "孟川", "before": "韩敬斋", "what": "他夜里在后檐量过潮，量到的是丑时七刻"}]
+SETTLED = {"scene": 1, "course": "亮得晚", "blocks": "韩敬斋", "unsaid": UNSAID, "moves": MOVES, "yields": "门外看的人越来越多，他不愿在祭典以前闹到知府跟前去"}
+FREE = {"blocks": "没有人", "unsaid": [], "moves": [], "yields": ""}
+
+
+def _plan(scenes: list[dict] = SCENES, **extra) -> dict:
+    return {"goal": "保住半块牌", "key_choice": "在值房攥住牌不放", "turning_point": "韩敬斋改口", "scenes": normalize_scenes(scenes), **extra}
+
+
+def _project(*earlier: dict, plan: dict | None = None) -> dict:
+    return ensure_project_defaults({
+        "title": "旧牌", "premise": "书手孟川藏着半块旧牌，牌账三年没有销，知府要在祭典以前核清。他夜里量过潮，是丑时七刻。", "settings": {"target_words": 3000},
+        "characters": [{"name": "孟川", "importance": "main"}, {"name": "韩敬斋"}, {"name": "裴让之"}, {"name": "邬书手"}],
+        "chapters": [*earlier, {"id": "now", "title": "收牌", "content": "", "plan": plan or {}}],
+    })
+
+
+def _answering(*answers: dict, told: tuple[int, ...] = ()):
+    """A model that gives these answers one after the other, and is asked again when one does not hold.
+
+    Whoever listens in ``told`` could tell from the first exchange, and nothing from a later one.
+    """
+    asked, left = [], list(answers)
+
+    async def completion(_settings, messages, *, validate=None, **options):
+        if messages[0]["content"] == HEARD_SYSTEM:
+            tells = () if any(call.get("pairs") for call in asked) else told
+            pairs = messages[1]["content"].count("在场的：")
+            asked.append({"messages": messages, "pairs": pairs, **options})
+            answer = {"pairs": [{"n": number, "hears": "", "verdict": TELLS if number in tells else QUIET} for number in range(1, pairs + 1)]}
+            validate(answer)
+            return answer, []
+        while left:
+            asked.append({"messages": messages, **options})
+            try:
+                validate(answer := left.pop(0))
+                return answer, []
+            except ValueError as exc:
+                asked[-1]["fault"] = str(exc)
+        raise ValueError(asked[-1]["fault"])
+
+    return completion, asked
+
+
+def _settle(plan: dict, *answers: dict, told: tuple[int, ...] = ()) -> tuple[dict, list[dict]]:
+    completion, asked = _answering(*answers, told=told)
+    project = _project(plan=plan)
+    return asyncio.run(settle_rounds(project, 0, plan, completion)), asked
+
+
+def _with(place: int, **change) -> dict:
+    """The exchange with one of its moves another one."""
+    return {"moves": [move | change if number == place else move for number, move in enumerate(MOVES, start=1)]}
+
+
+def test_the_main_scene_is_worked_out_and_another_only_when_nobody_stands_there():
+    assert contested(_plan()) == [1, 2]
+    assert contested(_plan([SCENES[2], SCENES[1], SCENES[0]])) == [3, 2]
+    four = [SCENES[1] | {"cost": ""}, SCENES[0], SCENES[1], SCENES[1] | {"obstacle": ""}]
+    assert contested(_plan(four)) == [2, 3], "the one that costs something, and only where something is in the way"
+    assert contested(_plan(debate={"topic": "牌归谁管"})) == [], "a debate has its own order"
+    bare = [{key: value for key, value in scene.items() if key not in {"starts", "cost", "size"}} for scene in SCENES]
+    assert contested(_plan(bare)) == [], "a plan from before these fields is the author's own"
+
+
+def test_the_exchange_is_kept_with_the_plan():
+    plan, asked = _settle(_plan(), {"scenes": [SETTLED, {**SETTLED, "scene": 2}]})
+    assert plan["rounds"] == [SETTLED], "one of them, or no scene of the chapter is the main one"
+    system, user = (message["content"] for message in asked[0]["messages"])
+    assert system == STANDOFF_SYSTEM and user.endswith("【要排的】第 1 场。这一场要是没有人拦在前面，就改排第 2 场")
+    assert "第 3 场：" in user and "牌账三年没有销" in user and "结果" in user
+    other, asked = _settle(_plan(), {"scenes": [{"scene": 1, **FREE}]}, {"scenes": [{**SETTLED, "scene": 2}]})
+    assert "还差第 2 场" in asked[0]["fault"] and [row["scene"] for row in other["rounds"]] == [2]
+    nobody, _asked = _settle(_plan(), {"scenes": [{"scene": 1, **FREE}, {"scene": 2, **FREE}]})
+    assert nobody["rounds"] == [] and not nobody.get("warnings")
+
+
+@pytest.mark.parametrize("change, fault", [
+    ({"moves": MOVES[:4]}, "正好 6 手"),
+    ({"moves": [MOVES[0], *MOVES[:5]]}, "韩敬斋在第 1、2、4、6 手"),
+    (_with(5, does="又说牌账三年没有销，要他把牌交出来"), "前面那一手又来一遍"),
+    (_with(3, does="把他的名字记进册子，报给知府"), "以后的事"),
+    (_with(5, does="限他三天以内拿出十七贯钱来赎这块牌"), "数目不要自己添"),
+    (_with(2, does="说自己只在后檐量过潮，丑时七刻到的水"), "不能当着韩敬斋说的说出了口"),
+    ({"yields": "累了"}, "yields"),
+])
+def test_an_exchange_that_is_none_goes_back(change, fault):
+    plan, asked = _settle(_plan([SCENES[0], SCENES[2]]), {"scenes": [SETTLED | change]}, {"scenes": [SETTLED]})
+    assert fault in asked[0]["fault"] and "还差第 1 场" in asked[0]["fault"]
+    assert plan["rounds"] == [SETTLED]
+
+
+def test_he_may_keep_it_back_in_so_many_words():
+    held = SETTLED | _with(2, does="没说自己量到丑时七刻，只把牌压在衣里")
+    plan, _asked = _settle(_plan(), {"scenes": [held]})
+    assert plan["rounds"] == [held]
+    loose = SETTLED | {"unsaid": [{"who": "", "before": "韩敬斋", "what": "他量过潮，知道早晚"}, {"who": "孟川", "before": "", "what": "潮"}, "量潮"]}
+    plan, asked = _settle(_plan(), {"scenes": [loose]})
+    assert plan["rounds"] == [SETTLED | {"unsaid": []}], "a line that does not say who, or what, is no line"
+    assert len(asked) == 1, "nothing is kept back, so nobody has to listen"
+
+
+def test_one_thing_to_a_line_and_none_he_was_there_for():
+    def kept(*rows: dict, facts: tuple[dict, ...] = (), **extra) -> list[tuple[str, str]]:
+        completion, _asked = _answering({"scenes": [SETTLED | {"unsaid": [*UNSAID, *rows]}]})
+        project = _project(plan=_plan(**extra))
+        project["memory"]["facts"] = list(facts)
+        plan = asyncio.run(settle_rounds(project, 0, _plan(**extra), completion))
+        return [(row["who"], row["what"]) for row in plan["rounds"][0]["unsaid"][1:]]
+
+    own = {"kind": "背着人做的事", "who": "孟川", "before": "当着韩敬斋"}
+    trade = own | {"what": "他替人抄过册子，一页三文；抄来的钱还藏在砖缝里"}
+    more = own | {"what": "他夜里翻过墙"}
+    assert kept(trade, more) == [("孟川", "他替人抄过册子，一页三文"), ("孟川", "抄来的钱还藏在砖缝里")], "two of a kind, and no third"
+    assert kept(own | {"what": "他没有交出册子，还打算接着记"}) == [("孟川", "他没有交出册子"), ("孟川", "还打算接着记")]
+    assert kept(own | {"what": "他记了一本，还在记"}) == [("孟川", "他记了一本，还在记")], "half of it would say nothing"
+    wall = {"text": "孟川当着韩敬斋认了夜里翻过墙", "tags": ["孟川", "韩敬斋"], "valid_from_chapter": 0}
+    assert kept(more, facts=(wall,)) == []
+
+
+def test_the_writer_does_not_learn_here_what_the_book_tells_later():
+    """The magistrate's man had the other half of the plate all along; it is found out four chapters on."""
+    knots = {"kind": "心里的数", "who": "邬书手", "before": "韩敬斋", "what": "绳上打了一百一十八个结，每个结是一条命"}
+    plate = {"kind": "手里的东西", "who": "韩敬斋", "before": "当着孟川", "what": "另外半块牌一直收在他手里"}
+    answer = {"scenes": [SETTLED | {"unsaid": [plate, *UNSAID, knots]}]}
+    completion, _asked = _answering(answer, answer, answer)
+    project = _project(plan=_plan())
+
+    def owners(**extra) -> list[str]:
+        return [row["who"] for row in asyncio.run(settle_rounds(project, 0, _plan(**extra), completion))["rounds"][0]["unsaid"]]
+
+    assert owners() == ["孟川"]
+    project["memory"]["facts"] = [{"text": "邬书手把绳子摊开给孟川看，一个结一条命，一百一十八个结", "tags": [], "valid_from_chapter": 0}]
+    assert owners() == ["孟川", "邬书手"], "he knows of it, and may see how it is kept back"
+    assert owners(pov_character="韩敬斋") == ["韩敬斋"], "it is his chapter"
+
+
+def test_whom_the_chapter_has_him_tell_he_keeps_nothing_from():
+    """In the chapter in which he says at last who he is, the list forbade him to say it."""
+    who_he_is = {"kind": "身份来历", "who": "孟川", "before": "韩敬斋", "what": "他不是原来的书手，是从别处来的孟川"}
+    answer = {"scenes": [SETTLED | {"unsaid": [who_he_is, *UNSAID, who_he_is | {"kind": "手里的东西", "before": "邬书手"}]}]}
+    assert len(_settle(_plan(), answer)[0]["rounds"][0]["unsaid"]) == 3
+    told = _plan(turning_point="孟川对韩敬斋说明他不是原来的书手，是从别处来的孟川")
+    plan, _asked = _settle(told, answer)
+    assert [(row["before"], row["kind"]) for row in plan["rounds"][0]["unsaid"]] == [("韩敬斋", "心里的数"), ("邬书手", "手里的东西")], "the others at the door still may not hear it"
+    completion, _asked = _answering(answer)
+    project = _project(plan=_plan())
+    project["chapters"][0]["route"] = {"must_keep": [told["turning_point"]]}
+    assert len(asyncio.run(settle_rounds(project, 0, _plan(), completion))["rounds"][0]["unsaid"]) == 2
+
+
+def test_somebody_who_knows_nothing_listens_to_every_move():
+    better = SETTLED | _with(2, does="把牌塞进衣里，说夜里睡不着，出去透了口气")
+    evading = better | {"unsaid": [UNSAID[0] | {"kind": "手里的东西", "what": "他衣里还有一张纸条"}]}
+    plan, asked = _settle(_plan(), {"scenes": [SETTLED]}, {"scenes": [evading]}, told=(1,))
+    assert plan["rounds"] == [better], "the moves may change, and not what has to be kept back"
+    assert asked[1]["pairs"] == 2, "his own two moves, and not what the others say"
+    heard = asked[1]["messages"][1]["content"]
+    assert f"【1】孟川这一手：{MOVES[1]['does']}\n在场的：韩敬斋｜不能让他知道的：{UNSAID[0]['what']}" in heard and MOVES[3]["does"] not in heard
+    again = asked[2]["messages"][1]["content"]
+    assert again.startswith(asked[0]["messages"][1]["content"]) and f"第 2 手“{MOVES[1]['does']}”：韩敬斋一听就知道" in again
+    assert again.endswith(f"照抄：\n- 孟川当着韩敬斋：{UNSAID[0]['what']}")
+    assert len(asked) == 3, "the second one stands"
+    plan, asked = _settle(_plan(), {"scenes": [SETTLED]}, {"scenes": []}, told=(1,))
+    assert plan["rounds"] == [SETTLED] and not plan.get("warnings"), "nothing better came of it"
+
+
+def test_the_quarrels_of_a_book_do_not_all_take_the_same_course():
+    def chapters(*courses: str) -> dict:
+        return _project(*({"id": str(place), "content": "写成的正文。", "plan": _plan(rounds=[SETTLED | {"course": course}] if course else [])} for place, course in enumerate(courses)))
+
+    def course(*courses: str, scenes: list[dict] = SCENES[:1]) -> str:
+        project = chapters(*courses)
+        return course_for(project, len(courses), scenes)
+
+    first, second, third, _helped = COURSES
+    crowded = [SCENES[0] | {"outcome": "裴让之翻开登记簿，孟川保住了牌"}]
+    assert [course(), course(first), course(first, second), course(first, second, third)] == [first, second, third, first]
+    assert course(first, second, third, scenes=crowded) == BY_ANOTHER, "somebody else is there to help him"
+    assert course(first, second, third, scenes=[*crowded, SCENES[1]]) == first, "it might be the other scene that is taken"
+    assert course(second, first, "", first, scenes=crowded) == third
+    plan, asked = _settle(_plan(), {"scenes": [SETTLED]})
+    helped = SETTLED | {"course": BY_ANOTHER}
+    project = chapters(first, second, third)
+    project["chapters"][-1]["plan"] = there = _plan([SCENES[0] | {"outcome": "裴让之翻开登记簿，孟川保住了牌"}, SCENES[2]])
+    completion, calls = _answering({"scenes": [helped | _with(4, who="一名书手")]}, {"scenes": [helped]})
+    assert asyncio.run(settle_rounds(project, 3, there, completion))["rounds"] == [helped]
+    assert "有名有姓" in calls[0]["fault"], "a clerk without a name runs no risk"
+    assert "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(COURSES[first], start=1)) in asked[0]["messages"][1]["content"]
+    assert plan["rounds"][0]["course"] == first and all(len(moves) == len(MOVES) for moves in COURSES.values())
+
+
+def test_the_plan_is_written_as_it_is_when_nothing_holds():
+    before = _plan()
+    plan, _asked = _settle(deepcopy(before), {"scenes": []})
+    assert "rounds" not in plan and plan["scenes"] == before["scenes"] and "没有排成" in plan["warnings"][-1]
+
+
+def test_the_writer_gets_the_moves_of_his_scene_and_no_other():
+    plan = _plan(rounds=[SETTLED])
+    note = scene_instruction("写下去。", plan["scenes"], 1, plan=plan)
+    places = [note.index(move["does"]) for move in MOVES]
+    assert places == sorted(places) and SETTLED["yields"] in note and "凭：登记簿" in note
+    assert "至少再拦一次" not in note and "重头戏" in note, "the general advice gives way to what has been worked out"
+    assert "孟川当着韩敬斋不能说出口：他夜里在后檐量过潮" in note
+    assert "说不得" not in rounds_note(_plan(rounds=[SETTLED | {"unsaid": []}]), 1)
+    assert rounds_note(plan, 2) == "" and MOVES[0]["does"] not in scene_instruction("写下去。", plan["scenes"], 2, plan=plan)
+    assert "至少再拦一次" in main_note(plan["scenes"], _plan(), 1)
+
+
+def test_whoever_reads_the_chapter_against_its_contract_knows_what_may_not_be_said():
+    contract = render_contract({"plan": _plan(rounds=[SETTLED])})
+    assert "什么话不能当着谁说" in contract and "孟川当着韩敬斋不能说出口：他夜里在后檐量过潮，量到的是丑时七刻" in contract
+    assert "什么话不能当着谁说" not in render_contract({"plan": _plan()})
+
+
+def test_an_exchange_gets_the_room_it_needs():
+    plan = _plan(rounds=[{**SETTLED, "scene": 2}])
+    project = _project(plan=plan)
+
+    def lengths(staged: dict) -> list[int]:
+        return scene_lengths(project, 0, {**project["chapters"][0], "plan": staged}, staged["scenes"], 3000)
+
+    assert lengths(plan)[1] > lengths(_plan())[1] and lengths(plan)[0] >= lengths(plan)[1]
+
+
+def test_everybody_rehearses_his_own_moves():
+    plan = _plan(rounds=[SETTLED])
+    assert own_moves(plan, ["韩敬斋"]) == [MOVES[0]["does"], MOVES[2]["does"], MOVES[4]["does"]]
+    heard = {}
+
+    async def completion(_settings, messages, **_options):
+        user = messages[1]["content"]
+        heard[user.split("【你是】")[1][:3]] = user
+        return {"intent": "收牌", "lines": ["牌拿来。"], "actions": [], "withholds": ""}, []
+
+    project = _project(plan=plan)
+    asyncio.run(rehearse_dialogue(project, 0, {}, completion))
+    assert MOVES[2]["does"] in heard["韩敬斋"] and MOVES[3]["does"] not in heard["韩敬斋"]
+    assert MOVES[3]["does"] in heard["裴让之"], "nobody named him in the scenes, and he has a move of his own"
+    assert "丑时七刻" not in heard["韩敬斋"] + heard["裴让之"], "what is kept from them they are not told"
+    assert "邬书手" not in heard, "he is only spoken to"
+
+
+def test_an_entry_in_a_book_is_not_what_it_costs():
+    assert only_written_down("差役在纸卷上记下他的名字") and only_written_down("牌号报往塘务厅，登记入册")
+    assert not only_written_down("记下他的名字，叫塘丁把门从外头闩上")
+    assert not only_written_down("鞋掉在泥里")
+
+    def chapter(*costs: str) -> dict:
+        return {"id": "".join(costs), "content": "写成的正文。", "plan": _plan([_scene("闸口", "普通", cost) for cost in costs])}
+
+    noted = [chapter("差役记下他夜里出门", "鞋掉在泥里"), chapter("牌号登记入册", "名字报给塘务厅"), chapter("塘丁记下他翻墙", "丢了钥匙")]
+    now = _plan([_scene("值房", "重头戏", "韩敬斋在册页上写下他的名字"), SCENES[1]])
+
+    def found(chapters: list[dict], plan: dict) -> list[str]:
+        return [item["message"] for item in review_plan(_project(*chapters, plan=plan), len(chapters), plan, 3000) if item["kind"] == LEDGER]
+
+    (message,) = found(noted, now)
+    assert message.startswith("第 1 场是重头戏") and "6 场里有 4 场" in message and "1.cost" in message
+    assert not found(noted, _plan()), "in the main scene something is gone on the spot"
+    assert not found(noted[:2], now), "three times is no habit yet"
+    assert not found([*noted, *(chapter("手里的灯被夺走", "误了午时那一潮") for _ in range(4))], now), "it is long ago"
+
+
+def test_what_is_taken_from_him_today_he_does_not_need_tomorrow():
+    noted = [
+        {"id": f"c{number}", "content": "写成的正文。", "plan": _plan([_scene("闸口", "普通", cost) for cost in costs])}
+        for number, costs in enumerate([("差役记下他夜里出门", "名字报给塘务厅"), ("牌号登记入册", "塘丁记下他翻墙")])
+    ]
+    now = _plan([_scene("值房", "重头戏", "韩敬斋在册页上写下他的名字"), SCENES[1]])
+    project = _project(*noted, plan=now)
+    project["chapters"] += [{"id": "next", "title": "验牌", "content": "", "route": {"goal": "他拿半块牌去对签"}}]
+    asked = []
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[1]["content"])
+        return {"changes": []}, []
+
+    asyncio.run(improve_plan(project, 2, now, 3000, completion))
+    assert "【后面两章要办的事，那里还要用的东西不能在这一章丢掉】\n- 第4章：他拿半块牌去对签" in asked[0]
+    unpaid = _plan([_scene("值房", "重头戏"), _scene("案前", "普通")])
+    asyncio.run(improve_plan(project, 2, unpaid, 3000, completion))
+    assert "后面两章要办的事" not in asked[1], "only where something is to be taken from him"
+
+
+def test_the_planner_works_it_out_unless_the_author_says_no():
+    route = {"goal": "保住半块牌", "conflict": "韩敬斋带人来收牌", "turning_point": "韩敬斋改口", "ending_hook": "塘丁坐上门槛"}
+    asked = []
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[0]["content"])
+        if messages[0]["content"] in {STANDOFF_SYSTEM, HEARD_SYSTEM}:
+            answer = {"scenes": [SETTLED], "pairs": [{"n": 1, "verdict": QUIET}, {"n": 2, "verdict": QUIET}]}
+            _options["validate"](answer)
+            return answer, []
+        return {**_plan(), "conflict": "韩敬斋来收牌", "must_keep": [], "must_avoid": [], "ending_hook": "塘丁坐上门槛"}, []
+
+    project = _project(plan={})
+    project["chapters"][0]["route"] = route
+    handlers = build_planning_handlers(
+        find_chapter_callback=lambda book, _id: (0, book["chapters"][0]), indexed_retrieval_callback=lambda *_args: [],
+        structured_completion_callback=completion,
+    )
+
+    def planned(**config) -> dict:
+        config = {"plan_review": False, "plan_facts": False, **config}
+        return asyncio.run(handlers.chapter_plan(ChapterActionRequest(project=deepcopy(project), chapter_id="now", instruction="", config=config)))
+
+    assert planned()["rounds"] == [SETTLED]
+    assert "rounds" not in planned(standoffs=False) and asked.count(STANDOFF_SYSTEM) == 1

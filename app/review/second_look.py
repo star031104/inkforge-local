@@ -32,7 +32,7 @@ from app.story.evidence import (
     downgrade_self_cleared,
     verify_quote,
 )
-from app.story.memory import relevance
+from app.story.memory import nearness
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 Prepare = Callable[[list[dict[str, str]]], list[dict[str, str]]] | None
@@ -173,8 +173,8 @@ def _related(issue: dict[str, Any], lines: dict[str, str]) -> list[str]:
         if (found := next((line for line in lines if verify_quote(line, fact, AUTHORITY_MATCH)["verified"]), ""))
     ))[:RELATED_LINES]
     subject = f"{issue.get('message', '')} {claimed}"
-    ranked = sorted(lines, key=lambda line: relevance(subject, line[:LINE_CHARS]), reverse=True)
-    near = [line for line in ranked[:RELATED_LINES + 1] if line not in cited and relevance(subject, line[:LINE_CHARS]) > 0]
+    ranked = sorted(zip(nearness(subject, [line[:LINE_CHARS] for line in lines]), lines, strict=True), key=lambda row: row[0], reverse=True)
+    near = [line for score, line in ranked[:RELATED_LINES + 1] if score > 0 and line not in cited]
     return [(f"（{lines[line]}）" if lines[line] else "") + line[:LINE_CHARS] for line in [*cited, *near[:RELATED_LINES]]]
 
 

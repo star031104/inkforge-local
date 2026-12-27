@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import math
 import re
+from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 THREAD_STATUSES = {"open", "progressing", "deferred", "ready", "closed"}
@@ -302,6 +305,22 @@ def relevance(query: str, text: str) -> float:
     rare_bonus = sum(1.6 if len(term) > 1 else 0.55 for term in overlap)
     coverage = len(overlap) / max(1, len(q))
     return rare_bonus + coverage * 3
+
+
+def nearness(query: str, lines: Sequence[str]) -> list[float]:
+    """How much every one of ``lines`` is about ``query``, held against the others; 0 for one that shares no word with it.
+
+    Counting shared words puts the longest lines first, and the words that all
+    of them have decide.  In the twenty-third chapter five copied books were to
+    be checked, and what had been agreed about them did not reach its writer: it
+    was a short line, and names the whole book is full of stood in longer ones.
+    Here a word counts by how few lines have it, and a long line needs more of them.
+    """
+    wanted, words = terms(query), [terms(line) for line in lines]
+    having = Counter(word for own in words for word in own & wanted)
+    worth = {word: math.log(1 + len(lines) / count) * (1.0 if len(word) > 1 else 0.35) for word, count in having.items()}
+    usual = sum(map(len, words)) / max(1, len(words)) or 1.0
+    return [sum(worth[word] for word in own & wanted) * 2 / (1 + len(own) / usual) for own in words]
 
 
 def lexical_similarity(left: str, right: str) -> float:

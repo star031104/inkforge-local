@@ -8,12 +8,18 @@ stood on the sill, what the other man always said when he came off his shift.
 Seven for the life he had, four for the thing that weighs on him; when they are
 used up, which in a long novel they will be, there is another call.
 
+What calls such a thing up has to happen where he lives now, so the call is
+given the places of the chapters so far and the things that lie about there:
+left to itself it had somebody tear open a paper sachet over his tea, under a
+dynasty that has none.  And every third line was about food, so three have to do.
+
 They are put on his card.  Whatever a chapter makes of one of them, the next
 chapters know it, and the author can change the list before it is used.
 """
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
@@ -21,8 +27,10 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_OLD_DAYS_PROMPT
+from app.planning.scenes import normalize_scenes
 from app.story.anchors import former_life, lead_past, reader_anchors, touches
 from app.story.cast import cast_names
+from app.story.continuity_state import item_states
 from app.story.lead_names import lead_of
 from app.story.old_days import EVERY_DAY, FIELD, OLD_MATTER, Side, not_given, old_days
 
@@ -35,6 +43,11 @@ WHAT_CHARS, WHEN_CHARS = (8, 60), (2, 30)
 # So much of a line stands in another one: it is the same thing once more.
 SAME = 0.5
 TOLD_LINES, TOLD_CHARS = 12, 90
+# Where he goes in and out now, and what lies about there.
+PLACES, THINGS = 12, 24
+# So many of a list may be about eating and drinking.
+MEALS = 3
+_MEAL = re.compile(r"[吃喝嚼饭粥汤菜饼糖酒茶]|馒头|面条|泡面|包子|饺子")
 _SENTENCES = re.compile(r"[^。！？\n]+")
 _WORDS = re.compile(r"\W+")
 # 十四年, 二十分钟: a number of these is a fact of his life and stands on his card, or it is wrong.
@@ -68,9 +81,9 @@ def _alike(one: str, other: str) -> bool:
 
 
 def _sorted_out(
-    raw: Any, kinds: dict[str, str], stock: list[Side], names: Iterable[str], known: str
+    raw: Any, kinds: dict[str, str], stock: list[Side], taken: list[Side], names: Iterable[str], known: str
 ) -> tuple[list[Side], list[str]]:
-    """``(the lines that can stand, what is wrong with the others)``."""
+    """``(the lines that can stand, what is wrong with the others)``; ``stock`` was there before, ``taken`` is of this call."""
     good: list[Side] = []
     faults: list[str] = []
     facts = set(_FACT.findall(known))
@@ -92,8 +105,10 @@ def _sorted_out(
             faults.append(f"“{shown}”里的“{fact}”卡片和原文里都没有，数目不要自己添")
         elif _alike(side.what, kinds[side.of]):
             faults.append(f"“{shown}”就是卡片上的那一句，要写的是那一句里头一样看得见的小东西")
-        elif same := next((other for other in (*stock, *good) if _alike(side.what, other.what)), None):
+        elif same := next((other for other in (*stock, *taken, *good) if _alike(side.what, other.what)), None):
             faults.append(f"“{shown}”和“{same.what[:16]}”是同一件，换一件")
+        elif _MEAL.search(side.what) and sum(bool(_MEAL.search(other.what)) for other in (*taken, *good)) >= MEALS:
+            faults.append(f"“{shown}”又是吃的喝的，已经有 {MEALS} 件了，换一样")
         else:
             good.append(side)
     return good, faults
@@ -110,6 +125,19 @@ def _told(project: dict[str, Any], index: int) -> list[str]:
     ))[-TOLD_LINES:]
 
 
+def _life_now(project: dict[str, Any], index: int) -> str:
+    """Where the chapters so far took place and what he has to do with there: something of it calls the old days up."""
+    places = Counter(
+        scene["place"] for chapter in project.get("chapters", [])[:index]
+        for scene in normalize_scenes((chapter.get("plan") or {}).get("scenes")) if scene["place"]
+    )
+    things = dict.fromkeys(re.split(r"[（(]", name)[0].strip() for name in item_states(project.get("memory", {}), index + 1))
+    return "\n".join(part for part in (
+        f"- 他进出的地方：{'、'.join(place for place, _count in places.most_common(PLACES))}" if places else "",
+        f"- 他碰得到的东西：{'、'.join([*things][-THINGS:])}" if things else "",
+    ) if part)
+
+
 async def stock_old_days(project: dict[str, Any], index: int, completion: Completion) -> tuple[list[dict[str, Any]], list[str]]:
     """``(all cards, notes)``: the lead's with new lines where chapter ``index + 1`` finds none left.  Never stops the book."""
     cards, lead = list(project.get("characters", []) or []), lead_of(project)
@@ -120,12 +148,12 @@ async def stock_old_days(project: dict[str, Any], index: int, completion: Comple
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
     stock = old_days(lead)
     known = "\n".join([author, *(str(value) for value in lead.values() if isinstance(value, str))])
-    told = _told(project, index)
+    told, now = _told(project, index), _life_now(project, index)
     names = [name for name in cast_names(project) if len(name) > 1 and not any(name in text for text in grounds.values())]
     taken: list[Side] = []
 
     def validate(result: dict[str, Any]) -> None:
-        good, faults = _sorted_out(result.get("sides"), kinds, [*stock, *taken], names, known)
+        good, faults = _sorted_out(result.get("sides"), kinds, stock, taken, names, known)
         taken.extend(good)
         short = [f"{kind}要 {WANTED[kind]} 件，合用的只有 {count} 件" for kind in kinds if (count := sum(side.of == kind for side in taken)) < ENOUGH[kind]]
         if short:
@@ -140,6 +168,7 @@ async def stock_old_days(project: dict[str, Any], index: int, completion: Comple
                     author_block(project, author, 5000, 1800),
                     f"【主角】{lead.get('name', '')}：{lead.get('role', '')}。{lead.get('description', '')}\n脾气：{lead.get('personality', '')}",
                     "【要备的，side 照抄头两个字】\n" + "\n".join(f"- {kind}，{WANTED[kind]} 件。卡片上只有这一句：{text}" for kind, text in kinds.items()),
+                    f"【他现在的日子】\n{now}" if now else "",
                     "【前面的章里已经写过的，不再写】\n" + "\n".join(f"- {line}" for line in told) if told else "",
                     "【已经备过的，不再写】\n" + "\n".join(f"- {side.what}" for side in stock) if stock else "",
                     "【书里现在的人，一个也不写进去】\n" + "、".join(names[:40]) if names else "",

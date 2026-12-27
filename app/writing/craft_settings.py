@@ -27,6 +27,8 @@ Keys (settings):
     plan_review             bool  – check each chapter plan before writing and restage it once (default True)
     plan_facts              bool  – compare each chapter plan with what already happened and correct
                                     lines that contradict it (default True)
+    tell_apart              bool  – every thing with writing in it that a chapter plan touches gets its full name, and
+                                    who came for one of them does not open another (default True)
     critic_second_look      bool  – a second reading of serious findings before they count (default True)
     proof_pages             bool  – a first draft, and the lines around every correction, are read sentence by
                                     sentence too; cloud endpoints, not with the light budget (default True)
@@ -36,6 +38,8 @@ Keys (settings):
     weigh_choice            bool  – in a chapter that passes, a line goes in before the lead's key choice when
                                     nothing shows the reader what it costs him; cloud endpoints, not with the
                                     light budget (default True)
+    standoffs               bool  – before a chapter is written, the exchange with whoever stands in the way is worked
+                                    out move by move for its two hardest scenes (default True)
     old_days                bool  – when the lead has a past, or a life before this one, he is given a list of small
                                     things to remember, one for each chapter that has to come back to it (default True)
     think_checks            bool  – let DeepSeek and GLM reason before they answer a check that
@@ -78,10 +82,12 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "lookback_tools": "auto",
     "plan_review": True,
     "plan_facts": True,
+    "tell_apart": True,
     "critic_second_look": True,
     "proof_pages": True,
     "tighten": True,
     "weigh_choice": True,
+    "standoffs": True,
     "old_days": True,
     "think_checks": True,
     "think_plans": True,

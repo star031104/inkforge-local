@@ -165,7 +165,7 @@ def install(ctx: DirectorContext) -> None:
             return task, Carried(text)
         carried = await carry_out(
             str(chapter.get("title", "")), text, items, settings=project.get("settings", {}), completion=run_structured_completion,
-            contract=render_contract(chapter), naming=one_man_line(project, index, text),
+            contract=render_contract(chapter), naming=one_man_line(project, index, text), number=index + 1,
         )
         if carried.notes:
             chapter["asked_for"] = [*chapter.get("asked_for", []), *(note[:200] for note in carried.notes)][-KEPT_NOTES:]
@@ -661,6 +661,11 @@ def install(ctx: DirectorContext) -> None:
         task["release_status"] = "ready" if task["release_ready"] else "needs_revision"
         task["phase"] = "completed"
         task["status"] = "completed"
+        if config.get("chosen") or not finished:
+            # The book was not refined as a whole, so its score says nothing about whether another round would help.
+            task["part_of_the_book"] = True
+            _save_director_task(task, _what_was_refined(task), "warning" if task.get("quality_debts") else "success")
+            return
         convergence = _refinement_convergence_for(task)
         task["convergence"] = convergence
         if convergence.get("stalled"):
@@ -676,6 +681,19 @@ def install(ctx: DirectorContext) -> None:
             ),
             "success" if task["release_ready"] else "warning",
         )
+
+    def _what_was_refined(task: dict[str, Any]) -> str:
+        """The end of a refinement of some chapters: how each of them came out."""
+        rows = []
+        for row in task.get("refinement_results", []):
+            if row.get("chapter_id") not in task.get("refinement_targets", []):
+                continue
+            before, now = int(row.get("original_score") or 0), int(row.get("best_score") or 0)
+            rows.append(
+                f"第 {row['chapter']} 章 " + (f"{before} 分改到 {now} 分" if before and before != now else f"{now} 分")
+                + ("" if row.get("status") == "accepted" else "，还要复核")
+            )
+        return f"精修完成，共 {len(rows)} 章：" + "；".join(rows[:12]) + ("……" if len(rows) > 12 else "")
 
     async def _repair_threads_before_release(
         task: dict[str, Any], project: dict[str, Any], health: dict[str, Any]
@@ -703,7 +721,7 @@ def install(ctx: DirectorContext) -> None:
         for item in lister(project_id, task_type="refinement", limit=6):
             if item.get("id") == exclude_id or item.get("status") != "completed":
                 continue
-            if "release_score" not in item:
+            if "release_score" not in item or item.get("part_of_the_book"):
                 continue
             rounds.append({
                 "score": int(item.get("release_score", 0) or 0),

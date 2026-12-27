@@ -78,6 +78,8 @@ def on_stage(project: dict[str, Any], chapter: dict[str, Any]) -> set[str]:
         return set()
     text = "\n".join(str(value or "") for value in (
         *(plan.get(key) for key in _STAGE), *(value for scene in scenes for key, value in scene.items() if key not in {"tells", "cost"}),
+        # Whoever makes a move in a worked-out exchange is there.
+        *(move.get("who") for row in plan.get("rounds") or [] for move in row.get("moves") or []),
     ))
     return {names[0] for item in project.get("characters", []) or []
             if (names := names_of(item)) and any(name in text for name in names)}

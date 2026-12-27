@@ -32,6 +32,13 @@ MIN_COUNT = 8
 MAX_WORDS = 4
 # So many in the scenes of one chapter, and the next one is told.
 CHAPTER_SILENCES = 3
+# 添了一行, 写完把窄条卷起, 笔尖在纸上落定: the last thing we see is somebody's entry.
+_ENTRY = re.compile(
+    r"(?:笔|炭条)[^。！？\n“”]{0,8}(?:落|划|写|添|点)|写完[^。！？\n“”]{0,6}(?:纸|册|簿|本|卷|条|单)|落(?:下)?[一两几半][^。！？\n“”]{0,2}(?:字|行|笔|句)"
+    r"|(?:写|添|记|抄|填)(?:了|下|上|完|进)[^。！？\n“”]{0,8}(?:[一两几半]\s*(?:行|笔|句|个字)|纸|册|簿|本子|窄条)"
+)
+LAST_WORDS = 160
+SAME_ENDS = 2
 
 
 def worn_words(project: dict[str, Any], index: int) -> tuple[list[tuple[str, int]], int]:
@@ -74,6 +81,33 @@ def silences_so_far(written: str) -> str:
         f"这一章前面几场里，已经有 {count} 处拿“没应声、没抬头、没动、没答”代替反应。这一场让人物把话说出来，把事做出来："
         "答偏、反问、岔开、伸手去拿都行；非留白不可的，只留最要紧的一处。"
     ) if count >= CHAPTER_SILENCES else ""
+
+
+def ends_on_an_entry(text: Any) -> bool:
+    """Whether the page stops on somebody who writes something down."""
+    return bool(_ENTRY.search(_SPOKEN.sub("", str(text or "").rstrip())[-LAST_WORDS:]))
+
+
+def another_end(project: dict[str, Any], index: int, written: str, last: bool) -> str:
+    """A word to the writer of a scene when the pages before it stopped on an entry in somebody's notebook.
+
+    Four chapters running a guard wrote one line on his slip and sat down again.
+    The first time it is a threat; by the third the reader has shut the book
+    before the brush is wet.
+    """
+    chapters = project.get("chapters", [])[:index]
+    noted = [number for number, chapter in enumerate(chapters, start=1) if isinstance(chapter, dict) and ends_on_an_entry(chapter.get("content"))]
+    lately = [number for number in noted if number > index - WINDOW]
+    if last and len(lately) >= SAME_ENDS:
+        before = f"第{'、'.join(map(str, lately))}章都停在有人提笔写一行上"
+    elif written and ends_on_an_entry(written):
+        before = "上一场就停在有人提笔写一行上"
+    else:
+        return ""
+    return (
+        f"{before}，这一场的末了换一样：人往哪里去了，东西到了谁手里，一句没有说完的话，门外的动静，挑一样停住；"
+        "除非章末结果写明了要动笔，末了一段里不提笔墨册子。"
+    )
 
 
 def worn_words_note(project: dict[str, Any], index: int) -> str:

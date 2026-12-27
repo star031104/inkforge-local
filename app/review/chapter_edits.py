@@ -199,6 +199,9 @@ def _describe(number: int, row: dict[str, Any]) -> str:
         f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
         f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
         f"   上一次照这一条改的没有用上，正文还是原来的：{row['short']}。这一次一步改到位，把这个避开" if row.get("short") else "",
+        f"   上一次这一条没有动，说的是：{row['refused']}。" + (
+            f"可是它引的“{row['standing'][:40]}”就在这一章里" if row.get("standing") else "提要求的人看过了"
+        ) + "，还是要改；真的一个字都不该动，把缘故说到这一句上" if row.get("refused") else "",
         f"   这一处上一轮刚改过，原来写的是“{row['was']}”"
         + (f"，当时的毛病是：{row['was_wrong']}" if row["was_wrong"] else "")
         + "。改回去，那个毛病就又回来了。两头一起看，换一种两边都对得上的写法，牵连到的别处一起改。" if row.get("was") else "",

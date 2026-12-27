@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from app.story.cast import names_of
-from app.story.memory import lexical_similarity, relevance
+from app.story.memory import lexical_similarity, nearness
 
 LIMITED_POV = {"first", "third_limited"}
 _HIDING = re.compile(r"隐瞒|瞒着|瞒住|没有告诉|未告诉|没告诉|不知|未察觉|没有察觉|不敢告诉")
@@ -31,7 +31,8 @@ def pick_ledger(entries: list[Any], query: str, limit: int = 16) -> list[Any]:
     def text(item: Any) -> str:
         return str(item.get("text", "")) if isinstance(item, dict) else str(item)
 
-    ranked = sorted(range(len(older)), key=lambda index: (relevance(query, text(older[index])), index), reverse=True)
+    near = nearness(query, [text(item) for item in older])
+    ranked = sorted(range(len(older)), key=lambda index: (near[index], index), reverse=True)
     chosen = sorted(ranked[: limit - recent])
     return [older[index] for index in chosen] + entries[-recent:]
 
@@ -160,6 +161,7 @@ def render_epistemic_context(
         for item in project.get("memory", {}).get("facts", [])
         if isinstance(item, dict) and fact_available(item)
     ]
+    near = dict(zip(map(id, facts), nearness(query, [str(item.get("text", "")) for item in facts]), strict=True))
     ranked_reader = sorted(
         (
             item
@@ -167,10 +169,7 @@ def render_epistemic_context(
             if item.get("reader_known", False) and not item.get("author_only", False)
             and (not shown or str(item.get("text", "")).strip() not in shown)
         ),
-        key=lambda item: (
-            relevance(query, str(item.get("text", ""))),
-            int(item.get("importance", 3) or 3),
-        ),
+        key=lambda item: (near[id(item)], int(item.get("importance", 3) or 3)),
         reverse=True,
     )[:8]
     reader_lines = [str(item.get("text", "")).strip() for item in ranked_reader]
@@ -211,7 +210,7 @@ def render_epistemic_context(
                 if text and text not in confirmed:
                     confirmed.append(text)
         hidden = [
-            (relevance(query, str(item.get("text", ""))), int(item.get("importance", 3) or 3), str(item.get("text", "")).strip())
+            (near[id(item)], int(item.get("importance", 3) or 3), str(item.get("text", "")).strip())
             for item in facts
             if (item.get("author_only", False) or str(item.get("visibility", "objective")) == "private")
             and not knows_fact(character, item, confirmed + suspected, pov_by_chapter)

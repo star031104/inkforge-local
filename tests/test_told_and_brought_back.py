@@ -299,7 +299,7 @@ def test_the_planner_hears_of_it_and_the_plan_carries_it():
             indexed_retrieval_callback=lambda *_args: [], structured_completion_callback=completion,
         )
         return asyncio.run(handlers.chapter_plan(ChapterActionRequest(project=book, chapter_id="next", instruction="", config={
-            "plan_review": False, "plan_facts": False,
+            "plan_review": False, "plan_facts": False, "tell_apart": False,
         })))
 
     plan = planned(project)

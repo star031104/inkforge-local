@@ -11,9 +11,14 @@ and says whether that is what was asked for.  A third one reads the chapter
 from the start and holds every place that was changed against the rest of it:
 the old man who had been made to come down the stairs came down them again two
 lines on, and somebody who remembered nothing asked who had stepped on his hand.
-What is not done, or does not fit, is tried once more.  After that an entry is
-done, or the text is what it was and the entry stays with the reason: half of a
-scene moved somewhere else is worse than the scene where it stood.
+What is not done, or does not fit, is tried once more, and so is an entry the
+editor would not do though the words it quotes stand in the chapter.  After that
+an entry is done, or the text is what it was and the entry stays with the reason:
+half of a scene moved somewhere else is worse than the scene where it stood.
+
+An entry that is done may have cost a sentence nobody had asked about, or
+brought one (``side_by_side``).  That goes round with the second try, and when
+it comes to nothing the text of the first one stands.
 
 Then the chapter is judged like any other, and when it no longer passes because
 of what was asked for, it stays as it was.
@@ -36,6 +41,8 @@ from app.llm.structured_output import CHECK
 from app.llm.together import all_answers
 from app.review.chapter_edits import EDITS_FORMAT, ChapterEdit, apply_edits, edit_findings, places_of
 from app.review.editorial_workflow import ON_PURPOSE, READER
+from app.review.side_by_side import MOST as AFTERTHOUGHTS
+from app.review.side_by_side import not_asked_for, said_twice
 from app.story.evidence import split_draft_units, verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -48,7 +55,11 @@ OPEN = {"queued", "in_progress"}
 # What the author asks of this one refinement, and what the review of a volume or a corrected neighbour asks for.
 THIS_TIME = "这次精修的要求"
 BY_THE_AUTHOR = {READER, THIS_TIME}
+# What the first try did that nobody had asked for: put right in the second, and of no concern to the list.
+AFTERWARDS = "改稿带出来的"
 NOT_HERE = "本章不用动"
+# The one other reason for which an editor may leave an entry: a few changed sentences cannot do it.
+WHOLE_SCENES = "要挪动整段"
 KEPT_NOTES = 8
 SHOWN = 1200
 
@@ -120,6 +131,7 @@ CHECK_SCHEMA = object_schema({"checked": {"type": "array", "items": object_schem
 )}}, ["checked"])
 _QUOTED = re.compile(r"[“「]([^”」]{5,80})[”」]")
 _NAMED = re.compile(r"第\s*\d{1,3}\s*章")
+_LEAVE_IT = r"第\s*{number}\s*章[^。；]{{0,16}}(?:保留|留着|不动|不用[动改])"
 _MARKS = re.compile(r"\W+")
 _SPACE = re.compile(r"\s+")
 
@@ -182,6 +194,7 @@ def _finding(draft: str, item: dict[str, Any]) -> dict[str, Any]:
         "category": "作者" if item.get("source") in BY_THE_AUTHOR else str(item.get("category") or item.get("source")),
         "message": message, "suggestion": str(item.get("suggestion", "") or "").strip(), "authority": "",
         "ids": places_of(draft, split_draft_units(draft), {"evidence": [*evidence, *quotes]}), "short": str(item.get("why", "") or ""),
+        "refused": str(item.get("refused", "") or ""), "standing": str(item.get("standing", "") or ""),
     }
 
 
@@ -437,12 +450,37 @@ def _nothing_here(item: dict[str, Any], why: str) -> bool:
     return NOT_HERE in why or bool(_NOT_HERE.search(why)) and bool(_NAMED.search(str(item["message"])))
 
 
+def _still_there(item: dict[str, Any], draft: str, number: int) -> str:
+    """The words an entry quotes that stand in the chapter, unless it says itself that this chapter keeps them.
+
+    Told to put five pages right that are six, the editor of chapter 13 had
+    nothing to do here, and the entry was ticked off.
+    """
+    message = str(item["message"])
+    if number and re.search(_LEAVE_IT.format(number=number), message):
+        return ""
+    return next((quote for quote in _QUOTED.findall(message) if verify_quote(draft, quote)["verified"]), "")
+
+
+def _afterthoughts(old: str, new: str, asked: str, unasked: list[str]) -> list[dict[str, Any]]:
+    """What the first try is to be put right in, the way the editor gets an entry."""
+    twice = [
+        f"“{words}”现在说了两遍：一遍在“{fresh[:AROUND]}”，一遍在“{other[:AROUND]}”。改稿新写的那一句换个说法，或者去掉重复的半句，另一句不动。"
+        for words, fresh, other in said_twice(old, new, asked)
+    ]
+    return [
+        {"id": "", "source": AFTERWARDS, "severity": "medium", "category": AFTERWARDS, "message": message, "why": ""}
+        for message in [*twice, *unasked][:AFTERTHOUGHTS]
+    ]
+
+
 async def carry_out(
-    title: str, draft: str, items: list[dict[str, Any]], *, settings: dict[str, Any], completion: Completion, contract: str = "", naming: str = ""
+    title: str, draft: str, items: list[dict[str, Any]], *, settings: dict[str, Any], completion: Completion, contract: str = "",
+    naming: str = "", number: int = 0,
 ) -> Carried:
     """The chapter changed as its list asks, and which entries were done; tried a second time for what was not.
 
-    ``naming`` says who of the people in it is one and the same.
+    ``naming`` says who of the people in it is one and the same, ``number`` which chapter it is.
     """
     carried, waiting = Carried(draft), [{**item, "why": ""} for item in items]
     for last in (False, True):
@@ -453,27 +491,38 @@ async def carry_out(
             title, text, [_finding(text, item) for item in waiting], settings=settings, completion=completion,
             contract=contract, system=ASKED_SYSTEM, heading=ASKED_HEADING, may_leave=True,
         ))
-        verdicts, odds = await all_answers(settings, [
+        asked = [str(item["message"]) for item in waiting]
+        verdicts, odds, *unasked = await all_answers(settings, [
             partial(_checked, waiting, text, edit, naming, settings, completion), partial(_at_odds, text, edit, naming, settings, completion),
+            *([] if last else [partial(not_asked_for, asked, edit.rows, naming, settings, completion)]),
         ])
-        for number, what in odds.items():
-            if verdicts[number][2] != UNCHECKED:
-                verdicts[number] = (HALF, "", "；".join(part for part in (verdicts[number][2], SPOILED + what) if part))
+        for place, what in odds.items():
+            if verdicts[place][2] != UNCHECKED:
+                verdicts[place] = (HALF, "", "；".join(part for part in (verdicts[place][2], SPOILED + what) if part))
         # An entry is done, or not one of the words changed for it alone stays.
-        undone = {number for number, (verdict, _now, why) in verdicts.items() if verdict != DONE and why != UNCHECKED}
+        undone = {place for place, (verdict, _now, why) in verdicts.items() if verdict != DONE and why != UNCHECKED}
         carried.draft = _put_in(text, edit, [row for row in edit.rows if not {*row["n"]} <= undone]).draft
         again = []
-        for number, item in enumerate(waiting, start=1):
-            verdict, now, why = verdicts.get(number, ("", "", edit.reasons.get(number, "")))
+        for place, item in enumerate(waiting, start=1):
+            if item["source"] == AFTERWARDS:
+                continue
+            verdict, now, why = verdicts.get(place, ("", "", edit.reasons.get(place, "")))
+            refused = bool(why) and not verdict
+            standing = _still_there(item, text, number) if refused else ""
+            nothing_here = refused and _nothing_here(item, why)
             if verdict == DONE:
-                carried.done.append({**item, "now": now, "was": [old for old, _new in _pairs(edit, number)]})
-            elif not verdict and _nothing_here(item, why):
+                carried.done.append({**item, "now": now, "was": [old for old, _new in _pairs(edit, place)]})
+            elif nothing_here and not standing:
                 carried.done.append({**item, "now": "", "was": [], "why": NOT_HERE})
-            elif last or why == UNCHECKED or (why and not verdict):
-                carried.left.append({**item, "why": why or "没有改成"})
+            elif last or why == UNCHECKED or refused and (WHOLE_SCENES in why or not (nothing_here or item["source"] in BY_THE_AUTHOR)):
+                carried.left.append({**item, "why": why or item.get("refused") or "没有改成"})
+            elif refused:
+                again.append({**item, "why": "", "refused": why, "standing": standing})
             else:
-                again.append({**item, "why": why or "没有照要求改"})
-        waiting = again
+                again.append({**item, "why": why or "没有照要求改", "refused": ""})
+        waiting = [*again, *(_afterthoughts(text, carried.draft, "\n".join(asked), [
+            line for lines in unasked for line in lines
+        ]) if carried.draft != text else [])]
     return carried
 
 

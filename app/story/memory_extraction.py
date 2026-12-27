@@ -515,7 +515,7 @@ def build_stage_inputs(
         "relationships": "【章前动态关系】\n" + bounded_excerpt(
             json.dumps(memory.get("relationships", [])[-50:], ensure_ascii=False), 5000
         ),
-        "objects": "【章前道具与伤势状态】\n" + (render_continuity_state(prior, chapter_index) or "暂无记录"),
+        "objects": "【章前道具与伤势状态】\n" + (render_continuity_state(prior, chapter_index, content) or "暂无记录"),
         "matters": f"【本章日期】{chapter_day(prior, chapter_index) or '没有写明'}\n【前面没办完的事】\n" + (
             render_matters(prior, chapter_index, chapter_day(prior, chapter_index), content, codes=True) or "暂无记录"
         ),

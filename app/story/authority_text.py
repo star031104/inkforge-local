@@ -15,14 +15,16 @@ from app.story.continuity_state import INJURY_STATE_LABELS, injury_states, rende
 from app.story.epistemics import CLAIMS_LABEL, _active_character_names, claims_of, pick_ledger
 from app.story.lore import activate_lore
 from app.story.matters import render_reckoning
-from app.story.memory import relevance
+from app.story.memory import nearness
 from app.story.minor_people import render_minor_people
 
 LEDGER_ITEMS = 8
-# Everything settled this many chapters back is listed; older events by relevance.
+# Everything settled this many chapters back is listed; older events by how near they are.
 RECENT_EVENT_CHAPTERS = 4
 OLDER_EVENTS = 10
 SETTLED_FACTS = 24
+# So much more a fact of the last chapter counts.
+FRESH = 0.3
 OWN_SECRETS = "只有本人知道的事"
 
 
@@ -178,15 +180,13 @@ def render_description_ledger(project: dict[str, Any], scene_text: str, limit: i
 
 def render_open_notes(project: dict[str, Any], scene_text: str, limit: int = 8) -> str:
     """Unresolved continuity notes, the ones about this chapter first."""
-    notes = []
-    for order, item in enumerate(project.get("memory", {}).get("continuity_notes", [])):
-        if not isinstance(item, dict) or item.get("resolved", False):
-            continue
-        text = _text(item.get("text") or item.get("message") or item.get("note") or item.get("description"), 160)
-        if text:
-            notes.append((relevance(scene_text, text), order, f"- {text}"))
-    notes.sort(key=lambda row: (row[0], row[1]), reverse=True)
-    return "\n".join(row[2] for row in notes[:limit])
+    notes = [
+        text for item in project.get("memory", {}).get("continuity_notes", [])
+        if isinstance(item, dict) and not item.get("resolved", False)
+        and (text := _text(item.get("text") or item.get("message") or item.get("note") or item.get("description"), 160))
+    ]
+    near = nearness(scene_text, notes)
+    return "\n".join(f"- {notes[order]}" for order in sorted(range(len(notes)), key=lambda order: (near[order], order), reverse=True)[:limit])
 
 
 def render_lore(project: dict[str, Any], scene_text: str, index: int, limit: int) -> str:
@@ -215,22 +215,27 @@ def render_events(project: dict[str, Any], scene_text: str, index: int, limit: i
         if number > index - RECENT_EVENT_CHAPTERS:
             recent.append((number, order, line))
         else:
-            older.append((relevance(scene_text, line), number, order, line))
-    older.sort(reverse=True)
-    picked = [(number, order, line) for score, number, order, line in older[:OLDER_EVENTS] if score > 0]
+            older.append((number, order, line))
+    near = nearness(scene_text, [line for _number_, _order, line in older])
+    picked = [row for score, row in sorted(zip(near, older, strict=True), reverse=True)[:OLDER_EVENTS] if score > 0]
     # The newest events survive a limit, but they are read in story order.
     kept = _fit([line for _number_, _order, line in sorted(recent + picked, reverse=True)], limit).splitlines()
     return "\n".join(reversed(kept))
 
 
 def render_facts(project: dict[str, Any], scene_text: str, limit: int) -> str:
-    rows = []
-    for order, item in enumerate(project.get("memory", {}).get("facts", [])):
-        if not isinstance(item, dict) or item.get("active", True) is False or not _text(item.get("text"), 120):
-            continue
-        number = _number(item.get("valid_from_chapter") or item.get("chapter_number"))
-        rows.append((relevance(scene_text, str(item["text"])), number, order, f"- 第{number}章：{_text(item['text'], 120)}"))
-    rows.sort(reverse=True)
+    """The settled facts this text is about, the closest first; one of the last chapters a little before one as close from long ago."""
+    facts = [
+        (_number(item.get("valid_from_chapter") or item.get("chapter_number")), text)
+        for item in project.get("memory", {}).get("facts", [])
+        if isinstance(item, dict) and item.get("active", True) is not False and (text := _text(item.get("text"), 120))
+    ]
+    last = max((number for number, _text_ in facts), default=0)
+    near = nearness(scene_text, [text for _number_, text in facts])
+    rows = sorted((
+        (score * (1 + FRESH / (1 + (last - number) / 3)), number, order, f"- 第{number}章：{text}")
+        for order, (score, (number, text)) in enumerate(zip(near, facts, strict=True))
+    ), reverse=True)
     return _fit([row[3] for row in rows[:SETTLED_FACTS]], limit)
 
 

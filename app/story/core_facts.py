@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 from app.story.lead_names import identity_fact
-from app.story.memory import lexical_similarity, relevance, terms
+from app.story.memory import lexical_similarity, nearness, terms
 
 ALWAYS = 2
 PER_CHAPTER = 5
@@ -127,8 +127,9 @@ def chapter_core_facts(project: dict[str, Any], text: str, number: int, limit: i
     """What the writer of chapter ``number`` must not turn around: the first ones, then those it touches."""
     known = [item for item in core_facts(project) if not is_hidden(project, item, number)]
     extra = 1 if identity_fact(project) in known else 0
+    others = known[ALWAYS + extra:]
     near = sorted(
-        ((score, item) for item in known[ALWAYS + extra:] if (score := relevance(text, str(item["line"]))) > 0),
+        ((score, item) for score, item in zip(nearness(text, [str(item["line"]) for item in others]), others, strict=True) if score > 0),
         key=lambda row: row[0], reverse=True,
     )
     return [fact_line(item) for item in [*known[:ALWAYS + extra], *(item for _score, item in near)][:limit + extra]]

@@ -34,7 +34,7 @@ from app.story.continuity_state import (
 )
 from app.story.evidence import number_draft
 from app.story.memory_extraction import MEMORY_STAGES
-from app.writing.worn_words import light_touches, silences_so_far, worn_words, worn_words_note
+from app.writing.worn_words import another_end, ends_on_an_entry, light_touches, silences_so_far, worn_words, worn_words_note
 
 DRAFT = (
     "天刚亮，宋九走进潮房。\n他把铜钥匙交给陈书手。\n陈书手当面写了收据，两人各按了手印。\n"
@@ -627,6 +627,23 @@ def test_the_scenes_of_one_chapter_count_their_silences_too():
     assert silences_so_far(quiet) == "" and "已经有 4 处" in silences_so_far(quiet * 2), "what is said aloud does not count"
     assert "只留最要紧的一处" in scene_instruction("写这一章。", scenes, 3, quiet * 2)
     assert "代替反应" not in scene_instruction("写这一章。", scenes, 2, quiet)
+
+
+def test_not_every_chapter_stops_on_an_entry_in_somebodys_notebook():
+    """A guard wrote one line on his slip and sat down again, four chapters running."""
+    entry = "豆子数到四十一，吹了一声口哨。" * 20 + "塘丁在窄条上添了一行，坐回原处。"
+    for text in (entry, "他把纸摊开。笔尖在纸上落定，人往正闸那头跑。", "册子翻到廿九，左手落两个字：未量。", "写完把窄条卷起，塞进襟里。"):
+        assert ends_on_an_entry(text), text
+    for text in ("", "他把册子塞回衣里，往闸口走。", entry + "他站了很久，水退下去，露出一截石头。" * 12, "“我记下了一笔，写在册上。”他说完就走。", "她把绳头掖进腰里，写着字的那张没有要。"):
+        assert not ends_on_an_entry(text), text
+    project = _project(5)
+    for chapter, text in zip(project["chapters"], (entry, "他走了。", entry, entry, "")):
+        chapter["content"] = text
+    assert another_end(project, 4, "", True).startswith("第3、4章都停在有人提笔写一行上，这一场的末了换一样")
+    assert another_end(project, 4, "她走了。", False) == "", "in the middle of a chapter nobody shuts the book"
+    assert another_end(project, 4, entry, False).startswith("上一场就停在有人提笔写一行上")
+    assert another_end(project, 2, "", True) == "", "once is no habit"
+    assert another_end(project, 1, "", True) == another_end(project, 0, "", True) == ""
 
 
 def test_movements_that_only_fill_a_pause_are_counted_outside_speech():

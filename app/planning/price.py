@@ -31,12 +31,62 @@ _STEPS_ASIDE = re.compile(r"不(?:去|再|肯)?(?:争|辩|抢|夺|吵|催|顶撞
 # Good for a careful man once in a while, and not for three of the last five chapters and this one.
 ASIDE, ASIDE_BACK, ASIDE_OFTEN = "总在让", 5, 3
 _NOTHING = re.compile(r"^(?:无|没有|暂无|不必|[—\-/]+$)")
+# Somebody writes it down, or passes it on: it will hurt him one day, and nobody in the scene has lost anything.
+_WRITTEN_DOWN = re.compile(
+    r"记(?:下|进|在|走|了|住|入|名|成)|登记|笔下|画押|手印|报(?:往|去|给|上|到)|抄目|案卷|纸卷|[入上]册|(?:册|簿|账|纸)页?[上里]"
+)
+_CLAUSES = re.compile(r"[，,；;。！？\n]+")
+# With this much said besides, the writing down is only a part of it.
+MORE_THAN_THAT = 7
+# Half of what the last chapters cost him was that; four times at least, or it is no habit.
+LEDGER, LEDGER_BACK, LEDGER_SHARE, LEDGER_OFTEN = "代价总是记一笔", 5, 0.5, 4
+LATER, LATER_CHARS = 2, 120
 
 
 def price(scene: dict[str, Any]) -> str:
     """What the scene costs him; ``""`` for one that says he got away with nothing lost."""
     text = str(scene.get("cost", "") or "").strip()
     return "" if len(text) < FEWEST_CHARS or _NOTHING.match(text) else text
+
+
+def only_written_down(line: Any) -> bool:
+    """Whether all that happens is that somebody notes it or passes it on."""
+    clauses = [part for part in _CLAUSES.split(str(line or "")) if part.strip()]
+    noted = [part for part in clauses if _WRITTEN_DOWN.search(part)]
+    return bool(noted) and sum(len(part.strip()) for part in clauses if part not in noted) < MORE_THAN_THAT
+
+
+def _always_noted(project: dict[str, Any], index: int, plan: dict[str, Any], scenes: list[dict[str, str]]) -> str:
+    """The main scene, when once more nothing hurts in it but an entry in somebody's book.
+
+    From chapter 15 to 20 nearly every scene cost him that: 差役在纸卷上记下…, 牌号报往塘务厅.  Each was a consequence
+    to come, few of them came, and after the third the reader is no longer afraid of a brush.
+    """
+    number = main_scene(scenes, plan)
+    if not number or not _WRITTEN_DOWN.search(price(scenes[number - 1])):
+        return ""
+    paid = [
+        price(scene) for chapter in project["chapters"][max(0, index - LEDGER_BACK):index] if str(chapter.get("content", "") or "").strip()
+        for scene in (chapter.get("plan") or {}).get("scenes") or [] if isinstance(scene, dict) and price(scene)
+    ]
+    noted = sum(bool(_WRITTEN_DOWN.search(line)) for line in paid)
+    if noted < max(LEDGER_OFTEN, LEDGER_SHARE * len(paid)):
+        return ""
+    return (
+        f"第 {number} 场是重头戏，代价却是“{price(scenes[number - 1])[:60]}”：有人写他一笔、往上报，疼的日子在后头。前面几章 {len(paid)} 场里有 {noted} 场"
+        f"都是这样，读者已经不怕了。{number}.cost 换成当场就少了的一样，而且要他舍不得：他正用着的东西被人扣下了，今天非办不可的事误了，"
+        "或者先前给过他的方便当面收了回去。他本来就不要、不做的，不算少了什么。代价从这一场的结果里长出来：只用场上已经有的人和东西，"
+        "写明是谁怎么做的，不另外添一桩打人、出事，也不抢这一场最要紧的那一下；结果照旧，outcome 里有半句跟着变的，一起改"
+    )
+
+
+def needed_later(project: dict[str, Any], index: int) -> str:
+    """What the next chapters set out to do, so that nobody takes from him today what he needs tomorrow."""
+    return "\n".join(
+        f"- 第{place}章：{goal[:LATER_CHARS]}"
+        for place, chapter in enumerate(project["chapters"][index + 1:index + 1 + LATER], start=index + 2)
+        if (goal := str((chapter.get("route") or {}).get("goal", "") or "").strip())
+    )
 
 
 def main_scene(scenes: list[dict[str, str]], plan: dict[str, Any]) -> int:
@@ -95,6 +145,8 @@ def price_findings(project: dict[str, Any], index: int, plan: dict[str, Any], sc
             f"{len(scenes)} 场里只有 {len(paid)} 场写得出他付了什么。挑阻力最硬的一两场，让挡他的人多拦一步再让，"
             "或者干脆没有让；写明换走了什么、落下什么把柄（写进 cost），不动后面各章还要用的东西"
         )))
+    if noted := _always_noted(project, index, plan, scenes):
+        found.append((LEDGER, noted))
     names = names_of(lead_of(project))
     if not names or not told_by_him(project, {"plan": plan}, names):
         return found
@@ -136,7 +188,7 @@ def price_note(scene: dict[str, str]) -> str:
     the narrator, while nobody on the page has taken hold of anything.
     """
     return (
-        "这一场的代价要当场付出来：由对方的一个动作或一句话让读者看出来（收走、记下、点破、开出条件、转身去告诉人），"
+        "这一场的代价要当场付出来：由对方的一个动作或一句话让读者看出来（拿走、拦下、说破、开出条件、转身就去告诉人），"
         "或者写他手里真的少了那一样。旁白不出来归纳，计划里写代价的那句话不照抄进正文。"
     ) if price(scene) else ""
 
@@ -144,8 +196,8 @@ def price_note(scene: dict[str, str]) -> str:
 def main_note(scenes: list[dict[str, str]], plan: dict[str, Any], number: int) -> str:
     """A word to the writer of the chapter's main scene, and of one that is only a passage."""
     if number == main_scene(scenes, plan):
-        return (
-            "这是本章的重头戏，篇幅最多。挡他的人至少再拦一次，每个来回都要变：换一种拦法、加一个条件、露出一点别的打算，"
-            "同一句话不说第二遍；他拿定主意以前，让读者看见他舍不得的是什么。"
-        )
+        # Where the exchange has been worked out it is given step by step.
+        settled = any(isinstance(row, dict) and row.get("scene") == number for row in plan.get("rounds") or [])
+        again = "" if settled else "挡他的人至少再拦一次，每个来回都要变：换一种拦法、加一个条件、露出一点别的打算，同一句话不说第二遍；"
+        return f"这是本章的重头戏，篇幅最多。{again}他拿定主意以前，让读者看见他舍不得的是什么。"
     return "这一场是过场，写短：只写清那一件变化，不铺开。" if PASSING in scenes[number - 1].get("size", "") else ""

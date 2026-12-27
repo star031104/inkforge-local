@@ -19,7 +19,7 @@ from typing import Any
 from app.story.calendar import days_between, later_day, parse_story_dates
 from app.story.clock import clock_orders
 from app.story.day_count import day_table, distance_label, read_number
-from app.story.memory import lexical_similarity, relevance
+from app.story.memory import lexical_similarity, nearness
 from app.story.scales import scales_beside, scales_today
 from app.story.season import season_line
 from app.story.standing_errors import render_standing_errors
@@ -422,12 +422,9 @@ def open_matters(project: dict[str, Any], index: int, focus: str = "", limit: in
         if item.get("status") == "open" and not _over(item, today)
         and (item.get("due") or index + 1 - int(item.get("chapter_number", 0) or 0) <= QUIET_CHAPTERS)
     ]
-    rows.sort(
-        key=lambda item: (relevance(focus, f"{item.get('what')}{item.get('who')}{item.get('to')}") if focus else 0,
-                          int(item.get("chapter_number", 0) or 0)),
-        reverse=True,
-    )
-    return rows[:limit]
+    near = nearness(focus, [f"{item.get('what')}{item.get('who')}{item.get('to')}" for item in rows])
+    order = sorted(range(len(rows)), key=lambda place: (near[place], int(rows[place].get("chapter_number", 0) or 0)), reverse=True)
+    return [rows[place] for place in order[:limit]]
 
 
 def render_matters(project: dict[str, Any], index: int, today: str, focus: str = "", *, codes: bool = False) -> str:

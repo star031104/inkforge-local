@@ -175,6 +175,28 @@ def test_what_is_no_small_thing_of_his_goes_back(row, why):
     assert (why in asked[1]) if why else notes, asked[1][-300:]
 
 
+def test_what_calls_it_up_has_to_happen_where_he_lives_now():
+    project = _book(told={1: "他想起老梁。"})
+    scene = {"want": "把灯收好", "obstacle": "风大", "choice": "先收灯", "outcome": "灯灭了"}
+    project["chapters"][0]["plan"] = {"scenes": [{**scene, "place": "潮房案前"}, {**scene, "place": "望潮台台根"}]}
+    project["chapters"][1]["plan"] = {"scenes": [{**scene, "place": "望潮台台根"}]}
+    project["memory"]["item_events"] = [
+        {"item": item, "state": "active", "holder": "孟川", "chapter_number": 1} for item in ("铜漏（值房）", "灯绳", "铜漏（台上）")
+    ]
+    _cards, _notes, asked = _run(project, 2, GOOD)
+    assert "【他现在的日子】\n- 他进出的地方：望潮台台根、潮房案前\n- 他碰得到的东西：铜漏、灯绳\n" in asked[0]
+    assert "他现在的日子】\n" not in _run(_book(told={1: "他想起老梁。"}), 2, GOOD)[2][0], "nothing has been noted yet"
+
+
+def test_not_every_other_thing_he_remembers_is_something_to_eat():
+    meals = [{"side": EVERY_DAY, "what": what, "when": "吃饭"} for what in (
+        "食堂的鱼汤浮着葱花，他只舀上面那一勺", "他娘寄来的咸菜，罐口蒙一块纱布", "夜班分的馒头掰开来夹半块咸菜", "站长爱请人喝自己炒糊了的茶",
+    )]
+    cards, _notes, asked = _run(_book(told={1: "他想起老梁。"}), 2, [*GOOD[:1], *meals], [*GOOD[:2], *GOOD[4:], *meals])
+    assert "又是吃的喝的，已经有 3 件了" not in asked[0] and "又是吃的喝的，已经有 3 件了" in asked[1]
+    assert "炒糊了的茶" not in cards[0]["before"] and len(old_days(cards[0])) == 7
+
+
 def test_a_call_that_fails_leaves_the_card_as_it_is():
     project = _book(told={1: "他想起老梁。"})
     cards, notes, _asked = _run(project, 2, ValueError("模型没有回答"))

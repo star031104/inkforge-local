@@ -68,6 +68,8 @@ from app.planning.reader_tasks import first_seen, first_told, known_before, reca
 from app.planning.route_validation import volume_beat
 from app.planning.same_matter import spent_early
 from app.planning.scenes import normalize_scenes, scene_beat
+from app.planning.standoff import settle_rounds
+from app.planning.things import keep_apart
 from app.planning.unspoken import meeting_note, unspoken_lines
 from app.planning.written import standing, volume_text
 from app.planning.genre_profiles import (
@@ -379,12 +381,20 @@ def build_planning_handlers(
                     body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200
                 )
                 plan = await improve_plan(project, index, plan, target_words, structured_completion)
-            if craft_setting(project, "plan_facts", body.config):
-                plan = await check_plan_facts(
-                    project, index, plan, structured_completion, later_events(volume or {}, index + 1),
-                    spent_early(project, volume or {}, index + 1, plan["scenes"]),
+
+            async def with_the_facts(planned: dict[str, Any], mixed: list[str]) -> dict[str, Any]:
+                if not craft_setting(project, "plan_facts", body.config):
+                    return planned
+                checked = await check_plan_facts(
+                    project, index, planned, structured_completion, later_events(volume or {}, index + 1),
+                    spent_early(project, volume or {}, index + 1, planned["scenes"]), mixed,
                 )
-                plan["told_by"] = still_told(plan)
+                return {**checked, "told_by": still_told(checked)}
+
+            if craft_setting(project, "tell_apart", body.config):
+                plan = await keep_apart(project, index, plan, structured_completion, with_the_facts)
+            else:
+                plan = await with_the_facts(plan, [])
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
             fixed = json.dumps(project.get("planning", {}).get("fixed_dates", []), ensure_ascii=False)
@@ -395,13 +405,16 @@ def build_planning_handlers(
                 shift.entries for shift in clock_shifts(author)
                 if shift.time.text in planned or any(word in planned for word in shift.matter)
             ]
-            return {
+            plan = {
                 **plan, "hard_facts": list(dict.fromkeys([*sums, *plan["hard_facts"]])),
                 "grounds": chapter_core_facts(project, scene_text + planned, index + 1),
                 "marks": fixed_marks(project, {"plan": plan}), "introduce": first_seen(project, index, plan),
                 "unspoken": unspoken_lines(project, index, plan, result.get("unspoken")),
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
             }
+            if craft_setting(project, "standoffs", body.config):
+                plan = await settle_rounds(project, index, plan, structured_completion)
+            return plan
         except Exception as exc:
             if recoverable_model_error(exc):
                 return {

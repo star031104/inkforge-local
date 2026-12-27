@@ -21,6 +21,7 @@ FACT_KEYS = {
     "grounds": "全书的底，写到时不能反过来（没写到不算缺失）",
     "keep": "必须保持的事实",
     "facts": "不能写错的时间、数字和物品归属",
+    "things": "这一章里写着字的几样东西，各是各的，写到时要让人分得清是哪一样（没写到不算缺失）",
     "figures": "这一章要新写出来的数目（已经和前面的数目算过，写到时照这个写；没写到不算缺失）",
     "marks": "人物身上不会变的记号（写到时不能换地方、换样子；不必特意去写）",
 }
@@ -63,6 +64,15 @@ def contract_threads(project: dict[str, Any], chapter: dict[str, Any]) -> list[d
         if any((thread_id and thread_id in action) or (title and title in action) for action in actions):
             found.append(thread)
     return found
+
+
+def unsaid_lines(plan: Any) -> list[str]:
+    """What somebody present may not say before somebody else, from the exchange worked out for the main scene."""
+    return [
+        f"{item.get('who', '')}" + (f"当着{item['before']}" if item.get("before") else "") + f"不能说出口：{item['what']}"
+        for row in _dict(plan).get("rounds") or [] if isinstance(row, dict)
+        for item in row.get("unsaid") or [] if isinstance(item, dict) and item.get("what")
+    ]
 
 
 def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
@@ -111,9 +121,11 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
         "grounds": _strings(plan.get("grounds"), 6),
         "keep": keep,
         "facts": [item for item in _strings(plan.get("hard_facts"), 10) if item not in keep],
+        "things": _strings(plan.get("things"), 5),
         "figures": _strings(plan.get("figures"), 4),
         "marks": _strings(plan.get("marks"), 5),
         "knowledge": _strings(plan.get("knowledge_limits"), 4),
+        "unsaid": unsaid_lines(plan),
         "forbid": _strings(first("must_avoid"), 8),
         "reserved": _strings(plan.get("reserved"), 4),
         "defer": _strings(plan.get("may_defer"), 3),
@@ -142,6 +154,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
             number += len(contract[key])
     for key, label in (
         ("knowledge", "谁还不知道什么"),
+        ("unsaid", "什么话不能当着谁说（心里可以清楚，嘴上说出来就是说漏了）"),
         ("forbid", "本章不能发生"),
         ("reserved", "后面的章才发生，本章不能提前写到（人物身上带着相关的东西，也还没有发现）"),
         ("defer", "可以留到后面（没写到不算缺失）"),

@@ -20,6 +20,7 @@ from app.planning.hours import hour_note
 from app.planning.price import main_note, price_note
 from app.planning.reader_tasks import reader_note, scene_lengths
 from app.planning.scenes import normalize_scenes, scene_beat
+from app.planning.standoff import rounds_note
 from app.story.anchors import sides_given
 from app.story.authority_text import people_named
 from app.story.calendar import proper_days
@@ -76,7 +77,7 @@ from app.review.weighing import Weighed, lately_weighed, show_what_it_costs
 from app.planning.danger import kept_in_mind
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.writing.prose_recovery import receive_prose
-from app.writing.worn_words import silences_so_far
+from app.writing.worn_words import another_end, silences_so_far
 from app.director.context import DirectorContext
 
 # No scene of a hundred reasoned for more than 6000; one that has lost itself is noticed after a minute, not after three.
@@ -139,6 +140,7 @@ def scene_instruction(
         HANDS_NOTE,
         main_note(scenes, plan or {}, number),
         price_note(scenes[number - 1]),
+        rounds_note(plan or {}, number),
         reader,
     ]
     if number > 1:
@@ -707,6 +709,7 @@ def install(ctx: DirectorContext) -> None:
             current["content"] = written
             reader = "\n".join(part for part in (
                 reader_note(project, index, chapter, scenes, number, written), hour_note(project, index, scenes[number - 1]),
+                another_end(project, index, written, number == len(scenes)),
             ) if part)
             told = scene_instruction(instruction, scenes, number, written, reader, chapter.get("plan"))
             request = {

@@ -39,7 +39,7 @@ from app.story.evidence import (
     split_draft_units,
     verify_quote,
 )
-from app.story.memory import relevance
+from app.story.memory import nearness
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -1071,7 +1071,7 @@ def changed_callbacks(result: dict[str, Any], blocks: dict[str, str]) -> list[di
             "checker": "facts", "category": "事实细节/提到的往事", "severity": "medium",
             "message": f"正文说从前“{says}”，前文写的是“{source}”" if says else f"和前文写的不一样，前文是“{source}”",
             "suggestion": f"照前文改这一句：{source}"[:160], "evidence_ids": [unit], "evidence": [],
-            "authority_evidence": max(written, key=lambda line: relevance(source, line)),
+            "authority_evidence": max(zip(nearness(source, written), written, strict=True), key=lambda row: row[0])[1],
             "transition": "无", "reason": "逐条核对正文提到的往事时发现",
         })
     return found

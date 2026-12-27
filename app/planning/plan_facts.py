@@ -236,14 +236,14 @@ def settled_figures(result: Any, known: str) -> list[tuple[str, str]]:
 
 async def check_plan_facts(
     project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion,
-    later: list[str] | None = None, early: list[str] | None = None,
+    later: list[str] | None = None, early: list[str] | None = None, mixed: list[str] | None = None,
 ) -> dict[str, Any]:
     """The plan with contradicting lines corrected; ``plan["review"]`` says what changed.
 
     ``project`` is the chapter-local view, ``later`` what the volume keeps for
-    the chapters after this one, and ``early`` the scenes that seem to spend
-    some of it here.  Lines of a route the author locked are
-    reported and left alone.  ``plan["figures"]`` holds the numbers settled
+    the chapters after this one, ``early`` the scenes that seem to spend
+    some of it here, and ``mixed`` where the plan makes one thing of two.
+    Lines of a route the author locked are reported and left alone.  ``plan["figures"]`` holds the numbers settled
     for this chapter before it is written, without how they were found: the
     inspector set his day by a difference only the lead had measured, because
     the sum stood behind it, and no critic objected to what the contract said.
@@ -254,7 +254,7 @@ async def check_plan_facts(
     listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     slips = slip_lines(project, index, listed)
     hours = missed_hours(project, index, plan)
-    if not rows or (index == 0 and not later and not slips and not hours):
+    if not rows or (index == 0 and not later and not slips and not hours and not mixed):
         return {**plan, "review": {**review, "facts": counted}} if counted else plan
     settings = project.get("settings", {})
     settled = "\n".join(part for part in (
@@ -265,6 +265,8 @@ async def check_plan_facts(
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if hours:
         settled += "\n【钟点（程序照尺度表算的）】\n" + "\n".join(hours)
+    if mixed:
+        settled += "\n【两样东西混成了一样（程序对出来的，说到它的每一行都改正）】\n" + "\n".join(mixed)
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
     # It repeats lines of the plan, which prove nothing against the plan.

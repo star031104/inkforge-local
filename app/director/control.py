@@ -290,6 +290,7 @@ def install(ctx: DirectorContext) -> None:
             "target_words": int(project.get("settings", {}).get("target_words", 1200) or 1200),
             "instruction": body.instruction.strip(),
             "scope": "all" if body.scope == "all" else "repairs",
+            "chosen": bool(requested),
         }
         task = store.create_director_task(
             project_id,
