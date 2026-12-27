@@ -12,8 +12,8 @@ chapters (default 3, as in novel-studio's sealed 3-chapter window):
   fifty-two windows, and struck out the notes a chapter in between was going
   to make because nobody had written them yet.  Now it names the words that
   fail and the written sentence that shows it, and the rest of the line stays;
-* the volume contract is never touched; only route fields
-  ``goal / conflict / turning_point / ending_hook`` may change;
+* the volume contract is never touched; a change starts in one of the route
+  fields ``goal / conflict / turning_point / ending_hook``;
 * routes edited or locked by the author (``source=author`` and
   ``author_fingerprint`` written by the planning editor, ``locked``,
   ``author_locked``) or chapters that already have prose are skipped;
@@ -21,6 +21,10 @@ chapters (default 3, as in novel-studio's sealed 3-chapter window):
 * the adjusted volume routes go through the same deterministic validator as
   before, one change at a time: a change that brings a new fault into any
   route is dropped, the others stay;
+* what is left is settled by a second reader who has the written chapters
+  themselves before him (``whole_route``): a note may have dropped the half
+  sentence that lets the old route stand, and where the route does give way
+  all of its lines go along, those the chapter must keep included;
 * every change is returned as a field-level diff for the task event log.
 """
 from __future__ import annotations
@@ -35,16 +39,17 @@ from app.llm.structured_output import PLAN
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.route_validation import breaks_author_limit, route_issues, volume_beat
 from app.planning.validation import _chinese_bigrams
+from app.planning.whole_route import FIELD_NAMES, line_at, put_line, settle_whole_routes
 from app.story.authority_text import render_events
 from app.story.calendar import countdown_lines
 from app.story.cast import cast_names
 from app.story.chapter_moves import render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
+from app.story.near_text import near_chapters
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
-ADJUSTABLE_FIELDS = ("goal", "conflict", "turning_point", "ending_hook")
-FIELD_NAMES = {"goal": "目标", "conflict": "阻力", "turning_point": "转折", "ending_hook": "章末"}
+ADJUSTABLE_FIELDS = tuple(FIELD_NAMES)
 
 REPLAN_SYSTEM = """你是长篇小说的分卷编辑。正文已经写到某一章。后面几章的路线在动笔以前就连着读过、改过好几遍，前后是扣着的。
 你只做一件事：把写出来的正文和这几章的路线对一遍，找出照不下去的那几处，只改那几处。
@@ -63,7 +68,7 @@ REPLAN_SYSTEM = """你是长篇小说的分卷编辑。正文已经写到某一�
 每改一处写四样：
 - code：方括号里的编号，照抄；
 - quote：路线里照不下去的那几个字，逐字照抄，不要抄整行；
-- fact：正文那边让它照不下去的原话，从“实际已经发生”“已经发生过的具体事情”“东西现在在哪”里逐字照抄 8 到 60 字；找不出这样一句，就是不用改；
+- fact：正文那边让它照不下去的原话，从“实际已经发生”“已经发生过的具体事情”“东西现在在哪”或者刚写完那一章的原文里逐字照抄 8 到 60 字；提要和原文说得不一样，照原文；找不出这样一句，就是不用改；
 - rewrite：这一行改好以后的全文。quote 以外的字原样留着；只删不补不算改，原来那件事办不成了，写明现在改成怎么办。
 不能换掉节拍里的日期和事件，不能挪到别的章，不能提前完成卷目标，也不能添出卷契约以外的大事。章末写最后看得见的一件事：谁做了什么、说了什么、什么来了；不写它意味着什么，不盘点手里还剩什么、还差多少。
 多数时候一处也不用改，conflicts 就返回空数组。
@@ -221,7 +226,7 @@ async def rolling_replan(
     window: int = 3,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Return ``(project, report)``; ``project`` is a modified copy when routes changed."""
-    report: dict[str, Any] = {"targets": [], "changes": [], "reverted": False, "warnings": []}
+    report: dict[str, Any] = {"targets": [], "changes": [], "kept": [], "reverted": False, "warnings": []}
     targets = replan_targets(project, index, window)
     report["targets"] = [number + 1 for number in targets]
     if not targets:
@@ -252,6 +257,7 @@ async def rolling_replan(
         f"【已经发生过的具体事情（不得再安排一次）】\n{events}" if events else "",
         f"【东西现在在哪】\n{items}" if items else "",
         f"【近章推进方式（避免后续路线重复）】\n{moves}" if moves else "",
+        f"【第{index + 1}章原文】\n{str(chapters[index].get('content', '')).strip()}" if near_chapters(project, index + 1) else "",
     ) if part)
     user = "\n\n".join(part for part in (
         f"【卷契约（不可修改）】\n{_volume_brief(volume)}",
@@ -283,7 +289,12 @@ async def rolling_replan(
             proposal = {"chapter": int(number), "title": chapters[int(number) - 1]["route"].get("title", ""), "reason": "", "fields": {}}
             proposals.append(proposal)
         proposal["reason"] = proposal["reason"] or f"正文：{item['fact'][:SHOWN_FACT]}"
-        proposal["fields"][key] = {"before": item["before"], "after": item["after"]}
+        proposal["fields"][key] = {"before": item["before"], "after": item["after"], "fact": item["fact"]}
+    proposals, report["kept"], failed = await settle_whole_routes(
+        project, index, proposals, beats, settings=settings, completion=completion,
+    )
+    if failed:
+        report["warnings"].append(failed)
     if not proposals:
         return project, report
     updated, applied = project, []
@@ -346,11 +357,10 @@ def apply_replan_changes(
             continue
         diff = {}
         for key, values in (change.get("fields") or {}).items():
-            if key not in ADJUSTABLE_FIELDS:
-                continue
-            if str(route.get(key, "") or "").strip() != str(values.get("before", "") or "").strip():
-                continue  # changed by someone else meanwhile
-            route[key] = values["after"]
+            now = line_at(route, key)
+            if now is None or now != str(values.get("before", "") or "").strip():
+                continue  # no such line, or changed by someone else meanwhile
+            put_line(route, key, values["after"])
             diff[key] = values
         if not diff:
             continue

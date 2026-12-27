@@ -17,6 +17,7 @@ from app.story.memory_check import check_summary
 from app.story.memory_extraction import memory_time_budget as _memory_time_budget
 from app.llm.errors import planning_exception_detail
 from app.planning.rolling_replan import apply_replan_changes, rolling_replan
+from app.planning.whole_route import shown
 from app.director.common import (
     MEMORY_REPAIR_POLL_SECONDS,
     MEMORY_REPAIR_SECONDS,
@@ -181,6 +182,8 @@ def install(ctx: DirectorContext) -> None:
             return project
         for warning in report.get("warnings", []):
             _record_task_event(task, str(warning), "warning")
+        for item in report.get("kept", []):
+            _record_task_event(task, f"第 {item['chapter']} 章的路线照旧，回头看过第 {index + 1} 章的原文：{item['why']}", "info")
         if not report.get("changes"):
             return project
         reason = f"director-rolling-replan-{index + 1}"
@@ -213,12 +216,7 @@ def install(ctx: DirectorContext) -> None:
         latest["replan_history"] = history[-30:]
         _director_event(
             latest,
-            "滚动重规划：已根据第 {0} 章实际结果调整 {1}".format(
-                index + 1,
-                "、".join(
-                    f"第{item['chapter']}章（{'/'.join(item['fields'])}）" for item in report["changes"]
-                ),
-            ),
+            f"滚动重规划：已根据第 {index + 1} 章的原文调整 {shown(report['changes'])}",
             "success",
         )
         saved = store.save_director_task(task["id"], latest)

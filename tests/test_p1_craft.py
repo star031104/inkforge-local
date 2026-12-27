@@ -41,6 +41,7 @@ from app.writing.dialogue_rehearsal import leaked_secret, rehearsal_cast, rehear
 from app.review.focused_critics import CHECKERS, estimate_focused_tokens, run_focused_critics
 from app.story.memory_extraction import MEMORY_STAGES
 from app.planning.rolling_replan import replan_targets, rolling_replan
+from app.planning.whole_route import WHOLE_ROUTE_SCHEMA
 from app.api import container
 
 
@@ -491,14 +492,22 @@ def mended(number: int, rewrite: str, field: str = "goal", quote: str = "", fact
     return {"code": f"{number}.{field}", "quote": quote or f"原目标{number}", "fact": fact, "rewrite": rewrite}
 
 
+def replanner(*conflicts):
+    """A planner who reports these changes, and a second reader for whom every route he is asked about has to give way."""
+    async def completion(settings, messages, *, schema=None, **kwargs):
+        if schema is WHOLE_ROUTE_SCHEMA:
+            return {"chapters": [{"chapter": number, "verdict": "change", "lines": []} for number in range(1, 9)]}, []
+        return {"conflicts": list(conflicts)}, []
+
+    return completion
+
+
 def test_rolling_replan_adjusts_unlocked_routes_and_records_diff(tmp_path, monkeypatch):
     project = replan_project(tmp_path)
     assert replan_targets(project, 0, 3) == [1, 3]
     monkeypatch.setattr(replan_module, "route_issues", lambda *_a: [""] * 5)
 
-    async def completion(settings, messages, **kwargs):
-        return {"conflicts": [mended(2, "从烧掉了的账册灰里找残页"), mended(3, "不去管烧掉了的账册")]}, []
-
+    completion = replanner(mended(2, "从烧掉了的账册灰里找残页"), mended(3, "不去管烧掉了的账册"))
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     assert updated["chapters"][1]["route"]["goal"] == "从烧掉了的账册灰里找残页"
     assert updated["chapters"][2]["route"]["goal"] == "原目标3"
@@ -513,9 +522,7 @@ def test_rolling_replan_reverts_when_validation_gets_worse(tmp_path, monkeypatch
     results = iter([[""] * 5, ["", "第2章越界", "", "", ""]])
     monkeypatch.setattr(replan_module, "route_issues", lambda *_a: next(results))
 
-    async def completion(settings, messages, **kwargs):
-        return {"conflicts": [mended(2, "烧掉了账册，提前完成卷目标")]}, []
-
+    completion = replanner(mended(2, "烧掉了账册，提前完成卷目标"))
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     assert updated is project and report["reverted"] and not report["changes"]
 

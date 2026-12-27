@@ -28,7 +28,7 @@ from app.writing.antislop import (
 from app.writing.candidate_selection import judge_excerpt, pairwise_judge, select_best_candidate
 from app.review.focused_critics import BLOCK_LABELS, run_focused_critics
 from app.planning.rolling_replan import apply_replan_changes, replan_targets, rolling_replan
-from tests.test_p1_craft import mended, replan_project
+from tests.test_p1_craft import mended, replan_project, replanner
 
 
 def run(coro):
@@ -217,9 +217,7 @@ def test_replan_keeps_plan_and_marks_it_stale(tmp_path, monkeypatch):
     project["chapters"][1]["plan"] = {"goal": "作者写的执行计划"}
     monkeypatch.setattr(replan_module, "route_issues", lambda *_a: [""] * 5)
 
-    async def completion(settings, messages, **kwargs):
-        return {"conflicts": [mended(2, "从烧掉了的账册里追查残页")]}, []
-
+    completion = replanner(mended(2, "从烧掉了的账册里追查残页"))
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     chapter = updated["chapters"][1]
     assert chapter["route"]["goal"] == "从烧掉了的账册里追查残页"
@@ -236,9 +234,7 @@ def test_replan_goes_on_behind_a_route_that_was_already_at_fault(tmp_path, monke
 
     monkeypatch.setattr(replan_module, "route_issues", issues)
 
-    async def completion(settings, messages, **kwargs):
-        return {"conflicts": [mended(2, "从烧掉了的账册里追查残页"), mended(4, "烧掉了账册，提前完成卷目标")]}, []
-
+    completion = replanner(mended(2, "从烧掉了的账册里追查残页"), mended(4, "烧掉了账册，提前完成卷目标"))
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     assert [item["chapter"] for item in report["changes"]] == [2]
     assert updated["chapters"][1]["route"]["goal"] == "从烧掉了的账册里追查残页"
@@ -254,9 +250,7 @@ def test_a_volume_that_cannot_be_checked_accepts_no_replan(tmp_path, monkeypatch
 
     monkeypatch.setattr(replan_module, "route_issues", broken)
 
-    async def completion(settings, messages, **kwargs):
-        return {"conflicts": [mended(2, "从烧掉了的账册里追查残页")]}, []
-
+    completion = replanner(mended(2, "从烧掉了的账册里追查残页"))
     updated, report = run(rolling_replan(project, 0, {}, completion, window=3))
     assert updated is project and not report["changes"]
     assert any("无法校验" in item for item in report["warnings"])

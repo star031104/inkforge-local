@@ -11,6 +11,7 @@ from app.planning.carried import STILL_OWED
 from app.planning.plan_facts import check_plan_facts, plan_facts_events
 from app.planning.rolling_replan import rolling_replan
 from app.planning.route_validation import _audit_route_checkpoint_prefix, route_issues
+from app.planning.whole_route import WHOLE_ROUTE_SCHEMA, shown
 from app.review.focused_critics import changed_callbacks
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_boundary import last_lines, opening_note
@@ -84,9 +85,19 @@ def _written() -> dict:
     return project
 
 
-def _replan(changes: list[dict], project: dict | None = None) -> tuple[dict, dict]:
-    async def completion(_settings, _messages, **_options):
-        return {"conflicts": changes}, []
+NEEDED = [{"chapter": number, "page": "", "why": "", "verdict": "change", "lines": []} for number in range(2, 5)]
+
+
+def _replan(changes: list[dict], project: dict | None = None, second=NEEDED, pages: list | None = None) -> tuple[dict, dict]:
+    """The planner reports ``changes``; ``second`` is what the reader with the chapters before him answers."""
+    async def completion(_settings, messages, *, schema=None, **_options):
+        if schema is not WHOLE_ROUTE_SCHEMA:
+            return {"conflicts": changes}, []
+        if pages is not None:
+            pages.append(messages[1]["content"])
+        if isinstance(second, Exception):
+            raise second
+        return {"chapters": second}, []
 
     return asyncio.run(rolling_replan(project or _written(), 0, {}, completion, window=3))
 
@@ -126,6 +137,60 @@ def test_a_route_changes_only_where_the_written_text_no_longer_lets_it_stand():
     }])
     assert updated["chapters"][1]["route"]["goal"] == "宋九到宇字塘头找钟四娘，用两担盐的水位换来她把上回看过的麻绳解下来，一个结一个结说给他听。"
     assert report["changes"][0]["reason"] == "正文：宋九到塘上找过钟四娘，看过她腰间的麻绳"
+
+
+NOTE = "赵五托人告诉宋九，六月初六他在茶棚等着收借条上的钱"
+PAGE = "赵五托人带话：“六月初六他在茶棚等，你不去，他就上塘找你。”宋九把话记下。"
+MOVED = [
+    {"code": "2.goal", "quote": "到宇字塘头找钟四娘", "fact": NOTE, "rewrite": ROUTES[1][1].replace("到宇字塘头找钟四娘", "在茶棚见赵五和钟四娘")},
+    {"code": "2.conflict", "quote": "盐户围着他骂官府的人", "fact": NOTE, "rewrite": ROUTES[1][2].replace("盐户围着他骂官府的人", "赵五在茶棚围着他要钱")},
+]
+
+
+def _noted_short() -> dict:
+    """The note of the first chapter kept half of what the messenger said."""
+    project = _planned()
+    project["settings"]["context_budget"] = 64000
+    project["chapters"][0].update(summary=NOTE, content=PAGE)
+    return project
+
+
+def test_a_note_that_kept_half_a_sentence_moves_no_route():
+    """六月三十他在赌坊等，人不到，他上门: the note had only the first half, and the route went to the gambling house."""
+    pages: list[str] = []
+    updated, report = _replan(MOVED, _noted_short(), [{
+        "chapter": 2, "page": "你不去，他就上塘找你", "why": "等不到人就上塘来，在塘头见他照样走得通", "verdict": "keep", "lines": [],
+    }], pages)
+    assert PAGE in pages[0] and pages[0].index(PAGE) < pages[0].index("【后面几章的路线】")
+    assert f"[2.must_keep.2] 必须写到2：廖三六月三十来收账\n" in pages[0] and f"理由是「{NOTE}」" in pages[0]
+    assert "[3.goal]" not in pages[0], "only the routes somebody wants to change"
+    assert not report["changes"] and updated["chapters"][1]["route"]["goal"] == ROUTES[1][1]
+    assert report["kept"] == [{"chapter": 2, "why": "等不到人就上塘来，在塘头见他照样走得通"}]
+
+
+def test_a_route_that_gives_way_moves_as_one_piece():
+    """Goal and resistance were in the gambling house, and at the end he walked down the office stairs."""
+    updated, report = _replan(MOVED, _noted_short(), [{"chapter": 2, "page": "", "why": "", "verdict": "change", "lines": [
+        {"code": "2.ending_hook", "rewrite": "绳子最末一个结是新打的，她把它留在茶棚的桌上。"},
+        {"code": "[2.must_keep.2]", "rewrite": "必须写到2：廖三六月三十到茶棚来收账"},
+        {"code": "2.turning_point", "rewrite": "赵五忽然不要钱了，请他们两个喝茶，说起当年的事。"},
+        {"code": "2.must_keep.9", "rewrite": "没有这一条"},
+        {"code": "3.goal", "rewrite": "别的章"},
+    ]}])
+    route = updated["chapters"][1]["route"]
+    assert "在茶棚见赵五" in route["goal"] and route["ending_hook"].endswith("她把它留在茶棚的桌上。")
+    assert route["must_keep"][:3] == ["宋九只能用左手写字", "廖三六月三十到茶棚来收账", "豆子夜里看不见"]
+    assert route["turning_point"] == ROUTES[1][3], "a line that has nothing left of the old one is another plan"
+    assert updated["planning"]["volumes"][0]["chapters"][1]["must_keep"] == route["must_keep"]
+    assert updated["chapters"][2]["route"]["goal"] == ROUTES[2][1]
+    assert shown(report["changes"]) == "第2章（目标、阻力、章末、必须写到2）"
+
+
+@pytest.mark.parametrize("second", [ValueError("没有答成"), [], [{"chapter": 3, "verdict": "change", "lines": []}]])
+def test_without_an_answer_the_routes_stay(second):
+    updated, report = _replan(MOVED, _noted_short(), second)
+    assert not report["changes"] and updated["chapters"][1]["route"]["conflict"] == ROUTES[1][2]
+    assert ("没有核对成" in "".join(report["warnings"])) is isinstance(second, Exception)
 
 
 def test_the_planner_sees_the_routes_line_by_line():

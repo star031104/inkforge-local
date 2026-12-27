@@ -12,6 +12,7 @@ from app.api import container
 import app.director.service as director_runtime
 from app.storage.project_store import ProjectStore
 from app.planning import rolling_replan as replan_module
+from app.planning.whole_route import WHOLE_ROUTE_SCHEMA
 from tests.test_workflow_integration import _planned_project
 
 BODY = "\n\n".join(
@@ -165,6 +166,8 @@ def test_rolling_replan_conflict_replays_only_untouched_fields(monkeypatch, stor
         return "她推开门。" + BODY + "潮汐表背面写着码头编号，她听见门外的脚步声？"
 
     async def structured(settings, messages, **kwargs):
+        if kwargs.get("schema") is WHOLE_ROUTE_SCHEMA:
+            return {"chapters": [{"chapter": number, "verdict": "change", "lines": []} for number in (2, 3)]}, []
         if "分卷编辑" in messages[0]["content"]:
             replans["count"] += 1
             if replans["count"] == 1:
