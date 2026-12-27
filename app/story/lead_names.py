@@ -13,7 +13,7 @@ import re
 from collections import Counter
 from typing import Any
 
-from app.story.cast import names_of
+from app.story.cast import names_of, person_meant
 from app.story.fact_slips import surname_of
 
 # Chapters back that show what the narration calls him by now.
@@ -39,6 +39,12 @@ _NAMED_AFTER = re.compile(r"^(?:这个?名|的名|的身份|的身[体子]|这�
 def lead_of(project: dict[str, Any]) -> dict[str, Any]:
     cast = [item for item in project.get("characters", []) or [] if isinstance(item, dict) and item.get("active", True) and names_of(item)]
     return next((item for item in cast if str(item.get("importance", "")) == "main"), cast[0] if cast else {})
+
+
+def seen_by(project: dict[str, Any], plan: dict[str, Any], names: dict[str, str]) -> str:
+    """The one through whose eyes the chapter is told, by the name on the card."""
+    pov = person_meant(names, str(plan.get("pov_character", "") or ""))
+    return pov if pov in names.values() else next(iter(names_of(lead_of(project))), "")
 
 
 def _author(project: dict[str, Any]) -> str:

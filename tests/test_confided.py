@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.director.prose import scene_instruction
-from app.planning.confided import CONFIDED_SYSTEM, FIRST_TIME, KNOWN, NEWS, UNSAID, confided_in, confided_note, course_of, own_part, settle_confidences
+from app.planning.confided import ASKS_HIM, CONFIDED_SYSTEM, FIRST_TIME, KNOWN, NEWS, UNSAID, confided_in, confided_note, course_of, own_part, settle_confidences
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import COURSES, HEARD_SYSTEM, KNOWN_SYSTEM, OUT_WITH_IT, STANDOFF_SYSTEM, contested, settle_rounds
 from app.storage.schema.project import ensure_project_defaults
@@ -32,7 +32,11 @@ TOLD = {
     "asks": "老梁叫什么、家里还有谁，有没有人替他记过", "answer": "没有人记，只有他自己记得", "after": "她不再叫他书手，把绳头递到他手边",
 }
 SPOKEN = {"scene": 2, "who": "宋九", "to": "钟四娘", "quote": "说出自己不是原来的宋九", "kind": FIRST_TIME}
-ROW = {"scene": 2, "who": "孟川", "to": "钟四娘", **{key: value for key, value in TOLD.items() if key != "scene"}}
+ROW = {"scene": 2, "who": "孟川", "to": "钟四娘", "lead": True, **{key: value for key, value in TOLD.items() if key != "scene"}}
+TWO = {
+    "what": "他不是原来的宋九", "asks": "原来那个宋九到哪里去了", "answer": "从台上摔下来的那一夜就没有醒，醒来的是他",
+    "then": "六年前他报晚了，老梁没有回来", "then_asks": "晚了多久，够不够一个人从塘脚跑上来", "then_answer": "一刻多，跑得上来，是他没有喊",
+}
 
 
 def _project(plan: dict | None = None) -> dict:
@@ -82,7 +86,7 @@ def test_in_a_chapter_that_answers_something_it_takes_no_more_than_that_he_says_
 
 
 @pytest.mark.parametrize("change", [
-    {"kind": KNOWN}, {"kind": NEWS}, {"kind": UNSAID}, {"quote": "说他是京里来的人"}, {"to": "孟川"}, {"to": "过路的客人"},
+    {"kind": KNOWN}, {"kind": NEWS}, {"kind": ASKS_HIM}, {"kind": UNSAID}, {"quote": "说他是京里来的人"}, {"to": "孟川"}, {"to": "过路的客人"},
 ])
 def test_only_what_really_comes_out_for_the_first_time_counts(change):
     assert _settled({"scenes": [SPOKEN | change], "told": [TOLD]})[0] == []
@@ -93,6 +97,8 @@ def test_only_what_really_comes_out_for_the_first_time_counts(change):
     ({"scenes": [SPOKEN], "told": []}, "第 2 场的 what、takes、asks、answer、after 没有写"),
     ({"scenes": [SPOKEN], "told": [TOLD | {"asks": "谁？"}]}, "第 2 场的 asks 没有写"),
     ({"scenes": [SPOKEN], "told": [TOLD | {"after": "她在绳上给老梁添了三十个结，三十户都看见"}]}, "“三十户”资料里没有"),
+    ({"scenes": [SPOKEN], "told": [TOLD | TWO | {"then_answer": ""}]}, "第 2 场的 then_answer 没有写"),
+    ({"scenes": [SPOKEN | {"quote": "我姓孟，老梁是我害的，你信不信都随你"}], "told": [TOLD]}, "第 2 场的 quote 计划里没有"),
 ])
 def test_half_an_answer_goes_back(answer, fault):
     rows, asked = _settled(answer, {"scenes": [SPOKEN], "told": [TOLD]})
@@ -100,9 +106,36 @@ def test_half_an_answer_goes_back(answer, fault):
     assert _settled(answer)[0] == [], "and without a better one the scene is written as planned"
 
 
+def test_the_words_of_the_plan_may_be_put_into_his_mouth():
+    assert _settled({"scenes": [SPOKEN | {"quote": "我不是原来的宋九"}], "told": [TOLD]})[0] == [ROW], "说出自己不是原来的宋九"
+
+
+def test_to_go_on_demanding_proof_is_not_to_have_heard_it():
+    for demand in ("官历写着未时，凭什么叫她信他算的", "她不肯听一个书手的，为什么要带人提前上墩"):
+        rows, asked = _settled({"scenes": [SPOKEN], "told": [TOLD | {"asks": demand}]}, {"scenes": [SPOKEN], "told": [TOLD]})
+        assert "是他先前就拿来拦人的话" in asked[0]["faults"][0] and rows == [ROW]
+    stubborn, _asked = _settled({"scenes": [SPOKEN], "told": [TOLD | {"asks": demand}]})
+    assert stubborn[0]["takes"] == TOLD["takes"], "what she takes it for is worth having all the same"
+
+
+def test_two_things_do_not_come_out_in_one_breath():
+    rows, _asked = _settled({"scenes": [SPOKEN], "told": [TOLD | TWO]})
+    row = rows[0]
+    assert {key: row[key] for key in TWO} == TWO
+    hers = course_of(row, SCENES[1]["obstacle"], "孟川", "塘丁")
+    assert len(hers) == 8 and hers[3].endswith("塘丁也在，写明他怎么只让钟四娘一个人听见") and TWO["asks"] in hers[4]
+    assert TWO["then"] in hers[5] and TWO["then"] not in "".join(hers[:5]) and TWO["then_asks"] in hers[6] and TWO["then_answer"] in hers[7]
+    his = course_of({**row, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")
+    assert len(his) == 8 and his[6].startswith("钟四娘答") and TWO["then"] in his[6] and TWO["then_asks"] in his[7]
+    plan = {**deepcopy(PLAN), "confided": rows}
+    assert "两件不要一口气说完" in confided_note(plan, 2) and "两件" not in confided_note({**PLAN, "confided": [ROW]}, 2)
+    assert TWO["then_asks"] in own_part(plan, ["钟四娘"])[0] and TWO["then_answer"] in own_part(plan, ["孟川"])[0]
+    assert "他不是原来的宋九；六年前他报晚了" in render_contract({"plan": plan})
+
+
 def test_the_one_in_the_way_is_not_to_wave_it_aside():
     hers = course_of(ROW, SCENES[1]["obstacle"], "孟川")
-    assert len(hers) == 6 and "说出了口" in hers[3] and hers[4].startswith("钟四娘先接这件事本身") and TOLD["asks"] in hers[4] and TOLD["answer"] in hers[5]
+    assert len(hers) == 6 and "说出了口" in hers[3] and "一个人听见" not in hers[3] and hers[4].startswith("钟四娘先接这件事本身") and TOLD["asks"] in hers[4] and TOLD["answer"] in hers[5]
     his = course_of({**ROW, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")
     assert his[4].startswith("钟四娘把一直瞒着的事说出了口") and his[5].startswith("孟川先接这件事本身"), "whoever stands in the way has the odd moves"
 
@@ -141,6 +174,7 @@ def test_the_scene_in_which_it_comes_out_is_the_one_to_work_out():
     scenes = normalize_scenes([_scene("孟川翻开册子给她看"), _scene("孟川对她说出自己不是原来的宋九", size="普通", cost="")])
     plan = {**PLAN, "scenes": scenes}
     assert contested(plan)[0] == 1 and contested({**plan, "confided": [ROW]})[0] == 2
+    assert contested({**plan, "confided": [{**ROW, "lead": False}]})[0] == 1, "what the boy has seen does not push the chapter aside"
 
 
 def test_the_writer_the_critics_and_both_of_them_know_of_it():

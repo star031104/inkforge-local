@@ -42,7 +42,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, PLAN
 from app.llm.together import all_answers
 from app.planning.amounts import FIGURE
-from app.planning.confided import confided_in, course_of
+from app.planning.confided import confided_in, course_of, others_there
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat
@@ -52,7 +52,7 @@ from app.story.chapter_contract import render_contract, unsaid_lines
 from app.story.clock import clock_times
 from app.story.epistemics import claim_heard_by
 from app.story.evidence import verify_quote
-from app.story.lead_names import lead_of
+from app.story.lead_names import seen_by
 from app.story.memory import nearness
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -144,11 +144,11 @@ STANDOFF_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 - 手里的东西：对方还不知道在他身上、在他屋里的一样东西；
 - 心里的数：他私下量出来、算出来、查出来的数目、时刻和结论，和官面上、对方嘴上说的不一样的那一句。
 kind 照抄上面四个名称；who 谁；before 在场的谁，只写名字；what 不能说的是哪一件，照资料写具体，8 到 25 字。对方早就知道、已经当面说过的，不算；这一章正要他当面对这个人说破的，也不算。
-然后排 moves，正好 {MOVES} 手，单数是拦的人，双数是要过关的人或者帮他的人。这一场走输入里给的“走法”，每一手照它写的去排。
+然后排 moves，单数是拦的人，双数是要过关的人或者帮他的人。这一场走输入里给的“走法”，它写了几手就排几手，每一手照它写的去排。
 每一手：who 谁；does 他做了什么，或者说的是什么意思，一句话 15 到 45 字，不写台词原话；with 他这一手凭的是什么：手里的东西、管着的事、知道的一件事、在场的哪个人，照资料里的叫法写。
-最后写 yields：拦的人为什么到这一步才停手：他怕什么、图什么，眼前还有什么更要紧，20 到 50 字。计划的结果是没有办成的，第 5 手就把路堵死，第 6 手写他怎么收场，yields 写对方拿什么堵的。
+最后写 yields：拦的人为什么到这一步才停手：他怕什么、图什么，眼前还有什么更要紧，20 到 50 字。计划的结果是没有办成的，倒数第二手就把路堵死，末一手写他怎么收场，yields 写对方拿什么堵的。
 排的时候守住这几条：
-- 拦的人三手各凭各的，同一个理由说第二遍不算一手；写一笔、报上去也不算，那是以后的事，眼前谁也没有少什么。
+- 拦的人每一手各凭各的，同一个理由说第二遍不算一手；写一笔、报上去也不算，那是以后的事，眼前谁也没有少什么。
 - 停在计划写好的“结果”上，结果不改。
 - 每一手都照 unsaid 查一遍：把不能说的说出了口，或者让人一听就猜得出来，就换一个说法、换一样东西。计划里写着他这样说的，也要换。
 - 只用资料里已经有的人、东西、规矩和事，不添新的人、新的东西、新的罪名、新的数目。东西是什么样子、怎么来的、放了多久，照资料写。谁还不知道的事，他不能拿来用；后面的章才发生的、不能说破的，碰都不碰。
@@ -167,14 +167,11 @@ KNOWN_SYSTEM = f"""下面每一条是一个人瞒着另一个人的一件事，�
 
 
 def contested(plan: dict[str, Any]) -> list[int]:
-    """The numbers of the scenes to work out: the main one first, and the one to take when nobody stands in the way there.
-
-    Where somebody says at last what he has kept back, that is the main one, whatever the plan makes of it.
-    """
+    """The numbers of the scenes to work out: the main one first, and the one to take when nobody stands in the way there."""
     scenes = normalize_scenes(plan.get("scenes"))
     if plan.get("debate") or not any(scene["size"] or scene["cost"] for scene in scenes):
         return []  # a debate has its own order of arguments; a plan without these fields is from before them, or the author's
-    main = next((number for number in range(1, len(scenes) + 1) if confided_in(plan, number)), 0) or main_scene(scenes, plan)
+    main = main_scene(scenes, plan)
     held = [
         number for number, scene in enumerate(scenes, start=1)
         if scene["obstacle"] and (number == main or PASSING not in scene["size"])
@@ -249,12 +246,6 @@ def _known_to_him(project: dict[str, Any], index: int, today: list[str], item: d
     return False
 
 
-def _seen_by(project: dict[str, Any], plan: dict[str, Any], names: dict[str, str]) -> str:
-    """The one through whose eyes the chapter is told, by the name on the card."""
-    pov = person_meant(names, str(plan.get("pov_character", "") or ""))
-    return pov if pov in names.values() else next(iter(names_of(lead_of(project))), "")
-
-
 def _kept_back(
     project: dict[str, Any], index: int, today: list[str], row: dict[str, str], names: dict[str, str], pov: str,
 ) -> bool:
@@ -283,13 +274,16 @@ def _slips_out(move: dict[str, str], item: dict[str, str], names: dict[str, str]
     return any(text in move["does"] for text in exact) or _same(move["does"], item["what"])
 
 
-def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str) -> list[str]:
+def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str, count: int = MOVES) -> list[str]:
     """What keeps an exchange from being one."""
     blocks, moves, faults = row["blocks"], row["moves"], []
     held = [place for place, move in enumerate(moves, start=1) if _one_of(move["who"], blocks)]
-    if len(moves) != MOVES or held != list(range(1, MOVES, 2)):
-        faults.append(f"moves 要正好 {MOVES} 手，第 1、3、5 手是{blocks}，第 2、4、6 手是要过关的人；现在 {len(moves)} 手，{blocks}在第 {'、'.join(map(str, held)) or '0'} 手")
-    if row["course"] == BY_ANOTHER and len(moves) == MOVES:
+    if len(moves) != count or held != list(range(1, count, 2)):
+        faults.append(
+            f"moves 要正好 {count} 手，第 {'、'.join(map(str, range(1, count, 2)))} 手是{blocks}，"
+            f"第 {'、'.join(map(str, range(2, count + 1, 2)))} 手是要过关的人；现在 {len(moves)} 手，{blocks}在第 {'、'.join(map(str, held)) or '0'} 手"
+        )
+    if row["course"] == BY_ANOTHER and len(moves) == count:
         helper = person_meant(names, moves[3]["who"])
         if helper not in names.values() or helper == pov or _one_of(helper, blocks):
             faults.append("第 4 手是在场的另一个人替他做的，要是人物里有名有姓、自己要担干系的一个，不是随便一个旁人")
@@ -413,10 +407,12 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
     instead = f"。这一场要是没有人拦在前面，就改排第 {numbers[1]} 场" if len(numbers) > 1 else ""
     names, course = card_names(project), course_for(project, index, [scenes[number - 1] for number in numbers])
-    pov = _seen_by(project, plan, names)
+    pov = seen_by(project, plan, names)
     steps = COURSES[course]
     if told_there := confided_in(plan, numbers[0]):
-        course, steps, instead, numbers = OUT_WITH_IT, course_of(told_there, scenes[numbers[0] - 1]["obstacle"], pov), "", numbers[:1]
+        there = scenes[numbers[0] - 1]
+        steps = course_of(told_there, there["obstacle"], pov, others_there(project, there, told_there))
+        course, instead, numbers = OUT_WITH_IT, "", numbers[:1]
     today = _lines_of_today(project, index, plan)
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600),
@@ -424,7 +420,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         f"【第{index + 1}章的合同】\n{render_contract(chapter)}",
         f"【这一章的场次】\n{listed}",
         "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
-        f"【要排的】第 {numbers[0]} 场{instead}",
+        f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
     ) if part)
     settled: dict[int, dict[str, Any]] = {}
     stands: list[dict[str, str]] = []  # what may not be said, once the first answer has said it
@@ -454,7 +450,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 "scene": number, "course": course, "blocks": blocks, "unsaid": stands or unsaid_in(item),
                 "moves": _rows(item.get("moves"), ("who", "does", "with"), ("who", "does")), "yields": yields,
             }
-            if found := _faults(row, user, names, pov):
+            if found := _faults(row, user, names, pov, len(steps)):
                 faults += [f"第 {number} 场：{fault}" for fault in found]
             else:
                 settled[number] = row
@@ -467,7 +463,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         await completion(
             project.get("settings", {}),
             [{"role": "system", "content": STANDOFF_SYSTEM}, {"role": "user", "content": f"{user}\n\n{again}" if again else user}],
-            temperature=0.6, max_tokens=1900, timeout_seconds=240, workload="planning",
+            temperature=0.6, max_tokens=2200, timeout_seconds=240, workload="planning",
             schema=STANDOFF_SCHEMA, validate=validate, think=PLAN,
         )
         return next((settled[number] for number in numbers if settled.get(number)), {})

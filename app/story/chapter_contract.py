@@ -112,7 +112,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     for row in plan.get("confided") if isinstance(plan.get("confided"), list) else []:
         if isinstance(row, dict) and row.get("asks"):
             task("说破以后", (
-                f"{row.get('to', '')}头一回听{row.get('who', '')}说出这件事（{row.get('what', '')}），当场先接这件事本身，再谈别的"
+                f"{row.get('to', '')}头一回听{row.get('who', '')}说出这件事（{'；'.join(_strings([row.get('what') or '', row.get('then') or ''], 2))}），当场先接这件事本身，再谈别的"
                 f"（追问一句，或者拿自己的事去比，都算接了），{row.get('who', '')}回了话"
             ))
     task("转折", core["turning_point"])

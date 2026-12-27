@@ -112,7 +112,7 @@ def test_the_exchange_is_kept_with_the_plan():
     plan, asked = _settle(_plan(), {"scenes": [SETTLED, {**SETTLED, "scene": 2}]})
     assert plan["rounds"] == [SETTLED], "one of them, or no scene of the chapter is the main one"
     system, user = (message["content"] for message in asked[0]["messages"])
-    assert system == STANDOFF_SYSTEM and user.endswith("【要排的】第 1 场。这一场要是没有人拦在前面，就改排第 2 场")
+    assert system == STANDOFF_SYSTEM and user.endswith("【要排的】第 1 场，正好 6 手。这一场要是没有人拦在前面，就改排第 2 场")
     assert "第 3 场：" in user and "牌账三年没有销" in user and "结果" in user
     other, asked = _settle(_plan(), {"scenes": [{"scene": 1, **FREE}]}, {"scenes": [{**SETTLED, "scene": 2}]})
     assert "还差第 2 场" in asked[0]["fault"] and [row["scene"] for row in other["rounds"]] == [2]
