@@ -9,11 +9,17 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.story.calendar import days_between, parse_story_dates
 from app.story.memory import normalize_thread_status, normalize_thread_timing
 
 _FILLER = set("的之了与和及在对于是否其他她它这那")
 _STATUS_RANK = {"ready": 3, "progressing": 2, "open": 1, "deferred": 0}
 MAIN_SPAN = 4
+# 明晚 in the name of a question was the evening after chapter 2; chapter 24 reads it as tomorrow.
+_THAT_DAY = re.compile(r"(?:(?<![证说查声表聪文光分黎清阐注指标写申辨判探问讲言])明(?:[晚早日夜]|天(?![生下]))|(?<![如而至当古])今(?:[晚夜早日]|天)|昨(?:[晚夜日]|天))的?")
+# 七月初十头批是否过关: a day that settles it one way or the other, and no day something began on.
+_ON_THE_DAY = re.compile(r"是否|能否|会不会|能不能|可否")
+_SINCE = re.compile(r"起|以来|以?后|那[夜晚天日次回]")
 
 
 def _chars(value: Any) -> set[str]:
@@ -88,6 +94,31 @@ def open_threads(threads: Any) -> list[dict[str, Any]]:
         item for item in (threads if isinstance(threads, list) else [])
         if isinstance(item, dict) and normalize_thread_status(item.get("status")) != "closed"
     ]
+
+
+def lasting_title(title: str) -> str:
+    """The name of a question as it can be read in any later chapter."""
+    return _THAT_DAY.sub("", title) or title
+
+
+def still_wanted(project: dict[str, Any], thread: dict[str, Any], index: int) -> str:
+    """What has to be answered by now: without what a day has settled that has come and gone since it was asked."""
+    wanted, chapters = str(thread.get("expected_payoff") or "").strip(), project.get("chapters", []) or []
+
+    def day(upto: int) -> str:
+        return next((str(item["story_date"]) for item in reversed(chapters[:upto]) if parse_story_dates(item.get("story_date"))), "")
+
+    asked_on, today = day(int(thread.get("created_chapter_number", 0) or 0)), day(index + 1)
+
+    def is_over(clause: str) -> bool:
+        if not _ON_THE_DAY.search(clause) or _SINCE.search(clause) or not any(date.exact for date in parse_story_dates(clause)):
+            return False
+        since, left = days_between(asked_on, clause), days_between(clause, today)
+        return since is not None and left is not None and since >= 0 < left
+
+    clauses = re.split(r"(?<=[，；。])", wanted) if asked_on and today else []
+    still = [clause for clause in clauses if not is_over(clause)]
+    return wanted if len(still) == len(clauses) else "".join(still).rstrip("，；。") or wanted
 
 
 def new_thread_allowance(open_count: int) -> int:

@@ -134,6 +134,33 @@ def test_whoever_was_there_a_moment_ago_is_there_still():
         assert others_there(_project(), normalize_scenes([guard, told | elsewhere]), 2, ROW) == "", elsewhere
 
 
+def _woke_up_as_another(plan: dict | None = None) -> dict:
+    return {**_project(plan), "premise": "孟川醒来成了书手宋九，六年来没有对人说过老梁的事。"}
+
+
+def test_how_he_came_by_this_life_he_cannot_explain():
+    """醒来就在这身子里, he said by the way, and she went on about the calendar."""
+    strange = TOLD | {"answer": "醒来就在这身子里，原来的宋九怎么了他不知道"}
+    plain = TOLD | {"answer": "睁开眼就在值房里，人人叫他宋九，再往前的他没有见过"}
+    rows, asked = _settled({"scenes": [SPOKEN], "told": [strange]}, {"scenes": [SPOKEN], "told": [plain]}, project=_woke_up_as_another())
+    assert "【孟川要是说起自己的来历】怎么会成了宋九，他自己也讲不清" in asked[0]["user"]
+    assert "第 2 场的 answer 里有“这身子”：钟四娘没有听说过这种事，接不住" in asked[0]["faults"][0] and rows[0]["answer"] == plain["answer"]
+    knowing = TOLD | {"asks": "这副身子怎么落到他手里"}
+    _rows, asked = _settled({"scenes": [SPOKEN], "told": [knowing]}, {"scenes": [SPOKEN], "told": [plain]}, project=_woke_up_as_another())
+    assert "第 2 场的 asks 里有“这副身子”：钟四娘没有听说过这种事，孟川也没有这样说过" in asked[0]["faults"][0]
+    taken = TOLD | {"takes": "当他是撞了邪、叫水鬼附了身"}
+    assert "faults" not in _settled({"scenes": [SPOKEN], "told": [taken]}, project=_woke_up_as_another())[1][0], "what she makes of it is her own"
+
+
+def test_a_plan_that_wants_it_explained_and_a_man_with_one_life_are_left_alone():
+    strange = {"scenes": [SPOKEN], "told": [TOLD | {"answer": "醒来就在这身子里，原来的宋九怎么了他不知道"}]}
+    plan = deepcopy(PLAN)
+    plan["scenes"][1]["choice"] += "，说自己是借尸还魂"
+    assert "faults" not in _settled(strange, plan=plan, project=_woke_up_as_another(plan))[1][0]
+    rows, asked = _settled(strange)
+    assert "faults" not in asked[0] and "要是说起自己的来历" not in asked[0]["user"] and rows[0]["answer"].startswith("醒来就在这身子里")
+
+
 def test_the_words_of_the_plan_may_be_put_into_his_mouth():
     assert _settled({"scenes": [SPOKEN | {"quote": "我不是原来的宋九"}], "told": [TOLD]})[0] == [ROW], "说出自己不是原来的宋九"
 
@@ -152,6 +179,7 @@ def test_two_things_do_not_come_out_in_one_breath():
     assert {key: row[key] for key in TWO} == TWO
     hers = course_of(row, SCENES[1]["obstacle"], "孟川", "塘丁")
     assert len(hers) == 10 and "塘丁这时候要是在跟前听得见，先有一件看得见的事把人支开" in hers[3] and TWO["asks"] in hers[4]
+    assert "谁是躲着塘丁进来的，就不能叫塘丁看见，更不去支使他" in hers[3]
     assert "答完不往下讲" in hers[5] and hers[6].startswith("钟四娘") and TWO["cue"] in hers[6], "she makes him say it"
     assert TWO["then"] in hers[7] and TWO["then"] not in "".join(hers[:7]) and TWO["then_asks"] in hers[8] and TWO["then_answer"] in hers[9]
     his = course_of({**row, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")

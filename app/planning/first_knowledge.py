@@ -98,7 +98,8 @@ def _given(result: dict[str, Any], name: str) -> dict[str, Any]:
     return next((item for item in result.get("people") or [] if str(item.get("name", "")).strip() == name), {})
 
 
-def _shared(left: str, right: str) -> float:
+def shared(left: str, right: str) -> float:
+    """How much of the shorter of two lines stands in the other."""
     first, second = _chinese_bigrams(left), _chinese_bigrams(right)
     return len(first & second) / max(1, min(len(first), len(second)))
 
@@ -128,7 +129,7 @@ class _Arrival:
             f"{question}：后来才一步步查明" for question in asked
             # 他会说出那件事吗 is no matter of finding out.
             if question and (self.name == self.former or self.name not in question) and not CHOICE.search(question)
-            and not any(_shared(line.split("：")[0], question) >= ASKED for line in later)
+            and not any(shared(line.split("：")[0], question) >= ASKED for line in later)
         ]
 
     def unknown(self, knows: list[tuple[str, str]]) -> list[str]:

@@ -40,7 +40,7 @@
 | 数据存储 | 本地 SQLite，作品与模型凭据分库保存 |
 | 模型接口 | 一个自定义 OpenAI 兼容 Base URL（本地或云端均可） |
 | 模型选择 | 测试连通后从列表选择写作模型，可另选规划审校模型 |
-| 自动化测试 | 2062 项；Windows / Linux × Python 3.10 / 3.12；从不读写 `data/` |
+| 自动化测试 | 2069 项；Windows / Linux × Python 3.10 / 3.12；从不读写 `data/` |
 | API 兼容版本 | `57` |
 
 ## 下载安装
@@ -549,7 +549,7 @@ python scripts/check_static.py
 python scripts/check_project.py
 ```
 
-当前共 2062 项 Python 测试。测试使用临时数据库，`tests/conftest.py` 在导入应用前把数据库、凭据、备份路径全部指向临时目录，并在任何路径落入仓库 `data/` 时直接失败，因此从不读取或写入作者作品。离线评测同时覆盖正文机械问题与版本化提示词的结构、事实边界、未来信息隔离和局部改写尺度；结果写入 `output/evaluation.json`。基准使用 10 万、50 万和 100 万字合成作品，结果写入 `output/benchmark.json`，只能反映运行机器上的保存开销，不能代表真实模型效果。
+当前共 2069 项 Python 测试。测试使用临时数据库，`tests/conftest.py` 在导入应用前把数据库、凭据、备份路径全部指向临时目录，并在任何路径落入仓库 `data/` 时直接失败，因此从不读取或写入作者作品。离线评测同时覆盖正文机械问题与版本化提示词的结构、事实边界、未来信息隔离和局部改写尺度；结果写入 `output/evaluation.json`。基准使用 10 万、50 万和 100 万字合成作品，结果写入 `output/benchmark.json`，只能反映运行机器上的保存开销，不能代表真实模型效果。
 
 开发服务可通过 `INKFORGE_DB_PATH` 指向独立数据库，并可用 `INKFORGE_SECRET_PATH`、`INKFORGE_BACKUP_PATH` 指定隔离凭据库和备份目录；不设置时继续使用原有作品库。调用统计使用同目录的独立 `*-telemetry.db`，最多保留 5000 条记录。CI 配置覆盖 Windows / Linux、Python 3.10 / 3.12，并强制执行 Ruff；远端执行结果以 CI 实际运行记录为准。
 

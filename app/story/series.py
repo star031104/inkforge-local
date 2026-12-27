@@ -105,7 +105,7 @@ def build_sequel(source: dict[str, Any], title: str, new_project: dict[str, Any]
         item["last_state_chapter_number"] = 0
         # What he had learned by the end of that book he knows from the first page of this one.
         item["learns_later"] = not_yet_known(item, len(source.get("chapters", []) or []) + 1)
-        item["learned"], item["learned_upto"] = [], 0
+        item["kept_from"], item["learned_upto"] = [], 0
         item["knowledge_ledger"] = [
             _as_prior(entry, source_title) for entry in item.get("knowledge_ledger", []) or [] if isinstance(entry, dict)
         ][-24:]

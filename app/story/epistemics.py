@@ -3,9 +3,9 @@
 A card is written by somebody who knows the whole story: beside what its owner
 is stands what he only learns later.  That list was shown in the first chapter
 and never again, so in the twenty-fourth the lead told a woman that the man whose
-name he bears had been pushed off the tower.  Nobody had told him.  What he has
-learned of it by now is written on the card with its chapter
-(``planning.learned``), and what is left is said in every chapter.
+name he bears had been pushed off the tower.  Nobody had told him.  What the book
+keeps back until a chapter of its own is written on the card with that chapter
+(``planning.learned``), and said in every chapter before it.
 """
 from __future__ import annotations
 
@@ -24,8 +24,7 @@ CLAIM_HEAD = 32
 CLAIMS = 5
 NOT_YET_SHOWN = 12
 CLAIMS_LABEL = "亲口说过的来历（真话谎话都算，再提起时要和那次说得一样）"
-# Of most people the book says little; that nobody wrote it down is all that can be said for certain.
-NOT_YET_KNOWN = "书里还没有写过他知道的事（他自己不说、不想，也不据此行动；要用到，先写他怎么知道的）"
+NOT_YET_KNOWN = "书里还没有让他知道的事（可以起疑、去查，不能当成已经知道的来想、来说、来办；要用到，先写他怎么知道的）"
 # So much of a thing he has not learned yet stands in what he says: he gives it away.
 GIVES_AWAY = 0.4
 _ASKED = re.compile(r"谁|哪|什么|多少|几|为何|怎么|还是|是不是|有没有")
@@ -53,21 +52,18 @@ def pick_ledger(entries: list[Any], query: str, limit: int = 16) -> list[Any]:
 
 
 def not_yet_known(character: dict[str, Any], chapter_number: int) -> list[str]:
-    """What his card says he learns later, and he has not when chapter ``chapter_number`` begins.
+    """What his card says he learns later, and the book has not told him when chapter ``chapter_number`` begins.
 
-    Nothing where nobody has looked it up as far as that: a man who is told he does
-    not know what he has long known forgets it on the page.
+    After the first chapter only what the book keeps for a chapter of its own, and nothing where nobody has looked
+    whether he was told before: a man who is told he does not know what he has long known forgets it on the page.
     """
     later = [text for item in character.get("learns_later") or [] if (text := str(item).strip())]
     if chapter_number <= 1:
         return later
     if int(character.get("learned_upto", 0) or 0) < chapter_number - 1:
         return []
-    learned = {
-        str(item.get("text", "")).strip(): int(item.get("chapter_number", 0) or 0)
-        for item in character.get("learned") or [] if isinstance(item, dict)
-    }
-    return [text for text in later if text not in learned or learned[text] >= chapter_number]
+    until = {str(row.get("text", "")): int(row.get("until", 0) or 0) for row in character.get("kept_from") or [] if isinstance(row, dict)}
+    return [text for text in later if until.get(text, 0) >= chapter_number]
 
 
 def gives_away(said: str, unknown: list[str]) -> str:

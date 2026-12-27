@@ -27,7 +27,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.together import all_answers, is_roomy
 from app.story.cast import names_of
 from app.story.memory import normalize_thread_status
-from app.story.thread_ledger import fold_thread, open_threads
+from app.story.thread_ledger import fold_thread, lasting_title, open_threads
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -144,7 +144,7 @@ async def fold_same_questions(project: dict[str, Any], completion: Completion) -
             continue
         wanted = _wanted(kept, gone, names)
         fold_thread(kept, gone)
-        kept["expected_payoff"] = wanted
+        kept.update({"expected_payoff": wanted, **({} if kept.get("source") == "author" else {"title": lasting_title(str(kept.get("title", "")))})})
         folded.append((str(gone.get("title", "")), str(kept.get("title", ""))))
     memory["questions_told_apart"] = [list(pair) for pair in sorted(apart, key=str)][-MOST_KEPT:]
     return folded

@@ -20,7 +20,7 @@ from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
 from app.story.continuity_state import apply_continuity_updates
 from app.story.matters import apply_matter_updates
 from app.story.minor_people import apply_minor_people
-from app.story.thread_ledger import find_same_thread, new_thread_allowance, open_threads, thread_tier
+from app.story.thread_ledger import find_same_thread, lasting_title, new_thread_allowance, open_threads, thread_tier
 from app.story.temporal_context import DYNAMIC_FIELDS, finish_memory_rebuild, prepare_memory_rebuild
 
 SAME_FACT = 0.6
@@ -415,6 +415,7 @@ def _apply_director_memory(
     for item in result.get("plot_threads", []):
         if not isinstance(item, dict) or not item.get("title"):
             continue
+        item = {**item, "title": lasting_title(str(item["title"]))}
         raw_status = str(item.get("status", "open"))
         status = normalize_thread_status(raw_status)
         if raw_status.strip().casefold() not in {

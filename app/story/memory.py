@@ -184,7 +184,7 @@ def select_thread_agenda(
     and are marked ``_task``; the others are background.  Renamed duplicates
     are shown once.
     """
-    from app.story.thread_ledger import same_thread, thread_tier  # local: avoids an import cycle
+    from app.story.thread_ledger import same_thread, still_wanted, thread_tier  # local: avoids an import cycle
 
     limit = max(1, min(limit, MAX_AGENDA_THREADS))
     required_ids = [str(item.get("id", "")) for item in required or []]
@@ -210,6 +210,8 @@ def select_thread_agenda(
         related = relevance(query, text)
         tier = thread_tier(raw)
         entry = {**raw, "_lifecycle": lifecycle, "_relevance": related, "_tier": tier}
+        if raw.get("expected_payoff"):
+            entry["expected_payoff"] = still_wanted(project, raw, current_chapter_index)
         if str(raw.get("id", "")) in required_ids:
             entry["_task"] = True
             ranked.append((float("inf"), entry))

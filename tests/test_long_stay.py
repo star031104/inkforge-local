@@ -82,6 +82,17 @@ def test_the_hour_is_changed_and_nothing_else():
     assert when_and_where(moved, "永昌三年三月初五清早至入夜，账房") == "永昌三年三月初五入夜，账房后窗、账房里间、账房后窗外"
 
 
+def test_by_day_nobody_goes_home_that_night():
+    """The model was told that 当夜 no longer holds and left it, three times of three."""
+    scenes = _scenes(*SPREAD)
+    scenes[1]["obstacle"] = "陈娘子问当晚账房里还有谁"
+    scenes[2]["tells"], scenes[2]["outcome"] = "读者知道陈娘子当夜回塘", "陈娘子当晚从缺口走，没有人看见"
+    moved = one_visit(scenes, 1, 3, "三月初五未时初")
+    assert (moved[2]["tells"], moved[2]["outcome"]) == ("读者知道陈娘子当天回塘", "陈娘子当天从缺口走，没有人看见")
+    assert moved[1]["obstacle"] == scenes[1]["obstacle"], "the night she asks about is another one"
+    assert one_visit(scenes, 1, 3, "三月初五戌时三刻")[2]["tells"] == "读者知道陈娘子当夜回塘"
+
+
 def test_the_scenes_of_a_day_stay_in_order():
     before = _scene("三月初五午后", "河堤", "水深", "许澄下水去量", "水到膝盖")
     after = _scene("三月初五傍晚", "码头", "船要开了", "许澄喊住船家", "船家等他一刻")

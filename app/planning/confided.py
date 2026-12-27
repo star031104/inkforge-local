@@ -36,6 +36,12 @@ How long 二十分钟 is in her words the program works out; the model had made 
 as much again of it.  He says it her way from the start.  Where he did not, all
 she had left to ask about the dead man was how long that is; where he did, she
 asked why he had not called them off first.
+
+Asked where the other one is, a man who woke up in somebody else's life said
+that he had come to in this body.  It was the strangest thing in the chapter,
+said by the way, and the salt woman went on about the calendar; once she even
+asked how the body had come to him, of which nobody had told her.  He cannot
+explain it himself, so he says what he saw when he opened his eyes.
 """
 from __future__ import annotations
 
@@ -57,7 +63,7 @@ from app.story.chapter_moves import move_kind
 from app.story.epistemics import gives_away, not_yet_known
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
-from app.story.lead_names import seen_by
+from app.story.lead_names import lead_of, seen_by, taken_over
 from app.story.matters import chapter_day
 from app.story.scales import render_scales
 from app.story.time_words import MODERN, conversions, in_old_words
@@ -90,6 +96,7 @@ _CLAUSE, _WHOLE = re.compile(r"[^\W_]{5,}"), re.compile(r"[\u3400-\u9fff]+")
 _OLD_TIME = re.compile(r"时辰|[一二两三四五六七八九十半几]刻|炷香|支香|盏茶")
 _HOW_LONG = re.compile(r"多久|多长|多少工夫|多大工夫|几刻|是多少|什么意思|分钟|小时")
 _ON_WHAT_GROUNDS = re.compile(r"凭什么|拿什么|凭哪|为什么|为何|怎么信|叫我信|要我信")
+_INTO_A_BODY = re.compile(r"身[子体]里|[这那][副个具]?身[子体]|附[身体]|还魂|借尸|夺舍|转世|投胎|穿越")
 _WANTS_PROOF = re.compile(r"凭什么[^，。；？]{0,6}[信听]|凭据|凭证|作证|拿什么[^，。；？]{0,4}[担保赔]|谁[来去]?担|担责")
 # Somebody opens his mouth there; whether it is news or a secret is for the model to say.
 _SPEAKS_UP = re.compile(
@@ -196,6 +203,20 @@ def _second_faults(number: int, row: dict[str, Any]) -> list[str]:
 _TOLD_ASKED_ANSWERED = (("answer", "asks", "answer"), ("then", "then_asks", "then_answer"))
 
 
+def _explained(number: int, row: dict[str, Any], beat: str) -> list[str]:
+    """What nobody there has a word for, how a man comes into another one's body, said or asked by the way; the plan may want it said."""
+    faults = []
+    for key in () if _INTO_A_BODY.search(beat) else ("what", "asks", "answer", "then", "then_asks", "then_answer"):
+        if found := _INTO_A_BODY.search(row.get(key, "")):
+            faults.append(
+                f"第 {number} 场的 {key} 里有“{found[0]}”：{row['to']}没有听说过这种事，" + (
+                    f"{row['who']}也没有这样说过，问不出来；只从{row['who']}说出口的那几个字里去问" if key.endswith("asks")
+                    else f"接不住。只写{row['who']}睁开眼看见的、旁人管他叫的；怎么会这样，他也不知道"
+                )
+            )
+    return faults[:2]
+
+
 def _strange_time(row: dict[str, Any], user: str) -> str:
     """A length of time he tells her and she cannot count: 二十分钟, to somebody who lives by 时辰 and 刻."""
     found = next((match for key in SAID_BY_HIM if (match := MODERN.search(row.get(key, "")))), None) if "时辰" in user else None
@@ -233,6 +254,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
     contract, table = render_contract({**project["chapters"][index], "plan": plan}), render_scales(project)
     lengths, today = conversions(f"{listed}\n{contract}", table) if "时辰" in table else "", chapter_day(project, index)
+    lead, former = (names_of(lead_of(project)) or [""])[0], taken_over(project)
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600),
         render_settled(project, listed, index),
@@ -240,6 +262,8 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
         f"【这一章的场次】\n{listed}",
         f"【时长换算】听的人不懂的说法，照这个换：{lengths}" if lengths else "",
         gaps_note(f"{listed}\n{contract}", table, today),
+        f"【{lead}要是说起自己的来历】怎么会成了{former}，他自己也讲不清，就说不知道，不替听的人解释。他说得出口的，只有睁开眼看见的地方、"
+        f"旁人管他叫什么；再往前的{former}，他没有见过。听的人也只能从他说出口的那几个字里去猜、去问。" if former else "",
         f"【要答的】第 {'、'.join(map(str, numbers))} 场",
     ) if part)
     held: list[dict[str, Any]] = []
@@ -291,6 +315,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
                     for key in ("asks", "then_asks") if key in lines and _asked_before(lines[key], scene, f"{lines['what']}；{lines.get('then', '')}")
                 ]
                 faults += _second_faults(number, row) if "then" in row else []
+                faults += _explained(number, row, scene_beat(scene)) if former and who == lead else []
                 if strange := _strange_time(row, user):
                     called = next(iter(in_old_words(strange, table)), "")
                     faults.append(
@@ -348,7 +373,10 @@ def in_the_way(row: dict[str, Any], obstacle: str, pov: str) -> str:
 def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") -> tuple[str, ...]:
     """The moves of a scene in which it comes out, the odd ones his who stands in the way: six, and ten where he has two things to say."""
     who, to = row["who"], row["to"]
-    aside = f"。{others}这时候要是在跟前听得见，先有一件看得见的事把人支开，或者两个人挪到听不见的地方，再开口；不靠一路咬耳朵" if others else ""
+    aside = (
+        f"。{others}这时候要是在跟前听得见，先有一件看得见的事把人支开，或者两个人挪到听不见的地方，再开口；不靠一路咬耳朵。"
+        f"谁是躲着{others}进来的，就不能叫{others}看见，更不去支使他"
+    ) if others else ""
     takes = f"{to}先接这件事本身，不许当没听见、转去谈别的：头一个念头是{row['takes']}，追问的是{row['asks']}"
     begun = (
         "拦的人拿计划里“受阻”写的那一样拦住他",

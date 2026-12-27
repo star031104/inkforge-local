@@ -26,6 +26,9 @@ _COMES = r"[绕钻摸翻溜走闯挤迈跨踏爬]进|进(?:来|门|屋|院|了�
 _GOES = r"走了|离开|告辞|[回出]去|退出|[钻翻绕溜走]出|动身|回[到家村府衙]|送走|打发|赶走"
 _AGAIN = r"又来|再来|[折转返]回|回来|重新|再次|又[进到]"
 _HOUR = re.compile(r"当[夜晚]|入夜|夜里|半夜|天[黑亮]|掌灯|清早|清晨|早上|晌午|午[前后]|下午|傍晚|黄昏")
+# Moved to the afternoon, she still went home 当夜; asked to put that right as well, the model left it, three times of three.
+_THAT_NIGHT = re.compile(r"当[夜晚](?=[^，。；]{0,8}?(?:回|走|离开|动身|出[门去塘城村]|送|赶))")
+_DARK = 19 * 60
 
 
 def _does(person: dict[str, Any], others: list[str], scene: dict[str, str], deeds: str) -> bool:
@@ -78,7 +81,6 @@ def long_stay(project: dict[str, Any], scenes: list[dict[str, str]]) -> tuple[st
 
 def stay_message(scenes: list[dict[str, str]], who: str, first: int, last: int) -> str:
     follow = "、".join(f"第 {number} 场" for number in range(first + 1, last + 1))
-    # Moved to the afternoon, she still went home 当夜.
     said = "、".join(
         f"{number}.{key} 的“{found[0]}”" for number in range(first, last + 1) for key in ("want", "obstacle", "choice", "outcome", "tells", "by")
         if (found := _HOUR.search(scenes[number - 1].get(key, "")))
@@ -106,6 +108,11 @@ def one_visit(scenes: list[dict[str, str]], first: int, last: int, when: str) ->
     hours = _hours(moved)
     if hours[first - 1] is None:
         return None
+    if hours[first - 1][1] <= _DARK:
+        moved = [
+            {key: text if key == "when" else _THAT_NIGHT.sub("当天", text) for key, text in scene.items()} if first <= number <= last else scene
+            for number, scene in enumerate(moved, start=1)
+        ]
     # The scenes of a day come one after the other.
     told = [stretch for stretch, scene in zip(hours, moved, strict=True) if stretch and parse_story_dates(scene["when"])[:1] == parse_story_dates(when)[:1]]
     return moved if all(earlier[0] <= later[1] for earlier, later in zip(told, told[1:], strict=False)) else None

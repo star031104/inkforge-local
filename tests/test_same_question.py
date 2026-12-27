@@ -6,7 +6,8 @@ from copy import deepcopy
 
 from app.director.arc_upkeep import one_row_each
 from app.story.same_question import NEXT, ONE, TWO, fold_same_questions
-from app.story.thread_ledger import open_threads
+from app.story.memory import render_thread_agenda, select_thread_agenda
+from app.story.thread_ledger import lasting_title, open_threads, still_wanted
 
 CLOUD = {"base_url": "https://api.example.com/v1"}
 WHO, LETTER, DEBT, PAGES, NIGHT = "谁拿走了账房的钥匙？", "信是谁写的", "许澄欠的三贯钱怎么还", "没有落款那封信的来历与去向", "陈娘子为何半夜出门"
@@ -131,3 +132,27 @@ def test_what_is_planned_for_the_copy_follows_it():
     assert project["planning"]["volumes"][0]["chapters"][0]["thread_actions"] == [now]
     assert project["chapters"][0]["plan"]["thread_actions"] == [action], "what was written stays as it was"
     assert len(open_threads(project["memory"]["plot_threads"])) == 4
+
+
+def test_a_question_does_not_keep_the_evening_it_was_asked_on():
+    assert lasting_title("老周为何准许澄明晚自己守门？") == "老周为何准许澄自己守门？"
+    assert lasting_title("明日的大典谁主祭？") == "大典谁主祭？" and lasting_title("昨夜谁进了库房") == "谁进了库房"
+    for lasting in ("怎样证明日子写错了", "他聪明天生还是学来的", "如今天下谁做主", "三月初五谁来过"):
+        assert lasting_title(lasting) == lasting
+    project = _book()
+    project["memory"]["plot_threads"][1]["title"] = "昨夜那封信是谁写的"
+    assert _folded(project, {("昨夜那封信是谁写的", PAGES): ONE}) == [(PAGES, "那封信是谁写的")]
+
+
+def test_a_day_that_has_come_and_gone_has_settled_what_was_asked_of_it():
+    days = ["三月初一", "三月初五", "三月初十", "四月十三", "四月十四"]
+    thread = {**_thread(2, DEBT), "id": "debt", "last_advanced_chapter": 4, "expected_payoff": "许澄能否按月还清，三月初十头一笔是否过关；四月十三收账时三贯能否了结"}
+    project = {**_book(), "chapters": [{"id": f"c{number}", "story_date": day, "content": "正文"} for number, day in enumerate(days, start=1)]}
+    project["memory"]["plot_threads"] = [thread]
+    assert still_wanted(project, thread, 2) == thread["expected_payoff"], "the day itself has still to decide it"
+    assert still_wanted(project, thread, 3) == "许澄能否按月还清，四月十三收账时三贯能否了结"
+    assert still_wanted(project, thread, 4) == "许澄能否按月还清"
+    agenda = render_thread_agenda(select_thread_agenda(project, "许澄还账", 4, required=[thread]))
+    assert "预期回收：许澄能否按月还清" in agenda and "头一笔" not in agenda and thread["expected_payoff"].endswith("能否了结"), "the ledger itself is left alone"
+    for lasting in ("三月初五那夜是谁开的门", "三月初五起逐日记账能否不断", "二月初二的约是否算数", "三月初五是否过关"):
+        assert still_wanted(project, {**thread, "expected_payoff": lasting}, 4) == lasting, lasting
