@@ -250,6 +250,9 @@ def test_a_stretch_with_a_number_and_an_end_says_which_day_of_it_this_is(what, d
     assert day in line and ("一共" in line.partition("）；")[2]) == bool(day)
     assert told in line and "最多做到" not in line, "what there is to be in the end has not been done yet"
     assert len(asked) == 1 and day in asked[0] and "中间几天照做了还是断了" in asked[0]
+    # 五月十三那晚已经听过一回：第十一回，还差五天，两个数各有各的数法。
+    both = "做完今天还差 5 天（从定下的第二天数起；定下那天要是也做过一回，连它数今天是第 11 回，两种数法不要混在一句里）"
+    assert (both in line and both in asked[0]) == day.endswith("第 10 天") and ("做完今天还差 4 天" in line) == day.endswith("第 11 天")
 
 
 def test_every_old_matter_is_answered_for_and_none_pushes_out_a_new_one():

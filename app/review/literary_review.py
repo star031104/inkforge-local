@@ -4,6 +4,9 @@ The consistency critics answer "is it wrong"; nobody answered "is it alive".
 One call rates character, tension, rhythm and freshness and quotes what to
 improve.  It runs after acceptance is settled, so it cannot fail a chapter; the
 advice reaches the next chapter's planner.
+
+He thinks before he writes.  Asked for four marks at once, he gave 23 times out
+of 24 a four; with room to think he told a slack chapter from a tight one.
 """
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ from typing import Any
 
 from app.core.clock import utc_now
 from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
 from app.story.evidence import verify_quote
 from app.story.memory_integrity import chapter_content_hash
 from app.writing.candidate_selection import judge_excerpt
@@ -68,10 +72,11 @@ async def review_chapter(
             {"role": "user", "content": f"【{chapter.get('title', '本章')}】\n{judge_excerpt(text, EXCERPT_CHARS)}"},
         ],
         temperature=0.3,
-        max_tokens=800,
-        timeout_seconds=150,
+        max_tokens=1000,
+        timeout_seconds=240,
         workload="critic",
         schema=SCHEMA,
+        think=CHECK,
     )
     raw_scores = result.get("scores") if isinstance(result.get("scores"), dict) else {}
     scores = {key: _score(raw_scores.get(key)) for key in DIMENSIONS}

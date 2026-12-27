@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from app.director.final_fixes import correct_passed_draft
+from app.director.final_fixes import correct_in_place
 from app.planning.plan_facts import check_plan_facts
 from app.planning.reader_tasks import first_told, reader_note, unplaced
 from app.review.chapter_edits import UNWRITTEN, ChapterEdit
@@ -157,6 +157,6 @@ def test_what_the_first_pass_breaks_is_mended_in_a_second(third, kept, left):
     async def read(text):
         return {"draft": text, "audit": audits[text], "contract": {"passed": True}}
 
-    chosen, corrected, remaining = asyncio.run(correct_passed_draft(best, 80, mend=mend, read=read))
+    chosen, corrected, remaining = asyncio.run(correct_in_place(best, 80, mend=mend, read=read))
     assert chosen["draft"] == kept and len(remaining) == left
     assert {"I1", "I3"} <= {item["issue_id"] for item in corrected} and next(texts) == "四稿", "two passes, no more"

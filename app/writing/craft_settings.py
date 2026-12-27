@@ -30,6 +30,9 @@ Keys (settings):
     critic_second_look      bool  – a second reading of serious findings before they count (default True)
     proof_pages             bool  – a first draft, and the lines around every correction, are read sentence by
                                     sentence too; cloud endpoints, not with the light budget (default True)
+    tighten                 bool  – in a chapter that passes, an editor strikes out what is told twice or
+                                    explained after it was seen; a cut stays only when a blind reader prefers
+                                    it twice; cloud endpoints, not with the light budget (default True)
     think_checks            bool  – let DeepSeek and GLM reason before they answer a check that
                                     compares many lines; prose is never affected (default True)
     think_plans             bool  – the same before the story bible, a volume's synopsis, its beat sheet, a
@@ -72,6 +75,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "plan_facts": True,
     "critic_second_look": True,
     "proof_pages": True,
+    "tighten": True,
     "think_checks": True,
     "think_plans": True,
     "think_prose": True,

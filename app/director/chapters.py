@@ -41,7 +41,7 @@ from app.story.temporal_context import finish_memory_rebuild
 from app.director.arc_upkeep import run_arc_upkeep
 from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
-from app.director.final_fixes import correct_passed_draft, correction_event
+from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event
 from app.planning.model import apply_volume_routes
 from app.planning.plan_facts import plan_facts_events, route_changes
 from app.planning.rolling_replan import apply_replan_changes
@@ -121,6 +121,7 @@ def install(ctx: DirectorContext) -> None:
     _director_generate_prose = ctx._director_generate_prose
     _director_initial_draft = ctx._director_initial_draft
     _director_mend_chapter = ctx._director_mend_chapter
+    _director_tighten = ctx._director_tighten
 
     def _ranked(candidate: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         return {**candidate, "rank": _refinement_candidate_rank(
@@ -660,17 +661,32 @@ def install(ctx: DirectorContext) -> None:
                         f"第 {index + 1} 章第 {attempt + 1} 版修订稿已保存到检查点",
                         "success",
                     )
-                if _refinement_candidate_passes(best["audit"], best["contract"], threshold):
-                    best, corrected, left = await correct_passed_draft(
-                        best, threshold,
-                        mend=lambda text, found: _director_mend_chapter(project, chapter, text, found),
-                        # A few sentences changed: checking those is enough.
-                        read=lambda text: _read_candidate(
-                            task, project, chapter, index, text, best["attempt"], confirm=False
+                sound = _refinement_candidate_passes(best["audit"], best["contract"], threshold)
+                if sound or not needs_new_text(best["audit"]):
+                    revised, refused = best, spoiled
+                    in_place = {
+                        # Whoever goes on from the draft of the last revision is told what that one broke.
+                        "mend": lambda text, found: _director_mend_chapter(
+                            project, chapter, text, found, refused if text == revised["draft"] else None
                         ),
-                    )
-                    if corrected or left:
+                        # A few sentences changed: where the chapter had passed, checking those is enough.
+                        "read": lambda text: _read_candidate(
+                            task, project, chapter, index, text, best["attempt"], confirm=not sound
+                        ),
+                    }
+                    best, corrected, left = await correct_in_place(best, threshold, **in_place)
+                    if sound and (corrected or left):
                         task = _save_director_task(task, *correction_event(index + 1, corrected, left))
+                    elif not sound and best is not revised:
+                        sound = _refinement_candidate_passes(best["audit"], best["contract"], threshold)
+                        task = _save_director_task(task, *step_event(index + 1, revised, best, sound))
+                if sound:
+                    best, cuts = await tightened_draft(
+                        best, threshold, **in_place,
+                        tighten=lambda text: _director_tighten(project, chapter, text, int(config["target_words"]), config),
+                    )
+                    if cuts:
+                        task = _save_director_task(task, *tightened_event(index + 1, cuts))
                 draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
                 failure_reasons = audit_failure_reasons(audit, contract_result, threshold)
                 passed = not failure_reasons

@@ -25,7 +25,7 @@ from app.llm.json_schemas import _ISSUE, object_schema
 from app.llm.providers import settings_for_workload
 from app.llm.structured_output import CHECK, reasons_first
 from app.llm.together import all_answers, is_roomy
-from app.review.page_reading import PROOF, Change, changes, page_messages, page_ranges, proof_findings, seam_messages
+from app.review.page_reading import PROOF, Change, changes, page_messages, page_ranges, proof_findings, seam_messages, stood_here
 from app.review.same_findings import come_back, merge_same, without_the_rest
 from app.review.second_look import second_look
 from app.story.evidence import (
@@ -506,6 +506,31 @@ def _memory_issue(draft: str, issue: dict[str, Any]) -> dict[str, Any]:
         # Without its authority a contradiction would lose its weight on the next check.
         **{key: str(issue[key])[:240] for key in CARRIED_KEYS if issue.get(key)},
     }
+
+
+def with_what_was_there(issues: list[dict[str, Any]], previous: dict[str, Any], draft: str) -> list[dict[str, Any]]:
+    """Findings about a sentence the last revision changed say what it was before, and what had been wrong with it.
+
+    A chapter went from 第十一回 to 第十回 because fifteen days did not come
+    out, and was to go back again because ten pages did not: whoever judged,
+    or mended, saw one side of it.  未时末 was put in for 酉时 so that the stick
+    of incense came out right, and the lamp for the night hung in broad day.
+    """
+    told = []
+    for issue in issues:
+        was = stood_here(previous["draft"], draft, _parse_ids(issue.get("evidence_ids", []))) if previous.get("draft") else ""
+        if not was:
+            told.append(issue)
+            continue
+        plain = "".join(was.split())
+        why = [
+            str(item.get("message", "")) for item in previous.get("issues", [])
+            if item.get("issue_id") != issue.get("issue_id") and any(
+                quote and (quote[:16] in plain or plain[:16] in quote) for quote in ("".join(str(text).split()) for text in item.get("quotes", []))
+            )
+        ]
+        told.append({**issue, "was": was[:200], "was_wrong": "；".join(why)[:240]})
+    return told
 
 
 def assign_issue_ids(issues: list[dict[str, Any]], start: int) -> int:
@@ -1489,7 +1514,9 @@ async def run_focused_critics(
             verified = None
             warnings.append(f"修订复核未完成，改为完整审计：{exc}")
         if verified is not None:
-            looked = await confirmed(merge_same(verified["issues"], _unit_ids(draft)), next_issue)
+            looked = await confirmed(
+                with_what_was_there(merge_same(verified["issues"], _unit_ids(draft)), plan["previous"], draft), next_issue,
+            )
             issues, next_issue = looked["kept"], looked["next_issue"]
             warnings.extend(looked["warnings"])
             hook_status = list(plan["previous"].get("hook_status", []))

@@ -33,11 +33,12 @@ from app.review.editorial_policy import (
     refinement_convergence,
 )
 from app.review.memory_settlement import _apply_director_memory
+from app.review.literary_review import review_chapter
 from app.review.next_chapter import told_the_old_way
-from app.llm.errors import planning_exception_detail
+from app.llm.errors import planning_exception_detail, recoverable_model_error
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
-from app.director.final_fixes import correct_passed_draft, correction_event
+from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event
 from app.review.audit_votes import voted_audit
 from app.story.chapter_contract import unfinished_items
 from app.story.standing_errors import note_standing_errors
@@ -46,6 +47,7 @@ from app.director.draft_choice import (
     average_audit_score,
     chapter_plan_brief,
     confirm_revision_audit,
+    corrected_from,
     keep_first_draft,
     retry_note,
     revision_is_better,
@@ -60,6 +62,18 @@ def _is_locked_text(chapter: dict[str, Any]) -> bool:
         chapter.get("authority_state") == "locked"
         and chapter.get("locked_content_hash") == stable_hash(content)
     )
+
+
+def _with_the_approval(chapter: dict[str, Any], draft: str, audit: dict[str, Any]) -> dict[str, Any]:
+    """An approved text, and the same text with a few sentences corrected, keeps what the first reading said of it.
+
+    One more reading is averaged in, it does not overrule the first.  Averaged
+    for the old text alone, 82 points beat a draft with 77 that had three of
+    its faults less, and both revisions of the chapter were thrown away.
+    """
+    if not _is_locked_text(chapter) or not corrected_from(str(chapter.get("content", "")).strip(), draft):
+        return audit
+    return average_audit_score(audit, _known_audit_score(chapter))
 
 
 def _has_fresh_provisional_memory(chapter: dict[str, Any]) -> bool:
@@ -86,18 +100,27 @@ def install(ctx: DirectorContext) -> None:
     _director_settle_hooks = ctx._director_settle_hooks
     _director_generate_prose = ctx._director_generate_prose
     _director_mend_chapter = ctx._director_mend_chapter
+    _director_tighten = ctx._director_tighten
     run_structured_completion = ctx.run_structured_completion
 
     async def _read_again(
-        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int, draft: str, attempt: int, target_chars: int
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int, draft: str, attempt: int, target_chars: int,
+        *, confirm: bool = False,
     ) -> dict[str, Any]:
-        """A chapter with a few sentences corrected, read for what those changed."""
+        """A chapter with a few sentences corrected, read for what those changed.
+
+        ``confirm`` reads the whole of it once more when it passes now and had not before.
+        """
         read_project = deepcopy(project)
         read_project.setdefault("settings", {})["target_words"] = target_chars
-        audit = await voted_audit(chapter_audit, ChapterActionRequest(
+        request = ChapterActionRequest(
             project=read_project, chapter_id=chapter["id"], draft=draft,
             instruction="AI 全自动精修：核对改过的几处。", config=_craft_overrides(task),
-        ), 1)
+        )
+        audit = await voted_audit(chapter_audit, request, 1)
+        if confirm:
+            audit = await confirm_revision_audit(chapter_audit, request, audit, int(task["config"]["quality_threshold"]))
+        audit = _with_the_approval(chapter, draft, audit)
         contract = scan_contracts(project, chapter, draft, index + 1)
         merge_contract_violations(audit, contract, "严格满足硬契约，同时保留原有情节事实。")
         return {"draft": draft, "audit": audit, "contract": contract, "attempt": attempt}
@@ -126,13 +149,76 @@ def install(ctx: DirectorContext) -> None:
             "warning",
         ) if found else task
 
+    async def _remember(
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int, audit: dict[str, Any], *, passed: bool
+    ) -> list[str]:
+        """The chapter's memory from its new text; provisional as long as it has not passed."""
+        try:
+            memory = await chapter_memory(ChapterActionRequest(
+                project=project, chapter_id=chapter["id"], draft=chapter["content"], instruction="AI 精修后的状态与长期记忆回灌",
+            ))
+            warnings = list(memory.get("warnings", [])) if isinstance(memory, dict) else []
+            _apply_director_memory(project, chapter, memory)
+            await _director_repair_memory(task, project, chapter)
+            # A chapter quarantined by the writing pass is now accepted
+            # and settled; without this it kept the "quarantined" label.
+            chapter["memory_status"] = "committed" if passed else "provisional"
+            if not passed:
+                chapter["settlement"]["provisional"] = True
+            _director_settle_hooks(task, project, chapter, index, chapter["content"], audit)
+            return warnings
+        except Exception as exc:  # noqa: BLE001 - the text stays; the next run remembers it
+            chapter["memory_status"] = "pending_rebuild" if passed else "provisional_pending"
+            warnings = [f"精修后的正文已保存，但记忆回灌待重试：{planning_exception_detail(exc)}"]
+            enqueue_repair(
+                project, chapter, {"category": "记忆回灌", "severity": "medium", "message": warnings[0]}, source="auto-refine",
+            )
+            return warnings
+
+    async def _review_again(project: dict[str, Any], chapter: dict[str, Any], config: dict[str, Any]) -> None:
+        """The editor's note on the new text: the planner of the next chapter is not shown what was said of words that are gone."""
+        if not craft_setting(project, "literary_review", config):
+            return
+        try:
+            chapter["literary_review"] = await review_chapter(chapter, project.get("settings", {}), run_structured_completion)
+        except Exception as exc:  # noqa: BLE001 - an opinion is optional
+            if not recoverable_model_error(exc):
+                raise
+
+    async def _take_the_better_text(
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int, draft: str,
+        audit: dict[str, Any], contract: dict[str, Any], reasons: list[str], attempts: int,
+    ) -> list[str]:
+        """The best draft of a chapter that still does not pass, in the state of a written one that did not.
+
+        67 points went to 78 and the chapter was put back to 67: the incense
+        burned for nine quarters again, and every chapter after it read that.
+        """
+        known = _known_audit_score(chapter) or 0
+        keep_first_draft(chapter, str(chapter.get("content", "")), known, draft, int(audit.get("score", 0) or 0))
+        chapter["content"] = draft
+        note_standing_errors(chapter, accepted_contradictions(audit))
+        chapter["authority_state"] = "reviewed"
+        warnings = await _remember(task, project, chapter, index, audit, passed=False)
+        record = {
+            "status": "quality_debt", "last_run_at": utc_now(), "model": str(project.get("settings", {}).get("model", "")),
+            "audit_score": int(audit.get("score", 0) or 0), "audit_verdict": str(audit.get("verdict", "revise")),
+            "revision_attempts": attempts, "issues": _audit_issues(audit), "warnings": warnings,
+            "authority_state": "reviewed", "contract_scan": contract, "failure_reasons": reasons, "refined_by_ai": True,
+        }
+        chapter["execution"] = record
+        chapter["run_history"] = [*chapter.get("run_history", []), deepcopy(record)][-10:]
+        return warnings
+
     async def _run_auto_refinement(
         task: dict[str, Any], project: dict[str, Any]
     ) -> None:
-        """Audit and revise existing chapters without replacing failed candidates.
+        """Audit and revise existing chapters; whatever got better is kept, passed or not.
 
         A chapter that passes is corrected all the same, line by line: the
         faults worth a few points are most of what its reader stumbles over.
+        One that does not pass goes on from its best draft in the same way,
+        and is put back only when nothing about it got better.
         """
         config = task["config"]
         targets = [str(item) for item in task.get("refinement_targets", []) if str(item)]
@@ -213,10 +299,7 @@ def install(ctx: DirectorContext) -> None:
                         await voted_audit(chapter_audit, audit_request, votes),
                         int(config["quality_threshold"]),
                     )
-                    if draft == original and _is_locked_text(chapter):
-                        # The same words were already approved once: one more
-                        # reading is averaged in, it does not overrule the first.
-                        audit = average_audit_score(audit, _known_audit_score(chapter))
+                    audit = _with_the_approval(chapter, draft, audit)
                     _director_after_audit(task, audit, project, chapter_id)
                     contract_result = scan_contracts(project, chapter, draft, chapter_index + 1)
                     merge_contract_violations(
@@ -383,18 +466,31 @@ def install(ctx: DirectorContext) -> None:
                 passed = _refinement_candidate_passes(
                     audit, contract_result, int(config["quality_threshold"])
                 )
-                if passed:
-                    best, corrected, left = await correct_passed_draft(
-                        {"draft": draft, "audit": audit, "contract": contract_result, "attempt": best_attempt},
-                        int(config["quality_threshold"]),
-                        mend=lambda text, found: _director_mend_chapter(project, chapter, text, found),
-                        read=lambda text: _read_again(
-                            task, project, chapter, chapter_index, text, best_attempt, target_chars
+                if passed or not needs_new_text(audit):
+                    revised, refused, sound = {"draft": draft, "audit": audit, "contract": contract_result, "attempt": best_attempt}, spoiled, passed
+                    in_place = {
+                        # Whoever goes on from the draft of the last revision is told what that one broke.
+                        "mend": lambda text, found: _director_mend_chapter(
+                            project, chapter, text, found, refused if text == revised["draft"] else None
                         ),
-                    )
-                    draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
-                    if corrected or left:
+                        "read": lambda text: _read_again(
+                            task, project, chapter, chapter_index, text, best_attempt, target_chars, confirm=not passed
+                        ),
+                    }
+                    best, corrected, left = await correct_in_place(revised, int(config["quality_threshold"]), **in_place)
+                    if sound and (corrected or left):
                         task = _save_director_task(task, *correction_event(chapter_index + 1, corrected, left))
+                    elif not sound and best is not revised:
+                        passed = _refinement_candidate_passes(best["audit"], best["contract"], int(config["quality_threshold"]))
+                        task = _save_director_task(task, *step_event(chapter_index + 1, revised, best, passed))
+                    if passed:
+                        best, cuts = await tightened_draft(
+                            best, int(config["quality_threshold"]), **in_place,
+                            tighten=lambda text: _director_tighten(project, chapter, text, target_chars, config),
+                        )
+                        if cuts:
+                            task = _save_director_task(task, *tightened_event(chapter_index + 1, cuts))
+                    draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
                 gate_failures = _director_candidate_gate_failures(draft, target_chars)
                 if passed and not gate_failures:
                     if str(audit.get("verdict", "")) != "pass":
@@ -420,29 +516,9 @@ def install(ctx: DirectorContext) -> None:
                         chapter["settlement"].pop("provisional")
                         chapter["memory_status"] = "committed"
                     elif changed or str(chapter.get("memory_status", "")) != "committed":
-                        try:
-                            memory = await chapter_memory(
-                                ChapterActionRequest(
-                                    project=project, chapter_id=chapter_id,
-                                    draft=draft, instruction="AI 精修通过后的状态与长期记忆回灌",
-                                )
-                            )
-                            memory_warnings = list(memory.get("warnings", [])) if isinstance(memory, dict) else []
-                            _apply_director_memory(project, chapter, memory)
-                            await _director_repair_memory(task, project, chapter)
-                            # A chapter quarantined by the writing pass is now accepted
-                            # and settled; without this it kept the "quarantined" label.
-                            chapter["memory_status"] = "committed"
-                            _director_settle_hooks(task, project, chapter, chapter_index, draft, audit)
-                        except Exception as exc:
-                            chapter["memory_status"] = "pending_rebuild"
-                            memory_warnings = [f"精修正文已锁定，但记忆回灌待重试：{planning_exception_detail(exc)}"]
-                            enqueue_repair(
-                                project, chapter,
-                                {"category": "记忆回灌", "severity": "medium", "message": memory_warnings[0]},
-                                source="auto-refine",
-                            )
+                        memory_warnings = await _remember(task, project, chapter, chapter_index, audit, passed=True)
                     if changed:
+                        await _review_again(project, chapter, config)
                         task = await _look_at_the_next(task, project, chapter_index, original, targets[position + 1:])
                     _remove_quality_debt(task, chapter_id)
                     run_record = {
@@ -487,18 +563,21 @@ def install(ctx: DirectorContext) -> None:
                         task.setdefault("quality_debts", []).append(debt)
                     for issue in issues:
                         enqueue_repair(project, chapter, issue, source="auto-refine")
-                    task["last_rejected_candidate"] = {
-                        **debt, "draft": draft[:30000], "rejected_at": utc_now(),
-                    }
-                    task.setdefault("refinement_candidates", {})[chapter_id] = {
-                        **debt, "draft": draft[:30000], "saved_at": utc_now(),
-                    }
+                    if draft.strip() != original and not gate_failures:
+                        # Fewer faults than before, though not few enough: the book goes on from the better text.
+                        warnings = await _take_the_better_text(
+                            task, project, chapter, chapter_index, draft.strip(), audit, contract_result, reasons, used_attempts
+                        )
+                        await _review_again(project, chapter, config)
+                        task = await _look_at_the_next(task, project, chapter_index, original, targets[position + 1:])
+                        outcome = f"精修后还没有过线，改好的几处已经留在正文里（原稿在历史版本里）{'；' + warnings[0] if warnings else ''}。原因："
+                    else:
+                        task["last_rejected_candidate"] = {**debt, "draft": draft[:30000], "rejected_at": utc_now()}
+                        task.setdefault("refinement_candidates", {})[chapter_id] = {**debt, "draft": draft[:30000], "saved_at": utc_now()}
+                        outcome = "自动精修后仍未通过，原正文保持不变。原因："
                     project = store.save(project["id"], project, reason=f"auto-refine-chapter-{chapter_index + 1}-review")
                     task = _save_director_task(
-                        task,
-                        f"《{chapter.get('title', '')}》自动精修后仍未通过，原正文保持不变。原因："
-                        + failure_summary(reasons),
-                        "warning",
+                        task, f"《{chapter.get('title', '')}》{outcome}{failure_summary(reasons)}", "warning",
                     )
                 task.setdefault("refinement_results", []).append(
                     {

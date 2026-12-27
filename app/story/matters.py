@@ -207,6 +207,22 @@ def _day_of(item: dict[str, Any], today: str) -> tuple[int, int]:
     return days - left, days
 
 
+def _stretch_text(item: dict[str, Any], today: str) -> str:
+    """Where a stretch with a number stands, counted both ways.
+
+    他测了十一回，还差五天: the first evening, before anything was settled, was
+    in the one number and not in the other.  Three readings of that chapter
+    each asked for another figure, and every one of them was right.
+    """
+    day, days = _day_of(item, today)
+    if not day:
+        return ""
+    text = f"一共 {days} 天，今天是第 {day} 天，" + (f"做完今天还差 {days - day} 天" if days > day else "做完今天就满了")
+    if days_between(item.get("set_date"), str(item.get("due", "") or "")) != days:
+        return text
+    return text + f"（从定下的第二天数起；定下那天要是也做过一回，连它数今天是第 {day + 1} 回，两种数法不要混在一句里）"
+
+
 def _due_text(due: str, today: str, seen: str = "") -> str:
     """``seen`` is the day the matter was last on the page: a day nobody has written to its end needs a word."""
     gap = days_between(today, due) if due else None
@@ -283,10 +299,10 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
             passed >= SKIPPED and (count or _EACH.search(what)) and not tired(what, seen)
             and any(name in str(item.get("who", "") or "") for name in who)
         ):
-            day, days = _day_of(item, today)
+            stretch = _stretch_text(item, today)
             lines.append(
                 f"{what}：上一次写到是{seen}"
-                + (f"（第 {count}），照每天都做，今天是第 {count + passed}" if count else f"，一共 {days} 天，今天是第 {day} 天" if day else "")
+                + (f"（第 {count}），照每天都做，今天是第 {count + passed}" if count else f"，{stretch}" if stretch else "")
                 + "；中间几天照做了还是断了，今天做到哪一步，写明白"
             )
     return list(dict.fromkeys(lines))[:MAX_UNSAID]
@@ -301,8 +317,7 @@ def matter_line(item: dict[str, Any], today: str) -> str:
     people = "，".join(part for part in (f"{who}来办" if who else "", f"{to}在等" if to and to != who else "") if part)
     parts = [f"{item.get('what')}（{where}{'；' + people if people else ''}）"]
     if due := _due_text(str(item.get("due", "") or ""), today, str(item.get("date", "") or "")):
-        day, days = _day_of(item, today)
-        parts.append(due + (f"，一共 {days} 天，今天是第 {day} 天" if day else ""))
+        parts.append("，".join(part for part in (due, _stretch_text(item, today)) if part))
     if item.get("progress"):
         parts.append(f"到第{item.get('chapter_number')}章：{item['progress']}")
     if counted := _count_text(item, today) or _daily_text(item, today):

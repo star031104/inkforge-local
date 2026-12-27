@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.director.final_fixes import correct_passed_draft, correction_event
+from app.director.final_fixes import correct_in_place, correction_event
 from app.director.prose import scene_instruction
 from app.review.chapter_edits import ChapterEdit
 from app.planning.plan_facts import (
@@ -535,7 +535,7 @@ def test_corrected_draft_counts_only_when_it_is_better(after, expected):
     async def read(text):
         return {"draft": text, "audit": after, "contract": {"passed": True}}
 
-    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 80, mend=mend, read=read))
+    chosen, corrected, left = asyncio.run(correct_in_place(best, 80, mend=mend, read=read))
     assert chosen["draft"] == expected
     text, level = correction_event(3, corrected, left)
     assert ("又改好了 1 处" in text and level == "success") if expected == "新稿" else (not corrected and level == "warning")
@@ -546,7 +546,7 @@ def test_clean_chapter_costs_no_extra_call():
         raise AssertionError("no call expected")
 
     best = {"draft": "稿", "audit": _audit(), "contract": {"passed": True}}
-    assert asyncio.run(correct_passed_draft(best, 80, mend=never, read=never)) == (best, [], [])
+    assert asyncio.run(correct_in_place(best, 80, mend=never, read=never)) == (best, [], [])
 
 
 # -- worn gestures ----------------------------------------------------------

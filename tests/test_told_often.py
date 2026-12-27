@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from app.director.final_fixes import correct_passed_draft, correction_event
+from app.director.final_fixes import correct_in_place, correction_event
 from app.director.prose import already_told, scene_instruction
 from app.review.chapter_edits import ChapterEdit, findings_to_mend, needs_new_text
 from app.review.local_quality import local_quality_check
@@ -82,6 +82,6 @@ def test_a_chapter_that_passed_is_mended_once_and_read_again(better):
     async def read(text):
         return candidate(text)
 
-    chosen, corrected, left = asyncio.run(correct_passed_draft(candidate(ROUND), 85, mend=mend, read=read))
+    chosen, corrected, left = asyncio.run(correct_in_place(candidate(ROUND), 85, mend=mend, read=read))
     assert (chosen["draft"] == PLAIN) is better and bool(corrected) is better and bool(left) is not better
     assert "来回说" in correction_event(5, corrected, left)[0]

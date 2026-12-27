@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.director.draft_choice import what_went_wrong
-from app.director.final_fixes import _in_both, correct_passed_draft
+from app.director.final_fixes import _in_both, correct_in_place
 from app.review import focused_critics
 from app.review.chapter_edits import (
     MAX_FINDINGS,
@@ -278,7 +278,7 @@ def test_an_unwritten_task_of_a_passed_chapter_is_added(status, kept):
     async def read(text):
         return {**_passed(contract_report=[{**task, "status": status}]), "draft": text}
 
-    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 85, mend=mend, read=read))
+    chosen, corrected, left = asyncio.run(correct_in_place(best, 85, mend=mend, read=read))
     assert ("老梁" in chosen["draft"]) is kept and bool(corrected) is kept and bool(left) is not kept
 
 
@@ -297,7 +297,7 @@ def _correct(best: dict, *readings: dict) -> tuple[dict, list, list, int]:
         read_so_far.append(text)
         return {**readings[len(read_so_far) - 1], "draft": text}
 
-    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 85, mend=mend, read=read))
+    chosen, corrected, left = asyncio.run(correct_in_place(best, 85, mend=mend, read=read))
     return chosen, corrected, left, len(read_so_far)
 
 
@@ -335,7 +335,7 @@ def _corrected_and_read(broken, *, again=None):
         read_so_far.append(text)
         return {**_with(*broken(text)), "draft": text}
 
-    return right, asked, read_so_far, asyncio.run(correct_passed_draft(_with(_slip("a"), _slip("b")), 85, mend=mend, read=read))
+    return right, asked, read_so_far, asyncio.run(correct_in_place(_with(_slip("a"), _slip("b")), 85, mend=mend, read=read))
 
 
 def test_the_place_a_correction_broke_goes_back_alone():
@@ -376,7 +376,7 @@ def test_what_an_untouched_line_gets_wrong_is_no_ground_to_lose_the_other_correc
         seen.append(text)
         return {**_with(changed if "十六日" in text else count), "draft": text}
 
-    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 85, mend=mend, read=read))
+    chosen, corrected, left = asyncio.run(correct_in_place(best, 85, mend=mend, read=read))
     assert chosen["draft"] == second and seen[:2] == [first, second]
     assert len(corrected) == 2 and [item["issue_id"] for item in left] == ["I10"], "still named, and nothing else is lost over it"
     assert _in_both(best, {**_with(count), "draft": second}, count)

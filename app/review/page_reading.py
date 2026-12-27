@@ -115,6 +115,12 @@ def changes(old: str, new: str) -> list[Change]:
     ]
 
 
+def stood_here(old: str, new: str, ids: Iterable[str]) -> str:
+    """What stood in ``old`` where a revision put the sentences ``ids``; empty for sentences it left alone."""
+    wanted = set(ids)
+    return "……".join(change.before[:CHANGE_CHARS] for change in changes(old, new) if change.before and wanted & set(change.ids))
+
+
 def _one_by_one(
     before: list[tuple[str, int, str]], now: list[tuple[str, int, str]], made: list[tuple[int, int, int, int]],
 ) -> list[tuple[int, int, int, int]]:

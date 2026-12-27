@@ -58,6 +58,7 @@ from app.llm.budget import estimate_tokens
 from app.story.epistemics import render_epistemic_context
 from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.llm.structured_output import thinking_room, with_space_to_think
+from app.llm.together import is_roomy
 from app.writing.antislop import apply_antislop, prose_stream_options
 from app.writing.candidate_selection import candidate_count_for, select_best_candidate
 from app.writing.craft_settings import craft_setting
@@ -68,13 +69,16 @@ from app.review.chapter_edits import ChapterEdit, edit_chapter
 from app.story.chapter_contract import build_contract, plan_itself, render_contract
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
-from app.llm.errors import bounded_excerpt, planning_exception_detail
+from app.review.tightening import Tighter, tighten
+from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.writing.prose_recovery import receive_prose
 from app.writing.worn_words import silences_so_far
 from app.director.context import DirectorContext
 
 # No scene of a hundred reasoned for more than 6000; one that has lost itself is noticed after a minute, not after three.
 PROSE_THINKING_TOKENS = 12000
+# A chapter keeps this part of the length it was asked for, however much of it is said twice.
+SHORTEST = 0.85
 
 
 def _planned_scenes(chapter: dict[str, Any]) -> list[dict[str, str]]:
@@ -963,6 +967,25 @@ def install(ctx: DirectorContext) -> None:
             contract=render_contract(chapter), spoiled=spoiled,
         )
 
+    async def _director_tighten(
+        project: dict[str, Any], chapter: dict[str, Any], draft: str, target_chars: int, config: dict[str, Any] | None = None
+    ) -> Tighter:
+        """A sound chapter without what it says twice, or as it is when nobody wants that or it fails."""
+        settings = project.get("settings", {})
+        if not craft_setting(project, "tighten", config) or not is_roomy(settings) or (
+            craft_setting(project, "critic_budget", config) == "light"
+        ):
+            return Tighter(draft)
+        try:
+            return await tighten(
+                str(chapter.get("title", "")), draft, settings=settings, completion=run_structured_completion,
+                contract=render_contract(chapter), least=int(SHORTEST * target_chars),
+            )
+        except Exception as exc:  # noqa: BLE001 - the chapter passes without it
+            if not recoverable_model_error(exc):
+                raise
+            return Tighter(draft)
+
     ctx.register(
         _director_generate_prose_raw,
         _chapter_rehearsal,
@@ -970,4 +993,5 @@ def install(ctx: DirectorContext) -> None:
         _director_generate_prose,
         _director_initial_draft,
         _director_mend_chapter,
+        _director_tighten,
     )

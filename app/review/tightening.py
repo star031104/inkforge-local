@@ -1,0 +1,244 @@
+"""Cut what a finished chapter tells twice, or explains when it has just been seen.
+
+Nothing in the audit asks for less: a memory told again in the last scene, a
+page read out a second time, the sentence of the narrator that says what the
+man at the desk has just shown by closing the book.  All of it is true, so all
+of it passed, and the reader turns the page a little faster.
+
+The first way that was tried let the author write the weakest places anew.
+Of eleven passages a blind reader had preferred, four put something in that
+was not so: the lead scratched the sum he must hide into the mud before the
+whole village.  What was better was nearly always what was gone.  So here an
+editor may only strike out.  The program holds him to the words that are
+there, a second reader sees both wordings with what stands around them, in
+turned order, and a cut stays only when he prefers it both times.
+
+Of the first thirty-three cuts four were wrong.  三千民夫和满城百姓都上塘 had
+been said before, thirty paragraphs up, and it was the danger; 孟川往上走 was a
+step like any other, and without it the boy who sat on the stairs stood at the
+top.  The second reader had found nothing against any of them.  Now he first
+names what the longer wording says that the shorter one does not, and reads
+across the seam, before he may choose.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from functools import partial
+from typing import Any
+
+from app.llm.errors import recoverable_model_error
+from app.llm.json_schemas import object_schema
+from app.llm.structured_output import CHECK
+from app.llm.together import all_answers
+from app.review.chapter_edits import _splice, apply_edits
+from app.story.evidence import number_draft, split_draft_units
+
+Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
+
+MOST = 6
+# So much of the chapter may go in one pass.
+SHARE = 0.12
+# A seam may need a few words that were not there: this many, or this part of what is left.
+SEAM, SEAM_SHARE = 5, 0.06
+# So many sentences on either side of a place are shown with it.
+BESIDE = 2
+# Less than this is a matter of taste.
+WORTH = 6
+_SIGNS = re.compile(r"\W+")
+
+_TEXT = {"type": "string"}
+CUTS_SCHEMA = object_schema({
+    "cuts": {"type": "array", "items": object_schema(
+        {"from": _TEXT, "to": _TEXT, "why": _TEXT, "text": _TEXT}, ["from", "to", "why", "text"],
+    )},
+}, ["cuts"])
+CHOICE_SCHEMA = object_schema({
+    "places": {"type": "array", "items": object_schema(
+        {"n": {"type": "integer"}, "lost": _TEXT, "seam": _TEXT, "better": {"type": "string", "enum": ["A", "B", "一样"]}},
+        ["n", "lost", "seam", "better"],
+    )},
+}, ["places"])
+
+CUT_SYSTEM = f"""你是长篇小说的责任编辑，手里只有一支删字的笔。这一章的事实已经有人核过，你不查错，不改写，不添东西，只把删掉以后更有劲的地方删掉。
+从头读到尾，找这几种：
+1. 讲了两遍的。同一段旧事、同一个道理、同一道算式、同一样东西的样子，这一章前面已经讲过，后面又讲一遍。头一回留着，后一回删到只剩一个提头，或者整句删掉。
+2. 替读者说破的。动作和对话已经让人看明白了，旁白又解释一句这是什么意思、他图的是什么。
+3. 挨着的几句是一个意思，或者几个动作是一类（看一眼、停一停、摸一摸），留最准的那一个。
+4. 两个人把彼此都知道的事说给对方听，只是为了让读者听见。
+5. 一场戏开头和收尾的空镜头：天色、风、站着、看着，没有事，也没有引出事。
+不能删的：
+- 头一回出现的时辰、日子、数目、名字、规矩、去处，东西在谁手里，谁知道了什么；
+- 有多险、人物押上了什么、办不成会怎样。隔得远了，到要紧处再提一遍，不算重复；
+- 有人动身、上去、下来、走开、走到跟前，把东西递出去、收起来：删了，人和东西就到不了下一句写的地方；
+- 答话。问的可以是人，也可以是人物心里刚起的疑问；
+- 后文有人回答、有人照着做、又提起来的话和东西。动手以前往后读到底，看有没有哪一句接着它说；
+- 看着没有用、往后的章可能用到的东西；
+- 要紧的一刻前后的停顿，各人说话的口气，一个人对另一个人的心意，全章最有劲的话。
+删完把前一句和后一句连起来读：后一句的“他、她、这、那、可、也”靠删掉的那句才知道指谁、转的是什么，就用原来的字把它留住；后一句离了它就没有来处的，连后一句一起圈进来删。接不上就不删。
+每一处写清楚：
+- from、to：动到的头一句和末一句的编号，圈得越小越好，各处不重叠；
+- why：为什么可以删，讲过两遍的写明头一回在哪一句，30字以内；
+- text：删完以后这几句剩下的文字。只许用原来的字，次序不变，接不上的地方至多添改三五个字；整处都删就写空字符串。剩下的话要自己说得通：谁说的、说的是什么，读者一看就知道。
+最多 {MOST} 处，合起来不超过全章的一成。没有可删的就返回空数组，不为删而删。
+只返回 JSON：{{"cuts":[{{"from":"P3-S2","to":"P3-S4","why":"","text":""}}]}}"""
+
+CHOOSE_SYSTEM = """你是严格的小说主编。一章小说里有几处，每一处有两种写法，多半一长一短，都带着前后各一两句，看得见接缝。谁排在前面是随手定的，和好坏没有关系。先把全章读一遍，再一处一处比。每一处先写两条，再定：
+- lost：长的比短的多说了哪一件事。谁动了身、到了哪里，东西到了谁手里，头一回出现的去处和东西，有多险、办不成会怎样，答的是哪一句问话或哪一个疑问，谁对谁的心意，都算。同一件事就在近处写过的不算，写出是哪一句。真的什么都没有多说，写“没有”。
+- seam：把短的那一种照字面从前一句读到后一句。“他、她、这、那、可、也”指的是谁、转的是什么？人是怎么到那里的？话是谁说的？都清楚写“通”，不清楚写明断在哪里。
+- better：长的多说了一件事，或者短的断了，就是长的好。多出来的只是把说过的再说一遍、把看明白了的再解释一遍、没有事的空镜头，就是短的好。分不出高下写“一样”。
+只输出 JSON，每一处一条：{"places":[{"n":1,"lost":"40字以内","seam":"20字以内","better":"A 或 B 或 一样"}]}"""
+
+
+@dataclass
+class Tighter:
+    """The chapter with the cuts put in that were preferred, and what became of the others."""
+
+    draft: str
+    kept: list[dict[str, Any]] = field(default_factory=list)
+    refused: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.kept)
+
+
+def _size(text: str) -> int:
+    return len("".join(text.split()))
+
+
+def _added(old: str, new: str) -> int:
+    """How many characters of ``new`` do not stand in ``old`` in the same order."""
+    before, now = _SIGNS.sub("", old), _SIGNS.sub("", new)
+    return len(now) - sum(block.size for block in SequenceMatcher(None, before, now, autojunk=False).get_matching_blocks())
+
+
+def _wrong(old: str, new: str) -> str:
+    """Why a cut is none, or an empty string."""
+    if _added(old, new) > max(SEAM, int(SEAM_SHARE * _size(new))):
+        return "添了原来没有的话，只许删，不许改写"
+    if _size(old) - _size(new) < WORTH:
+        return "几乎没有删掉什么，不用写"
+    return ""
+
+
+def _brief(title: str, contract: str) -> str:
+    return f"【章节】{title}" + (f"\n\n【这一章要做到的事，不能删没】\n{contract.strip()[:2400]}" if contract.strip() else "")
+
+
+async def marked_cuts(
+    title: str, draft: str, *, settings: dict[str, Any], completion: Completion, contract: str = "", least: int = 0,
+) -> list[dict[str, Any]]:
+    """What the editor strikes out, as spans of the draft with what is left of them, in the order of the text."""
+    outcome: list[list[dict[str, Any]]] = []
+
+    def validate(result: dict[str, Any]) -> None:
+        cuts = [item for item in result.get("cuts") or [] if isinstance(item, dict)] if isinstance(result.get("cuts"), list) else None
+        if cuts is None:
+            raise ValueError("字段 cuts 必须是数组")
+        _text, rows, problems = apply_edits(draft, [{**item, "n": number} for number, item in enumerate(cuts, start=1)])
+        sound, room = [], min(int(SHARE * _size(draft)), _size(draft) - least)
+        for row in rows:
+            old = draft[row["start"]:row["end"]]
+            if wrong := _wrong(old, row["text"]):
+                problems.append(f"{row['name']}：{wrong}")
+                continue
+            gone = _size(old) - _size(row["text"])
+            if gone <= room:
+                room -= gone
+                sound.append({**row, "old": old, "why": " ".join(str(cuts[row["n"][0] - 1].get("why", "")).split())[:60]})
+        outcome.append(sound[:MOST])
+        if problems and len(outcome) == 1:
+            raise ValueError("；".join(problems[:4]))
+
+    try:
+        await completion(
+            settings,
+            [
+                {"role": "system", "content": CUT_SYSTEM},
+                {"role": "user", "content": f"{_brief(title, contract)}\n\n【正文（方括号里是编号，不属于正文）】\n{number_draft(draft)}"},
+            ],
+            temperature=0.3, max_tokens=2400, timeout_seconds=240, workload="critic", schema=CUTS_SCHEMA, validate=validate, think=CHECK,
+        )
+    except Exception as exc:  # noqa: BLE001 - the chapter is good enough without it
+        if not recoverable_model_error(exc):
+            raise
+    return max(reversed(outcome), key=len, default=[])
+
+
+def _with_gaps(draft: str, rows: list[dict[str, Any]]) -> str:
+    text, position = "", 0
+    for number, row in enumerate(rows, start=1):
+        text += draft[position:row["start"]] + f"\n【第 {number} 处】\n"
+        position = row["end"]
+    return text + draft[position:]
+
+
+def _both_ways(draft: str, rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """The old and the new wording of every place, with the sentences next to it."""
+    units = split_draft_units(draft)
+
+    def around(first: int, last: int) -> tuple[int, int]:
+        _id, start, _sentence = units[max(0, first - BESIDE)]
+        _id, end, sentence = units[min(len(units) - 1, last + BESIDE)]
+        return start, end + len(sentence)
+
+    ways = []
+    for row in rows:
+        start, end = around(row["first"], row["last"])
+        before, after = draft[start:row["start"]], draft[row["end"]:end]
+        shorter = before + row["text"] + after if row["text"].strip() or not before.endswith("\n") else before + after.lstrip("\n")
+        ways.append((draft[start:end].strip(), shorter.strip()))
+    return ways
+
+
+async def preferred(
+    title: str, draft: str, rows: list[dict[str, Any]], *, settings: dict[str, Any], completion: Completion,
+) -> tuple[set[int], list[str]]:
+    """``(places whose new wording was preferred both times, what was said against the others)``, counted from 0."""
+    head = f"【章节】{title}\n\n【全章，要比的几处空着】\n{_with_gaps(draft, rows)}"
+    both = _both_ways(draft, rows)
+
+    async def ask(turn: int) -> tuple[dict[str, Any], list[str]]:
+        pairs = []
+        for number, ways in enumerate(both):
+            first, second = ways if (number + turn) % 2 == 0 else reversed(ways)
+            pairs.append(f"【第 {number + 1} 处】\nA：\n{first}\n\nB：\n{second}")
+        return await completion(
+            settings,
+            [{"role": "system", "content": CHOOSE_SYSTEM}, {"role": "user", "content": head + "\n\n" + "\n\n".join(pairs)}],
+            temperature=0.1, max_tokens=1600, timeout_seconds=240, workload="critic", schema=CHOICE_SCHEMA, think=CHECK,
+        )
+
+    wins, said = [0] * len(rows), [""] * len(rows)
+    for turn, (result, _warnings) in enumerate(await all_answers(settings, [partial(ask, turn) for turn in (0, 1)])):
+        for item in result.get("places", []) if isinstance(result.get("places"), list) else []:
+            number = item.get("n") if isinstance(item, dict) else None
+            if not isinstance(number, int) or not 0 < number <= len(rows):
+                continue
+            holds = str(item.get("seam", "") or "通").strip().startswith("通")
+            if holds and str(item.get("better", "")).strip().upper() == ("B" if (number - 1 + turn) % 2 == 0 else "A"):
+                wins[number - 1] += 1
+            else:
+                said[number - 1] = said[number - 1] or " ".join(str(item.get("lost" if holds else "seam", "")).split())[:80]
+    return {number for number, count in enumerate(wins) if count == 2}, said
+
+
+async def tighten(
+    title: str, draft: str, *, settings: dict[str, Any], completion: Completion, contract: str = "", least: int = 0,
+) -> Tighter:
+    """The chapter without what it says twice, as far as a blind reader prefers it so; never shorter than ``least`` characters."""
+    rows = await marked_cuts(title, draft, settings=settings, completion=completion, contract=contract, least=least)
+    if not rows:
+        return Tighter(draft)
+    wins, said = await preferred(title, draft, rows, settings=settings, completion=completion)
+    told = [{"why": row["why"], "old": row["old"], "new": row["text"], "against": note} for row, note in zip(rows, said, strict=True)]
+    refused = [row for number, row in enumerate(told) if number not in wins]
+    if not wins:
+        return Tighter(draft, refused=refused)
+    text, _placed = _splice(draft, [row for number, row in enumerate(rows) if number in wins])
+    gap = "\n\n" if re.search(r"\n[ \t　]*\n", draft) else "\n"
+    text = re.sub(rf"[ \t　]*\n(?:[ \t　]*\n){{{len(gap)},}}", gap, text).strip()
+    return Tighter(text, [row for number, row in enumerate(told) if number in wins], refused)

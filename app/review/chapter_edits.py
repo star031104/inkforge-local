@@ -169,6 +169,7 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
             "category": str(item.get("category") or "问题"), "message": str(item.get("message", "")).strip(),
             "suggestion": str(item.get("suggestion", "") or "").strip(),
             "authority": str(item.get("authority_evidence", "") or "").strip(),
+            "was": str(item.get("was", "") or ""), "was_wrong": str(item.get("was_wrong", "") or ""),
             "ids": places_of(draft, units, item),
         }
         for own, item in _rows(audit) if _worth_mending(own, item)
@@ -187,6 +188,9 @@ def _describe(number: int, row: dict[str, Any]) -> str:
         f"   以此为准：{row['authority'][:240]}" if row["authority"] else "",
         f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
         f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
+        f"   这一处上一轮刚改过，原来写的是“{row['was']}”"
+        + (f"，当时的毛病是：{row['was_wrong']}" if row["was_wrong"] else "")
+        + "。改回去，那个毛病就又回来了。两头一起看，换一种两边都对得上的写法，牵连到的别处一起改。" if row.get("was") else "",
     ) if part)
 
 

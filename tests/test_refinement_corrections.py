@@ -9,6 +9,7 @@ from app.director import refinement
 from app.director.context import DirectorContext
 from app.review.chapter_edits import ChapterEdit
 from app.review.next_chapter import CATEGORY
+from app.review.tightening import Tighter
 from app.storage.project_store import ProjectStore
 
 TEXT = "他把白灯挂上桅杆，潮还在涨。\n\n" + "\n\n".join(f"第{number}级台阶上有水，他扶着墙慢慢往下走。" for number in range(9))
@@ -20,7 +21,7 @@ WRONG = {
 
 
 def _refine(
-    tmp_path, *, score: int, later: str = "", corrected: str = RIGHT, both: bool = False, reader=None,
+    tmp_path, *, score: int, later: str = "", corrected: str = RIGHT, both: bool = False, reader=None, cut=None,
 ) -> tuple[dict, list[str], list[str]]:
     """``(the book, what was said, the drafts that were read)`` after a refinement of the first of two chapters, or of both."""
     store = ProjectStore(tmp_path / "refine.db")
@@ -43,12 +44,16 @@ def _refine(
 
     async def audit(request):
         read.append(request.draft)
-        found = [dict(WRONG)] if "白灯" in request.draft else []
+        lines = [f"P{number}-S1" for number, line in enumerate(request.draft.split("\n\n"), start=1) if "白灯" in line]
+        found = [{**WRONG, "evidence": [{"id": lines[0], "quote": "白灯"}]}] if lines else []
         return {"score": score if found else 100, "verdict": "pass", "issues": found, "local_checks": {"issues": []}, "audit_mode": "full"}
 
     async def mend(_project, _chapter, text, found, *_spoiled):
         assert [item["issue_id"] for item in found["issues"]] == ["lamp"]
         return ChapterEdit(corrected if text == TEXT else text, int(text == TEXT and corrected != TEXT))
+
+    async def tighten(_project, _chapter, text, _target, _config):
+        return cut(text) if cut else Tighter(text)
 
     async def memory(request):
         return {"summary": f"他挂上了{'红' if '红灯' in request.draft else '白'}灯", "warnings": []}
@@ -68,6 +73,7 @@ def _refine(
         _director_candidate_gate_failures=lambda *_args: [], _save_director_task=note, _quality_debt_index=lambda *_args: -1,
         _remove_quality_debt=lambda *_args: False, _director_repair_memory=nothing, _director_after_audit=lambda *_args: "",
         _director_settle_hooks=lambda *_args: None, _director_generate_prose=None, _director_mend_chapter=mend,
+        _director_tighten=tighten,
     ))
     asyncio.run(ctx._run_auto_refinement(task, project))
     return store.get(project["id"]), said, read
@@ -144,3 +150,30 @@ def test_a_reader_who_does_not_answer_costs_nothing(tmp_path):
 
     book, _said, _read = _refine(tmp_path, score=92, later=NEXT, reader=reader)
     assert book["chapters"][0]["content"] == RIGHT and not [item for item in book["repair_queue"] if item["chapter_id"] == "c2"]
+
+
+def test_what_is_said_twice_goes_when_the_chapter_is_right(tmp_path):
+    """The lamp is right first; the cut is made in the right text, read, and remembered."""
+    old = "\n\n第3级台阶上有水，他扶着墙慢慢往下走。"
+
+    def cut(text):
+        assert "红灯" in text
+        return Tighter(text.replace(old, ""), [{"why": "每一级都一样", "old": old.strip(), "new": "", "against": ""}])
+
+    book, said, read = _refine(tmp_path, score=92, cut=cut)
+    assert book["chapters"][0]["content"] == RIGHT.replace(old, "") == read[-1]
+    assert any("第 1 章删去 1 处讲了两遍或替读者说破的话，共 19 字（每一级都一样）" in line for line in said)
+
+
+def test_a_cut_that_breaks_something_is_put_back(tmp_path):
+    """Without the lantern in it, one sentence speaks of the wrong lamp; the other cut stays."""
+    lamp, wet = "第3级台阶上有水，他扶着墙慢慢往下走。", "第6级台阶上有水，他扶着墙慢慢往下走。"
+
+    def cut(text):
+        return Tighter(text.replace(lamp, "白灯照着第3级。").replace(wet, "第6级台阶上有水。"), [
+            {"why": "拖", "old": lamp, "new": "白灯照着第3级。", "against": ""}, {"why": "每一级都一样", "old": wet, "new": "第6级台阶上有水。", "against": ""},
+        ])
+
+    book, said, _read = _refine(tmp_path, score=92, cut=cut)
+    assert book["chapters"][0]["content"] == RIGHT.replace(wet, "第6级台阶上有水。")
+    assert any("第 1 章删去 1 处讲了两遍或替读者说破的话" in line and "每一级都一样" in line for line in said)

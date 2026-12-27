@@ -5,7 +5,7 @@ import asyncio
 
 import app.director.service as director_runtime
 from app.api import container
-from app.director.final_fixes import correct_passed_draft, correction_event, small_slips
+from app.director.final_fixes import correct_in_place, correction_event, small_slips
 from app.planning.plan_facts import check_plan_facts, plan_facts_events, settled_figures
 from app.review.chapter_edits import ChapterEdit, findings_to_mend
 from app.review.local_quality import TOLD_AGAIN, local_quality_check
@@ -277,7 +277,7 @@ def test_small_quoted_slips_of_a_chapter_that_passes_are_corrected_too():
     def run(after: dict) -> tuple:
         async def read(text):
             return {"draft": text, "audit": after, "contract": {"passed": True}}
-        return asyncio.run(correct_passed_draft(best, 80, mend=mend, read=read))
+        return asyncio.run(correct_in_place(best, 80, mend=mend, read=read))
 
     chosen, corrected, left = run(_audit())
     assert chosen["draft"] == "新稿" and [item["issue_id"] for item in corrected] == ["I1"] and left == []
@@ -297,7 +297,7 @@ def test_a_leftover_repetition_is_a_point_to_correct():
     async def read(text):
         return {"draft": text, "audit": _audit(), "contract": {"passed": True}}
 
-    chosen, corrected, left = asyncio.run(correct_passed_draft(best, 80, mend=mend, read=read))
+    chosen, corrected, left = asyncio.run(correct_in_place(best, 80, mend=mend, read=read))
     assert chosen["draft"] == "新稿" and len(corrected) == 2 and left == []
 
 

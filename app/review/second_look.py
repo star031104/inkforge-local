@@ -81,6 +81,7 @@ SECOND_LOOK_TASK = """【本轮为问题复判，不是重新审计】
 以“又来一遍”开头的问题不看矛盾不矛盾，只看读者从这几句里有没有得到新东西：没有就判 keep，authority 抄写前文里的那一句；只是提一句、接着用它往前走了，就判 reject。
 以“读不通”“改坏了”开头的问题，照字面从头读到那一句：读者会读成另一个意思，或者要倒回去才明白，就判 keep，authority 抄写本稿里和它对不上的那一句；往下两三句自己就说清楚了，判 reject。
 一条问题说到几处、几个钟点的，一处一处对：只要有一处成立就判 keep，check 写成立的那一处。两个钟点隔多久，以“钟点隔多久”里程序算好的为准。
+写着“上一轮刚改过”的，两头都看：照这条问题改回去，上一轮的毛病就又回来了。现在这样写，照字面读得通，按写明的一种算法也算得对，就判 reject；现在这样确实说不通，才判 keep，check 写明怎样写两头都对得上。
 只判断列出的问题，不提新问题，每个编号都要有结果。
 本轮输出格式改为：{"results":[{"id":"I1","check":"不超过60字","authority":"资料原文","verdict":"keep/reject"}]}"""
 
@@ -147,6 +148,8 @@ def _describe(issue: dict[str, Any], draft: str, lines: dict[str, str], reason: 
         f"  审计员引用的依据：{issue.get('authority_evidence') or '（没有写）'}",
         "  资料原文：" + ("｜".join(related) if related else "（资料里没有找到相关的句子）"),
         *([f"  钟点隔多久（程序算好的）：{'；'.join(steps)}"] if (steps := clock_steps(f"{issue.get('message', '')}\n{quotes}")) else []),
+        *([f"  上一轮刚改过：原来写的是「{issue['was']}」" + (f"；当时要改，是因为：{issue['was_wrong']}" if issue.get("was_wrong") else "")]
+          if issue.get("was") else []),
         *([f"  撤回的理由：{reason}"] if reason else []),
     ))
 
