@@ -175,3 +175,47 @@ def test_old_evidence_is_not_new_progress():
     kind, record = _apply_verdict(thread, verdict, _rows(project), book_finished=False)
     assert kind == "open" and thread["status"] == "open"
     assert "不算新进展" in record["downgraded"]
+
+
+HANDED_OVER = [
+    "邬书手站在门槛外头，说把昨日那张交上来。", *["众人在前院各忙各的，谁也没有说话，日头慢慢偏过去了。"] * 14,
+    "钟四娘把绳子系回腰上，等他开口。", "孟川起身回屋，抽出折好的那一叠，出来递过去：“全在这里，六十二户，一百一十八个名字。”",
+    "钟四娘接过去，塞进贴身的衣襟里，又按了按。",
+]
+
+
+def _register(latest, stakeholders):
+    project = ensure_project_defaults({
+        "id": "p2", "title": "测试书", "narrative": {"target_chapters": 30},
+        "characters": [{"name": "孟川", "aliases": ["宋九"]}, {"name": "钟四娘", "aliases": ["四娘"]}, {"name": "邬书手"}, {"name": "韩敬斋"}],
+        "chapters": [
+            *({"id": f"c{n}", "title": f"第{n}章", "content": f"第{n}章里，众人赶路议事。" * 20, "summary": "赶路"} for n in range(1, 15)),
+            {"id": "c15", "title": "第15章", "content": "\n\n".join(HANDED_OVER), "summary": "交出名单"},
+        ],
+        "memory": {"plot_threads": [{
+            "id": "t-dead", "title": "那一年到底死了多少人", "status": "open", "target_window": "near", "type": "mystery",
+            "expected_payoff": "查明一百一十八个名字是谁", "stakeholders": stakeholders, "last_advanced_chapter": 2,
+        }]},
+    })
+    calls = []
+    answers = [{
+        "id": "t-dead", "verdict": "advanced", "chapter": 15, "latest": latest,
+        "quote": "出来递过去：“全在这里，六十二户，一百一十八个名字。”",
+    }]
+    issues = [{"category": "线索债务", "source_id": "t-dead"}]
+    repaired, _report = asyncio.run(repair_plot_threads(project, issues, _fake(answers, calls)))
+    return repaired["memory"]["plot_threads"][0]["latest"], calls[0]["messages"][1]["content"]
+
+
+def test_a_paragraph_comes_with_its_neighbours():
+    """出来递过去 does not say to whom; the next line does."""
+    _latest, shown = _register("名单交到了钟四娘手里", ["韩敬斋"])
+    assert "钟四娘接过去" in shown and "钟四娘把绳子系回腰上" in shown
+
+
+def test_somebody_who_is_not_in_the_scene_is_not_written_into_the_ledger():
+    """The clerk of the morning had been noted as the one who was given the list of the dead."""
+    assert _register("孟川把名单交给邬书手", ["韩敬斋"])[0].startswith("出来递过去")
+    assert _register("孟川把名单交给四娘", ["韩敬斋"])[0] == "孟川把名单交给四娘"
+    # A party to the thread may be named wherever he is.
+    assert _register("名单在钟四娘手里，韩敬斋还没有认账", ["韩敬斋"])[0] == "名单在钟四娘手里，韩敬斋还没有认账"

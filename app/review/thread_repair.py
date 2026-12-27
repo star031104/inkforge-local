@@ -7,6 +7,12 @@ the thread contract plus the most relevant later paragraphs, asks for a
 verdict, and applies only what a verbatim quote from the cited chapter
 supports.  Threads the text never settled are kept open and summarised into a
 closing brief the author (or a later writing pass) can act on.
+
+The paragraphs were shown one by one, cut out of their page.  他出来递过去：“全页。”
+does not say to whom; the clerk of the morning was named as the one who has the
+list of the dead, and every plan after that was told so.  So a paragraph comes
+with its neighbours, and a sentence that names somebody who is neither near the
+quotation nor a party to the thread gives way to the quotation itself.
 """
 from __future__ import annotations
 
@@ -16,6 +22,7 @@ from typing import Any, Awaitable, Callable
 
 from app.core.clock import utc_now
 from app.review.manuscript_quality import memory_integrity_issues
+from app.story.cast import card_names
 from app.story.memory import normalize_thread_status, thread_lifecycle
 
 REPAIR_CATEGORIES = {"线索债务", "线索回收缺口", "线索契约不完整"}
@@ -23,6 +30,8 @@ VERDICTS = {"resolved", "advanced", "deferred", "drop", "open"}
 _STRIP_RE = re.compile(r"[\s　，。！？；：、“”‘’（）《》〈〉【】…—\-,.!?;:'\"()\[\]<>·~～]+")
 _MIN_QUOTE = 8
 _EXCERPT = 220
+# So much of the paragraph before and after it comes along, and so many paragraphs around a quotation are its scene.
+_BESIDE, _AROUND = 80, 10
 
 THREAD_REPAIR_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -110,11 +119,16 @@ def thread_repair_targets(project: dict[str, Any], issues: list[dict[str, Any]])
     return sorted(threads, key=lambda item: wanted[str(item.get("id", ""))])
 
 
+def _paragraphs(content: str) -> list[str]:
+    return [text for part in re.split(r"\n+", content) if (text := part.strip())]
+
+
+def _thread_words(thread: dict[str, Any]) -> list[str]:
+    return [str(thread.get(key, "")) for key in ("title", "expected_payoff", "payoff_condition", "latest", "setup")]
+
+
 def _thread_terms(thread: dict[str, Any]) -> tuple[set[str], set[str]]:
-    core = " ".join(
-        str(thread.get(key, ""))
-        for key in ("title", "expected_payoff", "payoff_condition", "latest", "setup")
-    )
+    core = " ".join(_thread_words(thread))
     people = " ".join(str(item) for item in thread.get("stakeholders", []) or [])
     return _bigrams(core), _bigrams(people)
 
@@ -127,14 +141,16 @@ def _evidence(thread: dict[str, Any], rows: list[dict[str, Any]], start: int, li
     for row in rows:
         if row["number"] < start or not row["content"].strip():
             continue
-        for paragraph in re.split(r"\n+", row["content"]):
-            text = paragraph.strip()
+        paragraphs = _paragraphs(row["content"])
+        for place, text in enumerate(paragraphs):
             if len(_norm(text)) < 16:
                 continue
             grams = _bigrams(text)
             score = 3 * len(core & grams) + len(people & grams)
             if score >= 6:
-                scored.append((score, row["number"], text[:_EXCERPT]))
+                before = "".join(paragraphs[max(0, place - 1):place])[-_BESIDE:]
+                after = "\n".join(paragraphs[place + 1:place + 3])[:_BESIDE]
+                scored.append((score, row["number"], "\n".join(part for part in (before, text[:_EXCERPT], after) if part)))
     scored.sort(key=lambda item: (-item[0], -item[1]))
     picked = sorted(scored[:limit], key=lambda item: item[1])
     return [{"chapter": number, "text": text} for _, number, text in picked]
@@ -161,7 +177,7 @@ def _thread_brief(thread: dict[str, Any], evidence: list[dict[str, Any]], start:
         lines.append(f"已记录回收：{thread.get('payoff')}")
     if evidence:
         lines.append("相关正文摘录：")
-        lines.extend(f"  第{item['chapter']}章：{item['text']}" for item in evidence)
+        lines.extend(f"  第{item['chapter']}章：{item['text']}".replace("\n", "\n    ") for item in evidence)
     else:
         lines.append("相关正文摘录：（后续章节中没有找到明显相关段落）")
     return "\n".join(lines)
@@ -191,6 +207,16 @@ def _verify_quote(rows: list[dict[str, Any]], chapter: int, quote: str) -> int:
     return 0
 
 
+def _backed(said: str, thread: dict[str, Any], names: dict[str, str], content: str, quote: str) -> str:
+    """``said`` where everybody it names stands near the quotation or belongs to the thread; the quotation itself otherwise."""
+    paragraphs, needle = _paragraphs(content), _norm(quote)
+    place = next((at for at, text in enumerate(paragraphs) if needle in _norm(text) or len(_norm(text)) >= _MIN_QUOTE and _norm(text) in needle), None)
+    beside = paragraphs if place is None else paragraphs[max(0, place - _AROUND):place + _AROUND + 1]
+    known = "\n".join((*beside, *_thread_words(thread), *(str(item) for item in thread.get("stakeholders") or [])))
+    there = {card for alias, card in names.items() if alias in known.casefold()}
+    return said if all(card in there for alias, card in names.items() if alias in said.casefold()) else quote
+
+
 def _validate(result: Any) -> None:
     if not isinstance(result, dict) or not isinstance(result.get("threads"), list):
         raise ValueError("线索维修结果缺少 threads 数组")
@@ -202,6 +228,7 @@ def _apply_verdict(
     rows: list[dict[str, Any]],
     *,
     book_finished: bool,
+    names: dict[str, str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     kind = str(verdict.get("verdict", "open")).strip().casefold()
     if kind not in VERDICTS:
@@ -232,6 +259,7 @@ def _apply_verdict(
             record["suggestion"] = str(verdict.get("suggestion", "")).strip()[:200]
             return "open", record
         record.update({"chapter": chapter, "quote": quote})
+        page = next((row["content"] for row in rows if row["number"] == chapter), "")
         thread["last_advanced_chapter"] = max(int(thread.get("last_advanced_chapter", 0) or 0), chapter)
         thread.setdefault("evidence_log", [])
         if isinstance(thread["evidence_log"], list):
@@ -239,11 +267,12 @@ def _apply_verdict(
                 {"chapter": chapter, "quote": quote, "source": "ai-thread-repair", "at": stamp}
             ])[-8:]
         if kind == "resolved":
-            payoff = str(verdict.get("payoff", "")).strip() or f"第 {chapter} 章兑现：{quote}"
+            told = f"第 {chapter} 章兑现：{quote}"
+            payoff = _backed(str(verdict.get("payoff", "")).strip() or told, thread, names or {}, page, told)
             thread.update(status="closed", payoff=payoff[:240], payoff_chapter=chapter)
             record["payoff"] = thread["payoff"]
         else:
-            latest = str(verdict.get("latest", "")).strip() or quote
+            latest = _backed(str(verdict.get("latest", "")).strip() or quote, thread, names or {}, page, quote)
             thread.update(status="progressing", latest=latest[:200])
             record["latest"] = thread["latest"]
         thread["repaired_by_ai"] = stamp
@@ -341,7 +370,7 @@ async def repair_plot_threads(
     }
     if not targets:
         return working, report
-    settings = working.get("settings", {})
+    settings, names = working.get("settings", {}), card_names(working)
     for offset in range(0, len(targets), batch_size):
         batch = targets[offset : offset + batch_size]
         starts = {str(t.get("id", "")): _start_chapter(working, t, written) for t in batch}
@@ -386,7 +415,7 @@ async def repair_plot_threads(
         }
         for thread in batch:
             verdict = answered.get(str(thread.get("id", "")), {"verdict": "open"})
-            kind, record = _apply_verdict(thread, verdict, rows, book_finished=book_finished)
+            kind, record = _apply_verdict(thread, verdict, rows, book_finished=book_finished, names=names)
             bucket = {"drop": "dropped"}.get(kind, kind)
             report[bucket].append(record)
     suggestions = {item["id"]: str(item.get("suggestion", "")) for item in report["open"]}

@@ -34,9 +34,10 @@ from app.story.authority_text import (
     render_people,
     render_relationships,
 )
+from app.story.bare_days import render_other_days
 from app.story.calendar import countdown_lines
 from app.story.fact_slips import check_fact_slips
-from app.story.matters import render_reckoning
+from app.story.matters import chapter_day, render_reckoning
 from app.story.minor_people import minor_named
 from app.story.near_text import copied_from, render_near
 from app.story.recalls import render_recalls
@@ -74,6 +75,13 @@ def _near_block(project: dict[str, Any], index: int, draft: str) -> str:
     same = copied_from(near, draft)
     hint = f"【草稿里和原文一字不差的几处，逐处看是不是又来一遍；照抄的文书、告示、约定好的话不算】\n{'；'.join(same)}\n\n" if same else ""
     return hint + near
+
+
+def _other_days(project: dict[str, Any], index: int, draft: str) -> str:
+    """初十 of last month, under the numbered draft, for a critic who has the chapter of this month's tenth before it."""
+    days = [(chapter.get("story_date"), number) for number, chapter in enumerate(project["chapters"][:index], start=1)]
+    note = render_other_days(draft, chapter_day(project, index), days)
+    return f"\n{note}" if note else ""
 
 
 def install_audit_routes(ctx: Any) -> None:
@@ -378,7 +386,7 @@ def install_audit_routes(ctx: Any) -> None:
     【当前章节已有正文结尾】
     {existing_tail}
     【候选草稿（每句前为证据编号）】
-    {bounded_excerpt(number_draft(draft), 19500)}"""
+    {bounded_excerpt(number_draft(draft), 19500)}{_other_days(project, index, draft)}"""
         local_checks = local_quality_check(
             draft,
             "" if full_refinement else quality_source_tail(chapter.get("content", ""), draft),
@@ -469,7 +477,7 @@ def install_audit_routes(ctx: Any) -> None:
                 result, warnings = await run_focused_critics(
                     project.get("settings", {}),
                     critic_blocks,
-                    number_draft(draft)[:19500],
+                    number_draft(draft)[:19500] + _other_days(project, index, draft),
                     completion=structured_completion,
                     prepare=lambda messages: prepare_messages(messages, project, chapter)[0],
                     audit_key=audit_key,

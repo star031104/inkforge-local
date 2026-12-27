@@ -27,6 +27,8 @@ CLAIM_HEAD = 32
 CLAIMS = 5
 NOT_YET_SHOWN = 12
 CLAIMS_LABEL = "亲口说过的来历（真话谎话都算，再提起时要和那次说得一样）"
+# The chapter in which he said himself that it had not been so.
+TAKEN_BACK = "taken_back_chapter"
 NOT_YET_KNOWN = "书里还没有让他知道的事（可以起疑、去查，不能当成已经知道的来想、来说、来办；要用到，先写他怎么知道的）"
 # So much of a thing he has not learned yet stands in what he says: he gives it away.
 GIVES_AWAY = 0.4
@@ -145,14 +147,8 @@ def claim_heard_by(characters: list[Any] | None, text: str) -> list[str]:
     ]
 
 
-def claims_of(
-    memory: dict[str, Any], character: dict[str, Any], before_number: int | None, query: str = "", limit: int = CLAIMS
-) -> list[str]:
-    """What this person has said of his own or somebody else's past, true or not.
-
-    A clerk who told the inspector he came in May must not find his own name in a
-    register of three years ago, and a lie told once has to be told the same way after.
-    """
+def claims_made(memory: dict[str, Any], character: dict[str, Any], before_number: int | None = None) -> list[tuple[int, str, str, str]]:
+    """``(chapter, the memory, whom he told, what he said)`` for everything this person has told somebody to his face."""
     names, found = names_of(character), []
     for fact in memory.get("facts") or []:
         if not isinstance(fact, dict) or fact.get("active", True) is False:
@@ -160,8 +156,41 @@ def claims_of(
         number, text = int(fact.get("valid_from_chapter") or 0), str(fact.get("text") or "").strip()
         said = _SAID.search(text[:CLAIM_HEAD])
         if said and any(name in text[: said.start()] for name in names) and (before_number is None or number < before_number):
-            found.append(f"{text}（第{number}章）" if number else text)
-    return pick_ledger(found, query, limit)
+            found.append((number, text, said["to"].strip(), text[said.end():].strip()))
+    return found
+
+
+def claims_of(
+    memory: dict[str, Any], character: dict[str, Any], before_number: int | None, query: str = "", limit: int = CLAIMS
+) -> list[str]:
+    """What this person has said of his own or somebody else's past, true or not.
+
+    A clerk who told the inspector he came in May must not find his own name in a
+    register of three years ago, and a lie told once has to be told the same way
+    after, until the chapter in which he owns up to it.
+    """
+    taken_back = {
+        str(fact.get("text") or "").strip(): number for fact in memory.get("facts") or []
+        if isinstance(fact, dict) and (number := int(fact.get(TAKEN_BACK) or 0)) and (before_number is None or number < before_number)
+    }
+    return pick_ledger([
+        text + (f"（第{number}章" + (f"；第{taken_back[text]}章他已经认下，那回没有照实说" if text in taken_back else "") + "）" if number else "")
+        for number, text, _to, _said in claims_made(memory, character, before_number)
+    ], query, limit)
+
+
+def take_back(memory: dict[str, Any], plan: Any, number: int) -> None:
+    """Note on what somebody once said that chapter ``number`` has him own up to it (``once`` in planning/confided.py)."""
+    rows = plan.get("confided") if isinstance(plan, dict) and isinstance(plan.get("confided"), list) else []
+    owned = [once for row in rows if isinstance(row, dict) and isinstance(once := row.get("once"), dict) and once.get("words")]
+    for fact in memory.get("facts") or []:
+        if not isinstance(fact, dict):
+            continue
+        text, told = str(fact.get("text") or ""), int(fact.get("valid_from_chapter") or 0)
+        if any(once.get("chapter") == told and str(once["words"]) in text for once in owned):
+            fact[TAKEN_BACK] = number
+        elif fact.get(TAKEN_BACK) == number:
+            del fact[TAKEN_BACK]
 
 
 def knows_fact(

@@ -10,7 +10,7 @@ from app.core.clock import utc_now
 from app.review.editorial_workflow import incomplete_memory_stages, sync_memory_repair
 from app.story.as_it_stood import RELATIONS, THREADS, update_of
 from app.story.cast import card_name, card_names, cast_names, names_of, use_card_names
-from app.story.epistemics import claim_heard_by
+from app.story.epistemics import claim_heard_by, take_back
 from app.story.evidence import verify_quote
 from app.story.knowledge import project_accepted_memory_to_knowledge
 from app.review.manuscript_quality import refresh_learned_fatigue
@@ -186,6 +186,7 @@ def _apply_director_memory(
             if route.get("id") == chapter.get("route_id"):
                 route["status"] = "written"
     memory = project.setdefault("memory", {})
+    take_back(memory, chapter.get("plan"), number)
     if result.get("story_so_far") and not historical_replay:
         memory["story_digest_candidate"] = {
             "text": str(result["story_so_far"])[:4000],

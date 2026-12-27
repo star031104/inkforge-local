@@ -122,6 +122,11 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
                 f"{row.get('to', '')}头一回听{row.get('who', '')}说出这件事（{'；'.join(_strings([row.get('what') or '', row.get('then') or ''], 2))}），当场先接这件事本身，再谈别的"
                 f"（追问一句，或者拿自己的事去比，都算接了），{row.get('who', '')}回了话"
             ))
+            if (once := _dict(row.get("once"))).get("words"):
+                task("说破以后", (
+                    f"{row.get('who', '')}第{once.get('chapter')}章对{once.get('to')}说过“{once['words']}”，那回没有照实说；这一章说出来的和它对不上是有意的，"
+                    f"由{row.get('who', '')}自己认下来"
+                ))
     if (row := _dict(plan.get("found"))).get("key"):
         task("自己弄明白", (
             f"{row.get('who', '')}自己弄明白的这件事（{row.get('answer', '')}）是一步一步揭开的：先是{row.get('first', '')}，接着{row.get('last', '')}；"
