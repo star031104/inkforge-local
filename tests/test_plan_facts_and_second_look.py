@@ -231,6 +231,21 @@ def test_contradicting_lines_are_corrected_and_the_rest_stays():
     assert "第 5 章写前核对" in message and "3 处" in message and level == "success"
 
 
+def test_the_plan_check_is_told_which_scene_misses_its_hour(monkeypatch):
+    sent = []
+
+    async def completion(_settings, messages, **_options):
+        sent.append(messages[-1]["content"])
+        return {"conflicts": []}, []
+
+    asyncio.run(check_plan_facts(_facts_project(), 4, _plan(), completion))
+    monkeypatch.setattr("app.planning.plan_facts.missed_hours", lambda *_args: ["第2场写在“入夜后”，碰不上"])
+    asyncio.run(check_plan_facts(_facts_project(), 4, _plan(), completion))
+    asyncio.run(check_plan_facts(_facts_project(), 0, _plan(), completion))
+    block = "【钟点（程序照尺度表算的）】\n第2场写在“入夜后”，碰不上"
+    assert [block in text for text in sent] == [False, True, True], "in the first chapter as well"
+
+
 def test_locked_route_lines_are_reported_but_not_changed():
     project = _facts_project()
     project["chapters"][4]["route"]["author_locked"] = True
@@ -407,6 +422,39 @@ def test_an_excuse_is_judged_by_somebody_who_did_not_make_it():
     label, prompt = asked[1]
     assert label == "appeal" and "撤回的理由：可以指另一把钥匙" in prompt and "撤回的复核" in prompt
     assert "[I2]" not in prompt and "撤回的理由：" not in asked[0][1], "only what was withdrawn, and only the third reader sees why"
+
+
+def test_notes_taken_after_a_chapter_do_not_outweigh_its_pages():
+    """The notes said 初三改用线香, the pages that he had burnt them for weeks, and who saw it was told that the notes say so."""
+    blocks = {
+        "facts": "- 第2章：潮房钥匙初三起改由宋九收着", "near": "昨夜他把潮房钥匙挂回陈书手腰上。", "rules": "- 潮房钥匙只有一把",
+    }
+    asked = []
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[-1]["content"])
+        return {"results": [{"id": "I1", "verdict": "reject", "check": "资料里就是这样记的"}]}, []
+
+    finding = _issue(1, message="潮房钥匙初三起并没有改由宋九收着", authority_evidence="昨夜他把潮房钥匙挂回陈书手腰上")
+    asyncio.run(second_look(
+        {"base_url": "https://api.example.com/v1"}, [finding], blocks, number_draft(DRAFT), draft=DRAFT, system="审校", completion=completion))
+    for prompt in asked:
+        assert "（书里原话）昨夜他把潮房钥匙挂回陈书手腰上" in prompt and "（后来记的）第2章：潮房钥匙初三起改由宋九收着" in prompt
+        assert "｜潮房钥匙只有一把" in prompt, "a rule of the book is neither"
+    assert "以书里原话为准" in asked[0] and "笔记是写完以后归纳的，会记错" in asked[1]
+
+
+def test_whoever_judges_an_hour_gets_the_hours_counted():
+    asked = []
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[-1]["content"])
+        return {"results": [{"id": "I1", "verdict": "keep", "check": "对不上"}]}, []
+
+    finding = _issue(1, message="香未时初刻点上，酉时初刻还没烧完")
+    for issue in (finding, _issue(1)):
+        asyncio.run(second_look({}, [issue], BLOCKS, number_draft(DRAFT), draft=DRAFT, system="审校", completion=completion))
+    assert "钟点隔多久（程序算好的）：" in asked[0] and "\n  钟点隔多久（程序算好的）：" not in asked[1]
 
 
 def test_what_everybody_knows_has_to_be_done_needs_no_rule():

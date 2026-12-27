@@ -22,6 +22,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.hours import missed_hours
 from app.planning.opening import author_block
 from app.planning.scenes import scene_beat
 from app.planning.rolling_replan import route_is_locked
@@ -75,7 +76,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 2. 做过的事：计划把前面已经发生的事当作头一回再安排一遍（再交一次、再发现一次、再揭穿一次、再定一次期限）。
 3. 底和设定：计划把“不能写反的底”写反了（谁早谁晚、谁对谁错、差多少、一个数字指的是什么人、哪一年的什么事），把早先一件事的数目、死伤、留下的东西当成眼下这件事的，让人物做设定写明做不到的事，或者改了设定里的身份、数字、物件的来历和含义。
 4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事；人物在这一章断定了一件事，前文和这一章都没有写他凭什么（这时 fact 抄计划里离它最近、他确实看见或拿到的那一句；改成写明他当场看见、听见、摸到的哪一样，凭的东西不够就改成起了疑心）。
-5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上；两章之间已经到期的事，计划当作还没有到期，或者没有交代那天的结果；新定的期限落在后面两章之间没人写的日子。本章日期以程序给的为准，不要改早也不要改晚。
+5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上；两章之间已经到期的事，计划当作还没有到期，或者没有交代那天的结果；新定的期限落在后面两章之间没人写的日子；一件长短有定数的事（一支香、一趟路、一锅水），从开始到计划说它还没有完，隔得比它该有的长短还久；几场连着写的，后一场碰上的钟点和前一场接不上。本章日期以程序给的为准，不要改早也不要改晚；改了一场的钟点，跟着它走的几行一起改。
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
 7. 两场一样：后一场查到、说破、争定的，前一场的结果里已经有了。把后一场改成承接前一场结果的下一步：人物拿着已经知道的去做一件新的事，碰上新的阻力。这时 code 写后一场的编号，fact 抄前一场的原话。
 不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到，本人把自己一直瞒着的事说出来）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；“让读者弄明白”写着的事在场的人还不知道（那是给读者看的，视角人物心里清楚就行）；事实里没有提到的事；写法可以更好。拿不准就不报。
@@ -247,7 +248,8 @@ async def check_plan_facts(
     review = dict(plan.get("review") or {})
     listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     slips = slip_lines(project, index, listed)
-    if not rows or (index == 0 and not later and not slips):
+    hours = missed_hours(project, index, plan)
+    if not rows or (index == 0 and not later and not slips and not hours):
         return {**plan, "review": {**review, "facts": counted}} if counted else plan
     settings = project.get("settings", {})
     settled = "\n".join(part for part in (
@@ -256,6 +258,8 @@ async def check_plan_facts(
     ) if part)
     if slips:
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
+    if hours:
+        settled += "\n【钟点（程序照尺度表算的）】\n" + "\n".join(hours)
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
     lesson = "；".join(still_to_learn(project["chapters"][index].get("route"), plan))

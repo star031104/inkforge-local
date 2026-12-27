@@ -16,6 +16,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.llm.together import is_roomy
+from app.story.clock import clock_steps
 from app.story.evidence import (
     CONTRADICTION_CHECKERS,
     _parse_ids,
@@ -37,6 +38,9 @@ RELATED_LINES = 2
 LINE_CHARS = 320
 CONTRACT_CHARS = 4000
 RECKONING_CHARS = 2400
+# Blocks that were noted down after a chapter was written.  Notes go wrong, the pages of the book do not.
+NOTES = {"facts", "matters", "characters", "epistemic", "relationships", "continuity_state", "threads"}
+PAGE, NOTED = "书里原话", "后来记的"
 
 _TEXT = {"type": "string"}
 SECOND_LOOK_SCHEMA = object_schema({
@@ -71,10 +75,12 @@ SECOND_LOOK_TASK = """【本轮为问题复判，不是重新审计】
 - “只是省写了中间那一天”：正文从一天跳到了另一天，或者忽然说已经过了几夜、做了几回，中间却一句交代也没有，读者会以为还是同一天，就是漏写了，authority 抄写写到日子的那一句正文；
 - “也可以理解成另一个意思”“说得含混，不算写错”：照字面读，读者头一个想到的就是和依据相反的意思，那就是写错了，要改到不会读错；
 - “依据只写了那一天、那一件”：依据写明了每天怎么变、怎么换算，别的日子照着就算得出来，算出来对不上就是写错了，check 里写出算出来的数；
+- “资料里就是这样记的”：标着“后来记的”的几句（摘要、事实、没办完的事办到哪一步）是一章写完以后归纳出来的，会记错；它和标着“书里原话”的句子对不上时，以书里原话为准，check 写明读者照书里原话会怎么想；
 - “合同这一章没有列”：作者规则写明每一章都要有、整本都要守的事，这一章没有做到就是没有做到，authority 抄写那条规则。
 判 keep 要同时做到：authority 逐字抄写一句资料原文（两处正文自相矛盾时，抄写其中一处正文），check 写明正文哪里和它不能同时成立。视角、人称类问题不需要 authority，check 写明越界在哪一句。
 以“又来一遍”开头的问题不看矛盾不矛盾，只看读者从这几句里有没有得到新东西：没有就判 keep，authority 抄写前文里的那一句；只是提一句、接着用它往前走了，就判 reject。
 以“读不通”“改坏了”开头的问题，照字面从头读到那一句：读者会读成另一个意思，或者要倒回去才明白，就判 keep，authority 抄写本稿里和它对不上的那一句；往下两三句自己就说清楚了，判 reject。
+一条问题说到几处、几个钟点的，一处一处对：只要有一处成立就判 keep，check 写成立的那一处。两个钟点隔多久，以“钟点隔多久”里程序算好的为准。
 只判断列出的问题，不提新问题，每个编号都要有结果。
 本轮输出格式改为：{"results":[{"id":"I1","check":"不超过60字","authority":"资料原文","verdict":"keep/reject"}]}"""
 
@@ -85,12 +91,13 @@ SECOND_LOOK_TASK = """【本轮为问题复判，不是重新审计】
 APPEAL_TASK = """【本轮为撤回的复核，不是重新审计】
 审计员对候选草稿提出了下列问题，第二位读者要把它们撤回，理由写在“撤回的理由”里。你来定：这条理由站不站得住。
 把自己当成头一次读到这里的读者，手里只有正文和资料，逐条做三步：
-1. 先不看理由，自己把那几句照字面读一遍；有日期、时刻、天数、数目的，自己重新算一遍。
+1. 先不看理由，自己把那几句照字面读一遍；有日期、时刻、天数、数目的，自己重新算一遍，两个钟点隔多久以“钟点隔多久”里程序算好的为准。
 2. 再看理由：它说的那个解释，正文或资料里有没有一句话写出来？
-3. 理由答的是不是问题说的那件事？问题说讲了两遍，理由却说内容不矛盾，就是没有答。
+3. 理由答的是不是问题说的那件事？问题说讲了两遍，理由却说内容不矛盾，就是没有答；问题说到两处，理由只圆得过一处，另一处就还成立。
 理由站不住，问题成立，判 keep：
 - 它靠的是正文和资料都没有写出来的情形，或者要读者自己替作者圆过去：“可以指另一回”“可能是同一样东西”“也可以理解成”“未必那么准”；
 - 照资料里写明的规矩（每天怎么变、怎么换算、谁会谁不会）算一遍，它就不成立；
+- 它靠的是标着“后来记的”的一句，而前面书里原话说的正相反：笔记是写完以后归纳的，会记错；
 - 它只说“资料没有写要这样做”，可照常理人人都知道少了这一步事情就不成，正文又写明没有做；
 - 它承认写得含混：读者头一个想到的意思是错的，就该改。
 理由站得住，判 reject：
@@ -100,12 +107,23 @@ APPEAL_TASK = """【本轮为撤回的复核，不是重新审计】
 本轮输出格式改为：{"results":[{"id":"I1","check":"算出来的数，或者那一句话在哪里，不超过60字","authority":"和正文打架的那一句，或者支持撤回的那一句","verdict":"keep/reject"}]}"""
 
 
-def _authority_lines(blocks: dict[str, str]) -> list[str]:
-    lines = [line.strip().lstrip("- ") for text in blocks.values() for line in str(text or "").splitlines()]
-    return list(dict.fromkeys(line for line in lines if len(line) >= MIN_AUTHORITY))
+def _source(key: str, line: str) -> str:
+    if key == "near" or line.startswith("【前文原文】"):
+        return PAGE
+    return NOTED if key in NOTES else ""
 
 
-def _related(issue: dict[str, Any], lines: list[str]) -> list[str]:
+def _authority_lines(blocks: dict[str, str]) -> dict[str, str]:
+    """Every line of the authority texts, with what kind of source it is from."""
+    lines: dict[str, str] = {}
+    for key, text in blocks.items():
+        for line in (part.strip().lstrip("- ") for part in str(text or "").splitlines()):
+            if len(line) >= MIN_AUTHORITY:
+                lines.setdefault(line, _source(key, line))
+    return lines
+
+
+def _related(issue: dict[str, Any], lines: dict[str, str]) -> list[str]:
     """The line the critic cited when it exists, then the lines closest to the finding."""
     claimed = str(issue.get("authority_evidence", "") or "").strip()
     cited = [
@@ -114,10 +132,10 @@ def _related(issue: dict[str, Any], lines: list[str]) -> list[str]:
     subject = f"{issue.get('message', '')} {claimed}"
     ranked = sorted(lines, key=lambda line: relevance(subject, line[:LINE_CHARS]), reverse=True)
     near = [line for line in ranked[:RELATED_LINES + 1] if line not in cited and relevance(subject, line[:LINE_CHARS]) > 0]
-    return [line[:LINE_CHARS] for line in [*cited, *near[:RELATED_LINES]]]
+    return [(f"（{lines[line]}）" if lines[line] else "") + line[:LINE_CHARS] for line in [*cited, *near[:RELATED_LINES]]]
 
 
-def _describe(issue: dict[str, Any], draft: str, lines: list[str], reason: str = "") -> str:
+def _describe(issue: dict[str, Any], draft: str, lines: dict[str, str], reason: str = "") -> str:
     quotes = "｜".join(
         f"{item['id']}「{item['quote'][:120]}」"
         for item in _resolve_ids(draft, _parse_ids(issue.get("evidence_ids", []))) if item.get("verified")
@@ -128,6 +146,7 @@ def _describe(issue: dict[str, Any], draft: str, lines: list[str], reason: str =
         f"  正文：{quotes or '（没有给出句子）'}",
         f"  审计员引用的依据：{issue.get('authority_evidence') or '（没有写）'}",
         "  资料原文：" + ("｜".join(related) if related else "（资料里没有找到相关的句子）"),
+        *([f"  钟点隔多久（程序算好的）：{'；'.join(steps)}"] if (steps := clock_steps(f"{issue.get('message', '')}\n{quotes}")) else []),
         *([f"  撤回的理由：{reason}"] if reason else []),
     ))
 

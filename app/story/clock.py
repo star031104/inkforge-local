@@ -245,6 +245,19 @@ def clock_notes(*texts: Any, limit: int = 3) -> list[str]:
     return list(dict.fromkeys([*compared, *filter(None, notes)]))[:limit]
 
 
+def clock_steps(text: Any, limit: int = 4) -> list[str]:
+    """How far each clock time of ``text`` is from the next, from the earliest of the day to the latest, and the first from the last.
+
+    一支香只燃四刻，酉时还差两指才烧到头 was excused twice, by readers who had
+    counted from the lighting to the drum and not from the drum to the lamp.
+    """
+    times = sorted({time.text: time for time, _start, _end in clock_times(text)}.values(), key=lambda time: (time.start, time.end))
+    if len(times) < 2 or len(times) > limit + 1:
+        return []
+    pairs = list(zip(times, times[1:], strict=False)) + ([(times[0], times[-1])] if len(times) > 2 else [])
+    return [note for note in (_order(left, right) for left, right in pairs) if note]
+
+
 def clock_orders(text: Any, limit: int = 5) -> list[str]:
     """The same for every pair of times that ``text`` itself compares within two sentences."""
     sentences = [match[0].strip() for match in _SENTENCE.finditer(str(text or ""))]

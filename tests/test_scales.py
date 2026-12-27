@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from app.planning.model import planning_constraints
-from app.planning.hours import hour_note
+from app.planning.hours import hour_note, missed_hours
 from app.planning.opening import author_block
 from app.planning.scales import _OPEN, _said, settle_scales, with_nights
 from app.story.authority_text import render_lore
@@ -375,6 +375,23 @@ def test_a_scene_about_what_moves_with_the_days_is_told_its_hour():
     assert "“大潮潮头”在辰时正刻（早上）、戌时正刻（天黑以后）" in note and "中间等了多久" in note
     assert "在午时初刻（中午）、子时初刻（半夜）" in hour_note(project, 0, {**scene, "when": "定波七年八月十八"}), "a scene on a day of its own"
     assert hour_note(project, 0, {**scene, "want": "找人借钱"}) == "" == hour_note(_project(), 0, scene)
+
+
+@pytest.mark.parametrize("when, meets", [
+    ("八月十四傍晚", True), ("八月十四天黑以后", True), ("八月十四戌时三刻", True), ("八月十四清早", True), ("八月十四", True), ("", True),
+    ("八月十四正午", False), ("八月十四午后", False), ("八月十四未时三刻", False), ("八月十四半夜", False),
+])
+def test_a_scene_laid_out_around_what_does_not_come_at_that_hour_is_named(when, meets):
+    """入夜后，守住这一回涨潮的线香: the tide had come in the afternoon, and the stick had to burn from then until the lamps were lit."""
+    entry = {"source": SOURCE, "content": daily_line(TIDE)[0]}
+    project = _project(world_entries=[entry], chapters=[{"id": "c1", "story_date": "定波七年八月十四"}])
+    watch = {"when": when, "place": "堤上", "want": "等大潮的潮头", "obstacle": "守堤的赶人", "choice": "留下", "outcome": "记下时刻"}
+    talk = {**watch, "when": "八月十四正午", "want": "找人借钱", "outcome": "借到了"}
+    notes = missed_hours(project, 0, {"scenes": [talk, watch]})
+    assert (notes == []) is meets
+    if not meets:
+        assert len(notes) == 1 and notes[0].startswith(f"第2场写在“{when}”") and "辰时正刻（早上）、戌时正刻（天黑以后）" in notes[0]
+    assert missed_hours(_project(), 0, {"scenes": [watch]}) == [] == missed_hours(project, 0, {})
 
 
 def test_two_lines_of_the_table_must_agree_with_each_other():

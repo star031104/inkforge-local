@@ -52,6 +52,8 @@ _WORDS = re.compile(r"\W+")
 _PLAN_LINE = re.compile(r"^本章计划：.*\n", re.MULTILINE)
 _NOBODY = re.compile("没有人|无人|没人|不在")
 _SENTENCE = re.compile(r"[^。！？]+[。！？]*[”’」』]*")
+# Said of what went before.  Whoever has only this chapter in front of him cannot know it.
+_COMPARES = re.compile(r"头一[回次遭趟]|第一[回次遭趟]|[首初]次|改用")
 
 _TEXT = {"type": "string"}
 MEMORY_CHECK_SCHEMA = object_schema({
@@ -82,6 +84,8 @@ MEMORY_CHECK_TASK = """【当前阶段：核对已经记下的内容】
 missing 是上面一条也没有记、以后写反了就会穿帮的事，最多 {missing} 条：东西换了人或换了地方、说定的日子和数目、谁对谁说了什么来历或谎话、谁答应了谁什么。每条只写 quote 那一句里明明白白写着的一件事，不把别处的事连进来。没有就返回空数组，不要拿场面、心情和猜测来凑数。
 只返回严格 JSON：
 {{"wrong":[{{"n":1,"why":"错在哪","quote":"正文连续原句","now":"改好的内容，或者留空"}}],"missing":[{{"text":"一件事，不超过45字","tags":["人物或地点"],"visibility":"objective/private/rumor","quote":"正文连续原句"}}]}}"""
+
+COMPARED_TASK = """【程序看出来的】第 {numbers} 条里有{words}：这是拿从前来比，本章正文里没有这样的字。正文别处也没有写明这层意思，就是记错，now 里把它去掉，其余照抄。"""
 
 WHO_TASK = """【先认人】正文没有写到这些人的名字：{names}。刚才却在他们名下记了内容。先逐个回到正文看清楚，写进 who：
 called 是正文对这个人的叫法（“我”、一声亲属的称呼、一个外号、“那个老人”），quote 是写着这个叫法的一句正文，逐字照抄。
@@ -303,6 +307,22 @@ def apply_check(
     return {"fixed": fixed, "dropped": dropped, "added": _added_facts(result, answer, content, names)}
 
 
+def _compared(lines: list[Line], content: str) -> str:
+    """Lines that call something the first of its kind, or a change, where the chapter does not.
+
+    “六月初三起改用线香”: he had burnt them since the middle of the month before.
+    The next chapter had it said aloud, and the reader who knew better was told
+    that the notes say so.
+    """
+    found = [(number, word) for number, line in enumerate(lines, start=1) for word in _COMPARES.findall(line.text) if word not in content]
+    if not found:
+        return ""
+    return COMPARED_TASK.format(
+        numbers="、".join(dict.fromkeys(str(number) for number, _word in found)),
+        words="".join(f"“{word}”" for word in dict.fromkeys(word for _number, word in found)),
+    )
+
+
 def _validate(answer: dict[str, Any]) -> None:
     if not isinstance(answer.get("wrong"), list):
         raise ValueError("字段 wrong 必须是数组")
@@ -334,7 +354,9 @@ async def check_memory(
         return result
     written = "\n".join(f"{number}. {line.label}：{line.text}" for number, line in enumerate(lines, start=1))
     booked = [name for item in _entries(result, "character_updates") if (name := str(item.get("name", "") or "")) in unnamed]
-    task = "\n".join([MEMORY_CHECK_TASK.format(missing=MAX_MISSING), *([WHO_TASK.format(names="、".join(booked))] if booked else [])])
+    task = "\n".join(part for part in (
+        MEMORY_CHECK_TASK.format(missing=MAX_MISSING), WHO_TASK.format(names="、".join(booked)) if booked else "", _compared(lines, content),
+    ) if part)
     try:
         answer, _ = await asyncio.wait_for(
             completion(

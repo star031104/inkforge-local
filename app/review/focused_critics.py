@@ -26,7 +26,7 @@ from app.llm.providers import settings_for_workload
 from app.llm.structured_output import CHECK, reasons_first
 from app.llm.together import all_answers, is_roomy
 from app.review.page_reading import PROOF, Change, changes, page_messages, page_ranges, proof_findings, seam_messages
-from app.review.same_findings import merge_same
+from app.review.same_findings import come_back, merge_same, without_the_rest
 from app.review.second_look import second_look
 from app.story.evidence import (
     PENALTIES,
@@ -1457,13 +1457,18 @@ async def run_focused_critics(
     ``proof`` has a first draft and the places of every correction read sentence
     by sentence as well (``page_reading``), where the endpoint answers at once.
     """
-    async def confirmed(found: list[dict[str, Any]]) -> dict[str, Any]:
-        if not recheck or not draft:
-            return {"kept": found, "dismissed": [], "warnings": [], "calls": 0}
-        return await second_look(
-            settings, found, blocks, numbered_draft,
-            draft=draft, system=CHECKER_SYSTEM, completion=completion, prepare=prepare,
-        )
+    async def confirmed(found: list[dict[str, Any]], number: int) -> dict[str, Any]:
+        """What a second reader leaves standing; what had been put to a finding he withdraws is read on its own."""
+        looked: dict[str, Any] = {"kept": [], "dismissed": [], "warnings": [], "calls": 0, "next_issue": number}
+        while found:
+            looked["next_issue"] = assign_issue_ids(found, looked["next_issue"])
+            read = {"kept": found, "dismissed": [], "warnings": [], "calls": 0} if not recheck or not draft else await second_look(
+                settings, found, blocks, numbered_draft,
+                draft=draft, system=CHECKER_SYSTEM, completion=completion, prepare=prepare,
+            )
+            looked = {**looked, **{key: looked[key] + read[key] for key in ("kept", "dismissed", "warnings", "calls")}}
+            found = come_back((item["issue_id"] for item in read["dismissed"]), found, _unit_ids(draft))
+        return {**looked, "kept": without_the_rest(looked["kept"])}
 
     previous = _last_runs.get(audit_key) if audit_key else None
     next_issue = int((previous or {}).get("next_issue", 1))
@@ -1484,10 +1489,8 @@ async def run_focused_critics(
             verified = None
             warnings.append(f"修订复核未完成，改为完整审计：{exc}")
         if verified is not None:
-            found = merge_same(verified["issues"], _unit_ids(draft))
-            next_issue = assign_issue_ids(found, next_issue)
-            looked = await confirmed(found)
-            issues = looked["kept"]
+            looked = await confirmed(merge_same(verified["issues"], _unit_ids(draft)), next_issue)
+            issues, next_issue = looked["kept"], looked["next_issue"]
             warnings.extend(looked["warnings"])
             hook_status = list(plan["previous"].get("hook_status", []))
             remember_run(
@@ -1517,9 +1520,8 @@ async def run_focused_critics(
     )
     warnings.extend(full["warnings"])
     found = merge_same([*full["issues"], *_open_slips(previous, draft, force_full)], _unit_ids(draft)) if draft else full["issues"]
-    next_issue = assign_issue_ids(found, next_issue)
-    looked = await confirmed(found)
-    issues = looked["kept"]
+    looked = await confirmed(found, next_issue)
+    issues, next_issue = looked["kept"], looked["next_issue"]
     warnings.extend(looked["warnings"])
     if draft:
         remember_run(

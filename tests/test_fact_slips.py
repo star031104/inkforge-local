@@ -8,7 +8,7 @@ from app.planning.opening import author_block
 from app.planning.plan_facts import check_plan_facts
 from app.planning.volume_checks import volume_scope
 from app.review.editorial_policy import accepted_contradictions
-from app.story.clock import clock_notes, clock_slips, clock_times, shifted_notes
+from app.story.clock import clock_notes, clock_slips, clock_steps, clock_times, shifted_notes
 from app.story.evidence import stable_audit_result
 from app.story.fact_slips import check_fact_slips, office_slips
 
@@ -48,6 +48,17 @@ def test_two_people_of_one_surname_share_their_offices():
     project = _project()
     project["characters"].append({"name": "韩四", "role": "县衙主事", "aliases": []})
     assert not check_fact_slips(project, 3, "韩主事和韩通判站在一处。")
+
+
+def test_the_hours_between_all_the_times_of_a_finding_are_counted():
+    """未时初 to 未时七刻 is seven quarters, said two readers, and the stick may have burnt slowly.  It burnt until 酉时."""
+    steps = clock_steps("香在未时初刻点上，一支只燃四刻，未时七刻的鼓响过，酉时初刻还差两指才烧到头。")
+    assert len(steps) == 3 and "未时初刻" in steps[0] and "未时七刻" in steps[0]
+    assert "未时七刻" in steps[1] and "酉时初刻" in steps[1] and "未时初刻" in steps[2] and "酉时初刻" in steps[2]
+    assert "九刻" in steps[1], "from the drum to the lamps it would have burnt twice over"
+    assert len(clock_steps("午时初刻到，未时三刻才敲鼓。")) == 1
+    assert clock_steps("未时三刻敲了鼓。") == [] == clock_steps("“未时三刻”，又是未时三刻。") == clock_steps("")
+    assert clock_steps("子时、寅时、辰时、午时、申时、戌时都有人看着。") == [], "a list of all the watches of a day compares nothing"
 
 
 def test_a_wrong_distance_between_two_hours_is_named():

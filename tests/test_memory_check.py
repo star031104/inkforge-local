@@ -9,7 +9,7 @@ import pytest
 
 from app.review.memory_settlement import _apply_director_memory
 from app.story.cast import named_in
-from app.story.memory_check import check_memory, check_summary, ledger_lines
+from app.story.memory_check import _compared, check_memory, check_summary, ledger_lines
 
 CONTENT = (
     "裴大人让人把木箱放在门槛里，一册一册翻过去。\n\n"
@@ -186,6 +186,21 @@ def test_something_nobody_wrote_down_is_added_as_a_fact():
     assert len(result["facts"]) == 3 and check_summary(result) == "补记 1 条"
     joined = {"text": "裴让之带走六年那册时老周正在帘子后头劝人", "tags": ["裴让之", "老周"], "visibility": "objective", "quote": "孟川把六年那册递过去，箱盖合上了"}
     assert check_summary(run({"wrong": [], "missing": [joined]})[0]) == ""
+
+
+def test_notes_that_compare_with_a_past_the_chapter_does_not_name_are_pointed_out():
+    """“六月初三起改用线香”: he had burnt them for weeks, and the next chapter had it said aloud."""
+    changed = extraction()
+    changed["facts"][1]["text"] = "裴让之头一回来收簿，改用木箱装"
+    changed["summary"] = "裴让之第一回来收旧簿。"
+    number = number_of(changed, "头一回来收簿")
+    _result, calls = run({"wrong": []}, changed)
+    task = calls[0]["text"]
+    assert "【程序看出来的】" in task and f"、{number}" in task and "“头一回”“改用”" in task.replace("“第一回”", "")
+    _result, calls = run({"wrong": []})
+    assert "【程序看出来的】" not in calls[0]["text"]
+    said = project()
+    assert _compared(ledger_lines(changed), said["chapters"][0]["content"] + "他头一回来，也是第一回改用木箱。") == ""
 
 
 @pytest.mark.parametrize("answer", [ValueError("模型返回的 JSON 未闭合"), {"wrong": [{"n": 99, "why": "", "quote": "箱盖合上了", "now": "x"}]}])
