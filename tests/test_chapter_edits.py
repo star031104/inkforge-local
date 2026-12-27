@@ -200,6 +200,18 @@ def test_overlapping_unknown_and_oversized_edits_are_named():
     assert text == DRAFT and applied == [] and "一半" in problems[-1]
 
 
+def test_a_sentence_is_not_taken_out_when_its_new_place_was_refused():
+    draft = "“几时？”她问。\n\n他低声说：“初九。”\n\n他起身，把通里屋的门掩上，门轴吱了一声。她的手停住了。\n\n“我不是他。”他说。"
+    out = {"n": [1], "from": "P3-S1", "to": "P3-S1", "text": ""}
+    into = {"n": [1], "from": "P2-S1", "to": "P2-S1", "text": "他起身，把通里屋的门掩上，门轴吱了一声，低声说：“初九。”"}
+    text, rows, problems = apply_edits(draft, [out, into])
+    assert len(rows) == 2 and not problems and text.count("把通里屋的门掩上") == 1 and text.index("掩上") < text.index("初九")
+    # The quotation mark that is missing keeps the one from being used, and with it goes the other.
+    text, rows, problems = apply_edits(draft, [out, {**into, "text": into["text"].replace("“", "")}, {"n": [2], "from": "P4-S1", "to": "P4-S1", "text": "“我不姓陆。”他说。"}])
+    assert [row["name"] for row in rows] == ["P4-S1"] and "他起身，把通里屋的门掩上" in text
+    assert any("P3-S1 和 P2-S1 是把“他起身，把通里屋的门掩上" in problem and "两处要一起改" in problem for problem in problems)
+
+
 def test_a_removed_paragraph_leaves_no_hole():
     text, applied, _problems = apply_edits(DRAFT, [_edit("P4-S1", "")])
     assert applied and "灯不对" not in text and "\n\n\n" not in text

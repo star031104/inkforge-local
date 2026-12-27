@@ -11,6 +11,7 @@ from app.planning.prompts import CHAPTER_PLAN_PROMPT
 from app.review import focused_critics
 from app.review.chapter_edits import EDIT_SYSTEM
 from app.review.focused_critics import BLOCK_LABELS, beside_changed, run_focused_critics
+from app.review.moved import moved
 from app.review.page_reading import (
     BY_THE_EDIT, PAGE_CHARS, PROOF, WAS_THERE, Change, by_the_edit, changes, page_ranges, proof_findings, taken_back, was_there,
 )
@@ -178,6 +179,20 @@ def test_one_correction_is_taken_back_and_the_others_stay():
     cut = old.replace("雨还没有停。", "")
     [beside] = [unit_id for unit_id, _start, sentence in split_draft_units(cut) if "看了一回灯" in sentence]
     assert taken_back(old, cut, {beside}) == old
+
+
+def test_of_a_sentence_that_was_moved_both_ends_go_back():
+    shut = "他起身，把通里屋的门掩上，门轴吱了一声。"
+    old = f"“几时？”她问。\n\n他低声说：“初九。”\n\n她想了想。\n\n他先朝外头看。{shut}她的手停住了。\n\n“我不是他。”他说。"
+    new = f"“几时？”她问。\n\n{shut[:-1]}，又坐回去，低声说：“初九。”\n\n她想了想。\n\n他先往门那边听。她的手停住了。\n\n“我不姓陆。”他说。"
+    ids = {sentence.strip(): unit_id for unit_id, _start, sentence in split_draft_units(new)}
+    here = next(unit_id for sentence, unit_id in ids.items() if "又坐回去" in sentence)
+    there = next(unit_id for sentence, unit_id in ids.items() if "往门那边听" in sentence)
+    for broken in (here, there):
+        whole = taken_back(old, new, {broken})
+        assert whole.count("把通里屋的门掩上") == 1 and "又坐回去" not in whole and whole.endswith("“我不姓陆。”他说。"), broken
+    assert moved((shut, ""), ("“初九。”", "“初九。”")) == "" and moved(("他没有答。", ""), ("", "他没有答。")) == "", "that stands on every page"
+    assert moved((shut, shut), ("", shut)) == "", "it never left"
 
 
 def test_a_break_two_readers_saw_is_still_the_correction_s():

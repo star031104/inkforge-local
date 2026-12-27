@@ -11,9 +11,10 @@ four times out of four: he had only heard that there is a full list.
 
 So nobody is asked what he knows by now.  The program finds every spoken line
 that shares a word with what he does not know, under any name the plan has for
-the thing.  The reader says of each who hears it.  Where one was said beside him
-and he had heard another before, the two are put side by side, and the question
-is only whether the later one shows him that he was lied to.
+the thing, and lays each beside those that came before it.  The question is who
+heard them, and whether what he was told first still stands after the second.
+It has his name in it: asked where *he* is when a line is spoken, the reader
+wrote 他自己说的 behind all sixteen of them, and took the lead for him.
 """
 from __future__ import annotations
 
@@ -35,10 +36,10 @@ MOST_LINES = 6
 MOST_SAID, MOST_IN_ALL = 5, 16
 # A word that so many lines of the chapter have in them tells nothing apart.
 COMMON = 7
-# So many of the earlier lines he heard stand beside the one that was said over his head.
-EARLIER = 3
+# So many of the earlier lines stand beside the one that may have given the thing away, and so many of these are asked about.
+EARLIER, MOST_ASKED = 3, 10
 NOT_TOLD = "当着他说漏了"
-BESIDE, TO_HIM, HIS_OWN, AWAY = "他在旁边", "对他说的", "他自己说的", "不在跟前"
+BESIDE, TO_HIM, AWAY = "旁听", "对他说", "没听见"
 LIED_TO, HOLDS, UNRELATED = "对不上", "对得上", "不相干"
 _UNKNOWN = r"(?:并|还|尚|仍|也|都|此刻|至此|眼下|这时|现在|依旧|一直)*不(?:知道?|晓得|清楚)(?:道)?"
 _WHO = re.compile(rf"^(?P<who>[^，。；：]{{1,20}}?){_UNKNOWN}[：:]?(?P<what>.+)$")
@@ -57,31 +58,21 @@ _SAID = re.compile(r"^(K\d+)-(\d+) ((?:P\d+-S\d+、?)+) (.+)$", re.MULTILINE)
 _ASKED, _AFTER = "；这是回答：", "；接着有人说："
 _TEXT = {"type": "string"}
 HEARD_SCHEMA = object_schema({"heard": {"type": "array", "items": object_schema({
-    "id": _TEXT, "to": {"type": "string", "enum": [BESIDE, TO_HIM, HIS_OWN, AWAY]},
-}, ["id", "to"])}}, ["heard"])
-CAUGHT_SCHEMA = object_schema({"caught": {"type": "array", "items": object_schema({
-    "id": _TEXT, "before": _TEXT, "after": _TEXT, "fits": {"type": "string", "enum": [LIED_TO, HOLDS, UNRELATED]}, "acts": _TEXT,
-}, ["id", "before", "after", "fits", "acts"])}}, ["caught"])
+    "id": _TEXT, "first": {"type": "array", "items": {"type": "integer"}}, "second": {"type": "string", "enum": [BESIDE, TO_HIM, AWAY]},
+    "before": _TEXT, "now": _TEXT, "fits": {"type": "string", "enum": [LIED_TO, HOLDS, UNRELATED]}, "acts": _TEXT,
+}, ["id", "first", "second", "before", "now", "fits", "acts"])}}, ["heard"])
 
-HEARD_TASK = """【本轮只核对一件事：这些话说出口的时候，这个人在哪里】
-下面每个 K 写着一个人的名字，底下列的是正文里的几句话。每一句都回到正文里看，每一句都要答 to：
-- “他在旁边”：话是对别人说的，他就在跟前，听得见。越过他说的，没有避着他说的，都算；
-- “对他说的”：话就是说给他听的，或者是回答他的；
-- “他自己说的”：说这句话的就是他；
-- “不在跟前”：他不在场，走开了，隔着屋子，或者说话的人压低声音避开了他。
-这时不用 issues，只输出 JSON：{"heard":[{"id":"K1-1","to":"他在旁边/对他说的/他自己说的/不在跟前"}]}
+HEARD_TASK = """【本轮只核对一件事：先前瞒过谁的话，后来当着这个人的面露了馅没有】
+下面每个 H 写着一个人的名字，和这个人在这一章里还不知道的一件事。“先前”和“后来”是正文里和那件事沾边的话。每个 H 都回到正文里看，照它点的名字答：
+1. first：“先前”那几句，这个人当面听见过哪几句，写句子前面的号码。说话时这个人不在场、走开了、隔着屋子，不算听见。一句都没有听见，写 []。
+2. second：“后来”那一句说出口时，这个人在哪里。话是对别人说的，这个人就在跟前，听得见，写“旁听”；话是对这个人说的，或者就是这个人说的，写“对他说”；这个人不在场、走开了、隔着屋子，或者说话的人压低声音避开了，写“没听见”。
+3. before：这个人听完“先前”，以为那是什么。写一句，开头写这个人的名字。
+4. now：这个人又听见“后来”，那到底是什么。写一句，开头写这个人的名字。
+5. fits：before 和 now 说的是同一样东西、同一件事，却合不到一起，先前那句成了假话，写“对不上”，用不着这个人把整件事都弄明白；合得到一起，写“对得上”；说的不是一回事，写“不相干”。
+6. acts：正文里写了这个人当场听出来（起疑、追问、动手去看），抄原话；没有写就留空。
+这时不用 issues，只输出 JSON：{"heard":[{"id":"H1","first":[1],"second":"旁听/对他说/没听见","before":"某某以为……","now":"某某……","fits":"对不上/对得上/不相干","acts":"正文原话或者留空"}]}
 
-【谁，哪些话】
-"""
-CAUGHT_TASK = """【本轮只核对一件事：先前跟他说的，和后来当着他的面说的，对不对得上】
-下面每个 H 里，“先前”的话他当面听见了，“后来”的话是别人越过他说的，他也听见了。只站在他的位置上想，不管读者知道什么：
-1. before：听完“先前”，他以为那是怎么回事，写一句。
-2. after：听完“后来”，他又会以为是怎么回事，写一句。
-3. fits：两句说的是同一样东西、同一件事，后一句一说，前一句就成了假话，写“对不上”；说的是同一件事，两句都真，写“对得上”；说的不是一回事，写“不相干”。
-4. acts：他听完“后来”，正文里有没有写他听出先前那句是假的（起疑、追问、动手去看），抄原话；写的是别的事就留空。
-这时不用 issues，只输出 JSON：{"caught":[{"id":"H1","before":"他先前以为","after":"他现在以为","fits":"对不上/对得上/不相干","acts":"正文原话或者留空"}]}
-
-【先前和后来】
+【谁还不知道什么，正文里哪些话沾着它】
 """
 
 
@@ -211,54 +202,55 @@ def _kept(block: str) -> dict[str, dict[str, Any]]:
     return rows
 
 
-def _all_answered(rows: dict[str, Any], field: str) -> Callable[[dict[str, Any]], None]:
-    def check(answer: dict[str, Any]) -> None:
-        given = {str(item.get("id", "")).strip().upper() for item in answer.get(field) or [] if isinstance(item, dict)}
-        if missing := [code for code in rows if code not in given]:
-            raise ValueError(f"{'、'.join(missing[:6])} 没有回答，列出来的每一条都要答")
-
-    return check
-
-
-def said_over_his_head(answer: dict[str, Any], block: str) -> dict[str, dict[str, Any]]:
-    """``{"H1": {"who", "what", "units", "before", "after"}}``: a line said beside him, and what he had heard of the thing before."""
-    rows, heard, pairs = _kept(block), {}, {}
-    for item in answer.get("heard") or []:
-        if isinstance(item, dict) and (code := str(item.get("id", "")).strip().upper()) in rows:
-            heard[code] = str(item.get("to", ""))
+def pairs_of(block: str) -> dict[str, dict[str, Any]]:
+    """``{"H1": {"who", "what", "units", "before", "after"}}``: every line with those about the same thing that came before it."""
+    rows, pairs = _kept(block), {}
     for code, row in rows.items():
-        thing = code.split("-")[0]
-        before = [earlier for earlier in rows if earlier.split("-")[0] == thing and int(earlier.split("-")[1]) < int(code.split("-")[1])]
+        thing, _, number = code.partition("-")
         # A question and its answer are one exchange, and stand under both of their numbers.
-        told = list(dict.fromkeys(text for earlier in before if heard.get(earlier, AWAY) != AWAY and (text := rows[earlier]["text"]) != row["text"]))
-        if heard.get(code) == BESIDE and told:
-            pairs[f"H{len(pairs) + 1}"] = {**row, "before": told[-EARLIER:], "after": row["text"]}
+        before = list(dict.fromkeys(
+            other["text"] for name, other in rows.items()
+            if name.partition("-")[0] == thing and int(name.partition("-")[2]) < int(number) and other["text"] != row["text"]
+        ))
+        if before and len(pairs) < MOST_ASKED:
+            pairs[f"H{len(pairs) + 1}"] = {**row, "before": before[-EARLIER:], "after": row["text"]}
     return pairs
 
 
 def render_pairs(pairs: dict[str, dict[str, Any]]) -> str:
     return "\n".join(line for code, row in pairs.items() for line in (
-        f"{code} {row['who']}", *(f"  先前：{text}" for text in row["before"]), f"  后来（{'、'.join(row['units'][:2])}）：{row['after']}",
+        f"{code} {row['who']}　{row['who']}还不知道：{row['what']}",
+        *(f"  先前 {number}：{text}" for number, text in enumerate(row["before"], 1)), f"  后来（{'、'.join(row['units'][:2])}）：{row['after']}",
     ))
+
+
+def _all_answered(pairs: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    def check(answer: dict[str, Any]) -> None:
+        given = {str(item.get("id", "")).strip().upper() for item in answer.get("heard") or [] if isinstance(item, dict)}
+        if missing := [code for code in pairs if code not in given]:
+            raise ValueError(f"{'、'.join(missing[:6])} 没有回答，每一个 H 都要答")
+
+    return check
 
 
 def given_away(answer: dict[str, Any], pairs: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """The lines that showed somebody he had been lied to, and nobody noticed, as findings of the audit; one for each line."""
     found: list[dict[str, Any]] = []
-    for item in answer.get("caught") or []:
+    for item in answer.get("heard") or []:
         row = pairs.get(str(item.get("id", "")).strip().upper()) if isinstance(item, dict) else None
-        if not row or item.get("fits") != LIED_TO or str(item.get("acts") or "").strip(" 无。"):
+        if not row or item.get("second") != BESIDE or item.get("fits") != LIED_TO or str(item.get("acts") or "").strip(" 无。"):
             continue
-        if any(earlier["evidence_ids"] == row["units"] for earlier in found):
+        told = [row["before"][number - 1] for number in item.get("first") or [] if isinstance(number, int) and 0 < number <= len(row["before"])]
+        if not told or any(earlier["evidence_ids"] == row["units"] for earlier in found):
             continue
-        thought, now = (str(item.get(key) or "").strip(" 。")[:50] for key in ("before", "after"))
+        thought, now = (str(item.get(key) or "").strip(" 。")[:50] for key in ("before", "now"))
         found.append({
             "checker": "character", "category": f"人物记忆与能力/{NOT_TOLD}", "severity": "medium",
-            "message": f"先前当着{row['who']}的面说的是{row['before'][-1][:60]}，后来又当着他说{row['after'][:60]}，两句对不上：他先前以为{thought}，"
-                       f"这一来就明白{now}。正文里他却没有反应",
-            "suggestion": f"{row['who']}在跟前时，后来这句换成他听不出来的半句，或者用眼神、手势带过，等他不在跟前再说；要不就写他听出来了，有所动作"[:160],
+            "message": f"先前当着{row['who']}的面说的是{told[-1][:60]}，后来又当着{row['who']}对别人说{row['after'][:60]}，两句对不上：{thought}；"
+                       f"{now}。正文里{row['who']}却没有反应",
+            "suggestion": f"{row['who']}在跟前时，后来这句换成听不出来的半句，或者用眼神、手势带过，等{row['who']}不在跟前再说；要不就写{row['who']}听出来了，有所动作"[:160],
             "evidence_ids": row["units"], "evidence": [], "authority_evidence": f"{row['who']}不知道：{row['what']}", "transition": "无",
-            "reason": "把先前跟他说的和后来当着他说的放在一起核对时发现",
+            "reason": "把先前跟这个人说的和后来当着这个人说的放在一起核对时发现",
         })
     return found
 
@@ -266,33 +258,26 @@ def given_away(answer: dict[str, Any], pairs: dict[str, dict[str, Any]]) -> list
 async def listen(
     settings: dict[str, Any], block: str, numbered_draft: str, *, system: str, completion: Completion, prepare: Prepare,
 ) -> dict[str, Any]:
-    """One reader who says who hears each line, and what two of them make together; when he fails, that is told and costs nothing else."""
-    async def ask(task: str, rows: dict[str, Any], field: str, schema: dict[str, Any], each: int) -> dict[str, Any]:
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
-            {"role": "user", "content": task},
-        ]
-        answer, warnings = await completion(
-            {**settings, "_critic_budget": "hearing"}, prepare(messages) if prepare is not None else messages,
-            temperature=0.1, max_tokens=300 + each * len(rows), timeout_seconds=120,
-            validate=_all_answered(rows, field), schema=schema, workload="critic",
-        )
-        noted.extend(warnings)
-        return answer
-
-    noted: list[str] = []
-    issues: list[dict[str, Any]] = []
-    asked = 1
+    """One reader who answers for every pair of lines; when he fails, that is told and costs nothing else."""
+    pairs = pairs_of(block)
+    if not pairs:
+        return {"issues": [], "warnings": [], "ran": 0, "report": []}
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
+        {"role": "user", "content": HEARD_TASK + render_pairs(pairs)},
+    ]
     try:
-        pairs = said_over_his_head(await ask(HEARD_TASK + block, _kept(block), "heard", HEARD_SCHEMA, 40), block)
-        if pairs:
-            asked = 2
-            issues = given_away(await ask(CAUGHT_TASK + render_pairs(pairs), pairs, "caught", CAUGHT_SCHEMA, 220), pairs)
+        answer, noted = await completion(
+            {**settings, "_critic_budget": "hearing"}, prepare(messages) if prepare is not None else messages,
+            temperature=0.1, max_tokens=300 + 260 * len(pairs), timeout_seconds=120,
+            validate=_all_answered(pairs), schema=HEARD_SCHEMA, workload="critic",
+        )
     except Exception as exc:  # noqa: BLE001 - the audit is whole without this reading
         from app.llm.errors import recoverable_model_error
 
         if not recoverable_model_error(exc):
             raise
-        return {"issues": [], "warnings": [f"谁当场听见了什么，没有核对成：{exc}"], "ran": asked, "report": [{"checker": "hearing", "status": "failed", "issues": 0}]}
-    return {"issues": issues, "warnings": noted, "ran": asked, "report": [{"checker": "hearing", "status": "completed", "issues": len(issues)}]}
+        return {"issues": [], "warnings": [f"谁当场听见了什么，没有核对成：{exc}"], "ran": 1, "report": [{"checker": "hearing", "status": "failed", "issues": 0}]}
+    issues = given_away(answer, pairs)
+    return {"issues": issues, "warnings": list(noted), "ran": 1, "report": [{"checker": "hearing", "status": "completed", "issues": len(issues)}]}

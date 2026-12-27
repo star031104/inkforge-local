@@ -21,6 +21,7 @@ from typing import Any
 from app.llm.errors import recoverable_model_error
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
+from app.review.moved import moved
 from app.review.page_reading import PROOF
 from app.story.chapter_boundary import opens_on
 from app.story.chapter_contract import unfinished_items
@@ -408,12 +409,36 @@ def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]]
             break
         problems.append(f"{broken['name']} 改完以后这一段的引号不成对，要连同引号整段换掉")
         rows = [row for row in rows if row is not broken]
+    rows, halves = _whole_moves(draft, rows, [row for row, _problem in read if row and all(row is not used for used in rows)])
+    problems += halves
+    text, _placed = _splice(draft, rows)
     if not rows:
         return draft, [], problems
     if sum(row["end"] - row["start"] for row in rows) > MAX_SHARE * len(draft):
         return draft, [], [*problems, "换掉的文字超过了全章的一半，只改和问题有关的句子"]
     # A paragraph that was taken out leaves its empty lines behind.
     return re.sub(rf"[ \t　]*\n(?:[ \t　]*\n){{{len(gap)},}}", gap, text).strip(), rows, problems
+
+
+def _whole_moves(draft: str, rows: list[dict[str, Any]], refused: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+    """``rows`` without those that are one end of a move whose other end was refused, and a word on each."""
+    def pair(row: dict[str, Any]) -> tuple[str, str]:
+        return draft[row["start"]:row["end"]], row["text"]
+
+    problems: list[str] = []
+    waiting = list(refused)
+    while waiting:
+        other = waiting.pop()
+        for row in list(rows):
+            taken, put = moved(pair(row), pair(other)), moved(pair(other), pair(row))
+            # The sentence that lost its new place may have found another one.
+            if taken and any(moved(pair(row), pair(third)) for third in rows if third is not row):
+                continue
+            if taken or put:
+                problems.append(f"{row['name']} 和 {other['name']} 是把“{(taken or put)[:24]}”从一处挪到另一处，两处要一起改；{other['name']} 没有改成，{row['name']} 也先不动")
+                rows = [kept for kept in rows if kept is not row]
+                waiting.append(row)
+    return rows, problems
 
 
 def _lost_hour(draft: str, row: dict[str, Any]) -> str:

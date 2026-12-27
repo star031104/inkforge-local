@@ -9,11 +9,10 @@ from app.review.focused_critics import CHECKER_SYSTEM, run_focused_critics
 from app.review.in_hearing import (
     AWAY,
     BESIDE,
-    CAUGHT_TASK,
     HEARD_TASK,
-    HIS_OWN,
     HOLDS,
     LIED_TO,
+    MOST_ASKED,
     MOST_LINES,
     MOST_SAID,
     NOT_TOLD,
@@ -21,9 +20,9 @@ from app.review.in_hearing import (
     UNRELATED,
     given_away,
     kept_from,
+    pairs_of,
     render_kept,
     render_pairs,
-    said_over_his_head,
 )
 from app.story.evidence import number_draft
 
@@ -93,64 +92,63 @@ def test_what_must_not_be_said_before_him_in_the_main_scene_counts_too():
     assert sum("不知道：" in line for line in _kept(*(f"伙计不知怀里第{n}份全本放在哪里" for n in range(1, 10)))) == MOST_LINES
 
 
-def _heard(code: str = "K1-2", to: str = BESIDE) -> dict:
-    return {"id": code, "to": to}
+PAIRS = pairs_of(BLOCK)
 
 
-ASKED_HIM = _heard("K1-1", HIS_OWN)
-PAIRS = said_over_his_head({"heard": [ASKED_HIM, _heard()]}, BLOCK)
-
-
-def _caught(fits: str = LIED_TO, code: str = "H1", acts: str = "") -> dict:
-    return {"id": code, "before": "怀里是包药的旧纸", "after": "柜台底下压着街坊等着要的全本", "fits": fits, "acts": acts}
+def _heard(code: str = "H1", first: tuple = (1,), second: str = BESIDE, fits: str = LIED_TO, acts: str = "") -> dict:
+    return {
+        "id": code, "first": list(first), "second": second, "before": "伙计以为怀里是包药的旧纸", "now": "伙计听出柜台底下压着街坊等着要的全本",
+        "fits": fits, "acts": acts,
+    }
 
 
 def test_what_he_was_told_and_what_was_said_over_his_head_stand_side_by_side():
     assert list(PAIRS) == ["H1"] and PAIRS["H1"]["who"] == "伙计" and PAIRS["H1"]["units"] == ["P2-S1"]
-    assert render_pairs(PAIRS) == "H1 伙计\n  先前：“怀里揣的什么？”——“包药的旧纸。”\n  后来（P2-S1）：“陆先生，全本呢？”——“抄好了，压在柜台底下。”"
-
-
-@pytest.mark.parametrize("rows", [
-    [ASKED_HIM, _heard(to=TO_HIM)], [ASKED_HIM, _heard(to=AWAY)], [ASKED_HIM, _heard(to=HIS_OWN)], [_heard("K1-1", AWAY), _heard()], [_heard("K9-1"), _heard()],
-])
-def test_what_he_did_not_overhear_or_had_heard_nothing_of_before_makes_no_pair(rows):
-    """The lead who tells him the thing outright does so on purpose, and the plan says when."""
-    assert said_over_his_head({"heard": rows}, BLOCK) == {}
+    assert render_pairs(PAIRS) == (
+        "H1 伙计　伙计还不知道：那叠纸是药方全本\n  先前 1：“怀里揣的什么？”——“包药的旧纸。”\n  后来（P2-S1）：“陆先生，全本呢？”——“抄好了，压在柜台底下。”"
+    )
 
 
 def test_an_answer_goes_with_its_question_and_the_two_are_one_exchange():
     draft = "伙计坐着。“包袱里是什么？”伙计问。“包袱里是旧纸。”陆安说。“包袱该抄完了？”街坊在他背后问。"
     block = "\n".join(_kept("伙计不知包袱里是药方", draft=draft))
     assert "K1-2 P1-S3 “包袱里是旧纸。”；这是回答：“包袱里是什么？”" in block
-    pairs = said_over_his_head({"heard": [_heard("K1-1", HIS_OWN), _heard("K1-2"), _heard("K1-3")]}, block)
-    assert [row["before"] for row in pairs.values()] == [["“包袱里是什么？”——“包袱里是旧纸。”"]], "not twice, and not beside itself"
+    assert [row["before"] for row in pairs_of(block).values()] == [["“包袱里是什么？”——“包袱里是旧纸。”"]], "not twice, and not beside itself"
+
+
+def test_no_more_is_asked_than_one_answer_can_hold():
+    talk = "伙计听着。" + "".join(f"“药方要{word}。”陆安说。" for word in ("收好", "晒干", "抄了", "烧掉", "带走"))
+    block = "\n".join(_kept(*(f"伙计不知药方第{number}味是谁添的" for number in "一二三四五"), draft=talk))
+    assert len(pairs_of(block)) == MOST_ASKED and all(len(row["before"]) <= 3 for row in pairs_of(block).values())
 
 
 def test_the_line_that_gave_it_away_becomes_a_finding():
-    found = given_away({"caught": [_caught(), _caught(code="H9")]}, PAIRS)
+    found = given_away({"heard": [_heard(), _heard("H9")]}, PAIRS)
     assert len(found) == 1 and found[0]["severity"] == "medium" and NOT_TOLD in found[0]["category"]
     assert found[0]["evidence_ids"] == ["P2-S1"] and found[0]["authority_evidence"] == "伙计不知道：那叠纸是药方全本"
-    assert "先前当着伙计的面说的是“怀里揣的什么？”——“包药的旧纸。”，后来又当着他说“陆先生，全本呢？”" in found[0]["message"]
-    assert "他先前以为怀里是包药的旧纸" in found[0]["message"] and "伙计" in found[0]["suggestion"]
+    assert "先前当着伙计的面说的是“怀里揣的什么？”——“包药的旧纸。”，后来又当着伙计对别人说“陆先生，全本呢？”" in found[0]["message"]
+    assert "伙计以为怀里是包药的旧纸；伙计听出柜台底下压着街坊等着要的全本" in found[0]["message"] and "伙计" in found[0]["suggestion"]
     twice = {**PAIRS, "H2": {**PAIRS["H1"], "what": "陆安誊过一份全本"}}
-    assert len(given_away({"caught": [_caught(), _caught(code="H2")]}, twice)) == 1, "one sentence, said once"
+    assert len(given_away({"heard": [_heard(), _heard("H2")]}, twice)) == 1, "one sentence, said once"
 
 
-@pytest.mark.parametrize("row", [_caught(HOLDS), _caught(UNRELATED), _caught(acts="伙计把豆荚一扔，站起来去掀柜台")])
-def test_two_lines_that_agree_and_a_lie_he_sees_through_on_the_page_are_none(row):
-    assert given_away({"caught": [row]}, PAIRS) == []
+@pytest.mark.parametrize("row", [
+    _heard(second=TO_HIM), _heard(second=AWAY), _heard(first=()), _heard(first=(7,)), _heard(fits=HOLDS), _heard(fits=UNRELATED),
+    _heard(acts="伙计把豆荚一扔，站起来去掀柜台"),
+])
+def test_what_he_was_told_outright_or_did_not_hear_or_sees_through_on_the_page_is_none(row):
+    """The lead who tells him the thing himself does so on purpose, and the plan says when."""
+    assert given_away({"heard": [row]}, PAIRS) == []
 
 
-def _audit(heard, caught=None, blocks=None, **options):
-    """The audit of ``DRAFT`` with answers for whoever listens; every other reader is content."""
-    asked, faults = [], []
-    replies = {HEARD_TASK[:12]: list(heard), CAUGHT_TASK[:12]: [caught or {"caught": [_caught()]}]}
+def _audit(*replies, blocks=None, **options):
+    """The audit of ``DRAFT`` with these answers for whoever listens; every other reader is content."""
+    asked, faults, waiting = [], [], list(replies)
 
     async def completion(settings, messages, **given):
         if settings.get("_critic_budget", "") != "hearing":
             return {"issues": [], "results": []}, []
         asked.append(messages)
-        waiting = replies[messages[-1]["content"][:12]]
         reply = waiting.pop(0)
         try:
             given["validate"](reply)
@@ -167,27 +165,22 @@ def _audit(heard, caught=None, blocks=None, **options):
     return result, warnings, asked, faults
 
 
-def test_the_audit_asks_who_heard_it_and_then_what_the_two_make_together():
-    result, _warnings, asked, _faults = _audit([{"heard": [ASKED_HIM, _heard()]}])
-    assert [messages[-1]["content"][:12] for messages in asked] == [HEARD_TASK[:12], CAUGHT_TASK[:12]]
-    assert asked[0][0]["content"] == CHECKER_SYSTEM and asked[1][-1]["content"].endswith(render_pairs(PAIRS))
+def test_the_audit_asks_and_counts_what_was_heard():
+    result, _warnings, asked, _faults = _audit({"heard": [_heard()]})
+    assert len(asked) == 1 and asked[0][0]["content"] == CHECKER_SYSTEM and asked[0][-1]["content"] == HEARD_TASK + render_pairs(PAIRS)
     assert [item["checker"] for item in result["issues"]] == ["character"] and result["score"] == 92
     assert {"checker": "hearing", "status": "completed", "issues": 1} in result["checkers"]
 
 
-def test_where_nothing_was_said_over_his_head_one_question_is_all():
-    result, _warnings, asked, _faults = _audit([{"heard": [ASKED_HIM, _heard(to=AWAY)]}])
-    assert len(asked) == 1 and result["issues"] == []
-
-
-def test_a_line_that_was_passed_over_is_asked_for_again():
-    result, _warnings, _asked, faults = _audit([{"heard": [_heard()]}, {"heard": [ASKED_HIM, _heard(to=AWAY)]}])
-    assert "K1-1 没有回答" in faults[0] and result["issues"] == []
+def test_a_pair_that_was_passed_over_is_asked_for_again():
+    result, _warnings, _asked, faults = _audit({"heard": []}, {"heard": [_heard(second=AWAY)]})
+    assert "H1 没有回答" in faults[0] and result["issues"] == []
 
 
 def test_without_a_line_to_keep_or_without_proof_reading_nobody_listens():
-    assert _audit([], blocks={"route": "目标"})[2] == []
-    assert _audit([], proof=False)[2] == []
+    assert _audit(blocks={"route": "目标"})[2] == []
+    assert _audit(proof=False)[2] == []
+    assert _audit(blocks={"route": "目标", "hearing": BLOCK.rsplit("\n", 1)[0]})[2] == [], "one line alone is no pair"
 
 
 def test_a_reading_that_fails_costs_the_audit_nothing():
@@ -202,5 +195,5 @@ def test_a_reading_that_fails_costs_the_audit_nothing():
     assert result["verdict"] == "pass" and any("没有核对成" in text for text in warnings)
 
 
-def test_the_questions_name_nobody_and_nothing_of_any_book():
-    assert not any(word in HEARD_TASK + CAUGHT_TASK for word in ("塘", "潮", "宋九", "孟川", "全页", "名册", "草纸"))
+def test_the_question_names_nobody_and_nothing_of_any_book():
+    assert not any(word in HEARD_TASK for word in ("塘", "潮", "宋九", "孟川", "全页", "名册", "草纸"))

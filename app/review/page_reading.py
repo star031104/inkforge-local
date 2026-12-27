@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from difflib import SequenceMatcher
 from typing import Any, NamedTuple
 
+from app.review.moved import go_together
 from app.story.evidence import SEEN_LATE, split_draft_units
 
 PROOF = "校读"
@@ -137,7 +138,10 @@ def _one_by_one(
 
 
 def taken_back(old: str, new: str, ids: set[str]) -> str:
-    """``new`` with every correction undone that put in one of the sentences ``ids``, or took one out beside it."""
+    """``new`` with every correction undone that put in one of the sentences ``ids``, or took one out beside it.
+
+    Of a sentence that was moved, both ends go back.
+    """
     before, now = split_draft_units(old), split_draft_units(new)
 
     def cut(text: str, units: list[tuple[str, int, str]], first: int, last: int) -> tuple[int, int]:
@@ -145,11 +149,15 @@ def taken_back(old: str, new: str, ids: set[str]) -> str:
         left, right = (units[place][1] if place < len(units) else len(text) for place in (first, last))
         return left, right
 
+    places = [
+        (cut(new, now, start, end), cut(old, before, was, gone), {unit_id for unit_id, *_rest in now[start:end] or now[max(0, start - 1):start + 1]})
+        for was, gone, start, end in _one_by_one(before, now, _made(before, now))
+    ]
+    broken = {number for number, (_now, _before, beside) in enumerate(places) if beside & ids}
+    broken = go_together([(old[first:last], new[left:right]) for (left, right), (first, last), _beside in places], broken)
     draft = new
-    for was, gone, start, end in reversed(_one_by_one(before, now, _made(before, now))):
-        beside = now[start:end] or now[max(0, start - 1):start + 1]
-        if any(unit_id in ids for unit_id, *_rest in beside):
-            (left, right), (first, last) = cut(new, now, start, end), cut(old, before, was, gone)
+    for number, ((left, right), (first, last), _beside) in reversed(list(enumerate(places))):
+        if number in broken:
             draft = draft[:left] + old[first:last] + draft[right:]
     return draft.strip()
 
