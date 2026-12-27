@@ -99,7 +99,7 @@ def test_nobody_asks_a_third_time_about_the_same_day():
     twice[0] |= {"date": "定波七年五月初八", "count": 6, "progress": "第六夜"}
     project["memory"]["matters"] = twice[:1]
     line, = unsaid(project, 9, {"孟川"})
-    assert "上一次写到是定波七年五月初八（第 6）" in line and "今天是第 10" in line
+    assert "定波七年五月初八以后正文没有再说起（那天是第 6" in line and "今天是第 10" in line
 
 
 def test_the_nights_are_a_task_with_a_scene_of_their_own():

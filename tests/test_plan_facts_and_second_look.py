@@ -377,6 +377,33 @@ def test_contradiction_confirmed_without_any_source_is_left_to_the_author():
     assert outcome["kept"][0]["severity"] == "high"
 
 
+def test_two_facts_cited_in_one_line_are_a_ground():
+    """一支线香燃半个时辰，合四刻；六月初三涨潮未时七刻: true, both of it, and in no source as one line.
+
+    Confirmed by a second reader, it was laid aside for the author, and the
+    chapter went out with the fault in it.
+    """
+    both = {"id": "I1", "verdict": "keep", "check": "对不上", "authority": "“不识字，靠绳结记数”；潮房钥匙一直在宋九手里。"}
+    [kept] = _look([_issue(1, authority_evidence="钥匙上月就交给了知府的师爷")], [both])[0]["kept"]
+    assert not kept.get("needs_review") and kept["authority_evidence"] == "不识字，靠绳结记数；潮房钥匙一直在宋九手里"
+    # Half of it is made up: the half that is there will do.  A whole line of the finding goes before that.
+    half = {**both, "authority": "知府昨日已经罢官；潮房钥匙一直在宋九手里"}
+    [kept] = _look([_issue(1, authority_evidence="钥匙上月就交给了知府的师爷")], [half])[0]["kept"]
+    assert not kept.get("needs_review") and kept["authority_evidence"] == "潮房钥匙一直在宋九手里"
+    [kept] = _look([_issue(1, authority_evidence="不识字，靠绳结记数")], [half])[0]["kept"]
+    assert kept["authority_evidence"] == "不识字，靠绳结记数"
+    # Whoever judges it is shown both lines.
+    _outcome, calls = _look([_issue(1, message="两处", authority_evidence="不识字，靠绳结记数；潮房钥匙一直在宋九手里")], [both])
+    shown = calls[0][1][-1]["content"].partition("资料原文：")[2]
+    assert "第2章：潮房钥匙一直在宋九手里" in shown and "设定（不可改写）：不识字，靠绳结记数。" in shown
+
+
+def test_what_was_for_the_author_to_look_at_does_not_turn_into_a_proven_fault():
+    remembered = _memory_issue(DRAFT, {**_issue(1), "needs_review": True})
+    carried = carry_prior_issue(remembered, {"status": "unresolved", "evidence_ids": ["P2-S1"]}, DRAFT, ["P2-S1"])
+    assert carried["needs_review"] is True and "needs_review" not in _memory_issue(DRAFT, _issue(1))
+
+
 def test_what_turns_the_ground_of_the_book_around_is_never_a_medium_finding(monkeypatch):
     monkeypatch.setitem(BLOCKS, "grounds", "- 真正的大潮比官历早一个多时辰（写反的样子：大潮比官历晚）")
     keep = {"id": "I1", "verdict": "keep", "check": "写成了晚", "authority": "真正的大潮比官历早一个多时辰"}

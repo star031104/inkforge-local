@@ -10,6 +10,7 @@ authority line it relies on.  Rejected findings stay in the audit as
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -35,6 +36,8 @@ CONFIRMED = "confirmed"
 AUTHORITY_MATCH = 0.75
 MIN_AUTHORITY = 6
 RELATED_LINES = 2
+# Several facts cited in one line, and what a quotation is wrapped in.
+_SEVERAL, _AROUND = re.compile(r"[；;｜|＋+\n]"), " “”‘’「」『』\"'。"
 LINE_CHARS = 320
 CONTRACT_CHARS = 4000
 RECKONING_CHARS = 2400
@@ -126,12 +129,34 @@ def _authority_lines(blocks: dict[str, str]) -> dict[str, str]:
     return lines
 
 
+def _facts_in(authority: Any) -> list[str]:
+    """What a finding cites, taken apart where it cites several facts in one line, without the marks around them."""
+    return [fact for part in _SEVERAL.split(str(authority or "")) if len(fact := part.strip(_AROUND)) >= MIN_AUTHORITY]
+
+
+def _on_record(sources: str, *cited: Any) -> str:
+    """The first of ``cited`` that the sources hold, in their words; "" when they hold none of it.
+
+    一支线香燃半个时辰，合四刻；六月初三涨潮未时七刻 stands nowhere in one line, and
+    both halves are true.  Such a finding, confirmed by a second reader, went for
+    one without a ground, and nobody mended what it was about.
+    """
+    whole = [[str(text or "").strip().strip(_AROUND)] for text in cited]
+    for facts in [*whole, *(_facts_in(text) for text in cited)]:
+        located = [verify_quote(sources, fact, AUTHORITY_MATCH, aside=True) for fact in facts if len(fact) >= MIN_AUTHORITY]
+        if found := [item["quote"] for item in located if item["verified"]]:
+            return "；".join(dict.fromkeys(found))
+    return ""
+
+
 def _related(issue: dict[str, Any], lines: dict[str, str]) -> list[str]:
-    """The line the critic cited when it exists, then the lines closest to the finding."""
+    """The lines the critic cited where they exist, then the lines closest to the finding."""
     claimed = str(issue.get("authority_evidence", "") or "").strip()
-    cited = [
-        line for line in lines if len(claimed) >= MIN_AUTHORITY and verify_quote(line, claimed, AUTHORITY_MATCH)["verified"]
-    ][:1]
+    whole = next((line for line in lines if len(claimed) >= MIN_AUTHORITY and verify_quote(line, claimed, AUTHORITY_MATCH)["verified"]), "")
+    cited = [whole] if whole else list(dict.fromkeys(
+        found for fact in _facts_in(claimed)
+        if (found := next((line for line in lines if verify_quote(line, fact, AUTHORITY_MATCH)["verified"]), ""))
+    ))[:RELATED_LINES]
     subject = f"{issue.get('message', '')} {claimed}"
     ranked = sorted(lines, key=lambda line: relevance(subject, line[:LINE_CHARS]), reverse=True)
     near = [line for line in ranked[:RELATED_LINES + 1] if line not in cited and relevance(subject, line[:LINE_CHARS]) > 0]
@@ -182,7 +207,8 @@ def second_look_messages(
 
 def _against_the_ground(quote: str, blocks: dict[str, str]) -> bool:
     """Whether the authority is one of the few facts the whole book stands on."""
-    return bool(verify_quote(str(blocks.get("grounds", "") or ""), quote, AUTHORITY_MATCH).get("verified"))
+    grounds = str(blocks.get("grounds", "") or "")
+    return any(verify_quote(grounds, fact, AUTHORITY_MATCH).get("verified") for fact in (quote, *_facts_in(quote)))
 
 
 def _serious(issue: dict[str, Any]) -> bool:
@@ -283,14 +309,9 @@ async def second_look(
             continue
         confirmed = {**issue, "second_look": CONFIRMED, "second_look_note": check}
         # “他只写抱灯上台，全文没有取纸卷的句子” is his reason and no quotation: then the one the finding came with counts.
-        cited = [str(row.get(key, "") or "").strip() for row, key in ((verdict, "authority"), (issue, "authority_evidence"))]
-        found = next((
-            located for text in cited if len(text) >= MIN_AUTHORITY
-            and (located := verify_quote(sources, text, AUTHORITY_MATCH, aside=True))["verified"]
-        ), {})
-        if found:
-            confirmed["authority_evidence"] = found["quote"]
-            if _against_the_ground(found["quote"], blocks) and str(issue.get("severity", "")).lower() == "medium":
+        if found := _on_record(sources, verdict.get("authority"), issue.get("authority_evidence")):
+            confirmed["authority_evidence"] = found
+            if _against_the_ground(found, blocks) and str(issue.get("severity", "")).lower() == "medium":
                 confirmed.update(original_severity="medium", severity="high", note="和全书的底相反，由中升为高")
         elif str(issue.get("checker", "")) in CONTRADICTION_CHECKERS:
             confirmed["needs_review"] = True

@@ -381,6 +381,10 @@ LISTS_TASK = """【本轮为合并审计之一：只答清单】
 _ALL_FAMILIES = "【本轮为合并审计，负责以下全部类别】"
 _SEARCH_ONLY = "【本轮为合并审计之二：只找写错的地方，负责以下全部类别】"
 _LISTS_APART = "资料里编了号的清单（F、R、C、H）另有人逐条回答：fact_status、recall_status、contract_status、hook_status 都不用写，只写 issues。\n"
+_PORTION = (
+    "\n\n【这一章几个人分着读】你负责第 {first} 段到第 {last} 段（P{first} 到 P{last}），逐句去和资料、和全章对照；其余各段另有人负责，"
+    "你只拿来对照，不必逐句检查。两处对不上，有一处在你负责的段里就由你报。"
+)
 
 
 def list_messages(
@@ -399,12 +403,41 @@ def list_messages(
     ]
 
 
+# Rid of the lists, he still thought five hard chapters out of ten to the last word he
+# had room for.  Every sentence is held against the whole ledger, so half the sentences
+# are half the work; how much there is to compare with does not shrink, nor may it.
+SEARCHED_AT_ONCE = 2400
+
+
+def search_portions(numbered_draft: str) -> list[tuple[int, int]]:
+    """First and last paragraph of what each reader answers for, shared out by length."""
+    paragraphs = [
+        (int(match.group(1)), len(line)) for line in numbered_draft.splitlines() if (match := re.match(r"\[P(\d+)-S\d+\]", line))
+    ]
+    total = sum(length for _number, length in paragraphs)
+    shares = min(len(paragraphs), -(-total // SEARCHED_AT_ONCE))
+    if shares < 2:
+        return []
+    portions: list[tuple[int, int]] = []
+    first, read = paragraphs[0][0], 0
+    for place, ((number, length), (following, its_length)) in enumerate(zip(paragraphs, paragraphs[1:], strict=False), 1):
+        read += length
+        left = shares - len(portions) - 1
+        if left and (total * (len(portions) + 1) / shares - read < its_length / 2 or len(paragraphs) - place == left):
+            portions.append((first, number))
+            first = following
+    return [*portions, (first, paragraphs[-1][0])]
+
+
 def search_messages(
-    blocks: dict[str, str], numbered_draft: str, *, roomy: bool = False
+    blocks: dict[str, str], numbered_draft: str, *, roomy: bool = False, portion: tuple[int, int] | None = None,
 ) -> list[dict[str, str]]:
-    """The merged checker without its lists."""
+    """The merged checker without its lists; with ``portion``, for these paragraphs only."""
     messages = merged_messages(blocks, numbered_draft, roomy=roomy)
     body = messages[-1]["content"].replace(f"{_ALL_FAMILIES}\n", f"{_SEARCH_ONLY}\n{_LISTS_APART}", 1)
+    if portion:
+        # At the very end, so that everything before it is one and the same text for all of them.
+        body += _PORTION.format(first=portion[0], last=portion[1])
     return [*messages[:-1], {"role": "user", "content": body}]
 
 
@@ -561,8 +594,10 @@ def _memory_issue(draft: str, issue: dict[str, Any]) -> dict[str, Any]:
         "message": str(issue.get("message", ""))[:200],
         "suggestion": str(issue.get("suggestion", ""))[:120],
         "quotes": _issue_quotes(draft, issue),
-        # Without its authority a contradiction would lose its weight on the next check.
+        # Without its authority a contradiction would lose its weight on the next check;
+        # and what was for the author to look at would count as proven the next time.
         **{key: str(issue[key])[:240] for key in CARRIED_KEYS if issue.get(key)},
+        **({"needs_review": True} if issue.get("needs_review") else {}),
     }
 
 
@@ -857,7 +892,7 @@ def carry_prior_issue(
         "severity": _DOWNGRADE[severity] if status == "partially" else severity,
         "verification": status,
         "evidence_ids": ids[:3],
-        **{key: prior[key] for key in CARRIED_KEYS if prior.get(key)},
+        **{key: prior[key] for key in (*CARRIED_KEYS, "needs_review") if prior.get(key)},
     }
     if not ids:
         item["severity"] = "low"
@@ -1205,10 +1240,13 @@ async def _run_merged(
 async def _run_apart(
     settings: dict[str, Any], blocks: dict[str, str], numbered_draft: str, *, completion: Completion, prepare: Prepare,
 ) -> dict[str, Any]:
-    """The merged checker by two readers at once: one answers its lists, the other looks for what is wrong."""
+    """The merged checker by several readers at once: one answers its lists, the others look for what is wrong, each in his part."""
     roomy = is_roomy(settings)
     ask = partial(_run_merged, settings, blocks, numbered_draft, completion=completion, prepare=prepare)
-    jobs = [partial(ask, messages=search_messages(blocks, numbered_draft, roomy=roomy), schema=SEARCH_SCHEMA)]
+    jobs = [
+        partial(ask, messages=search_messages(blocks, numbered_draft, roomy=roomy, portion=portion), schema=SEARCH_SCHEMA)
+        for portion in search_portions(numbered_draft) or [None]
+    ]
     if lists := list_messages(blocks, numbered_draft, roomy=roomy):
         jobs.append(partial(ask, messages=lists, schema=LISTS_SCHEMA))
     found, *answered = await all_answers(settings, jobs)

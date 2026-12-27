@@ -214,9 +214,10 @@ def test_only_nights_and_days_count_on_by_themselves():
 
 @pytest.mark.parametrize(("what", "progress", "today", "said"), [
     # 初六做到两夜，初九：初六、初七、初八三夜没有交代。
-    ("每夜翻墙到墙根测三组水位", "已测两夜六组", "定波七年五月初九", "中间这几夜做没做，正文没有交代：本章要带一句，是照做了，最多做到第 5 夜"),
-    ("天天去码头问船", "还没有消息", "定波七年五月初九", "中间这几天做没做，正文没有交代：本章要带一句，是照做了，还是断了"),
-    ("每夜测水位，要够十五夜", "还差十三夜", "定波七年五月初九", "是照做了，还是断了"),
+    ("每夜翻墙到墙根测三组水位", "已测两夜六组", "定波七年五月初九", "中间这几夜做没做，正文没有交代：这一章用不着它就不必提，要用就写明是照做了，最多做到第 5 夜"),
+    ("天天去码头问船", "还没有消息", "定波七年五月初九", "中间这几天做没做，正文没有交代：这一章用不着它就不必提，要用就写明是照做了，还是断了"),
+    # 有个头的事，读者等着看做到哪里。
+    ("每夜测水位，要够十五夜", "还差十三夜", "定波七年五月初九", "本章要带一句，是照做了，还是断了"),
     # 昨天才写过，今天不必再提。
     ("每夜翻墙到墙根测三组水位", "已测两夜六组", "定波七年五月初七", ""),
     # 不是每天都要做的事。
@@ -228,6 +229,23 @@ def test_work_of_every_night_asks_what_became_of_the_nights_nobody_wrote(what, p
     assert _settle(memory, chapter, 3, {"what": what, "progress": progress, "count": 0, "evidence": "两夜偷测，六组数"}) == []
     line = render_matters(_project([_chapter(1), _chapter(2), chapter, _chapter(4, today)], memory=memory), 3, today)
     assert said in line and ("正文没有交代" in line) == bool(said)
+
+
+def test_a_job_without_an_end_is_no_debt_to_the_reader():
+    """In every chapter a clerk counted his fair copies aloud, from 第二十一张 to 第四十一张: he had been asked for it each time."""
+    row = {
+        "code": "K1", "who": "宋九", "to": "邬书手", "due": "", "progress": "交到第三十一张", "count": 0, "status": "open", "set_chapter": 3,
+        "set_date": "定波七年五月十三", "date": "定波七年六月十三", "chapter_number": 7, "source_chapter_id": "c7", "evidence": "原句",
+    }
+    chapters = [_chapter(number) for number in range(1, 8)] + [_chapter(8, "定波七年六月廿三")]
+    for what, owed in (("每天照官历抄清页交上", 0), ("每天照官历抄清页，连抄六十天", 1), ("每夜数一遍台阶", 0)):
+        for count in (0, 7):
+            day = {"count": count, "progress": "做到第七天"} if count else {}
+            project = _project(chapters, memory={"matters": [{**row, "what": what, **day}]})
+            asked = unsaid(project, 7, {"宋九"})
+            assert len(asked) == owed and "上一次写到" not in "".join(asked), (what, count)
+            line = render_matters(project, 7, "定波七年六月廿三")
+            assert ("本章要带一句" in line) == bool(owed) and ("今天是第 17" in line) == bool(count), "whoever does mention it has the number"
 
 
 @pytest.mark.parametrize(("what", "due", "today", "day", "told"), [

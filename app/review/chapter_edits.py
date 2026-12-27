@@ -277,11 +277,15 @@ def _read_edit(
         return None, f"编号“{raw.get('from', '')}～{raw.get('to', '')}”在正文里不存在"
     first, last = sorted(order[unit_id] for unit_id in named)
     text, _notes = _sanitize_generated_prose(_MARKER.sub("", str(raw.get("text", "") or "")))
-    numbers = raw.get("n") if isinstance(raw.get("n"), list) else [raw.get("n")]
+    given = raw.get("n") if isinstance(raw.get("n"), list) else [raw.get("n")]
+    numbers = [int(value) for value in given if str(value).isdigit()]
+    name = units[first][0] + (f"～{units[last][0]}" if last != first else "")
+    if not numbers:
+        # Nobody had found fault with 昨日交到第四十张; it came back as 上一次写到定波七年六月十三，第三十一张.
+        return None, f"{name} 的改动没有写是为哪一条问题改的：在 n 里写上编号；哪一条都不是，就不要动这一句"
     return {
-        "first": first, "last": last, "text": text, "n": [int(value) for value in numbers if str(value).isdigit()],
+        "first": first, "last": last, "text": text, "n": numbers, "name": name,
         "start": units[first][1], "end": units[last][1] + len(units[last][2]),
-        "name": units[first][0] + (f"～{units[last][0]}" if last != first else ""),
     }, ""
 
 

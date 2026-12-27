@@ -236,6 +236,11 @@ def _due_text(due: str, today: str, seen: str = "") -> str:
     return f"{due}到期，已经过期 {-gap} 天" + ("；那天的结果正文还没有交代，本章要带一句：办成了、宽限了，还是误了" if unwritten else "")
 
 
+def _has_an_end(item: dict[str, Any]) -> bool:
+    """Whether there is something to be reached: a number of days in all, or a day."""
+    return bool(item.get("due") or _IN_ALL.search(str(item.get("what", "") or "")))
+
+
 def _count_text(item: dict[str, Any], today: str) -> str:
     """Where a count that grows by one a day stands today."""
     count, passed = running_count(item), days_between(item.get("date"), today)
@@ -244,7 +249,7 @@ def _count_text(item: dict[str, Any], today: str) -> str:
     if passed is None or passed <= 0:
         return f"数到第 {count}"
     return f"{item.get('date')}数到第 {count}，照每天都算，今天是第 {count + passed}，{GROWS}" + (
-        "；中间隔着的几天正文没有交代，本章要带一句" if passed >= SKIPPED else ""
+        "；中间隔着的几天正文没有交代，本章要带一句" if passed >= SKIPPED and _has_an_end(item) else ""
     )
 
 
@@ -260,8 +265,9 @@ def _daily_text(item: dict[str, Any], today: str) -> str:
     # 连测十五日的话没对谁说 repeats how many there are to be; nobody has done them.
     known = bool(done) and done[0] not in str(item.get("what", "") or "")
     most = f"，今天就是第 {day} {unit}" if day else f"，最多做到第 {read_number(done['number']) + passed} {unit}" if known else ""
+    said = "本章要带一句，" if _has_an_end(item) else "这一章用不着它就不必提，要用就写明"
     return (
-        f"从{item['date']}到今天过了 {passed} 天，中间这几{unit}做没做，正文没有交代：本章要带一句，"
+        f"从{item['date']}到今天过了 {passed} 天，中间这几{unit}做没做，正文没有交代：{said}"
         f"是照做了{most}，还是断了、为什么；{GROWS}"
     )
 
@@ -272,6 +278,10 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
     A deadline that fell on a day nobody wrote about, and work of ``who`` for
     every night when nights have passed: 一夜一道，不会错, said on the third
     night by a man who stayed in his room and had measured once.
+
+    Only where the days lead somewhere.  A job that is done every day and never
+    finished goes on by itself for any reader: asked for a word about it in every
+    chapter, a clerk counted his fair copies aloud from 第二十一张 to 第四十一张.
     """
     today = chapter_day(project, index)
     plans = [chapter.get("plan") for chapter in project.get("chapters", [])[:index]]
@@ -296,13 +306,14 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
                 told.add(between)
                 lines.append(f"{what}：{due}已经过了，那天的结果还没有交代，写明是办成了、宽限了，还是误了")
         elif (
-            passed >= SKIPPED and (count or _EACH.search(what)) and not tired(what, seen)
+            passed >= SKIPPED and (count or _EACH.search(what)) and _has_an_end(item) and not tired(what, seen)
             and any(name in str(item.get("who", "") or "") for name in who)
         ):
             stretch = _stretch_text(item, today)
             lines.append(
-                f"{what}：上一次写到是{seen}"
-                + (f"（第 {count}），照每天都做，今天是第 {count + passed}" if count else f"，{stretch}" if stretch else "")
+                # Words a writer can copy get copied: 上一次写到定波七年六月十三，第三十一张 stood on a page.
+                f"{what}：{seen}以后正文没有再说起"
+                + (f"（那天是第 {count}；照每天都做，今天是第 {count + passed}）" if count else f"，{stretch}" if stretch else "")
                 + "；中间几天照做了还是断了，今天做到哪一步，写明白"
             )
     return list(dict.fromkeys(lines))[:MAX_UNSAID]

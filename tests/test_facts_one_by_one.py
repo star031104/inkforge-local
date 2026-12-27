@@ -12,6 +12,7 @@ from app.review.focused_critics import (
     list_messages,
     run_focused_critics,
     search_messages,
+    search_portions,
 )
 from app.review.same_findings import merge_same
 from app.story.chapter_contract import build_contract, render_contract
@@ -128,6 +129,34 @@ def test_who_answers_at_once_reads_it_in_one_go():
     assert list_messages({"characters": "宋九：书手"}, DRAFT) is None, "nothing is numbered"
     _result, asked = _audit([{"issues": []}], blocks={"characters": "宋九：书手"})
     assert len(asked) == 2 and "只找写错的地方" in search_messages({"characters": "宋九：书手"}, DRAFT)[-1]["content"]
+
+
+def _pages(*lengths: int) -> str:
+    return "\n".join(f"[P{number}-S1]{'长' * length}" for number, length in enumerate(lengths, 1))
+
+
+def test_a_long_chapter_is_shared_out_by_length():
+    assert search_portions("") == [] == search_portions(number_draft(DRAFT)), "one reader is enough for a short one"
+    assert search_portions(_pages(*[100] * 30)) == [(1, 15), (16, 30)]
+    assert search_portions(_pages(1500, *[100] * 15)) == [(1, 1), (2, 16)], "by what there is to read, not by paragraphs"
+    assert search_portions(_pages(*[100] * 60)) == [(1, 20), (21, 40), (41, 60)]
+    assert search_portions(_pages(100, 100, 5000)) == [(1, 1), (2, 2), (3, 3)] and search_portions(_pages(5000)) == []
+
+
+def test_every_reader_of_a_long_chapter_answers_for_his_part():
+    """Without the lists five hard chapters in ten were still thought about until there was no room left to answer in."""
+    draft = "\n".join(f"第{number}段，" + "他把匣子合上又打开，数了一遍。" * 6 + "没有人作声。" for number in range(1, 41))
+    wrong = {"checker": "facts", "severity": "medium", "transition": "无", "authority_evidence": "旧簿十七册锁在箱里", "message": "匣子早就锁上了"}
+    first, second = {**wrong, "evidence_ids": ["P2-S1", "P30-S1"]}, {**wrong, "evidence_ids": ["P30-S1"], "message": "匣子早就锁上了，打不开"}
+    result, asked = _audit([{"issues": [first]}, {"issues": [second]}, {"issues": []}, LISTED, {"issues": []}], draft=draft)
+    parts = [call["text"] for call in asked if "几个人分着读" in call["text"]]
+    assert len(parts) == 3 and all(call["schema"] is SEARCH_SCHEMA for call in asked[:3])
+    assert ["第 1 段到第 14 段（P1 到 P14）" in parts[0], "P28 到 P40" in parts[2]] == [True, True]
+    before = {text.partition("【这一章几个人分着读】")[0] for text in parts}
+    assert len(before) == 1, "the same text for all of them up to the last lines, so the endpoint reads it once"
+    assert sum("匣子早就锁上了" in item["message"] for item in result["issues"]) == 1, "two who see one thing have found one thing"
+    [merged] = [item for item in result["checkers"] if item["checker"] == "merged"]
+    assert merged["status"] == "completed"
 
 
 def test_a_task_is_asked_for_again_when_the_sentence_that_did_it_is_gone():

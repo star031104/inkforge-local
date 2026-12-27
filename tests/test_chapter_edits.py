@@ -223,6 +223,17 @@ def test_a_finding_that_was_passed_over_is_asked_for_again():
     assert mended.changed == 2 and mended.left == ["鼓点不对：原文没有写错"] and "原文没有写错" in edit_event(mended)
 
 
+def test_a_change_nobody_asked_for_is_not_made():
+    """昨日交到第四十张 was right; it came back as 上一次写到定波七年六月十三，第三十一张, and belonged to no finding."""
+    own = {"n": [], "from": "P5-S2", "to": "P5-S2", "text": "上一次写到这里，有人喊了一声。"}
+    mended, asked = _mend(_audit(LAMPS), {**BOTH, "edits": [*BOTH["edits"], own]}, {**BOTH, "edits": [*BOTH["edits"], own]})
+    assert "P5-S2 的改动没有写是为哪一条问题改的" in asked[1][-1]["content"]
+    assert mended.changed == 2 and "上一次写到" not in mended.draft
+    # One that belongs to it after all only has to say so.
+    mended, _asked = _mend(_audit(LAMPS), {**BOTH, "edits": [*BOTH["edits"], own]}, {**BOTH, "edits": [*BOTH["edits"], {**own, "n": [1]}]})
+    assert mended.changed == 3
+
+
 def test_the_sound_edits_of_a_poor_answer_are_still_used():
     half = {**BOTH, "edits": [BOTH["edits"][0], _edit("P4-S1", "“灯不对。宋九说。")]}
     mended, asked = _mend(_audit(LAMPS), half, {"edits": []})
