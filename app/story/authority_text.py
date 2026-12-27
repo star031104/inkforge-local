@@ -83,8 +83,10 @@ def character_card(
         ):
             add(label, character.get(key), limit)
         # What the whole book is about is nothing he can want on its first morning.
-        first = character.get("first_goal") if chapter_number == 1 else ""
-        add("这时候想的" if first else "目标", first or character.get("goal"), 140)
+        if chapter_number == 1 and character.get("first_goal"):
+            add("这时候想的", character["first_goal"], 140)
+        elif wants := goal_line(character, chapter_number):
+            lines.append(wants)
     add("开篇所知", character.get("knowledge_baseline") or character.get("knowledge"), 200)
     ledger = pick_ledger([
         item for item in character.get("knowledge_ledger", []) or []
@@ -101,6 +103,31 @@ def character_card(
     if claims:
         lines.append(f"{CLAIMS_LABEL}：" + "；".join(claims))
     return "\n".join(lines)
+
+
+# A goal nobody has touched for so long may have been reached, or given up.
+GOAL_HOLDS = 10
+
+
+def goal_line(character: dict[str, Any], chapter_number: int | None) -> str:
+    """What he is after by now, and what it was at first.
+
+    The debt collector's card said 六月三十前收齐四十贯 in the middle of August:
+    the writer was given what he wanted now, and whoever planned the chapter,
+    worked out the quarrel or judged the page read the card.
+    """
+    first = _text(character.get("goal"), 140)
+    reached = [
+        item for item in character.get("goal_history", []) or []
+        if isinstance(item, dict) and str(item.get("text", "")).strip()
+        and (not chapter_number or _number(item.get("chapter_number")) < chapter_number)
+    ]
+    if reached:
+        now = reached[-1]
+        return f"当前目标（第{now.get('chapter_number')}章起）：{_text(now['text'], 140)}" + (f"（一开始想要的：{first}）" if first else "")
+    if first and chapter_number and chapter_number > GOAL_HOLDS:
+        return f"开篇设定的目标（可能已经实现或改变，以当前状态和已发生事件为准）：{first}"
+    return f"当前目标：{first}" if first else ""
 
 
 def character_line(character: dict[str, Any]) -> str:

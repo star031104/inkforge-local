@@ -45,7 +45,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.llm.together import all_answers, is_roomy
-from app.planning.amounts import FIGURE
+from app.planning.amounts import FIGURE, figures
 from app.planning.plan_facts import plan_rows, rewritten, route_stands
 from app.story.authority_text import render_settled
 from app.story.cast import card_names, person_meant
@@ -261,10 +261,10 @@ def _by_its_number(item: dict[str, Any], plan: str) -> dict[str, Any]:
     month stand in the facts, and the five came out under their name.
     """
     counted = min(item["called"], key=lambda word: (not FIGURE.search(word), -len(word)), default="")
-    units = {_COUNT.sub("", figure) for figure in FIGURE.findall(counted)}
+    units = {_COUNT.sub("", figure) for figure in figures(counted)}
 
     def another(text: str) -> bool:
-        return any(figure not in plan and _COUNT.sub("", figure) in units for figure in FIGURE.findall(text))
+        return any(figure not in plan and _COUNT.sub("", figure) in units for figure in figures(text))
 
     if another(item["name"]):
         return {**item, "name": counted, "holds": ""}
@@ -448,7 +448,7 @@ async def _put_right(project: dict[str, Any], index: int, plan: dict[str, Any], 
                 faults.append(f"{code} 里还有“{left}”，那是乙那一页的")
             elif mix.names(part) and not mix.names(new):
                 faults.append(f"{code} 改过以后没有{mix.who}了")
-            elif figure := next((figure for figure in FIGURE.findall(new) if figure not in listed), ""):
+            elif figure := next((figure for figure in figures(new) if figure not in listed), ""):
                 faults.append(f"{code} 里的“{figure}”计划里没有，数目不要自己添")
             elif len(new) > 1.5 * len(part) + 20:
                 faults.append(f"{code} 写长了，长短照原来的")

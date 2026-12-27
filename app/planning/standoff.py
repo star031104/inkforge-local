@@ -41,7 +41,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, PLAN
 from app.llm.together import all_answers
-from app.planning.amounts import FIGURE
+from app.planning.amounts import figures
 from app.planning.confided import confided_in, course_of, others_there
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
@@ -52,8 +52,11 @@ from app.story.chapter_contract import render_contract, unsaid_lines
 from app.story.clock import clock_times
 from app.story.epistemics import claim_heard_by
 from app.story.evidence import verify_quote
+from app.story.gap_slips import gap_slips
 from app.story.lead_names import seen_by
+from app.story.matters import chapter_day
 from app.story.memory import nearness
+from app.story.scales import render_scales
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -270,7 +273,7 @@ def _slips_out(move: dict[str, str], item: dict[str, str], names: dict[str, str]
     """Whether he says in this move what he may not: the very hour, the very number, or the thing nearly word for word."""
     if not _one_of(person_meant(names, move["who"]), person_meant(names, item["who"])) or _KEEPS_IT.search(move["does"]):
         return False
-    exact = [time.text for time, _start, _end in clock_times(item["what"]) if time.exact] + FIGURE.findall(item["what"])
+    exact = [time.text for time, _start, _end in clock_times(item["what"]) if time.exact] + figures(item["what"])
     return any(text in move["does"] for text in exact) or _same(move["does"], item["what"])
 
 
@@ -287,7 +290,18 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str, co
         helper = person_meant(names, moves[3]["who"])
         if helper not in names.values() or helper == pov or _one_of(helper, blocks):
             faults.append("第 4 手是在场的另一个人替他做的，要是人物里有名有姓、自己要担干系的一个，不是随便一个旁人")
-    his = [moves[place - 1] for place in held]
+    for move in moves:
+        if figure := next((found for found in figures(move["does"] + "，" + move["with"]) if found not in known), ""):
+            faults.append(f"“{move['does'][:24]}”里的“{figure}”资料里没有，数目不要自己添")
+        if row["course"] != OUT_WITH_IT and (told := next((item for item in row["unsaid"] if _slips_out(move, item, names)), None)):
+            faults.append(f"“{move['does'][:24]}”把{told['who']}不能当着{told['before']}说的说出了口（{told['what'][:30]}），换一个说法")
+    return faults
+
+
+def _blemishes(row: dict[str, Any], table: str, today: str) -> list[str]:
+    """What is asked for once more, and does not cost the scene its exchange when it is still there."""
+    blocks, moves, faults = row["blocks"], row["moves"], []
+    his = [move for move in moves if _one_of(move["who"], blocks)]
     for place, move in enumerate(his):
         if any(_same(move["does"], other["does"]) for other in his[:place]):
             faults.append(f"“{move['does'][:24]}”是{blocks}前面那一手又来一遍，换一样凭的")
@@ -296,10 +310,8 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str, co
     for move in moves:
         if not DOES_CHARS[0] <= len(move["does"]) <= DOES_CHARS[1]:
             faults.append(f"“{move['does'][:24]}”要写 15 到 45 个字")
-        if figure := next((found for found in FIGURE.findall(move["does"] + "，" + move["with"]) if found not in known), ""):
-            faults.append(f"“{move['does'][:24]}”里的“{figure}”资料里没有，数目不要自己添")
-        if row["course"] != OUT_WITH_IT and (told := next((item for item in row["unsaid"] if _slips_out(move, item, names)), None)):
-            faults.append(f"“{move['does'][:24]}”把{told['who']}不能当着{told['before']}说的说出了口（{told['what'][:30]}），换一个说法")
+        for slip in gap_slips(move["does"], table, today)[:1]:
+            faults.append(f"“{move['does'][:24]}”里的“{slip['said']}”不对，照尺度表，{slip['fact']}")
     if not YIELDS_CHARS[0] <= len(row["yields"]) <= YIELDS_CHARS[1]:
         faults.append("yields 要写 20 到 50 个字")
     return faults
@@ -423,6 +435,8 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
     ) if part)
     settled: dict[int, dict[str, Any]] = {}
+    nearly: list[tuple[int, dict[str, Any]]] = []  # an exchange that holds, with a blemish or two
+    table, day = render_scales(project), chapter_day(project, index)
     stands: list[dict[str, str]] = []  # what may not be said, once the first answer has said it
 
     def unsaid_in(item: dict[str, Any]) -> list[dict[str, str]]:
@@ -450,8 +464,11 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 "scene": number, "course": course, "blocks": blocks, "unsaid": stands or unsaid_in(item),
                 "moves": _rows(item.get("moves"), ("who", "does", "with"), ("who", "does")), "yields": yields,
             }
-            if found := _faults(row, user, names, pov, len(steps)):
-                faults += [f"第 {number} 场：{fault}" for fault in found]
+            broken, found = _faults(row, user, names, pov, len(steps)), _blemishes(row, table, day)
+            if broken or found:
+                faults += [f"第 {number} 场：{fault}" for fault in (*broken, *found)]
+                if not broken:
+                    nearly.append((len(found), row))
             else:
                 settled[number] = row
         left = [number for number in numbers if number not in settled]
@@ -460,12 +477,18 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
 
     async def ask(again: str = "") -> dict[str, Any]:
         settled.clear()
-        await completion(
-            project.get("settings", {}),
-            [{"role": "system", "content": STANDOFF_SYSTEM}, {"role": "user", "content": f"{user}\n\n{again}" if again else user}],
-            temperature=0.6, max_tokens=2600, timeout_seconds=240, workload="planning",
-            schema=STANDOFF_SCHEMA, validate=validate, think=PLAN,
-        )
+        nearly.clear()
+        try:
+            await completion(
+                project.get("settings", {}),
+                [{"role": "system", "content": STANDOFF_SYSTEM}, {"role": "user", "content": f"{user}\n\n{again}" if again else user}],
+                temperature=0.6, max_tokens=2600, timeout_seconds=240, workload="planning",
+                schema=STANDOFF_SCHEMA, validate=validate, think=PLAN,
+            )
+        except Exception:
+            if not nearly:
+                raise
+            return min(nearly, key=lambda item: item[0])[1]
         return next((settled[number] for number in numbers if settled.get(number)), {})
 
     try:

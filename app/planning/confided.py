@@ -26,6 +26,11 @@ it let her ask 为什么非再核一遍 before a word of it had been said, and t
 became the answer.  So she says something first that he cannot get around, out
 of what she has to answer for herself and without a trace of what she does not
 know yet; and what he answers to her question is not the same story again.
+
+凭什么让六十二户信你, she had said, and what he told her was how a man had died:
+true, moving, and no answer.  That he will not wait for certainty a second time
+is the answer, and it is asked for by itself.  How long 二十分钟 is in her words
+the program works out; the model had made half as much again of it.
 """
 from __future__ import annotations
 
@@ -35,7 +40,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
-from app.planning.amounts import FIGURE
+from app.planning.amounts import figures
 from app.planning.opening import author_block
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
@@ -44,18 +49,22 @@ from app.story.cast import card_names, names_of, person_meant
 from app.story.chapter_contract import render_contract
 from app.story.chapter_moves import move_kind
 from app.story.evidence import verify_quote
+from app.story.gap_slips import gap_slips
 from app.story.lead_names import seen_by
+from app.story.matters import chapter_day
+from app.story.scales import render_scales
+from app.story.time_words import MODERN, conversions, in_old_words
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
-FIRST_TIME, KNOWN, NEWS, ASKS_HIM, UNSAID = "头一回说破", "早就知道", "报信回话", "求人办事", "没有说出口"
+FIRST_TIME, KNOWN, NEWS, ASKS_HIM, PLEDGE, UNSAID = "头一回说破", "早就知道", "报信回话", "求人办事", "应承表态", "没有说出口"
 HEART_TO_HEART = "谈心交底"
 # Nobody confides more than twice in a chapter, or none of it is the moment the book has waited for.
 AT_MOST = 2
 WHAT_CHARS, LINE_CHARS = (4, 60), (6, 90)
 LINES, SECOND = ("takes", "asks", "answer", "after"), ("then", "then_asks", "then_answer")
-# What makes him come out with the second thing.
-CUE = "cue"
+# What makes him come out with the second thing, and how that is an answer to it.
+CUE, BACK = "cue", "back"
 # So much of the quotation stands in the plan: 那一夜的门是我开的, for 是他开的.
 AS_PLANNED = 0.4
 # So much of what he asks stands in what he was stopping the other one with all along.
@@ -67,10 +76,10 @@ FORETOLD = 4
 # So much of a clause of the second thing stands in the answer to her question: he tells it again.
 OVER_AGAIN = 0.8
 _CLAUSE, _WHOLE = re.compile(r"[^\W_]{5,}"), re.compile(r"[\u3400-\u9fff]+")
-# A length of time nobody can count who lives by 时辰 and 刻, and how she would ask about it.
-_NEW_TIME = re.compile(r"[零〇一二两三四五六七八九十百半几\d]+个?(?:分钟|小时|钟头|秒钟?)")
+# How somebody who lives by 时辰 and 刻 names a length of time, and how she asks about one she cannot count.
 _OLD_TIME = re.compile(r"时辰|[一二两三四五六七八九十半几]刻|炷香|支香|盏茶")
 _HOW_LONG = re.compile(r"多久|多长|多少工夫|多大工夫|几刻|是多少|什么意思|分钟|小时")
+_ON_WHAT_GROUNDS = re.compile(r"凭什么|拿什么|凭哪|为什么|为何|怎么信|叫我信|要我信")
 _WANTS_PROOF = re.compile(r"凭什么[^，。；？]{0,6}[信听]|凭据|凭证|作证|拿什么[^，。；？]{0,4}[担保赔]|谁[来去]?担|担责")
 # Somebody opens his mouth there; whether it is news or a secret is for the model to say.
 _SAYS = re.compile(r"[说讲答]|告诉|开口")
@@ -82,33 +91,35 @@ _TEXT = {"type": "string"}
 CONFIDED_SCHEMA = object_schema({
     "scenes": {"type": "array", "items": object_schema({
         "scene": {"type": "integer"}, "who": _TEXT, "to": _TEXT, "quote": _TEXT,
-        "kind": {"type": "string", "enum": [FIRST_TIME, KNOWN, NEWS, ASKS_HIM, UNSAID]},
+        "kind": {"type": "string", "enum": [FIRST_TIME, KNOWN, NEWS, ASKS_HIM, PLEDGE, UNSAID]},
     }, ["scene", "kind"])},
     "told": {"type": "array", "items": object_schema({
-        "scene": {"type": "integer"}, "what": _TEXT, **{key: _TEXT for key in ("takes", "asks", "answer", CUE, *SECOND, "after")},
+        "scene": {"type": "integer"}, "what": _TEXT, **{key: _TEXT for key in ("takes", "asks", "answer", CUE, *SECOND, BACK, "after")},
     })},
 }, ["scenes", "told"])
 
 CONFIDED_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计划，正文还没有写。有的场里，有人把一直瞒着的一件事头一回当面说给了人听。这样的一下读者等了很久，最怕他说完了，听的人像没听见，接着谈别的。请你先认出来，再替听的人想好他怎么接。
 先写 scenes，输入里问到的每一场答一条，说的是这一场里最要紧的那一次开口：
 - who 说的人，to 听的人，只写名字；quote 计划里写他说出口的那几个字，逐字照抄；
-- kind 从五个里选一个：
+- kind 从六个里选一个：
   “{FIRST_TIME}”：他自己的来历身份、做过的亏心事、藏着的东西、心里真正的打算，或者他亲眼看见却一直不肯说的事，这一场里头一回当面说给一个不知道的人；对方听了，会重新看他这个人，或者重新看一件旧事；
   “{KNOWN}”：听的人已经知道，或者早就拿住了他；
   “{NEWS}”：告诉一个消息、一个数目、一样查出来的结果，转一句话，回一句问话，讲一个道理；
-  “{ASKS_HIM}”：请对方做一件事，自己请一件差事，答应或者不答应；
+  “{ASKS_HIM}”：请对方做一件事，自己请一件差事；
+  “{PLEDGE}”：应下、回绝一件事，或者说自己认什么、担什么、往后怎么待他；
   “{UNSAID}”：话到嘴边没有说，或者瞒过去了。
 再写 told，每一场“{FIRST_TIME}”写一条，没有就留空：
 - what：先出口的是哪一件事，照资料写，30 字以内。计划里他有两件要说（自己是谁，又做过什么），别让他一口气说完：what 只写头一件，另一件写在 then；
 - takes：听的人头一个念头把它当成什么。从他自己过的日子、他懂的事去想；他没见过的，他只会往他见过的上面靠。10 到 40 字；
 - asks：他当场追问这一件的哪一处：他最听不懂的，或者和他自己最要紧的那件事碰上了的。对方说自己不是他以为的那个人，他多半先问原来那个人呢。他先前拿来拦人的话（凭什么信、谁担责、要什么凭据）不算追问，那等于没有听见。写意思，不写台词，10 到 45 字；
-- answer：说的人怎么答这一问：只用听的人懂的东西讲，讲得比他想说的短；资料里他这时候已经知道的，照实说，资料里没有的、要留到后面的，他说不知道，或者只说一半，不编。第二件不在这里说出来；第二件要是正好就是这一问的答案，这里写他停住了、没有接上话。说到时候长短，换成听的人用的说法，不能算错：一个时辰是两小时，一刻约十五分钟。10 到 45 字；
-- then：接着说出来的第二件，照资料写，30 字以内；计划里只有一件，then、cue、then_asks、then_answer 都留空；
+- answer：说的人怎么答这一问：只用听的人懂的东西讲，讲得比他想说的短；资料里他这时候已经知道的，照实说，资料里没有的、要留到后面的，他说不知道，或者只说一半，不编。第二件不在这里说出来；第二件要是正好就是这一问的答案，这里写他停住了、没有接上话。说到时候长短，换成听的人用的说法；输入里有【时长换算】就照它写，不另外算。10 到 45 字；
+- then：接着说出来的第二件，照资料写，30 字以内；计划里只有一件，then、cue、then_asks、then_answer、back 都留空；
 - cue：第二件不会自己冒出来。听的人听完头一件，拿自己正担着的人和事回来逼他一句，说的人绕不过去，才讲出第二件。他还没有听过第二件，这一句里不能有它的影子。10 到 40 字；
 - then_asks、then_answer：听完第二件，他追问哪一处，说的人怎么答，规矩和 asks、answer 一样；then_answer 只答他没听过的那一点，then 里说过的不再说一遍；
+- back：cue 那一句要是问他凭什么，光有一件旧事还不算回答。这里写他末了怎么把话接回去：有过那一回，所以眼前这件事他怎么做。照计划里他这一场的打算写，then 里的事不再说一遍，8 到 45 字；第二件本身就答了 cue 那一句，留空；
 - after：从这一刻起，听的人待他哪一样和先前不同，要当场看得见：一个动作，一个叫法，给他或者不再给他的一样东西。他还瞒着别人的，当着别人一切照旧，写明只在没有旁人的时候。10 到 40 字。
 守住：计划写好的结果不改；资料里没有的人、东西、数目不要添，资料里写定的数目和东西的样子不要动；谁还不知道的事，他不能拿来问；后面的章才揭开的事，碰都不碰。
-只输出严格 JSON：{{"scenes":[{{"scene":1,"who":"","to":"","quote":"","kind":"{NEWS}"}}],"told":[{{"scene":1,"what":"","takes":"","asks":"","answer":"","then":"","cue":"","then_asks":"","then_answer":"","after":""}}]}}"""
+只输出严格 JSON：{{"scenes":[{{"scene":1,"who":"","to":"","quote":"","kind":"{NEWS}"}}],"told":[{{"scene":1,"what":"","takes":"","asks":"","answer":"","then":"","cue":"","then_asks":"","then_answer":"","back":"","after":""}}]}}"""
 
 
 def _speaking(plan: dict[str, Any]) -> list[int]:
@@ -163,21 +174,44 @@ def _second_faults(number: int, row: dict[str, Any]) -> list[str]:
             faults.append(f"第 {number} 场的 {key} 里有“{early}”，这时候{to}还没有听{who}说起第二件，不会这样问；换成{to}自己正担着的事")
     if CUE not in row:
         faults.append(f"第 {number} 场没有写 cue：{to}哪一句话逼得{who}把第二件也说出来")
-    again = next((clause for clause in _CLAUSE.findall(then) if len(_chinese_bigrams(clause) & _chinese_bigrams(row["then_answer"])) >= OVER_AGAIN * len(_chinese_bigrams(clause))), "")
-    if again:
-        faults.append(f"第 {number} 场的 then_answer 又说了一遍“{again}”，then 里已经说过；只答{to}问的那一处")
+    elif BACK not in row and _ON_WHAT_GROUNDS.search(row[CUE]):
+        faults.append(f"第 {number} 场的 cue 问的是{who}凭什么，说出第二件还没有答上：写 back，有过那一回，所以眼前这件事{who}怎么做")
+    for key, instead in (("then_answer", f"只答{to}问的那一处"), (BACK, "只写眼前这件事他怎么做")):
+        words = _chinese_bigrams(row.get(key, ""))
+        again = next((clause for clause in _CLAUSE.findall(then) if len(_chinese_bigrams(clause) & words) >= OVER_AGAIN * len(_chinese_bigrams(clause))), "")
+        if again:
+            faults.append(f"第 {number} 场的 {key} 又说了一遍“{again}”，then 里已经说过；{instead}")
     return faults
+
+
+_TOLD_ASKED_ANSWERED = (("answer", "asks", "answer"), ("then", "then_asks", "then_answer"))
 
 
 def _strange_time(row: dict[str, Any], user: str) -> str:
     """A length of time she cannot count, which nobody explains: 二十分钟, to somebody who lives by 时辰 and 刻."""
     if "时辰" not in user:
         return ""
-    for said, asked, answer in (("answer", "asks", "answer"), ("then", "then_asks", "then_answer")):
+    for said, asked, answer in _TOLD_ASKED_ANSWERED:
         line = row.get(said, "")
-        if (found := _NEW_TIME.search(line)) and not _OLD_TIME.search(line) and not (_HOW_LONG.search(row.get(asked, "")) and _OLD_TIME.search(row.get(answer, ""))):
+        if (found := MODERN.search(line)) and not _OLD_TIME.search(line) and not (_HOW_LONG.search(row.get(asked, "")) and _OLD_TIME.search(row.get(answer, ""))):
             return found[0]
     return ""
+
+
+def _her_way(row: dict[str, Any], user: str, table: str) -> dict[str, Any]:
+    """What is still left of that, put into her words by the program: in what he says, or in his answer when she asks how long it was."""
+    better = {**row}
+    for said, asked, answer in _TOLD_ASKED_ANSWERED if _strange_time(row, user) else ():
+        found = MODERN.search(better.get(said, ""))
+        called = in_old_words(found[0], table) if found and not _OLD_TIME.search(better[said]) else []
+        if not called:
+            continue
+        if answer != said and _HOW_LONG.search(better.get(asked, "")):
+            if not _OLD_TIME.search(better[answer]):
+                better[answer] = f"那工夫照这里的说法是{called[0]}；{better[answer]}"
+        else:
+            better.update({key: better[key].replace(found[0], called[0]) for key in {said, asked, answer} if key in better})
+    return better
 
 
 async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion) -> dict[str, Any]:
@@ -193,11 +227,14 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     scenes, names = normalize_scenes(plan.get("scenes")), card_names(project)
     listed = "\n".join(f"第 {number} 场：{scene_beat(scene)}" for number, scene in enumerate(scenes, start=1))
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
+    contract, table = render_contract({**project["chapters"][index], "plan": plan}), render_scales(project)
+    lengths = conversions(f"{listed}\n{contract}", table) if "时辰" in table else ""
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600),
         render_settled(project, listed, index, scale=0.6),
-        f"【第{index + 1}章的合同】\n{render_contract({**project['chapters'][index], 'plan': plan})}",
+        f"【第{index + 1}章的合同】\n{contract}",
         f"【这一章的场次】\n{listed}",
+        f"【时长换算】听的人不懂的说法，照这个换：{lengths}" if lengths else "",
         f"【要答的】第 {'、'.join(map(str, numbers))} 场",
     ) if part)
     held: list[dict[str, Any]] = []
@@ -222,15 +259,20 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
             lines = {key: _line(answer.get(key)) for key in ("what", *LINES, *(SECOND if _line(answer.get("then")) else ()))}
             if "then" in lines and LINE_CHARS[0] <= len(cue := _line(answer.get(CUE))) <= LINE_CHARS[1]:
                 lines[CUE] = cue
+            if "then" in lines and LINE_CHARS[0] <= len(back := _line(answer.get(BACK))) <= LINE_CHARS[1]:
+                lines[BACK] = back
             short = [
                 key for key, line in lines.items()
                 if not (WHAT_CHARS if key in ("what", "then") else LINE_CHARS)[0] <= len(line) <= (WHAT_CHARS if key in ("what", "then") else LINE_CHARS)[1]
             ]
-            figure = next((found for found in FIGURE.findall("，".join(lines.values())) if found not in user), "")
+            figure = next((found for found in figures("，".join(lines.values())) if found not in user), "")
+            wrong_day = next(iter(gap_slips("。".join(lines.values()), table, chapter_day(project, index))), None)
             if short:
                 faults.append(f"第 {number} 场的 {'、'.join(short)} 没有写，或者长短不合")
             elif figure:
                 faults.append(f"第 {number} 场里的“{figure}”资料里没有，数目不要自己添")
+            elif wrong_day:
+                faults.append(f"第 {number} 场里的“{wrong_day['said']}”不对，照尺度表，{wrong_day['fact']}")
             else:
                 rows.append(row := {"scene": number, "who": who, "to": to, "lead": who == pov, **lines})
                 faults += [
@@ -248,12 +290,12 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
         await completion(
             project.get("settings", {}),
             [{"role": "system", "content": CONFIDED_SYSTEM}, {"role": "user", "content": user}],
-            temperature=0.6, max_tokens=1900, timeout_seconds=200, workload="planning",
+            temperature=0.6, max_tokens=2000, timeout_seconds=200, workload="planning",
             schema=CONFIDED_SCHEMA, validate=validate, think=PLAN,
         )
     except Exception:  # noqa: BLE001 - what holds of the answer is better than nothing, and nothing is the plan as it was
         pass
-    return {**plan, "confided": list(held)}
+    return {**plan, "confided": [_her_way(row, user, table) for row in held]}
 
 
 def confided_in(plan: dict[str, Any], number: int) -> dict[str, Any]:
@@ -280,6 +322,7 @@ def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") ->
         "他拿面上说得过去的理由应付，不管用",
     )
     answers = f"{who}答这一问：{row['answer']}"
+    back = f"，末了接回{to}逼他的那一句：{row[BACK]}" if row.get(BACK) else ""
     if not row.get("then"):
         second: tuple[str, ...] = ()
     elif row.get(CUE):
@@ -299,7 +342,7 @@ def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") ->
             answers, *second,
         )
         if row.get("then"):
-            moves = (*moves, f"{to}接这第二件，不转去谈别的，追问的是{row['then_asks']}。这一手最难接", f"{who}答：{row['then_answer']}")
+            moves = (*moves, f"{to}接这第二件，不转去谈别的，追问的是{row['then_asks']}。这一手最难接", f"{who}答：{row['then_answer']}{back}")
         return (
             *moves[:-1], f"{moves[-1]}；计划里“代价”写的那一样也在这时候丢掉。计划里的“结果”就是靠说出来的这些来的，"
             f"{to}听完是什么样子、怎么答应的，写在 yields 里，不挤进这一手",
@@ -307,7 +350,7 @@ def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") ->
     said = f"{who}把一直瞒着的事说出了口（{row['what']}），说得最短，不是服了，是再瞒不下去{aside}"
     begun = (*begun, "拦的人加码：换一样凭的，或者不说话先动手", "他拿出真正管用的那一样，拦的人守不住了", said)
     if row.get("then"):
-        return (*begun, takes, answers, *second, f"{to}接这第二件，追问的是{row['then_asks']}；{who}答：{row['then_answer']}")
+        return (*begun, takes, answers, *second, f"{to}接这第二件，追问的是{row['then_asks']}；{who}答：{row['then_answer']}{back}")
     return (*begun, f"{takes}；{answers}")
 
 
@@ -322,6 +365,7 @@ def confided_note(plan: dict[str, Any], number: int) -> str:
             f"- 答完不往下讲。{to}拿自己担着的事逼回来：{row[CUE]}；{who}绕不过去，才说出第二件：{row['then']}，也说得短。"
             f"这一句出口以前，{to}没有听过这件事，问话里不能先提到它；\n" if row.get(CUE) else f"- 答完停一停，{who}才说出第二件：{row['then']}，也说得短；\n"
         ) + f"- {to}追问：{row['then_asks']}；{who}答：{row['then_answer']}，刚说过的不再说一遍。两件不要一口气说完；\n"
+        + (f"- {who}末了把话接回{to}逼他的那一句：{row[BACK]}。这一句要让读者听得出，他说这件旧事就是在答{to}；\n" if row.get(BACK) else "")
     )
     return (
         f"这一场里{who}把一直瞒着的一件事头一回说给了{to}：{row['what']}。这是读者等了很久的一下，给它留够地方。\n"

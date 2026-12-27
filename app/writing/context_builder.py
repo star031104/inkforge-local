@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from app.story.authority_text import goal_line
 from app.story.canon import render_canon_context
 from app.story.cast import names_of, on_stage
 from app.story.lead_names import naming_line, strangers_line
@@ -319,22 +320,6 @@ def _stage_progression_guard(project: dict[str, Any], current_index: int) -> str
     )
 
 
-OPENING_CHAPTERS = 10
-
-
-def _goal_line(character: dict[str, Any], chapter_number: int | None) -> str:
-    reached = [
-        item for item in character.get("goal_history", []) or []
-        if isinstance(item, dict) and str(item.get("text", "")).strip()
-        and (chapter_number is None or int(item.get("chapter_number", 0) or 0) < chapter_number)
-    ]
-    if reached:
-        return f"当前目标（第{reached[-1].get('chapter_number')}章起）：{reached[-1]['text']}"
-    if chapter_number is not None and chapter_number > OPENING_CHAPTERS and character.get("goal"):
-        return f"开篇设定的目标（可能已经实现或改变，以当前状态和已发生事件为准）：{character['goal']}"
-    return f"当前目标：{character.get('goal', '')}"
-
-
 def _pov_name(project: dict[str, Any], plan: dict[str, Any]) -> str:
     """The character whose thoughts the narration may show; ``""`` for omniscient."""
     planned = str(plan.get("pov_character", "") or "").strip()
@@ -392,7 +377,7 @@ def _character_core(
         f"习惯动作：{character.get('mannerisms', '')}\n"
         f"绝不可写偏：{character.get('hard_limits', '')}\n"
         f"关系视角：{character.get('relationships', '')}\n"
-        f"{_goal_line(character, current_chapter_number)}\n"
+        f"{goal_line(character, current_chapter_number)}\n"
         f"当前状态：{character.get('state', '')}\n"
         f"所在位置：{character.get('location', '')}\n"
         f"开篇/人工维护的知情边界：{character.get('knowledge_baseline', character.get('knowledge', ''))}\n"

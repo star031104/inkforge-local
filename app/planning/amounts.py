@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from app.planning.planned_days import undated
 from app.story.day_count import read_number
 
 _NUMBER = r"\d{1,6}|[一二两三四五六七八九十百千万零廿卅]{1,7}"
@@ -17,8 +18,14 @@ _PAID = re.compile(r"还清|还上|还完|凑齐|凑足|凑够|凑成|付清|付
 # 还差二十三贯 is what is missing, not what came in.
 _MISSING = re.compile(r"(?:差|欠|缺|短|少|亏|不足|不够|花掉|花了|输了|付了|扣了|扣下)[了着]?$")
 _CLAUSE = re.compile(r"[^，。；！？\n]+")
-# 三名, 六十二户, 十刻: a number of these comes from the book, or somebody has made it up.  One and two of a thing are only things.
-FIGURE = re.compile(r"(?:[零〇三四五六七八九十百千万\d][零〇一二两三四五六七八九十百千万\d]*)(?:多|来|几)?(?:年|岁|个月|日|天|夜|人|名|户|条|张|页|册|本|贯|文|两|钱|刻|尺|丈|里|步|级|车|船|桶|袋)")
+# 三名, 六十二户, 十刻: a number of these comes from the book, or somebody has made it up.  One and two of a thing are only things,
+# and 三两句 is no weight of silver.
+FIGURE = re.compile(r"(?:[零〇三四五六七八九十百千万\d][零〇一二两三四五六七八九十百千万\d]*)(?:多|来|几)?(?:年|岁|个月|日|天|夜|人|名|户|条|张|页|册|本|贯|文|两(?![句个下步口声天日人])|钱|刻|尺|丈|里|步|级|车|船|桶|袋)")
+
+
+def figures(text: str) -> list[str]:
+    """Every number of something in ``text``.  八月十一两回实测 is a day and two times; a scene was lost for its 十一两."""
+    return FIGURE.findall(undated(text))
 
 
 def amounts(text: str) -> list[tuple[int, str, str]]:

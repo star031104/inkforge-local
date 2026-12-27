@@ -12,7 +12,9 @@ from typing import Any
 from app.story.asked_too_soon import asked_too_soon
 from app.story.clock import clock_shifts, clock_slips, shift_slips
 from app.story.day_count import day_slips
+from app.story.gap_slips import gap_slips
 from app.story.matters import chapter_day
+from app.story.scales import render_scales
 from app.story.season import season_slips
 
 # Longer words first: 副主任 before 主任.  Forms of address (大人, 先生, 掌柜) are free.
@@ -172,6 +174,16 @@ def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[di
         }
         for item in season_slips(project, draft, today)[:3]
     ]
+    issues += [
+        {
+            "severity": "medium", "category": "时刻算错",
+            "message": f"照尺度表，{item['fact']}，正文写成“{item['said']}”",
+            "suggestion": f"差数改成{item['right']}；这句话说的如果是另一天，就把是哪一天写清楚。",
+            "evidence": [item["quote"]], "authority_evidence": item["fact"],
+            "source": SLIPS,
+        }
+        for item in gap_slips(draft, render_scales(project), today)[:3]
+    ]
     chapters = project.get("chapters") or []
     issues += [
         {
@@ -199,5 +211,9 @@ def slip_lines(project: dict[str, Any], index: int, text: str) -> list[str]:
     slips += [(f"{item['fact']}，不是{item['said']}", item["quote"]) for item in clock_slips(text)[:3]]
     slips += [
         (f"比{item['time']}{item['distance']}，就是{item['right']}，不是{item['said']}", item["quote"]) for item in _shift_slips(project, text)
+    ]
+    slips += [
+        (f"照尺度表，{item['fact']}，不是{item['said']}", item["quote"])
+        for item in gap_slips(text, render_scales(project), chapter_day(project, index))[:3]
     ]
     return [f"{fact}（写错的是这一行：{line[:LINE_CHARS]}）" for fact, line in slips]

@@ -135,6 +135,15 @@ def test_an_exchange_that_is_none_goes_back(change, fault):
     assert plan["rounds"] == [SETTLED]
 
 
+def test_a_blemish_is_asked_about_once_and_costs_no_scene():
+    """The whole exchange of a chapter was thrown away because one line of it was three characters too long."""
+    long = SETTLED | _with(1, does="站在门槛里面" * 20)
+    plan, asked = _settle(_plan([SCENES[0], SCENES[2]]), {"scenes": [long | {"yields": "累了"}]}, {"scenes": [long]})
+    assert len(asked) >= 2 and "要写 15 到 45 个字" in asked[1]["fault"] and plan["rounds"][0]["yields"] == SETTLED["yields"], "the better of the two"
+    made_up = SETTLED | _with(5, does="限他三天以内拿出十七贯钱来赎这块牌")
+    assert "rounds" not in _settle(_plan([SCENES[0], SCENES[2]]), {"scenes": [made_up]}, {"scenes": [made_up]})[0]
+
+
 def test_he_may_keep_it_back_in_so_many_words():
     held = SETTLED | _with(2, does="没说自己量到丑时七刻，只把牌压在衣里")
     plan, _asked = _settle(_plan(), {"scenes": [held]})

@@ -45,7 +45,10 @@ def test_the_thing_lies_ready_and_she_goes_home_without_it():
     assert [item["kind"] for item in review_plan(_project(), 1, _plan(SCENES), 1200)].count(NOT_GIVEN) == 1 and f"“{NOT_GIVEN}”" in REVIEW_SYSTEM
 
 
-@pytest.mark.parametrize("said", ["秦婶把方子全本收进怀里", "秦婶不拿全本，说雨天带在身上要湿，改到明早让伙计送去"])
+@pytest.mark.parametrize("said", [
+    "秦婶把方子全本收进怀里", "秦婶不拿全本，说雨天带在身上要湿，改到明早让伙计送去",
+    "陆安说全本这会儿给不成，掌柜在跟前，定十三由伙计送去", "全本约好明早送到茶棚",
+])
 def test_given_or_put_off_with_a_word_is_settled(said):
     scenes = deepcopy(SCENES)
     scenes[1]["outcome"] += f"；{said}"

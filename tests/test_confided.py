@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.director.prose import scene_instruction
-from app.planning.confided import ASKS_HIM, CONFIDED_SYSTEM, FIRST_TIME, KNOWN, NEWS, UNSAID, confided_in, confided_note, course_of, others_there, own_part, settle_confidences
+from app.planning.confided import ASKS_HIM, CONFIDED_SYSTEM, FIRST_TIME, KNOWN, NEWS, PLEDGE, UNSAID, confided_in, confided_note, course_of, others_there, own_part, settle_confidences
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import COURSES, HEARD_SYSTEM, KNOWN_SYSTEM, OUT_WITH_IT, STANDOFF_SYSTEM, contested, settle_rounds
 from app.storage.schema.project import ensure_project_defaults
@@ -87,7 +87,7 @@ def test_in_a_chapter_that_answers_something_it_takes_no_more_than_that_he_says_
 
 
 @pytest.mark.parametrize("change", [
-    {"kind": KNOWN}, {"kind": NEWS}, {"kind": ASKS_HIM}, {"kind": UNSAID}, {"quote": "说他是京里来的人"}, {"to": "孟川"}, {"to": "过路的客人"},
+    {"kind": KNOWN}, {"kind": NEWS}, {"kind": ASKS_HIM}, {"kind": PLEDGE}, {"kind": UNSAID}, {"quote": "说他是京里来的人"}, {"to": "孟川"}, {"to": "过路的客人"},
 ])
 def test_only_what_really_comes_out_for_the_first_time_counts(change):
     assert _settled({"scenes": [SPOKEN | change], "told": [TOLD]})[0] == []
@@ -187,6 +187,41 @@ def test_the_one_in_the_way_is_not_to_wave_it_aside():
     assert len(hers) == 6 and "说出了口" in hers[3] and "支开" not in hers[3] and hers[4].startswith("钟四娘先接这件事本身") and TOLD["asks"] in hers[4] and TOLD["answer"] in hers[5]
     his = course_of({**ROW, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")
     assert his[4].startswith("钟四娘把一直瞒着的事说出了口") and his[5].startswith("孟川先接这件事本身"), "whoever stands in the way has the odd moves"
+
+
+def test_what_is_left_of_the_minutes_the_program_puts_into_quarters():
+    """潮来得快，慢一步人就撤不下来, he answered, and how long 二十分钟 is she still did not know."""
+    project = _project()
+    project["premise"] += "一个时辰分八刻，二十分钟是一刻多。"
+    late = TOLD | TWO | {"then": "六年前他晚报二十分钟，老梁没有回来"}
+    asked_how_long, not_asked = late | {"then_asks": "二十分钟是多久，够不够跑上来", "then_answer": "跑得上来，是他没有喊"}, late | {"then_asks": "老梁家里还有谁"}
+    row = _settled({"scenes": [SPOKEN], "told": [asked_how_long]}, project=project)[0][0]
+    assert row["then_answer"] == "那工夫照这里的说法是一刻多；跑得上来，是他没有喊" and "二十分钟" in row["then"]
+    row = _settled({"scenes": [SPOKEN], "told": [not_asked]}, project=project)[0][0]
+    assert row["then"] == "六年前他晚报一刻多，老梁没有回来"
+
+
+def test_what_the_minutes_come_to_stands_in_the_question():
+    plan = {**PLAN, "scenes": normalize_scenes([_scene("孟川说出自己不是原来的宋九，六年前晚报二十分钟")])}
+    project = _project()
+    assert "【时长换算】" not in _settled(plan=plan, project=project)[1][0]["user"], "a book without 时辰 has minutes of its own"
+    project["world_entries"].append({"id": "s", "title": "尺度", "content": "一个时辰：八刻；一支线香燃半个时辰，合四刻。", "source": "scales", "enabled": True})
+    assert "二十分钟＝一刻多（一支线香烧掉三分之一的工夫）" in _settled(plan=plan, project=project)[1][0]["user"]
+
+
+def test_what_he_tells_her_answers_what_she_had_asked():
+    """凭什么信你, and he told her how a man had died."""
+    demands = {"cue": "你一个外头来的，凭什么叫一塘的人听你的"}
+    back = {"back": "有过那一回，这回他没有等到十足把握，先来告诉她"}
+    rows, asked = _settled({"scenes": [SPOKEN], "told": [TOLD | TWO | demands]}, {"scenes": [SPOKEN], "told": [TOLD | TWO | demands | back]})
+    assert "还没有答上：写 back" in asked[0]["faults"][0] and rows[0]["back"] == back["back"]
+    assert not _settled({"scenes": [SPOKEN], "told": [TOLD | TWO]})[1][0].get("faults"), "whatever else draws it out of him it is an answer to"
+    twice = {"back": "六年前他报晚了，老梁没有回来，他记到如今"}
+    assert "back 又说了一遍" in _settled({"scenes": [SPOKEN], "told": [TOLD | TWO | demands | twice]})[1][0]["faults"][0]
+    plan = {**PLAN, "confided": rows}
+    last = course_of(rows[0], SCENES[1]["obstacle"], "孟川")[-1]
+    assert back["back"] in last and back["back"] in confided_note(plan, 2)
+    assert "接回" not in confided_note({**PLAN, "confided": [{**ROW, **TWO}]}, 2)
 
 
 def test_the_exchange_is_worked_out_around_it():

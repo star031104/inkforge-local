@@ -201,3 +201,14 @@ def test_the_first_chapter_is_told_what_he_does_not_know_yet():
     assert "可作为行动依据：自己是水文观测员孟川" in first
     assert "还不知道（要用到" not in render_epistemic_context(project, 1, active_character_names={"宋九"}), "the ledger takes over"
     assert "开书时还不知道：有人推了他" in _limits(project)
+
+
+def test_what_somebody_is_after_by_now_stands_on_his_card():
+    """The debt collector's card said 六月三十前收齐四十贯 in the middle of August."""
+    person = {"name": "廖三", "role": "收账的", "goal": "六月三十前收齐四十贯", "goal_history": [
+        {"chapter_number": 9, "text": "七月初十来取头一批五册"}, {"chapter_number": 23, "text": "八月十三照数取五册"},
+    ]}
+    assert "当前目标（第23章起）：八月十三照数取五册（一开始想要的：六月三十前收齐四十贯）" in character_card(person, 24)
+    assert "当前目标（第9章起）：七月初十来取头一批五册" in character_card(person, 23), "a chapter written again does not know its own end"
+    assert "当前目标：六月三十前收齐四十贯" in character_card(person, 5)
+    assert "可能已经实现或改变" in character_card({**person, "goal_history": []}, 15)
