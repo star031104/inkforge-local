@@ -35,6 +35,9 @@ INJURY_STATE_LABELS = {"fresh": "新伤", "healing": "恢复中", "healed": "已
 
 # Chapters a fresh injury normally needs before "healed" is plausible.
 INJURY_MIN_HEAL_CHAPTERS = {"light": 1, "medium": 2, "severe": 4}
+# A light wound that no chapter has mentioned for longer has healed; a fresh one of the same name so many chapters on is another.
+LIGHT_HEALS = 5
+ANOTHER_WOUND = 3
 
 ITEM_STATE_ALIASES = {
     "持有": "active", "在手": "active", "获得": "active", "取回": "active", "找回": "active",
@@ -243,7 +246,12 @@ def item_states(memory: dict[str, Any], before_number: int) -> dict[str, dict[st
 
 
 def injury_states(memory: dict[str, Any], before_number: int) -> dict[str, dict[str, Any]]:
-    """Key ``character|injury`` → latest event plus the chapter it first occurred."""
+    """Key ``character|injury`` → latest event plus the chapter the wound is from.
+
+    One hand stood in the list twice, once with （裹布） behind its name.  A knee
+    skinned in the third chapter went on healing for eighteen more, and when it
+    was skinned again it was 新伤, from the third chapter.
+    """
     states: dict[str, dict[str, Any]] = {}
     events = sorted(
         (item for item in memory.get("injury_events", []) if isinstance(item, dict)),
@@ -253,16 +261,22 @@ def injury_states(memory: dict[str, Any], before_number: int) -> dict[str, dict[
         number = int(event.get("chapter_number", 0) or 0)
         if before_number and number >= before_number:
             continue
-        key = f"{event.get('character', '')}|{event.get('injury', '')}"
+        key = f"{event.get('character', '')}|{_head(str(event.get('injury', '') or ''))}"
         previous = states.get(key)
+        if previous and (
+            previous.get("state") == "healed"
+            or event.get("state") == "fresh" and number - int(previous.get("chapter_number", 0) or 0) >= ANOTHER_WOUND
+        ):
+            previous = None
         merged = dict(event)
-        merged["first_chapter"] = (
-            previous.get("first_chapter", number) if previous and previous.get("state") != "healed" else number
-        )
+        merged["first_chapter"] = previous.get("first_chapter", number) if previous else number
         if previous and event.get("state") != "fresh":
             merged["severity"] = previous.get("severity", merged.get("severity", "medium"))
         states[key] = merged
-    return states
+    return {
+        key: state for key, state in states.items()
+        if not (before_number and state.get("severity") == "light" and before_number - int(state.get("chapter_number", 0) or 0) > LIGHT_HEALS)
+    }
 
 
 def _item_line(name: str, state: dict[str, Any]) -> str:

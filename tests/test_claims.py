@@ -65,7 +65,7 @@ def test_whoever_said_it_or_heard_it_knows_it_and_nobody_else():
     shown = render_epistemic_context(book, 1, "沈砚翻出前年的账册，冯巡检和阿满都在场")
     blocks = {name: shown.split(f"【{name}】")[1].split("【")[0] for name in ("沈砚", "冯巡检", "阿满")}
     assert f"可作为行动依据：{SAID}" in blocks["沈砚"] and f"可作为行动依据：{SAID}" in blocks["冯巡检"]
-    assert f"明确不可知/不可据此行动：{SAID}" in blocks["阿满"]
+    assert SAID not in blocks["阿满"] and f"- {SAID}｜没有听说的人：阿满" in shown
 
 
 def test_the_words_stand_on_the_card_of_whoever_said_them():
