@@ -175,6 +175,17 @@ def test_without_a_day_the_reader_has_waited_for_nobody_is_asked():
     assert _settle(plan=PLAN)[0]["arrival"] == {}, "and when nobody answers the plan is what it was"
 
 
+def test_once_it_has_come_nobody_waits_for_it_the_day_after():
+    project = _project()
+    plan, _asked = _settle(COMES, project=project)
+    evening = {**PLAN, "scenes": normalize_scenes([{**CONFESSES, "when": "八月十八夜里", "outcome": "知府问起大潮午时初刻到，冲走了哪些祭器"}])}
+    project["chapters"].append({"id": "c12", "title": "夜里", "content": "", "story_date": "定波七年八月十八", "plan": evening})
+    assert awaited(project, 11, evening)["scene"] == 1, "the plan of the day itself says nothing of a coming"
+    project["chapters"][10]["plan"] = plan
+    assert awaited(project, 11, evening) == {} and awaited(project, 10, plan)["scene"] == 2
+    assert not _settle(COMES, plan=evening, project=project, index=11)[1]
+
+
 def test_the_writers_of_both_scenes_know_where_everybody_is():
     project = _project()
     plan, _asked = _settle(COMES, project=project)

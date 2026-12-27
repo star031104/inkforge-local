@@ -32,16 +32,20 @@ def awaited(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[s
     """``{"scene", "since", "date", "event", "deed"}`` where one of the author's fixed days comes in chapter ``index``; else ``{}``.
 
     ``since`` is the chapter that first speaks of the day, ``deed`` what the plan says of an answer it brings.  Where its coming
-    has been worked out (``arrival.py``), that is its scene.
+    has been worked out (``arrival.py``), that is its scene, and in the chapters after that one nobody waits for it any more.
     """
-    settled = plan.get("arrival") if isinstance(plan.get("arrival"), dict) else {}
+    def coming(chapter_plan: Any) -> dict[str, Any]:
+        row = chapter_plan.get("arrival") if isinstance(chapter_plan, dict) else {}
+        return row if isinstance(row, dict) else {}
+
+    settled = coming(plan)
     chapters, scenes = project.get("chapters") or [], normalize_scenes(plan.get("scenes"))
     today = chapters[index].get("story_date", "") if index < len(chapters) and isinstance(chapters[index], dict) else ""
     for item in (project.get("planning") or {}).get("fixed_dates") or []:
         date, event = (str(item.get(key, "") or "").strip() for key in ("date", "event")) if isinstance(item, dict) else ("", "")
         named = found[0] if (found := _MONTH_ON.search(date)) else date
         since = next((number for number, chapter in enumerate(chapters[:index], start=1) if named and named in str(chapter.get("content", "") or "")), 0)
-        if not event or not since or index + 1 - since < WAITED:
+        if not event or not since or index + 1 - since < WAITED or any(coming(chapter.get("plan")).get("date") == date for chapter in chapters[:index]):
             continue
         there, dates = [], parse_story_dates(today)
         for number, scene in enumerate(scenes, start=1):
