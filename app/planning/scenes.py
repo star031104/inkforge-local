@@ -9,7 +9,7 @@ from app.llm.json_schemas import object_schema
 # how much room it gets, and what the reader understands after it.
 STAGED_KEYS = ("when", "place", "want", "obstacle", "choice", "outcome")
 SCENE_KEYS = (*STAGED_KEYS, "by", "starts", "cost", "size", "tells")
-MAIN, PASSING = "重头戏", "过场"
+MAIN, ORDINARY, PASSING = "重头戏", "普通", "过场"
 MAX_SCENES = 6
 CHARS_PER_SCENE = 600
 SCENE_SCHEMA = object_schema({key: {"type": "string"} for key in SCENE_KEYS}, ["choice", "outcome"])

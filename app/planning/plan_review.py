@@ -33,7 +33,7 @@ from app.planning.price import ASIDE, LEDGER, needed_later, price_findings, step
 from app.planning.reader_tasks import FEWEST_QUOTED, THERE, unplaced
 from app.planning.route_validation import volume_beat
 from app.planning.same_matter import played_before
-from app.planning.scenes import MAIN, MAX_SCENES, PASSING, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
+from app.planning.scenes import MAIN, MAX_SCENES, ORDINARY, PASSING, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
 from app.planning.validation import _chinese_bigrams
 from app.story.cast import named_in, names_of
 from app.story.chapter_moves import MOVE_KINDS, about_records, move_kind, overused_means, plan_means
@@ -55,7 +55,7 @@ SCENE_LINES = (
     ("starts", "谁先动手"), ("cost", "代价"), ("size", "轻重"), ("tells", "让读者弄明白"),
 )
 CHAPTER_LINES = (("opening_beat", "开场"), ("key_choice", "关键选择"), ("emotional_turn", "态度变化"))
-SIZES = (MAIN, "普通", PASSING)
+SIZES = (MAIN, ORDINARY, PASSING)
 EMPTY, NOTHING = "（空）", ("无", "没有", "（空）", "空")
 LONGEST_LINE, FEWEST_CHARS = 160, 2
 # What a scene told its reader before stays when it is to tell one thing more.

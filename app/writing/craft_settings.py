@@ -42,7 +42,8 @@ Keys (settings):
                                     (default False)
     standoffs               bool  – before a chapter is written, the exchange with whoever stands in the way is worked
                                     out move by move, how somebody takes it who is told at last what was kept from
-                                    him, and in which order it comes out when he finds it himself (default True)
+                                    him, in which order it comes out when he finds it himself, and how the day comes
+                                    the book has long been running towards (default True)
     old_days                bool  – when the lead has a past, or a life before this one, he is given a list of small
                                     things to remember, one for each chapter that has to come back to it (default True)
     think_checks            bool  – let DeepSeek and GLM reason before they answer a check that

@@ -31,8 +31,10 @@ def _on(when: str, day: str, before: list[Any]) -> tuple[bool, list[Any]]:
 def awaited(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[str, Any]:
     """``{"scene", "since", "date", "event", "deed"}`` where one of the author's fixed days comes in chapter ``index``; else ``{}``.
 
-    ``since`` is the chapter that first speaks of the day, ``deed`` what the plan says of an answer it brings.
+    ``since`` is the chapter that first speaks of the day, ``deed`` what the plan says of an answer it brings.  Where its coming
+    has been worked out (``arrival.py``), that is its scene.
     """
+    settled = plan.get("arrival") if isinstance(plan.get("arrival"), dict) else {}
     chapters, scenes = project.get("chapters") or [], normalize_scenes(plan.get("scenes"))
     today = chapters[index].get("story_date", "") if index < len(chapters) and isinstance(chapters[index], dict) else ""
     for item in (project.get("planning") or {}).get("fixed_dates") or []:
@@ -55,7 +57,11 @@ def awaited(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[s
             return len(words & _chinese_bigrams("；".join(scenes[number - 1][key] for key in ("choice", "outcome", "by"))))
 
         best = max(there, key=lambda number: (shares(number), number), default=0)
-        if best and shares(best) >= FEWEST_WORDS:
+        if settled.get("date") == date and settled.get("scene") in range(1, len(scenes) + 1):
+            best = settled["scene"]
+        elif best and shares(best) < FEWEST_WORDS:
+            best = 0
+        if best:
             return {"scene": best, "since": since, "date": date, "event": event, "deed": deed}
     return {}
 

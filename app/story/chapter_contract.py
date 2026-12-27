@@ -132,6 +132,11 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
             f"{row.get('who', '')}自己弄明白的这件事（{row.get('answer', '')}）是一步一步揭开的：先是{row.get('first', '')}，接着{row.get('last', '')}；"
             f"“{row['key']}”由他自己看见，不由旁人或者旁白先报出来；认出来的那一刻看得见他停了一停"
         ))
+    if (row := _dict(plan.get("arrival"))).get("here"):
+        task("等到的这一天", (
+            f"读者从第 {row.get('since', '')} 章起就在等{row.get('date', '')}（{row.get('event', '')}），它来的那一下写成了一场：到跟前{row['here']}；"
+            f"带走的，{row.get('takes', '')}；过去以后{row.get('left', '')}"
+        ))
     task("转折", core["turning_point"])
     task("章末结果", core["ending_hook"])
     for action in _strings(plan.get("thread_actions"), 3):

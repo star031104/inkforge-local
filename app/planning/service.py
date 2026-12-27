@@ -63,6 +63,7 @@ from app.planning.beats import (
 from app.planning.core_facts import settle_bible
 from app.planning.danger import danger_task
 from app.planning.answer_scene import with_answer_first
+from app.planning.arrival import settle_arrival
 from app.planning.opening import author_block
 from app.planning.learned import look_up
 from app.planning.plan_facts import check_plan_facts, held_back, names_in_full, not_brought_out
@@ -395,6 +396,8 @@ def build_planning_handlers(
                     body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200
                 )
                 plan = await improve_plan(project, index, plan, target_words, structured_completion)
+            if craft_setting(project, "standoffs", body.config):
+                plan = await settle_arrival(project, index, plan, structured_completion)
             plan = with_answer_first(project, index, plan)
             if craft_setting(project, "tell_apart", body.config):
                 plan = await keep_apart(project, index, plan, structured_completion)

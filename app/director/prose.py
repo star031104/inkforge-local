@@ -18,7 +18,8 @@ from app.core.clock import utc_now
 from app.planning.genre_profiles import is_period_setting
 from app.planning.hours import hour_note
 from app.planning.price import main_note, price_note
-from app.planning.awaited import awaited, awaited_note
+from app.planning.arrival import arrival_note
+from app.planning.awaited import awaited
 from app.planning.reader_tasks import reader_note, scene_lengths
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.confided import confided_note
@@ -717,7 +718,7 @@ def install(ctx: DirectorContext) -> None:
             current = next(item for item in working["chapters"] if item.get("id") == chapter.get("id"))
             current["content"] = written
             reader = "\n".join(part for part in (
-                awaited_note(day, number), reader_note(project, index, chapter, scenes, number, written),
+                arrival_note(day, chapter.get("plan") or {}, number), reader_note(project, index, chapter, scenes, number, written),
                 hour_note(project, index, scenes[number - 1]), another_end(project, index, written, number == len(scenes)),
             ) if part)
             told = scene_instruction(instruction, scenes, number, written, reader, chapter.get("plan"))

@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.planning.scenes import MAIN, scene_beat
+from app.planning.scenes import MAIN, ORDINARY, scene_beat
 from app.planning.validation import _chinese_bigrams, character_name_bigrams
 from app.story.cast import card_names, names_of
 from app.story.core_facts import CHOICE
@@ -19,7 +19,6 @@ from app.story.lead_names import lead_of
 _HAPPENS, _TOLD = ("choice", "outcome", "by"), ("choice", "outcome", "by", "tells")
 # With so much of it, and so much more than the scene the plan has marked, it is told there and nowhere else.
 ENOUGH, CLEARLY = 10, 1.3
-ORDINARY = "普通"
 _PART = re.compile(r"[，。；：、,;:]+")
 
 
