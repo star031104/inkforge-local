@@ -34,6 +34,25 @@ def chapter_content_hash(content: Any) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def words_hash(content: Any) -> str:
+    """The words of a text alone: marks and layout carry nothing a memory could rest on."""
+    return hashlib.sha256(re.sub(r"[\W_]+", "", str(content or "")).casefold().encode("utf-8")).hexdigest()
+
+
+def memory_outdated(chapter: dict[str, Any]) -> bool:
+    """Whether the words of a chapter were changed after its memory was taken down.
+
+    Read from the settlement itself, not from a mark: a page saved from a
+    browser that never saw the mark would wipe it out.
+    """
+    settlement = chapter.get("settlement") or {}
+    content = chapter.get("content", "")
+    if settlement.get("words_hash"):
+        return settlement["words_hash"] != words_hash(content)
+    taken = str(settlement.get("content_hash", "") or "")
+    return bool(taken) and taken != chapter_content_hash(content)
+
+
 def derive_story_so_far(project: dict[str, Any], max_chars: int = 4000) -> str:
     """Build a trustworthy rolling digest from accepted chapter summaries.
 

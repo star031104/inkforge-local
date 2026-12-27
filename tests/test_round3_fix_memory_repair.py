@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.review.editorial_workflow import rebuild_repair_queue
-from app.story.memory_integrity import chapter_content_hash
+from app.story.memory_integrity import chapter_content_hash, memory_outdated
 from app.review.memory_settlement import _apply_director_memory, repair_incomplete_memory
 from app.story.temporal_context import invalidate_changed_manuscript
 
@@ -51,14 +51,14 @@ THREAD = {"title": "火漆信", "status": "open", "latest": "信出现", "eviden
 
 # ----------------------------------------------------------------- finding #1
 
-def test_repair_refuses_a_stale_chapter_instead_of_dropping_its_memory():
+def test_repair_refuses_an_edited_chapter_instead_of_dropping_its_memory():
     project = _project()
     chapter = project["chapters"][0]
     _apply_director_memory(project, chapter, _result(["facts"], plot_threads=[THREAD]))
     before = deepcopy(project)
     project["chapters"][0]["content"] = CONTENT + "新增一段。" * 5
     invalidate_changed_manuscript(before, project)
-    assert project["memory"]["stale_from_chapter"] == 1
+    assert memory_outdated(project["chapters"][0])
     snapshot = deepcopy(project)
     fake = _facts_completion([{"text": "信上有火漆", "evidence": "看见桌上那封盖着火漆的信"}])
     with pytest.raises(ValueError, match="完整重新结算"):
@@ -66,7 +66,6 @@ def test_repair_refuses_a_stale_chapter_instead_of_dropping_its_memory():
     # Nothing was discarded or marked as freshly settled.
     assert project == snapshot
     assert [t["title"] for t in project["memory"]["plot_threads"]] == ["火漆信"]
-    assert project["chapters"][0]["memory_stale"] is True
     assert project["chapters"][0]["settlement"]["content_hash"] != chapter_content_hash(
         project["chapters"][0]["content"]
     )

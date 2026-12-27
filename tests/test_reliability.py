@@ -9,7 +9,7 @@ from app.storage.project_service import ProjectConflictError, save_project_versi
 from app.writing.context_builder import build_prompt
 from app.story.temporal_context import chapter_context
 from app.story.temporal_context import invalidate_changed_manuscript
-from app.story.memory_integrity import chapter_content_hash
+from app.story.memory_integrity import chapter_content_hash, memory_outdated
 from app.story.evidence import stable_audit_result
 from app.writing.skills import activate_writing_skills
 
@@ -55,14 +55,13 @@ def test_noop_does_not_bump_version_or_reindex(store):
     assert store.save(project["id"], project)["updated_at"] == project["updated_at"]
 
 
-def test_fresh_settlement_invalidates_only_downstream():
+def test_a_chapter_settled_again_leaves_the_ones_behind_it_alone():
     previous = {"chapters": [{"id": "one", "content": "旧文", "settlement": {"summary": "旧结算"}}, {"id": "two", "content": "后文"}]}
     current = deepcopy(previous)
     current["chapters"][0].update(content="新文", settlement={"content_hash": chapter_content_hash("新文")})
     invalidate_changed_manuscript(previous, current)
-    assert current["memory"]["stale_from_chapter"] == 2
-    assert not current["chapters"][0].get("memory_stale")
-    assert current["chapters"][1]["memory_stale"]
+    assert "stale_from_chapter" not in current.get("memory", {})
+    assert not any(chapter.get("memory_stale") or memory_outdated(chapter) for chapter in current["chapters"])
 
 
 def test_temporal_projection_restores_fact_before_supersession():
@@ -143,14 +142,15 @@ def test_skill_task_and_genre_boundaries(store):
     assert "audit-only" in {s["id"] for s in activate_writing_skills(p, "", "audit")}
 
 
-def test_edit_invalidates_downstream_memory(store):
+def test_an_edit_outdates_the_memory_of_its_own_chapter_only(store):
     p = store.create()
     p["chapters"][0].update(content="旧正文", settlement={"summary": "旧事实"})
+    p["chapters"].append({"id": "later", "title": "后一章", "content": "后文", "settlement": {"summary": "后来的事实"}})
     p = store.save(p["id"], p)
     p["chapters"][0]["content"] = "新正文"
     p = store.save(p["id"], p)
-    assert p["memory"]["stale_from_chapter"] == 1
-    assert p["chapters"][0]["memory_stale"]
+    assert [memory_outdated(chapter) for chapter in p["chapters"]] == [True, False]
+    assert "stale_from_chapter" not in p["memory"] and not any(chapter.get("memory_stale") for chapter in p["chapters"])
 
 
 def test_index_updates_only_changed_documents(store):

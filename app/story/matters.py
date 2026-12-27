@@ -54,6 +54,8 @@ SKIPPED = 2
 # 还赌坊四十贯 and 还廖三的四十贯, both due on one day, are one debt.
 _FIGURE = re.compile(r"[\d零〇一二两三四五六七八九十百千万]{1,8}(?:贯|两|吊|文|元|块|册|张|页|本|石|斤|斗|亩|条|根|件|箱|车|船)")
 TWIN = 0.6
+# One of the few matters the same chapter began: nearly half the words are enough, fewer when it falls due the same day.
+SAME_START, SAME_DAY = 0.5, 0.25
 MAX_UNSAID = 2
 # A chapter that was asked for a word and did not give it leaves the next ones in peace, and nobody asks a third time.
 ASKED_LATELY, ASKED_AT_MOST = 2, 2
@@ -122,6 +124,16 @@ def _twin(what: str, due: str, states: dict[str, dict[str, Any]]) -> str:
     return ""
 
 
+def _begun_before(what: str, due: str, begun: dict[str, dict[str, Any]]) -> str:
+    """The code a matter had when its chapter was settled the last time, however it is worded now."""
+    likeness = {
+        code: lexical_similarity(what, str(item.get("what", "") or "")) + (SAME_DAY if due and days_between(due, item.get("due")) == 0 else 0)
+        for code, item in begun.items()
+    }
+    best = max(likeness, key=likeness.get, default="")
+    return best if best and likeness[best] >= SAME_START else ""
+
+
 def apply_matter_updates(
     memory: dict[str, Any],
     chapter: dict[str, Any],
@@ -129,12 +141,18 @@ def apply_matter_updates(
     result: dict[str, Any],
     verify: Callable[[Any], tuple[str, bool]],
 ) -> list[str]:
-    """Append the matters of one accepted chapter; settling it again replaces them."""
+    """Append the matters of one accepted chapter; settling it again replaces them.
+
+    What this chapter had begun keeps its code: the chapters behind it go on
+    with that code, and a second one would stay open for good.
+    """
     chapter_id = str(chapter.get("id", ""))
-    memory["matters"] = [
-        item for item in memory.get("matters", [])
-        if isinstance(item, dict) and str(item.get("source_chapter_id", "")) != chapter_id
-    ]
+    entries = [item for item in memory.get("matters", []) if isinstance(item, dict)]
+    begun = {
+        item["code"]: item for item in entries
+        if str(item.get("source_chapter_id", "")) == chapter_id and item.get("code") and item.get("set_chapter")
+    }
+    memory["matters"] = [item for item in entries if str(item.get("source_chapter_id", "")) != chapter_id]
     today = str(chapter.get("story_date", "") or "")
     warnings = []
     for raw in result.get("matters", []) or []:
@@ -145,7 +163,7 @@ def apply_matter_updates(
         what = str(raw.get("what", "") or "").strip()[:60]
         if len(what) < 4 and not code:
             continue
-        code = code or _twin(what, _due(raw, today), states)
+        code = code or _begun_before(what, _due(raw, today), begun) or _twin(what, _due(raw, today), states)
         quote, verified = verify(raw.get("evidence"))
         if not verified:
             warnings.append(f"“{what or code}”的期限或进度缺少可核验正文证据，未写入")
@@ -158,7 +176,7 @@ def apply_matter_updates(
             "due": _due(raw, today), "progress": str(raw.get("progress", "") or "").strip()[:60],
             "count": running_count({**raw, "evidence": quote}),
             "status": STATUSES.get(str(raw.get("status", "") or "").strip().lower(), "open"),
-            **({} if code in states else {"set_chapter": number, "set_date": today}),
+            **({} if code in states and code not in begun else {"set_chapter": number, "set_date": today}),
             "date": today, "chapter_number": number, "source_chapter_id": chapter_id, "evidence": quote,
         })
     memory["matters"] = memory["matters"][-400:]

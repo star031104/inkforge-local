@@ -9,7 +9,7 @@ from app.core.clock import utc_now
 from app.writing.prose import _prose_looks_truncated, _trim_incomplete_prose_tail
 from app.review.editorial_workflow import enqueue_repair, lock_chapter, stable_hash
 from app.story.memory_extraction import local_memory_result
-from app.story.memory_integrity import get_memory_commit, mark_memory_commit
+from app.story.memory_integrity import get_memory_commit, mark_memory_commit, memory_outdated
 from app.review.manuscript_quality import manuscript_health_report
 from app.llm.errors import planning_exception_detail
 from app.llm.telemetry import usage_scope
@@ -37,6 +37,7 @@ from app.review.literary_review import DIMENSIONS, review_chapter
 from app.storage.project_service import ProjectConflictError
 from app.story.chapter_contract import unfinished_items
 from app.story.standing_errors import note_standing_errors
+from app.story.temporal_context import finish_memory_rebuild
 from app.director.arc_upkeep import run_arc_upkeep
 from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
@@ -72,8 +73,13 @@ def _missing_memory(chapter: dict) -> str:
     """``"provisional"``, ``"accepted"`` or ``""``: written text no memory covers."""
     content = str(chapter.get("content", "")).strip()
     state, status = str(chapter.get("authority_state", "")), str(chapter.get("memory_status", ""))
-    if len(content) < 100 or chapter.get("memory_stale"):
+    if len(content) < 100:
         return ""
+    settlement = chapter.get("settlement") or {}
+    if chapter.get("memory_stale") or memory_outdated(chapter):
+        if not settlement and not chapter.get("accepted_content_hash") and state not in {"locked", "reviewed"}:
+            return ""  # the author's own draft, not accepted yet
+        return "provisional" if settlement.get("provisional") else "accepted"
     if state == "reviewed" and status in {"quarantined", "provisional_pending"}:
         return "provisional"
     if (
@@ -84,6 +90,14 @@ def _missing_memory(chapter: dict) -> str:
     ):
         return "accepted"  # approved, but its extraction was interrupted
     return ""
+
+
+def _gap_note(chapter: dict, number: int) -> str:
+    if chapter.get("memory_stale"):
+        return f"前面的章节增删或调过次序，正在按顺序重新提取第 {number} 章的记忆"
+    if memory_outdated(chapter):
+        return f"第 {number} 章的正文改过，正在按改后的正文重新提取这一章的记忆"
+    return f"第 {number} 章已在书稿中但缺少记忆，正在补写"
 
 
 def install(ctx: DirectorContext) -> None:
@@ -233,7 +247,7 @@ def install(ctx: DirectorContext) -> None:
             return [detail]
 
         boundary = int(project.get("memory", {}).get("stale_from_chapter", 0) or 0)
-        if boundary and boundary != index + 1:
+        if boundary and boundary < index + 1:
             # Settling out of order is refused; do not pay for the extraction.
             return failed(f"请先从第 {boundary} 章起重新结算记忆")
         if provisional:
@@ -301,15 +315,23 @@ def install(ctx: DirectorContext) -> None:
             return store.get(project["id"]) or project
 
     async def _fill_memory_gaps(task: dict[str, Any], project: dict[str, Any]) -> dict[str, Any]:
-        """Settle written chapters the memory missed, before writing after them."""
+        """Settle written chapters the memory missed, or that were changed since, before writing after them."""
         count = len(project.get("chapters", []))
         for index in range(count):
             chapter = project["chapters"][index]
             kind = _missing_memory(chapter)
             if not kind:
+                if chapter.get("memory_stale"):
+                    finish_memory_rebuild(project, chapter)  # nothing to remember here: the ones behind it come next
                 continue
+            known = bool(chapter.get("settlement"))
             with usage_scope(task["project_id"], chapter.get("id", "")):
-                _save_director_task(task, f"第 {index + 1} 章已在书稿中但缺少记忆，正在补写")
+                _save_director_task(task, _gap_note(chapter, index + 1))
+                if kind == "provisional":
+                    chapter["authority_state"] = "reviewed"
+                elif not (chapter.get("authority_state") == "locked" and chapter.get("locked_content_hash") == stable_hash(str(chapter["content"]).strip())):
+                    # The author changed it and let the director write on: their words stand.
+                    lock_chapter(chapter, actor="author-edit")
                 is_latest = not any(
                     str(item.get("content", "")).strip() for item in project["chapters"][index + 1:]
                 )
@@ -317,7 +339,7 @@ def install(ctx: DirectorContext) -> None:
                     task, project, index, {}, provisional=kind == "provisional",
                     # Accepted chapters met the hook ledger when they were accepted;
                     # an older chapter must not open hooks later ones already passed.
-                    settle_ledger=kind == "provisional" and is_latest,
+                    settle_ledger=kind == "provisional" and is_latest and not known,
                 )
                 chapter.setdefault("execution", {})["warnings"] = warnings
                 project = store.save(

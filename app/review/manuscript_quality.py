@@ -10,6 +10,7 @@ from typing import Any, Iterable
 
 from app.review.editorial_workflow import incomplete_memory_stages
 from app.story.memory import normalize_thread_status, thread_lifecycle
+from app.story.memory_integrity import memory_outdated
 
 
 PUNCTUATION_RE = re.compile(r"[\s，。！？、；：,.!?;:'\"“”‘’—…（）()《》【】\[\]·]")
@@ -554,11 +555,21 @@ def memory_integrity_issues(project: dict[str, Any]) -> list[dict[str, Any]]:
     stale = int(project.get("memory", {}).get("stale_from_chapter", 0) or 0)
     if stale:
         issues.append({"severity": "high", "category": "记忆待重建",
-                       "message": f"第 {stale} 章起的派生记忆已过期，请按顺序重新审校和结算。"})
+                       "message": f"前面的章节增删或调过次序，第 {stale} 章起的记忆已过期；自动导演往下写以前会按顺序重新提取，手动写作请从这一章起重新采纳。"})
     chapters = project.get("chapters", [])
     for number, chapter in enumerate(chapters, start=1):
         if not isinstance(chapter, dict):
             continue
+        if memory_outdated(chapter):
+            issues.append({
+                "severity": "low",
+                "category": "记忆待更新",
+                "message": (
+                    f"第 {number} 章《{chapter.get('title', '')}》提取记忆以后正文又改过；"
+                    "自动导演往下写以前会按新的正文重新提取，手动写作请重新采纳这一章。"
+                ),
+                "chapter_id": str(chapter.get("id", "")),
+            })
         missing = incomplete_memory_stages(chapter)
         if missing:
             issues.append({

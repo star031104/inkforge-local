@@ -14,13 +14,16 @@ from app.story.evidence import verify_quote
 from app.story.knowledge import project_accepted_memory_to_knowledge
 from app.review.manuscript_quality import refresh_learned_fatigue
 from app.story.chapter_moves import normalize_moves
-from app.story.memory import normalize_thread_status, normalize_thread_timing, planned_reveal
-from app.story.memory_integrity import chapter_content_hash, derive_story_so_far
+from app.story.memory import lexical_similarity, normalize_thread_status, normalize_thread_timing, planned_reveal
+from app.story.memory_integrity import chapter_content_hash, derive_story_so_far, memory_outdated, words_hash
 from app.story.continuity_state import apply_continuity_updates
 from app.story.matters import apply_matter_updates
 from app.story.minor_people import apply_minor_people
 from app.story.thread_ledger import find_same_thread, new_thread_allowance, open_threads, thread_tier
 from app.story.temporal_context import DYNAMIC_FIELDS, finish_memory_rebuild, prepare_memory_rebuild
+
+SAME_FACT = 0.6
+
 
 def _memory_key(value: Any) -> str:
     return re.sub(r"[\s，。！？、；：,.!?;:'\"“”‘’—…（）()]", "", str(value or "")).casefold()
@@ -80,11 +83,12 @@ def _relationship_key(left: Any, right: Any) -> str:
     return "|".join(pair)
 
 
-def _retire_provisional_memory(project: dict[str, Any], chapter: dict[str, Any], number: int) -> None:
-    """Drop what only an unapproved draft of this chapter claimed.
+def _retire_earlier_memory(project: dict[str, Any], chapter: dict[str, Any], number: int) -> None:
+    """Drop what only an earlier text of this chapter claimed: an unapproved draft, or the words before an edit.
 
     Entries that later chapters advanced or replaced stay: they no longer rest
-    on this draft alone.
+    on that text alone.  Its deadlines and unfinished work are replaced where
+    they are read anew, because the later chapters go on with their codes.
     """
     chapter_id = chapter.get("id")
     memory = project.setdefault("memory", {})
@@ -110,7 +114,6 @@ def _retire_provisional_memory(project: dict[str, Any], chapter: dict[str, Any],
     keep("description_ledger", lambda item: item.get("chapter_id") == chapter_id)
     keep("item_events", lambda item: item.get("source_chapter_id") == chapter_id)
     keep("injury_events", lambda item: item.get("source_chapter_id") == chapter_id)
-    keep("matters", lambda item: item.get("source_chapter_id") == chapter_id)
     keep("minor_people", lambda item: item.get("source_chapter_id") == chapter_id)
     keep("plot_threads", lambda item: (
         item.get("chapter_id") == chapter_id and item.get("last_chapter_id") == chapter_id
@@ -172,8 +175,8 @@ def _apply_director_memory(
         number < latest_settled_number and not rebuild_current_projection and not chapter.get("memory_stale")
     )
     accepted_content = str(chapter.get("content", ""))
-    if (chapter.get("settlement") or {}).get("provisional"):
-        _retire_provisional_memory(project, chapter, number)
+    if (chapter.get("settlement") or {}).get("provisional") or memory_outdated(chapter):
+        _retire_earlier_memory(project, chapter, number)
     chapter["summary"] = str(result.get("summary") or chapter.get("summary", ""))
     if isinstance(chapter.get("route"), dict):
         chapter["route"]["status"] = "written"
@@ -315,8 +318,15 @@ def _apply_director_memory(
         character["knowledge_ledger"] = knowledge_ledger[-200:]
     facts = memory.setdefault("facts", [])
     fact_map = {_memory_key(item.get("text")): item for item in facts if isinstance(item, dict)}
+    # An earlier chapter settled once more: what a later one has replaced stays replaced, however it is worded this time.
+    replaced = [
+        str(item.get("text", "")) for item in facts
+        if historical_replay and isinstance(item, dict) and item.get("chapter_id") == chapter.get("id") and not item.get("active", True)
+    ]
     for item in result.get("facts", []):
         if not isinstance(item, dict) or not str(item.get("text", "")).strip():
+            continue
+        if any(lexical_similarity(str(item["text"]), text) >= SAME_FACT for text in replaced):
             continue
         evidence, evidence_verified = _verified_evidence(
             accepted_content, item.get("evidence")
@@ -674,6 +684,7 @@ def _apply_director_memory(
         # A partially extracted chapter is not a fresh, complete settlement:
         # leaving the hash empty keeps it from being treated as authoritative.
         "content_hash": "" if failed_stages else chapter_content_hash(chapter.get("content", "")),
+        "words_hash": words_hash(chapter.get("content", "")),
         "incomplete_stages": failed_stages,
         "state_version": 4,
         "chapter_number": number,
@@ -879,12 +890,16 @@ async def repair_incomplete_memory(
         return {"status": "noop", "stages": [], "remaining": [], "warnings": []}
     number = index + 1
     boundary = _memory_int(project.get("memory", {}).get("stale_from_chapter", 0))
+    if memory_outdated(chapter):
+        # The other stages rest on words that are no longer there.
+        raise ValueError(
+            f"第 {number} 章的正文在提取记忆以后改过，不能只补提取部分阶段；请完整重新结算这一章的记忆"
+        )
     if chapter.get("memory_stale") or (boundary and boundary <= number):
-        # The settled deltas of this chapter are invalid (its own or an
-        # earlier chapter's prose changed): re-running a few stages would
+        # Chapters in front of it were moved: re-running a few stages would
         # discard the rest and mark the chapter as freshly settled.
         raise ValueError(
-            f"第 {number} 章的派生记忆已因正文修改而过期，不能只补提取部分阶段；"
+            f"第 {number} 章的派生记忆已因前面的章节变动而过期，不能只补提取部分阶段；"
             f"请从第 {boundary or number} 章起按顺序完整重新结算记忆"
         )
     known = {stage.name for stage in MEMORY_STAGES}
