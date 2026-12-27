@@ -28,6 +28,7 @@ from app.story.cast import cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
 from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
+from app.story.long_quiet import LONG_ASKED
 from app.story.matters import LEFT_BEHIND, chapter_day
 
 # A clause is on the page when this share of its pairs of characters is; the ones the critics
@@ -292,7 +293,7 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
             tasks.append(_introduction(str(line), person, "".join(scene["place"] for scene in normalize_scenes(plan.get("scenes")))))
     for line in plan.get("owed") or []:
         what, _colon, asked = str(line).partition("：")
-        tasks.append(_aftermath(str(line), longest_first) if what.startswith(LEFT_BEHIND) else _chore(str(line), what, asked))
+        tasks.append(_aftermath(str(line), longest_first) if what.startswith((LEFT_BEHIND, LONG_ASKED)) else _chore(str(line), what, asked))
     if anchor := _recalled(project, index, plan):
         tasks.append(_named(
             recall_line(anchor), shows_side(project, index, anchor["side"]) if anchor.get("side")

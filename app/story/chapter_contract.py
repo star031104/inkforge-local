@@ -114,7 +114,7 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
     task("关键选择", str(plan.get("key_choice", "") or "").strip())
     task("人物心里", str(plan.get("past", "") or "").strip())
     task("读者快忘了", str(plan.get("recall", "") or "").strip())
-    for line in _strings(plan.get("owed"), 2):
+    for line in _strings(plan.get("owed"), 3):
         task("还没有交代", line)
     for row in plan.get("confided") if isinstance(plan.get("confided"), list) else []:
         if isinstance(row, dict) and row.get("asks"):
