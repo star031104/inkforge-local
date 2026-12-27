@@ -36,6 +36,7 @@ from app.review.memory_settlement import _apply_director_memory
 from app.llm.errors import planning_exception_detail
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
+from app.director.final_fixes import correct_passed_draft, correction_event
 from app.review.audit_votes import voted_audit
 from app.story.chapter_contract import unfinished_items
 from app.story.standing_errors import note_standing_errors
@@ -48,6 +49,7 @@ from app.director.draft_choice import (
     retry_note,
     revision_is_better,
     what_went_wrong,
+    with_what_both_have,
 )
 
 
@@ -85,10 +87,28 @@ def install(ctx: DirectorContext) -> None:
     _director_mend_chapter = ctx._director_mend_chapter
     run_structured_completion = ctx.run_structured_completion
 
+    async def _read_again(
+        task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int, draft: str, attempt: int, target_chars: int
+    ) -> dict[str, Any]:
+        """A chapter with a few sentences corrected, read for what those changed."""
+        read_project = deepcopy(project)
+        read_project.setdefault("settings", {})["target_words"] = target_chars
+        audit = await voted_audit(chapter_audit, ChapterActionRequest(
+            project=read_project, chapter_id=chapter["id"], draft=draft,
+            instruction="AI 全自动精修：核对改过的几处。", config=_craft_overrides(task),
+        ), 1)
+        contract = scan_contracts(project, chapter, draft, index + 1)
+        merge_contract_violations(audit, contract, "严格满足硬契约，同时保留原有情节事实。")
+        return {"draft": draft, "audit": audit, "contract": contract, "attempt": attempt}
+
     async def _run_auto_refinement(
         task: dict[str, Any], project: dict[str, Any]
     ) -> None:
-        """Audit and revise existing chapters without replacing failed candidates."""
+        """Audit and revise existing chapters without replacing failed candidates.
+
+        A chapter that passes is corrected all the same, line by line: the
+        faults worth a few points are most of what its reader stumbles over.
+        """
         config = task["config"]
         targets = [str(item) for item in task.get("refinement_targets", []) if str(item)]
         task["total_chapters"] = len(targets)
@@ -192,9 +212,16 @@ def install(ctx: DirectorContext) -> None:
                         # comparison cannot see.
                         better = candidate_rank > best_rank
                     else:
+                        best_audit = with_what_both_have(
+                            {"draft": best_draft, "audit": best_audit}, {"draft": draft, "audit": audit},
+                            project.get("settings", {}).get("audit_weights"),
+                        )
+                        best_rank = _refinement_candidate_rank(
+                            best_draft, best_audit, best_contract, int(config["quality_threshold"]), target_chars,
+                        )
                         better, reason = await revision_is_better(
-                            {"draft": best_draft, "rank": best_rank},
-                            {"draft": draft, "rank": candidate_rank},
+                            {"draft": best_draft, "rank": best_rank, "audit": best_audit},
+                            {"draft": draft, "rank": candidate_rank, "audit": audit},
                             plan_brief=chapter_plan_brief(chapter),
                             settings=project.get("settings", {}),
                             completion=run_structured_completion,
@@ -331,6 +358,18 @@ def install(ctx: DirectorContext) -> None:
                 passed = _refinement_candidate_passes(
                     audit, contract_result, int(config["quality_threshold"])
                 )
+                if passed:
+                    best, corrected, left = await correct_passed_draft(
+                        {"draft": draft, "audit": audit, "contract": contract_result, "attempt": best_attempt},
+                        int(config["quality_threshold"]),
+                        mend=lambda text, found: _director_mend_chapter(project, chapter, text, found),
+                        read=lambda text: _read_again(
+                            task, project, chapter, chapter_index, text, best_attempt, target_chars
+                        ),
+                    )
+                    draft, audit, contract_result = best["draft"], best["audit"], best["contract"]
+                    if corrected or left:
+                        task = _save_director_task(task, *correction_event(chapter_index + 1, corrected, left))
                 gate_failures = _director_candidate_gate_failures(draft, target_chars)
                 if passed and not gate_failures:
                     if str(audit.get("verdict", "")) != "pass":
@@ -455,7 +494,9 @@ def install(ctx: DirectorContext) -> None:
 
         project = store.get(task["project_id"])
         final_health = manuscript_health_report(project)
-        if config.get("auto_thread_repair", True) and any(
+        # In the middle of a book, a thread nobody has taken up for a while is only waiting for its chapter.
+        finished = all(len(str(item.get("content", "")).strip()) >= 100 for item in project.get("chapters", []))
+        if finished and config.get("auto_thread_repair", True) and any(
             str(item.get("category", "")) in REPAIR_CATEGORIES
             for item in final_health.get("memory_integrity_issues", [])
         ):

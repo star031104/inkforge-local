@@ -261,7 +261,7 @@ def test_evaluation_api_routes(tmp_path):
              "estimated_completion_tokens": 50, "created_at": "2999-01-01"})))
 
     async def fake_completion(settings, messages, **kwargs):
-        assert kwargs["workload"] == "critic"
+        assert kwargs["workload"] == "critic" and kwargs["think"], "without thinking he names whichever he is shown first"
         return await _judge_preferring("好")(messages), []
 
     app = FastAPI()

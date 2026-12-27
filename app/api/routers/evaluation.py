@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from app.llm.structured_output import CHECK
 from app.storage.project_store import ProjectStore
 from app.evaluation.longform import (
     DEFAULT_TERMINAL_CHARS,
@@ -103,10 +104,11 @@ def create_evaluation_router(
                 settings,
                 messages,
                 max_tokens=900,
-                timeout_seconds=180,
+                timeout_seconds=240,
                 temperature=0.1,
                 validate=validate_pairwise,
                 workload="critic",
+                think=CHECK,
             )
             return result
 

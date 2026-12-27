@@ -17,6 +17,7 @@ from typing import Any
 
 from app.core.text import relabel_ab
 from app.llm.json_schemas import PAIRWISE_SCHEMA
+from app.llm.structured_output import CHECK
 from app.planning.reveals import reveal_duty
 from app.planning.route_validation import volume_beat
 from app.writing.antislop import banned_phrases, detect_slop
@@ -132,6 +133,13 @@ def model_family_name(model: str) -> str:
 async def _judge_once(
     first: str, second: str, plan_brief: str, settings: dict[str, Any], completion: Completion,
 ) -> dict[str, Any]:
+    """One verdict.  He has to think first: asked for a letter at once, he names the draft on top.
+
+    28 of 28 verdicts of a whole book said A, in whichever order the two were
+    shown, so every pair was a tie and the corrected draft was sent back.  On
+    twelve pairs, asked twice each, the same question with room to think gave
+    the same draft for eleven, and knew every one that was damaged on purpose.
+    """
     shown_first, shown_second = equal_length_excerpts(first, second)
     user = (
         f"【本章计划】\n{plan_brief or '未提供'}\n\n"
@@ -145,9 +153,10 @@ async def _judge_once(
         [{"role": "system", "content": JUDGE_SYSTEM}, {"role": "user", "content": user}],
         temperature=0.1,
         max_tokens=300,
-        timeout_seconds=150,
+        timeout_seconds=240,
         workload="critic",
         schema=PAIRWISE_SCHEMA,
+        think=CHECK,
     )
     label = str(result.get("winner", "")).strip().upper()[:1]
     if label not in {"A", "B"}:

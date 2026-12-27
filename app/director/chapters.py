@@ -51,6 +51,7 @@ from app.director.draft_choice import (
     retry_note,
     revision_is_better,
     what_went_wrong,
+    with_what_both_have,
 )
 
 
@@ -107,6 +108,12 @@ def install(ctx: DirectorContext) -> None:
     _director_initial_draft = ctx._director_initial_draft
     _director_mend_chapter = ctx._director_mend_chapter
 
+    def _ranked(candidate: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+        return {**candidate, "rank": _refinement_candidate_rank(
+            candidate["draft"], candidate["audit"], candidate["contract"],
+            int(config["quality_threshold"]), int(config["target_words"]),
+        )}
+
     async def _read_candidate(
         task: dict[str, Any], project: dict[str, Any], chapter: dict[str, Any], index: int,
         draft: str, attempt: int, *, votes: int = 1, confirm: bool = True,
@@ -123,10 +130,7 @@ def install(ctx: DirectorContext) -> None:
             audit = await confirm_revision_audit(chapter_audit, request, audit, threshold)
         contract_result = scan_contracts(project, chapter, draft, index + 1)
         merge_contract_violations(audit, contract_result, "按契约要求修订本章后重新扫描。")
-        return {
-            "draft": draft, "audit": audit, "contract": contract_result, "attempt": attempt,
-            "rank": _refinement_candidate_rank(draft, audit, contract_result, threshold, int(config["target_words"])),
-        }
+        return _ranked({"draft": draft, "audit": audit, "contract": contract_result, "attempt": attempt}, config)
 
     async def _director_volume_review(
         task: dict[str, Any], project: dict[str, Any], index: int
@@ -529,6 +533,10 @@ def install(ctx: DirectorContext) -> None:
                     if not best:
                         best = candidate
                     else:
+                        # What stands in both speaks against neither, and is corrected whichever of them stays.
+                        found = with_what_both_have(best, candidate, project.get("settings", {}).get("audit_weights"))
+                        if found is not best["audit"]:
+                            best = _ranked({**best, "audit": found}, config)
                         better, reason = await revision_is_better(
                             best, candidate, plan_brief=chapter_plan_brief(chapter),
                             settings=project.get("settings", {}),
