@@ -10,6 +10,8 @@ from app.review.in_hearing import (
     AWAY,
     BESIDE,
     HEARD_TASK,
+    HEARS,
+    HEARS_NOT,
     HOLDS,
     LIED_TO,
     MOST_ASKED,
@@ -17,9 +19,11 @@ from app.review.in_hearing import (
     MOST_SAID,
     NOT_TOLD,
     NOTICED,
+    SURE_TASK,
     TO_HIM,
     UNNOTICED,
     UNRELATED,
+    borne_out,
     given_away,
     kept_from,
     pairs_of,
@@ -125,9 +129,9 @@ def test_no_more_is_asked_than_one_answer_can_hold():
 
 
 def test_the_line_that_gave_it_away_becomes_a_finding():
-    found = given_away({"heard": [_heard(), _heard("H9")]}, PAIRS, DRAFT)
+    found = list(given_away({"heard": [_heard(), _heard("H9")]}, PAIRS, DRAFT).values())
     assert len(found) == 1 and found[0]["severity"] == "medium" and NOT_TOLD in found[0]["category"]
-    assert found[0]["evidence_ids"] == ["P2-S1"] and found[0]["authority_evidence"] == "伙计不知道：那叠纸是药方全本"
+    assert found[0]["evidence_ids"] == ["P2-S1"] and found[0]["authority_evidence"] == "“怀里揣的什么？”——“包药的旧纸。”", "not what the plan keeps from him"
     assert "先前当着伙计的面说的是“怀里揣的什么？”——“包药的旧纸。”，后来又当着伙计对别人说“陆先生，全本呢？”" in found[0]["message"]
     assert "伙计以为怀里是包药的旧纸；伙计听出柜台底下压着街坊等着要的全本" in found[0]["message"] and "伙计" in found[0]["suggestion"]
     twice = {**PAIRS, "H2": {**PAIRS["H1"], "what": "陆安誊过一份全本"}}
@@ -139,22 +143,44 @@ def test_the_line_that_gave_it_away_becomes_a_finding():
 ])
 def test_what_he_was_told_outright_or_did_not_hear_is_none(row):
     """The lead who tells him the thing himself does so on purpose, and the plan says when."""
-    assert given_away({"heard": [row]}, PAIRS, DRAFT) == []
+    assert given_away({"heard": [row]}, PAIRS, DRAFT) == {}
 
 
 def test_only_what_he_does_afterwards_shows_that_he_saw_through_it():
     """A guard who was said to have noticed: the words given for it stood on the page before anybody gave it away."""
     draft = DRAFT.replace("没有抬头", "没有抬头。“不是旧纸么？”他站起来去掀柜台")
-    assert given_away({"heard": [_heard(acts=NOTICED, quote="“不是旧纸么？”他站起来去掀柜台")]}, PAIRS, draft) == []
+    assert given_away({"heard": [_heard(acts=NOTICED, quote="“不是旧纸么？”他站起来去掀柜台")]}, PAIRS, draft) == {}
     for quote in ("伙计坐在门槛上剥豆子。", "伙计把豆荚一扔，冲出门去", ""):
         assert len(given_away({"heard": [_heard(acts=NOTICED, quote=quote)]}, PAIRS, draft)) == 1, quote
+    # What he says to it stands under the next line about the same thing: that is his answer to this one.
+    both = {**PAIRS, "H2": {**PAIRS["H1"], "units": ["P3-S2"]}}
+    noticed = _heard("H2", second=TO_HIM, acts=NOTICED, quote="“不是旧纸么？”他站起来去掀柜台")
+    assert given_away({"heard": [_heard(), noticed]}, both, draft) == {}
+    assert list(given_away({"heard": [_heard(), noticed]}, {**both, "H2": {**both["H2"], "what": "全本是谁要的"}}, draft)) == ["H1"]
 
 
 def test_of_the_earlier_lines_the_one_he_heard_is_held_against_it():
     row = {**PAIRS["H1"], "before": ["“怀里揣的什么？”——“包药的旧纸。”", "“全本要抄几天？”——“三天。”"]}
     for copied, told in (("“包药的旧纸。”", "怀里揣的什么"), ("怀里揣的什么？——包药的旧纸", "怀里揣的什么"), ("“三天。”", "全本要抄几天"), ("他听见了", "全本要抄几天")):
-        [issue] = given_away({"heard": [_heard(first=copied)]}, {"H1": row}, DRAFT)
+        [issue] = given_away({"heard": [_heard(first=copied)]}, {"H1": row}, DRAFT).values()
         assert f"的面说的是“{told}" in issue["message"], copied
+
+
+def _sure(code: str = "H1", where: str = "伙计坐在门槛上剥豆子。", there: str = HEARS, acts: str = UNNOTICED, quote: str = "") -> dict:
+    return {"id": code, "where": where, "there": there, "acts": acts, "quote": quote}
+
+
+@pytest.mark.parametrize(("row", "stands"), [
+    (_sure(), True), (_sure(where="街坊隔着伙计的头顶问"), True), (_sure(there=HEARS_NOT), False), (_sure(where="伙计把豆荚拢成一堆"), False),
+    (_sure(where="伙计在井边打水"), False), (_sure(acts=NOTICED, quote="伙计把豆荚拢成一堆"), False), (_sure(acts=NOTICED, quote="伙计坐在门槛上"), True),
+    (_sure("H2"), False),
+])
+def test_what_was_found_stands_when_he_was_there_and_let_it_pass(row, stands):
+    """廖三 heard the figure read out, two paragraphs before he came down the dike."""
+    found = given_away({"heard": [_heard()]}, PAIRS, DRAFT)
+    left = borne_out({"sure": [row]}, found, DRAFT)
+    assert bool(left) is stands
+    assert not left or (left[0]["second_look"] == "confirmed" and "就在跟前" in left[0]["second_look_note"])
 
 
 def _audit(*replies, blocks=None, **options):
@@ -182,10 +208,16 @@ def _audit(*replies, blocks=None, **options):
 
 
 def test_the_audit_asks_and_counts_what_was_heard():
-    result, _warnings, asked, _faults = _audit({"heard": [_heard()]})
-    assert len(asked) == 1 and asked[0][0]["content"] == CHECKER_SYSTEM and asked[0][-1]["content"] == HEARD_TASK + render_pairs(PAIRS)
+    result, _warnings, asked, _faults = _audit({"heard": [_heard()]}, {"sure": [_sure()]}, recheck=True)
+    assert len(asked) == 2 and asked[0][0]["content"] == CHECKER_SYSTEM and asked[0][-1]["content"] == HEARD_TASK + render_pairs(PAIRS)
+    assert asked[1][:2] == asked[0][:2] and asked[1][-1]["content"] == SURE_TASK + render_pairs(PAIRS), "the page is the same, and paid for once"
     assert [item["checker"] for item in result["issues"]] == ["character"] and result["score"] == 92
     assert {"checker": "hearing", "status": "completed", "issues": 1} in result["checkers"]
+
+
+def test_what_is_not_borne_out_is_not_counted_and_nobody_else_is_asked():
+    result, _warnings, asked, _faults = _audit({"heard": [_heard()]}, {"sure": [_sure(there=HEARS_NOT)]}, recheck=True)
+    assert len(asked) == 2 and result["issues"] == [] and result["dismissed_issues"] == []
 
 
 def test_a_pair_that_was_passed_over_is_asked_for_again():
@@ -212,4 +244,4 @@ def test_a_reading_that_fails_costs_the_audit_nothing():
 
 
 def test_the_question_names_nobody_and_nothing_of_any_book():
-    assert not any(word in HEARD_TASK for word in ("塘", "潮", "宋九", "孟川", "全页", "名册", "草纸"))
+    assert not any(word in HEARD_TASK + SURE_TASK for word in ("塘", "潮", "宋九", "孟川", "全页", "名册", "草纸"))

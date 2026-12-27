@@ -17,6 +17,11 @@ It has his name in it: asked where *he* is when a line is spoken, the reader
 wrote 他自己说的 behind all sixteen of them, and took the lead for him.  And it
 has words to copy where it had numbers: 听见过哪几句 came back with the numbers
 of the paragraphs, and seven right answers out of eight were thrown away.
+
+What it finds is asked about once more, on its own: where that person was when
+the line was spoken, and what he did about it.  The second look at every other
+finding holds it against the plan, and the plan says 塘丁不知怀里那叠纸是全页:
+he had not put the two together, so nothing was wrong.  That is the fault.
 """
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from app.llm.json_schemas import object_schema
+from app.review.second_look import CONFIRMED
 from app.story.cast import card_names, person_meant
 from app.story.evidence import split_draft_units, verify_quote
 from app.story.lead_names import seen_by
@@ -45,6 +51,7 @@ NOT_TOLD = "当着他说漏了"
 BESIDE, TO_HIM, AWAY = "旁听", "对他说", "没听见"
 LIED_TO, HOLDS, UNRELATED = "对不上", "对得上", "不相干"
 NOTICED, UNNOTICED = "写了", "没写"
+HEARS, HEARS_NOT = "听得见", "听不见"
 _UNKNOWN = r"(?:并|还|尚|仍|也|都|此刻|至此|眼下|这时|现在|依旧|一直)*不(?:知道?|晓得|清楚)(?:道)?"
 _WHO = re.compile(rf"^(?P<who>[^，。；：]{{1,20}}?){_UNKNOWN}[：:]?(?P<what>.+)$")
 _AND_NOT = re.compile(rf"，?{_UNKNOWN}")
@@ -78,6 +85,21 @@ HEARD_TASK = """【本轮只核对一件事：先前瞒过谁的话，后来当�
 这时不用 issues，只输出 JSON：{"heard":[{"id":"H1","first":"先前的原话或者没有","second":"旁听/对他说/没听见","before":"某某以为……","now":"某某……","fits":"对不上/对得上/不相干","acts":"写了/没写","quote":""}]}
 
 【谁听见过哪些话】
+"""
+
+
+SURE_SCHEMA = object_schema({"sure": {"type": "array", "items": object_schema({
+    "id": _TEXT, "where": _TEXT, "there": {"type": "string", "enum": [HEARS, HEARS_NOT]}, "acts": {"type": "string", "enum": [NOTICED, UNNOTICED]}, "quote": _TEXT,
+}, ["id", "where", "there", "acts", "quote"])}}, ["sure"])
+
+SURE_TASK = """【本轮只核对两件事：话说出口时这个人在哪里，听了以后有没有觉出来】
+下面每个 H 写着一个人的名字，“先前”和“后来”是正文里的两句话。每个 H 都回到正文里看，照它点的名字答：
+1. where：“后来”那一句说出口以前，正文最近一回写到这个人在哪里、在做什么的那一句，照抄。
+2. there：照那一句看，“后来”说出口时这个人就在跟前，写“听得见”；还没有到、已经走开、隔着屋子，或者说的人压低了声音避着这个人，写“听不见”。
+3. acts：“后来”说出口以后，正文里写没写这个人当场觉出两句合不到一起（停下手、起疑、追问、动手去看）。写了，填“写了”，quote 抄那一句原话；没写，或者这个人只是照旧做手里的事，填“没写”，quote 留空。
+这时不用 issues，只输出 JSON：{"sure":[{"id":"H1","where":"正文原话","there":"听得见/听不见","acts":"写了/没写","quote":""}]}
+
+【要核对的】
 """
 
 
@@ -229,9 +251,9 @@ def render_pairs(pairs: dict[str, dict[str, Any]]) -> str:
     ))
 
 
-def _all_answered(pairs: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+def _all_answered(pairs: dict[str, Any], key: str) -> Callable[[dict[str, Any]], None]:
     def check(answer: dict[str, Any]) -> None:
-        given = {str(item.get("id", "")).strip().upper() for item in answer.get("heard") or [] if isinstance(item, dict)}
+        given = {str(item.get("id", "")).strip().upper() for item in answer.get(key) or [] if isinstance(item, dict)}
         if missing := [code for code in pairs if code not in given]:
             raise ValueError(f"{'、'.join(missing[:6])} 没有回答，每一个 H 都要答")
 
@@ -246,59 +268,95 @@ def _overheard(written: Any, before: list[str]) -> str:
     return max(reversed(before), key=lambda text: SequenceMatcher(None, copied, text, autojunk=False).ratio())
 
 
+def _answers(answer: dict[str, Any], key: str) -> dict[str, dict[str, Any]]:
+    return {str(item.get("id", "")).strip().upper(): item for item in answer.get(key) or [] if isinstance(item, dict)}
+
+
+def _spoken_at(units: list[str], draft: str) -> tuple[int, int]:
+    """Where the sentences with these numbers begin and end."""
+    own = [(start, start + len(sentence)) for code, start, sentence in split_draft_units(draft) if code in units]
+    return (min(start for start, _end in own), max(end for _start, end in own)) if own else (-1, -1)
+
+
 def _sees_through(item: dict[str, Any], units: list[str], draft: str) -> bool:
     """Whether the page has him notice, in words that stand behind the line that gave it away."""
-    if item.get("acts") != NOTICED:
-        return False
-    said = min((start for code, start, _sentence in split_draft_units(draft) if code in units), default=-1)
-    return verify_quote(draft, item.get("quote"))["start"] > said
+    return item.get("acts") == NOTICED and verify_quote(draft, item.get("quote"))["start"] > _spoken_at(units, draft)[0]
 
 
-def given_away(answer: dict[str, Any], pairs: dict[str, dict[str, Any]], draft: str) -> list[dict[str, Any]]:
-    """The lines that showed somebody he had been lied to, and nobody noticed, as findings of the audit; one for each line."""
-    found: list[dict[str, Any]] = []
-    for item in answer.get("heard") or []:
-        row = pairs.get(str(item.get("id", "")).strip().upper()) if isinstance(item, dict) else None
-        if not row or item.get("second") != BESIDE or item.get("fits") != LIED_TO or _sees_through(item, row["units"], draft):
+def given_away(answer: dict[str, Any], pairs: dict[str, dict[str, Any]], draft: str) -> dict[str, dict[str, Any]]:
+    """``{"H5": finding}`` for the lines that showed somebody he had been lied to, and nobody noticed; one for each line."""
+    given, found = _answers(answer, "heard"), {}
+    for code, row in pairs.items():
+        item = given.get(code, {})
+        if item.get("second") != BESIDE or item.get("fits") != LIED_TO:
             continue
+        # What he does about it is written down under the next line about the same thing as often as under this one.
+        same = [given.get(other, {}) for other, beside in pairs.items() if (beside["who"], beside["what"]) == (row["who"], row["what"])]
         told = _overheard(item.get("first"), row["before"])
-        if not told or any(earlier["evidence_ids"] == row["units"] for earlier in found):
+        if not told or any(_sees_through(other, row["units"], draft) for other in same) or any(row["units"] == issue["evidence_ids"] for issue in found.values()):
             continue
         thought, now = (str(item.get(key) or "").strip(" 。")[:50] for key in ("before", "now"))
-        found.append({
+        found[code] = {
             "checker": "character", "category": f"人物记忆与能力/{NOT_TOLD}", "severity": "medium",
             "message": f"先前当着{row['who']}的面说的是{told[:60]}，后来又当着{row['who']}对别人说{row['after'][:60]}，两句对不上：{thought}；"
-                       f"{now}。正文里{row['who']}却没有反应",
+                       f"{now}。正文里没有写{row['who']}觉出来",
             "suggestion": f"{row['who']}在跟前时，后来这句换成听不出来的半句，或者用眼神、手势带过，等{row['who']}不在跟前再说；要不就写{row['who']}听出来了，有所动作"[:160],
-            "evidence_ids": row["units"], "evidence": [], "authority_evidence": f"{row['who']}不知道：{row['what']}", "transition": "无",
+            "evidence_ids": row["units"], "evidence": [], "authority_evidence": told, "transition": "无",
             "reason": "把先前跟这个人说的和后来当着这个人说的放在一起核对时发现",
-        })
+        }
     return found
+
+
+def borne_out(answer: dict[str, Any], found: dict[str, dict[str, Any]], draft: str) -> list[dict[str, Any]]:
+    """The findings that stand: he was there when it was said, and the page has him do nothing about it."""
+    given, sure = _answers(answer, "sure"), []
+    for code, issue in found.items():
+        item, units = given.get(code, {}), issue["evidence_ids"]
+        seen = verify_quote(draft, item.get("where"))
+        # The nearest place that has him at all stands behind the line: he had not come yet.
+        if item.get("there") == HEARS and 0 <= seen["start"] < _spoken_at(units, draft)[1] and not _sees_through(item, units, draft):
+            sure.append({**issue, "second_look": CONFIRMED, "second_look_note": f"说这句话时这个人就在跟前：{seen['quote'][:80]}"})
+    return sure
 
 
 async def listen(
     settings: dict[str, Any], block: str, numbered_draft: str, *, draft: str, system: str, completion: Completion, prepare: Prepare,
 ) -> dict[str, Any]:
-    """One reader who answers for every pair of lines; when he fails, that is told and costs nothing else."""
+    """One reader who answers for every pair of lines, and once more for what he found; when he fails, that is told and costs nothing else."""
     pairs = pairs_of(block)
     if not pairs:
         return {"issues": [], "warnings": [], "ran": 0, "report": []}
-    messages = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
-        {"role": "user", "content": HEARD_TASK + render_pairs(pairs)},
-    ]
-    try:
+    warnings: list[str] = []
+
+    async def asked(task: str, rows: dict[str, dict[str, Any]], schema: dict[str, Any], key: str, each: int) -> dict[str, Any]:
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
+            {"role": "user", "content": task + render_pairs(rows)},
+        ]
         answer, noted = await completion(
             {**settings, "_critic_budget": "hearing"}, prepare(messages) if prepare is not None else messages,
-            temperature=0.1, max_tokens=300 + 260 * len(pairs), timeout_seconds=120,
-            validate=_all_answered(pairs), schema=HEARD_SCHEMA, workload="critic",
+            temperature=0.1, max_tokens=300 + each * len(rows), timeout_seconds=120,
+            validate=_all_answered(rows, key), schema=schema, workload="critic",
         )
+        warnings.extend(noted)
+        return answer
+
+    ran = 0
+    try:
+        ran += 1
+        found = given_away(await asked(HEARD_TASK, pairs, HEARD_SCHEMA, "heard", 260), pairs, draft)
+        issues: list[dict[str, Any]] = []
+        if found:
+            ran += 1
+            issues = borne_out(await asked(SURE_TASK, {code: pairs[code] for code in found}, SURE_SCHEMA, "sure", 200), found, draft)
     except Exception as exc:  # noqa: BLE001 - the audit is whole without this reading
         from app.llm.errors import recoverable_model_error
 
         if not recoverable_model_error(exc):
             raise
-        return {"issues": [], "warnings": [f"谁当场听见了什么，没有核对成：{exc}"], "ran": 1, "report": [{"checker": "hearing", "status": "failed", "issues": 0}]}
-    issues = given_away(answer, pairs, draft)
-    return {"issues": issues, "warnings": list(noted), "ran": 1, "report": [{"checker": "hearing", "status": "completed", "issues": len(issues)}]}
+        return {
+            "issues": [], "warnings": [*warnings, f"谁当场听见了什么，没有核对成：{exc}"], "ran": ran,
+            "report": [{"checker": "hearing", "status": "failed", "issues": 0}],
+        }
+    return {"issues": issues, "warnings": warnings, "ran": ran, "report": [{"checker": "hearing", "status": "completed", "issues": len(issues)}]}
