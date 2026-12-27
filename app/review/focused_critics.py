@@ -1108,11 +1108,11 @@ async def _ask_checkers(
                 think=CHECK,
             )
         except Exception as exc:  # noqa: BLE001 - one failing checker must not sink the audit
-            from app.llm.errors import recoverable_model_error
+            from app.llm.errors import planning_exception_detail, recoverable_model_error
 
             if not recoverable_model_error(exc):
                 raise
-            return NoAnswer(str(exc))
+            return NoAnswer(planning_exception_detail(exc))
 
     first = [await ask(*job) for job in jobs[:1]]
     return first + await all_answers(settings, [partial(ask, *job) for job in jobs[1:]])
@@ -1393,7 +1393,7 @@ async def _check_families(
             if outcome.get("carried"):
                 warnings.append(f"分类审计未覆盖的类别沿用合并审计结论 {outcome['carried']} 条")
         if outcome["ran"] and outcome["failures"] == outcome["ran"]:
-            raise RuntimeError("全部分类审计调用均失败")
+            raise RuntimeError(f"全部分类审计调用均失败：{outcome['warnings'][0][:200]}")
     return {
         **outcome,
         "mode": mode,

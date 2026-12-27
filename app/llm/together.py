@@ -13,6 +13,19 @@ def is_roomy(settings: dict[str, Any]) -> bool:
     return bool(settings.get("base_url")) and not is_local_endpoint(settings)
 
 
+async def every_outcome(*jobs: Awaitable[Any]) -> list[Any]:
+    """The result of each job, or the ``Exception`` it ended with.
+
+    What ends a whole run (a cancelled task, a refused account) is no outcome:
+    it goes on, once all the jobs have ended.
+    """
+    outcomes = await asyncio.gather(*jobs, return_exceptions=True)
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
+            raise outcome
+    return outcomes
+
+
 async def all_answers(settings: dict[str, Any], jobs: list[Callable[[], Awaitable[Any]]]) -> list[Any]:
     """Every result in order: a cloud endpoint is asked all at once, a local model has one slot.
 
@@ -20,8 +33,8 @@ async def all_answers(settings: dict[str, Any], jobs: list[Callable[[], Awaitabl
     """
     if not is_roomy(settings):
         return [await job() for job in jobs]
-    answers = await asyncio.gather(*(job() for job in jobs), return_exceptions=True)
+    answers = await every_outcome(*(job() for job in jobs))
     for answer in answers:
-        if isinstance(answer, BaseException):
+        if isinstance(answer, Exception):
             raise answer
     return answers

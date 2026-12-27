@@ -11,7 +11,6 @@ and a beat sheet is asked what comes of every chapter.
 """
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -21,6 +20,7 @@ from app.llm.errors import planning_exception_detail
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
+from app.llm.together import every_outcome
 from app.planning.beat_review import CUT, by_words_only, owed_route_cut, owed_route_lost
 from app.planning.carried import ROUTE_TOLD, carry_over
 from app.planning.causes import find_loose_ends
@@ -320,12 +320,10 @@ async def _follow(
             settings, rows, settled=settled, listed=listed, aims=reading.aims, people=people, completion=completion,
             author=authors_words(project),
         ))
-    found = await asyncio.gather(*readers, return_exceptions=True)
+    found = await every_outcome(*readers)
     notes: list[str] = []
     for failed, what in zip(found, ("没有跟完线", "没有查完因果"), strict=False):
-        if isinstance(failed, asyncio.CancelledError):
-            raise failed
-        if isinstance(failed, BaseException):
+        if isinstance(failed, Exception):
             notes.append(f"{reading.what}{what}，照原计划继续：{planning_exception_detail(failed)[:120]}")
     mended, renamed = found[0] if isinstance(found[0], tuple) else ([], {})
     joined = found[1] if len(found) > 1 and isinstance(found[1], list) else []
@@ -361,18 +359,15 @@ async def read_through(
         if not rows:
             break
         dates = {int(item["number"]): str(item.get("date") or item.get("story_date") or "") for item in items}
-        twins, clashes = await asyncio.gather(
+        twins, clashes = await every_outcome(
             find_repeats(project, every, reading, judged, again, completion),
             find_clashes(
                 project, rows, before=reading.before, completion=completion, secrets=reading.secrets,
                 doubts=told_early(rows, reading.secrets, project) + program_doubts(rows, dates, fixed, names, project, reading.past) + left,
             ),
-            return_exceptions=True,
         )
         for failed in (twins, clashes):
-            if isinstance(failed, asyncio.CancelledError):
-                raise failed
-            if isinstance(failed, BaseException):
+            if isinstance(failed, Exception):
                 notes.append(f"{reading.what}没有通读完，照原计划继续：{planning_exception_detail(failed)[:120]}")
         items, taken, again = _tell_apart(items, reading, twins if isinstance(twins, list) else [], names, judged)
         items, corrected, left = correct_lines(items, reading, clashes if isinstance(clashes, list) else [])

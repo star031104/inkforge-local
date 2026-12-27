@@ -6,7 +6,7 @@ from contextlib import suppress
 
 from app.llm.client import ModelContentFilteredError
 from app.llm.telemetry import bind_scope
-from app.llm.errors import planning_exception_detail
+from app.llm.errors import AccountRefused, planning_exception_detail, stop_when_refused
 from app.director.context import DirectorContext
 
 
@@ -31,6 +31,7 @@ def install(ctx: DirectorContext) -> None:
             return
         # Attribute every model call of this run (also a resumed task) to its project.
         bind_scope(task.get("project_id"), "")
+        stop_when_refused()
 
         async def keep_lease_alive() -> None:
             while True:
@@ -74,11 +75,12 @@ def install(ctx: DirectorContext) -> None:
                 latest["status"] = "paused"
                 _save_director_task(latest, "自动导演已暂停，可从当前检查点继续", "warning")
             raise
-        except Exception as exc:
+        except (Exception, AccountRefused) as exc:
             latest = store.get_director_task(task_id) or task
             latest["status"] = "paused"
             latest["failure_kind"] = (
-                "content_filtered" if isinstance(exc, ModelContentFilteredError) else "hard"
+                "content_filtered" if isinstance(exc, ModelContentFilteredError)
+                else "account" if isinstance(exc, AccountRefused) else "hard"
             )
             if isinstance(exc, ModelContentFilteredError):
                 current_project = store.get(latest["project_id"])
@@ -86,9 +88,10 @@ def install(ctx: DirectorContext) -> None:
                     current_project.get("updated_at", "") if current_project else ""
                 )
             latest["error"] = planning_exception_detail(exc)
+            kept = "；写好的都在检查点里，不会重来" if isinstance(exc, AccountRefused) else ""
             _save_director_task(
                 latest,
-                f"自动导演已暂停：{latest['error']}",
+                f"自动导演已暂停：{latest['error']}{kept}",
                 "error",
             )
         finally:

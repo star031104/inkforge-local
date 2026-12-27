@@ -225,7 +225,9 @@ REPORTED = "\n".join([
 def test_a_thought_that_comes_back_in_other_words_is_laid_side_by_side():
     draft = f"{THOUGHT}\n{BETWEEN}\n{AGAIN}这一页排不满。"
     assert [(first[1], second[1]) for first, second in thought_twice(draft)] == [(THOUGHT, AGAIN)]
-    assert said_again(draft) == [f"同一个意思说了两回：P1-S1“{THOUGHT}”；P3-S1“{AGAIN}”"]
+    told, = said_again(draft)
+    assert told.line == f"同一个意思说了两回：P1-S1“{THOUGHT}”；P3-S1“{AGAIN}”"
+    assert told.places == [("P1-S1", THOUGHT), ("P3-S1", AGAIN)]
     assert not any(item["category"] == TOLD_AGAIN for item in local_quality_check(draft, target_words=200)["issues"]), "it is no mistake and costs nothing"
 
 
@@ -238,7 +240,7 @@ def test_what_is_thought_and_then_said_is_no_repetition():
 def test_three_figures_told_for_the_third_time_are_a_report():
     found, = recitals(REPORTED)
     assert set(found.figures) == {"申时五刻", "酉时正刻", "七刻", "两刻"} and len(found.places) == 4
-    line, = said_again(REPORTED)
+    (line, _places), = said_again(REPORTED)
     assert line.startswith("同一组数（申时五刻、酉时正刻、七刻、两刻）报了 4 回：P1-S1“") and "P7-S1“纸上落下一行：申时五刻，差七刻。”" in line
     assert recitals(REPORTED.split("“申时五刻，官历")[0]) == [], "told twice it may be needed"
     owed = f"他还欠廖三四十贯，六月三十到期。\n{BETWEEN}\n"
@@ -257,8 +259,9 @@ def test_the_editor_who_may_only_cut_gets_the_places():
     asyncio.run(tighten("第一章", REPORTED, settings={}, completion=completion))
     asked = seen[0][1]["content"]
     assert asked.index("【正文（方括号里是编号") < asked.index("【程序数出来的】\n1. 同一组数（申时五刻、酉时正刻、七刻、两刻）报了 4 回")
+    seen.clear()
     asyncio.run(tighten("第一章", BETWEEN, settings={}, completion=completion))
-    assert "【程序数出来的】" not in seen[1][1]["content"] and "全章至多留两处" in CUT_SYSTEM
+    assert len(seen) == 1 and "【程序数出来的】" not in seen[0][1]["content"] and "全章至多留两处" in CUT_SYSTEM
 
 
 # -- what the prompts say ------------------------------------------------------

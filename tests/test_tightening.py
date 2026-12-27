@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from app.review.tightening import CHOICE_SCHEMA, CUTS_SCHEMA, tighten
+from app.review.tightening import CHOICE_SCHEMA, CUTS_SCHEMA, NAMED_SCHEMA, tighten
 
 DRAFT = (
     "门口站着一个人。他伸手拦住。“你不能进去。”他是怕丢了差事。\n\n"
@@ -19,14 +19,18 @@ TWICE = {"from": "P4-S1", "to": "P4-S1", "why": "P2-S3 讲过", "text": "他想�
 TOLD = {"from": "P1-S3", "to": "P1-S3", "why": "动作已经看明白", "text": "“你不能进去。”"}
 
 
-def _asked(cuts, choices):
+def _asked(cuts, choices, named=None):
+    """``named`` is what the editor answers when he is asked once more for what the program still finds told again."""
     seen = []
 
     async def completion(_settings, messages, *, schema=None, validate=None, **options):
+        if schema is NAMED_SCHEMA and named is None:
+            return {"cuts": []}, []
         seen.append({"user": messages[-1]["content"], "think": options.get("think")})
-        if schema is CUTS_SCHEMA:
+        if schema in (CUTS_SCHEMA, NAMED_SCHEMA):
+            answer = cuts if schema is CUTS_SCHEMA else named
             for number in range(2):
-                result = {"cuts": cuts(number) if callable(cuts) else cuts}
+                result = {"cuts": answer(number) if callable(answer) else answer}
                 try:
                     validate(result)
                     break
@@ -43,13 +47,13 @@ def _shorter(text: str) -> dict:
     """Prefers the shorter wording of every place, wherever it stands."""
     places = []
     for number, block in enumerate(text.split(" 处】\nA：\n")[1:], start=1):
-        first, _, second = block.split("\n\n【第 ")[0].partition("\n\nB：\n")
+        first, _, second = block.split("\n\n【第 ")[0].split("\n\n（这一章别处还写着")[0].partition("\n\nB：\n")
         places.append({"n": number, "lost": "没有", "seam": "通", "better": "A" if len(first) < len(second) else "B"})
     return {"places": places}
 
 
-def _cut(cuts, choices=_shorter, **options):
-    completion, seen = _asked(cuts, choices)
+def _cut(cuts, choices=_shorter, named=None, **options):
+    completion, seen = _asked(cuts, choices, named)
     return asyncio.run(tighten("第一章", DRAFT, settings={}, completion=completion, **options)), seen
 
 
@@ -161,3 +165,68 @@ def test_the_same_side_never_holds_all_the_short_ones():
     for call in seen[1:]:
         places = [block.split("\n\n【第 ")[0].partition("\n\nB：\n") for block in call["user"].split(" 处】\nA：\n")[1:]]
         assert sorted("A" if len(first) < len(second) else "B" for first, _between, second in places) == ["A", "B"]
+
+
+# The same night, told on two pages that lie further apart, and nothing else that comes back.
+OPENING, _between, LATER = DRAFT[:DRAFT.index("柜上第一只")].partition("他想起三年前")
+OTHER = (
+    OPENING
+    + "柜上的抽屉都关着，铜环磨得发亮。最下面一只没有锁，里面是半截蜡烛、一把断了齿的木梳和几枚生锈的钉子。\n\n"
+    "他把蜡烛点上。墙上挂着一幅画，画里的船没有帆。画框后面塞着一张纸，抽出来看，是去年的水牌，写着谁家欠了几斗米。\n\n"
+    "楼上有脚步，走得很慢，到楼梯口就不动了。他吹灭蜡烛，把纸塞回原来的地方，重新坐好。\n\n"
+    "他想起三年前" + LATER + "掌柜从后面出来，把信放在桌上。“拿走吧。”"
+)
+THERE = {**TWICE, "from": "P7-S1", "to": "P7-S1"}
+HERE = {"n": 1, "from": "P2-S2", "to": "P2-S2", "why": "P7-S1 接着眼前的事", "text": "三年前他也站在这里。"}
+
+
+def _again(cuts, named, choices=_shorter, draft=OTHER, **options):
+    completion, seen = _asked(cuts, choices, named)
+    return asyncio.run(tighten("第一章", draft, settings={}, completion=completion, **options)), seen
+
+
+def test_what_is_still_told_twice_is_asked_for_once_more():
+    """He had taken the memory out of the wrong place; that was the end of it, and it stayed on both pages."""
+    def choices(text):
+        # What is left of the second telling hangs in the air, the first can go.
+        answer = _shorter(text)
+        if "他想起三年前。隔壁有人在劈柴" in text:
+            answer["places"][0]["seam"] = "断：他为什么想起来不清楚"
+        return answer
+
+    better, seen = _again([THERE], [HERE], choices)
+    assert "三年前他也站在这里。那人让开了。" in better.draft and better.draft.count("冻坏了两根脚趾") == 1
+    assert [row["why"] for row in better.kept] == ["P7-S1 接着眼前的事"] and len(better.refused) == 1
+    first, first_choice, _turned, second, second_choice, _turned = (call["user"] for call in seen)
+    assert "1. 同一个意思说了两回：P2-S2“三年前他也站在这里" in first and "没有采用" not in first
+    assert "1. 同一个意思说了两回：P2-S2“三年前他也站在这里" in second
+    assert (
+        "【没有采用的删法】\n- “他想起三年前，他站在门外，雪下了一夜，没有人开门，天亮的时候他冻坏了两根脚趾。”删到剩“他想起三年前。”：断：他为什么" in second
+    )
+    # Whoever chooses is told where else it is said: what he would lose there he has here.
+    assert "（这一章别处还写着：“三年前他也站在这里，雪下了一夜" in first_choice
+    assert "（这一章别处还写着：“他想起三年前，他站在门外，雪下了一夜" in second_choice
+
+
+def test_he_has_to_say_something_about_each_of_them():
+    stays = {"n": 1, "from": "", "to": "", "why": "头一回说伤，第二回说为什么来", "text": ""}
+    better, seen = _again([], lambda number: [stays] if number else [])
+    assert seen[1]["refused"] == ["【程序数出来的】第 1 样还没有定"] and better.draft == OTHER and len(seen) == 2
+
+
+def test_the_second_time_nothing_else_is_touched():
+    lamp = {"n": 1, "from": "P5-S1", "to": "P5-S2", "why": "空镜头", "text": ""}
+    better, seen = _again([], lambda number: [HERE, lamp])
+    assert seen[1]["refused"] == ["P5-S1～P5-S2：这里没有程序点名的话，不要动"]
+    assert "他把蜡烛点上。墙上挂着一幅画" in better.draft and [row["new"] for row in better.kept] == ["三年前他也站在这里。"]
+
+
+def test_the_memory_of_the_whole_book_keeps_a_word_there_too():
+    better, seen = _again([], lambda number: [HERE if number else {**HERE, "text": ""}], mind=MIND)
+    assert "至少留一个提头" in seen[1]["refused"][0] and "三年前他也站在这里。那人让开了。" in better.draft
+
+
+def test_a_chapter_that_says_nothing_twice_is_read_once():
+    once = OTHER.replace("他想起三年前，他站在门外，雪下了一夜，没有人开门，天亮的时候他冻坏了两根脚趾。", "")
+    better, seen = _again([], [HERE], draft=once)
+    assert better.draft == once and len(seen) == 1

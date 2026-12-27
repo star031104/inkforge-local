@@ -12,6 +12,7 @@ import httpx
 from app.llm.telemetry import Call, has_usage, observe, attempt as observe_attempt
 from app.llm.budget import validate_request_budget
 from app.llm.completion import ModelOutputTruncatedError, StreamOutcome
+from app.llm.errors import halt_if_refused, planning_exception_detail
 
 from app.llm.providers import (
     PayloadOptions,
@@ -161,6 +162,15 @@ def _should_retry(response: httpx.Response, attempt: int, attempts: int) -> bool
     return response.status_code in RETRYABLE_HTTP_STATUSES and attempt + 1 < attempts
 
 
+def _raise_for_status(response: httpx.Response) -> None:
+    """``raise_for_status`` in words an author can read: a step that goes on without its answer notes the error as it is."""
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        exc.args = (planning_exception_detail(exc),)
+        raise
+
+
 def complete_json_prefix(text: str) -> str | None:
     """Return the first balanced *valid* JSON object as soon as it is complete."""
     search_from = 0
@@ -226,6 +236,7 @@ def _explain_http_error(response: httpx.Response) -> ModelEndpointError:
         detail = response.text[:160]
     hints = {
         401: ("auth", "API Key 无效或缺失，服务拒绝了请求（401）。"),
+        402: ("account", "账户余额不足，请先充值（402）。"),
         403: ("auth", "服务拒绝访问（403），请确认 Key 的权限或账户状态。"),
         404: ("not_found", "地址可以访问，但找不到 /models 接口（404）。请确认 Base URL 是否需要以 /v1 结尾；若服务不提供模型列表，可直接手动填写模型 ID。"),
         429: ("rate_limit", "请求过于频繁或账户额度不足（429）。"),
@@ -384,7 +395,7 @@ async def _chat_once(
                                     settings, response, attempt
                                 )
                             else:
-                                response.raise_for_status()
+                                _raise_for_status(response)
                                 async for line in response.aiter_lines():
                                     if not line.startswith("data:"):
                                         continue
@@ -457,7 +468,7 @@ async def _chat_once(
             if not _should_retry(response, attempt, attempts):
                 break
             await asyncio.sleep(_retry_delay_seconds(settings, response, attempt))
-        response.raise_for_status()
+        _raise_for_status(response)
         body = response.json()
         observe(body)
         _raise_if_content_filtered(body)
@@ -496,7 +507,7 @@ async def _chat_stream(
                     if _should_retry(response, attempt, attempts):
                         retry_delay = _retry_delay_seconds(settings, response, attempt)
                     else:
-                        response.raise_for_status()
+                        _raise_for_status(response)
                         async for line in response.aiter_lines():
                             if not line.startswith("data:"):
                                 continue
@@ -541,6 +552,7 @@ async def chat_once(settings, messages, **kwargs) -> str:
         return call.output
     except BaseException as exc:
         error = exc
+        halt_if_refused(exc)
         raise
     finally:
         call.finish(error)
@@ -560,6 +572,7 @@ async def chat_stream(
             yield piece
     except BaseException as exc:
         error = exc
+        halt_if_refused(exc)
         raise
     finally:
         call.finish(error)
@@ -594,7 +607,7 @@ async def chat_with_tools(
             response = await client.post(
                 f"{profile.base_url}/chat/completions", json=payload, headers=auth_headers(settings)
             )
-            response.raise_for_status()
+            _raise_for_status(response)
             body = response.json()
         observe(body)
         _raise_if_content_filtered(body)
@@ -605,6 +618,7 @@ async def chat_with_tools(
         return message
     except BaseException as exc:
         error = exc
+        halt_if_refused(exc)
         raise
     finally:
         call.finish(error)

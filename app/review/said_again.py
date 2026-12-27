@@ -53,6 +53,13 @@ class Recital(NamedTuple):
     places: list[int]
 
 
+class Again(NamedTuple):
+    """One thing that comes back: how it is put to the editor, and the number and wording of the sentences that say it."""
+
+    line: str
+    places: list[tuple[str, str]]
+
+
 def thought_twice(draft: str) -> list[tuple[tuple[int, str], tuple[int, str]]]:
     """Two ``(place, sentence)`` of narration that have one thought, in words of its own each time.
 
@@ -114,18 +121,18 @@ def recitals(draft: str, names: Iterable[str] = ()) -> list[Recital]:
     return [Recital(sorted(figures, key=draft.find), places) for figures, places in groups if len(figures) >= FIGURES]
 
 
-def said_again(draft: str, names: Iterable[str] = ()) -> list[str]:
-    """One line for everything that comes back, each place with the number of its sentence."""
+def said_again(draft: str, names: Iterable[str] = ()) -> list[Again]:
+    """Everything that comes back, each place with the number of its sentence."""
     units = split_draft_units(draft)
 
-    def shown(place: int) -> str:
-        unit, _start, sentence = next((row for row in reversed(units) if row[1] <= place), units[0])
-        return f"{unit}“{sentence[:QUOTED]}”"
+    def told(what: str, places: Iterable[int]) -> Again:
+        found = [next((row for row in reversed(units) if row[1] <= place), units[0]) for place in places]
+        return Again(f"{what}：" + "；".join(f"{unit}“{text[:QUOTED]}”" for unit, _start, text in found), [(unit, text) for unit, _start, text in found])
 
     return [
-        *(f"同一个意思说了两回：{shown(first[0])}；{shown(second[0])}" for first, second in thought_twice(draft)[:MOST_THOUGHTS]),
+        *(told("同一个意思说了两回", [first[0], second[0]]) for first, second in thought_twice(draft)[:MOST_THOUGHTS]),
         *(
-            f"同一组数（{'、'.join(item.figures)}）报了 {len(item.places)} 回：{'；'.join(map(shown, item.places[:MOST_SHOWN]))}"
+            told(f"同一组数（{'、'.join(item.figures)}）报了 {len(item.places)} 回", item.places[:MOST_SHOWN])
             for item in recitals(draft, names)[:MOST_RECITALS]
         ),
     ]
