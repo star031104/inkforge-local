@@ -19,11 +19,16 @@ step like any other, and without it the boy who sat on the stairs stood at the
 top.  The second reader had found nothing against any of them.  Now he first
 names what the longer wording says that the shorter one does not, and reads
 across the seam, before he may choose.
+
+Three of the four stayed after that.  三千民夫和满城百姓都上塘 went once more,
+three times out of three: it had been said, and that is all a reader of one
+chapter can know.  What the whole book has to keep in mind is known to the
+program, so a cut that takes it off the page is none.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import partial
@@ -34,6 +39,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.llm.together import all_answers
 from app.review.chapter_edits import _splice, apply_edits
+from app.story.anchors import _pairs
 from app.story.evidence import number_draft, split_draft_units
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -47,6 +53,8 @@ SEAM, SEAM_SHARE = 5, 0.06
 BESIDE = 2
 # Less than this is a matter of taste.
 WORTH = 6
+# Pairs of characters that show a cut speaks of a matter the whole book has to remember.
+SHARED = 5
 _SIGNS = re.compile(r"\W+")
 
 _TEXT = {"type": "string"}
@@ -74,10 +82,11 @@ CUT_SYSTEM = f"""你是长篇小说的责任编辑，手里只有一支删字的
 - 有多险、人物押上了什么、办不成会怎样。隔得远了，到要紧处再提一遍，不算重复；
 - 有人动身、上去、下来、走开、走到跟前，把东西递出去、收起来：删了，人和东西就到不了下一句写的地方；
 - 答话。问的可以是人，也可以是人物心里刚起的疑问；
+- 他自己掂量轻重的心里话：这件事对他意味着什么、往后会怎样、怕的是哪一样。旁白替他把刚做完的动作再解释一遍，才算说破；
 - 后文有人回答、有人照着做、又提起来的话和东西。动手以前往后读到底，看有没有哪一句接着它说；
 - 看着没有用、往后的章可能用到的东西；
 - 要紧的一刻前后的停顿，各人说话的口气，一个人对另一个人的心意，全章最有劲的话。
-删完把前一句和后一句连起来读：后一句的“他、她、这、那、可、也”靠删掉的那句才知道指谁、转的是什么，就用原来的字把它留住；后一句离了它就没有来处的，连后一句一起圈进来删。接不上就不删。
+删完把前一句和后一句连起来读：后一句的“他、她、这、那、可、也”靠删掉的那句才知道指谁、转的是什么，就用原来的字把它留住；后一句离了它就没有来处的，连后一句一起圈进来删。剩下的话里提到的“这句、那几行、那个数”，也要还找得到指的是哪一句。接不上就不删。
 每一处写清楚：
 - from、to：动到的头一句和末一句的编号，圈得越小越好，各处不重叠；
 - why：为什么可以删，讲过两遍的写明头一回在哪一句，30字以内；
@@ -86,8 +95,8 @@ CUT_SYSTEM = f"""你是长篇小说的责任编辑，手里只有一支删字的
 只返回 JSON：{{"cuts":[{{"from":"P3-S2","to":"P3-S4","why":"","text":""}}]}}"""
 
 CHOOSE_SYSTEM = """你是严格的小说主编。一章小说里有几处，每一处有两种写法，多半一长一短，都带着前后各一两句，看得见接缝。谁排在前面是随手定的，和好坏没有关系。先把全章读一遍，再一处一处比。每一处先写两条，再定：
-- lost：长的比短的多说了哪一件事。谁动了身、到了哪里，东西到了谁手里，头一回出现的去处和东西，有多险、办不成会怎样，答的是哪一句问话或哪一个疑问，谁对谁的心意，都算。同一件事就在近处写过的不算，写出是哪一句。真的什么都没有多说，写“没有”。
-- seam：把短的那一种照字面从前一句读到后一句。“他、她、这、那、可、也”指的是谁、转的是什么？人是怎么到那里的？话是谁说的？都清楚写“通”，不清楚写明断在哪里。
+- lost：长的比短的多说了哪一件事。谁动了身、到了哪里，东西到了谁手里，头一回出现的去处和东西，有多险、办不成会怎样，答的是哪一句问话或哪一个疑问，谁对谁的心意，他自己掂量往后会怎样，都算。同一件事就在近处写过的不算，写出是哪一句。真的什么都没有多说，写“没有”。
+- seam：把短的那一种照字面从前一句读到后一句。“他、她、这、那、可、也”指的是谁、转的是什么？人是怎么到那里的？话是谁说的？说“念完了、数到了、收起来”的，念的、数的、收的是哪一样，前面还在不在？都清楚写“通”，不清楚写明断在哪里。
 - better：长的多说了一件事，或者短的断了，就是长的好。多出来的只是把说过的再说一遍、把看明白了的再解释一遍、没有事的空镜头，就是短的好。分不出高下写“一样”。
 只输出 JSON，每一处一条：{"places":[{"n":1,"lost":"40字以内","seam":"20字以内","better":"A 或 B 或 一样"}]}"""
 
@@ -124,12 +133,35 @@ def _wrong(old: str, new: str) -> str:
     return ""
 
 
-def _brief(title: str, contract: str) -> str:
-    return f"【章节】{title}" + (f"\n\n【这一章要做到的事，不能删没】\n{contract.strip()[:2400]}" if contract.strip() else "")
+def _forgotten(old: str, new: str, mind: Sequence[dict[str, Any]]) -> str:
+    """The matter of the whole book a cut would take off the page, or an empty string.
+
+    Told twice it may shrink to a word that calls it to mind.  A matter without
+    such words is lost with any part of it that is long enough to be known by.
+    """
+    lost = _pairs(old) - _pairs(new)
+    return next((
+        str(item["text"]) for item in mind
+        if (any(word in old for word in item["words"]) and not any(word in new for word in item["words"]))
+        or (not item["words"] and len(lost & _pairs(str(item["text"]))) >= SHARED)
+    ), "")
+
+
+def _brief(title: str, contract: str, mind: Sequence[dict[str, Any]] = ()) -> str:
+    parts = [f"【章节】{title}"]
+    if contract.strip():
+        parts.append(f"【这一章要做到的事，不能删没】\n{contract.strip()[:2400]}")
+    if mind:
+        parts.append(
+            "【全书要读者一直记着的事：正文说到它的地方，前面讲过也不删；同一段旧事整段又讲一遍的，至少留一个提头】\n"
+            + "\n".join(f"- {item['text']}" for item in mind)
+        )
+    return "\n\n".join(parts)
 
 
 async def marked_cuts(
     title: str, draft: str, *, settings: dict[str, Any], completion: Completion, contract: str = "", least: int = 0,
+    mind: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """What the editor strikes out, as spans of the draft with what is left of them, in the order of the text."""
     outcome: list[list[dict[str, Any]]] = []
@@ -145,6 +177,8 @@ async def marked_cuts(
             if wrong := _wrong(old, row["text"]):
                 problems.append(f"{row['name']}：{wrong}")
                 continue
+            if _forgotten(old, row["text"], mind):
+                continue
             gone = _size(old) - _size(row["text"])
             if gone <= room:
                 room -= gone
@@ -158,7 +192,7 @@ async def marked_cuts(
             settings,
             [
                 {"role": "system", "content": CUT_SYSTEM},
-                {"role": "user", "content": f"{_brief(title, contract)}\n\n【正文（方括号里是编号，不属于正文）】\n{number_draft(draft)}"},
+                {"role": "user", "content": f"{_brief(title, contract, mind)}\n\n【正文（方括号里是编号，不属于正文）】\n{number_draft(draft)}"},
             ],
             temperature=0.3, max_tokens=2400, timeout_seconds=240, workload="critic", schema=CUTS_SCHEMA, validate=validate, think=CHECK,
         )
@@ -228,9 +262,13 @@ async def preferred(
 
 async def tighten(
     title: str, draft: str, *, settings: dict[str, Any], completion: Completion, contract: str = "", least: int = 0,
+    mind: Sequence[dict[str, Any]] = (),
 ) -> Tighter:
-    """The chapter without what it says twice, as far as a blind reader prefers it so; never shorter than ``least`` characters."""
-    rows = await marked_cuts(title, draft, settings=settings, completion=completion, contract=contract, least=least)
+    """The chapter without what it says twice, as far as a blind reader prefers it so; never shorter than ``least`` characters.
+
+    ``mind`` holds what the whole book has to remember, every item with its ``text`` and the ``words`` that show it.
+    """
+    rows = await marked_cuts(title, draft, settings=settings, completion=completion, contract=contract, least=least, mind=mind)
     if not rows:
         return Tighter(draft)
     wins, said = await preferred(title, draft, rows, settings=settings, completion=completion)

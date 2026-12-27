@@ -70,6 +70,7 @@ from app.story.chapter_contract import build_contract, plan_itself, render_contr
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
 from app.review.tightening import Tighter, tighten
+from app.planning.danger import kept_in_mind
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.writing.prose_recovery import receive_prose
 from app.writing.worn_words import silences_so_far
@@ -979,7 +980,7 @@ def install(ctx: DirectorContext) -> None:
         try:
             return await tighten(
                 str(chapter.get("title", "")), draft, settings=settings, completion=run_structured_completion,
-                contract=render_contract(chapter), least=int(SHORTEST * target_chars),
+                contract=render_contract(chapter), least=int(SHORTEST * target_chars), mind=kept_in_mind(project),
             )
         except Exception as exc:  # noqa: BLE001 - the chapter passes without it
             if not recoverable_model_error(exc):

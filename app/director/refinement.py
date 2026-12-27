@@ -485,7 +485,7 @@ def install(ctx: DirectorContext) -> None:
                         task = _save_director_task(task, *step_event(chapter_index + 1, revised, best, passed))
                     if passed:
                         best, cuts = await tightened_draft(
-                            best, int(config["quality_threshold"]), **in_place,
+                            best, int(config["quality_threshold"]), read=in_place["read"],
                             tighten=lambda text: _director_tighten(project, chapter, text, target_chars, config),
                         )
                         if cuts:

@@ -27,6 +27,11 @@ A chapter that does not pass after its revisions is worked on in the same way.
 Nine of its twelve faults were gone, the lamp was lit too early now, and the
 whole of it was thrown away for that one: here every step stays that leaves it
 nearer to passing than it was.
+
+One that has passed is not worked on for ever.  A stick of incense burned
+twice as long as it can, which lay in the plan and in no sentence: three passes
+tried to mend it, and after the chapter had been made shorter three more tried
+the same again.  Forty minutes, and not a word of them was kept.
 """
 from __future__ import annotations
 
@@ -46,7 +51,9 @@ from app.story.told_often import CIRCLING
 Candidate = dict[str, Any]
 
 # A pass may break something itself: 断口毛糙, and two sentences on, put in by it, 断口齐整.
+# So a chapter that has passed is corrected once, and once more for that; only one that has not is worth a third.
 ROUNDS = 3
+ROUNDS_ONCE_SOUND = 2
 
 
 def _missing(audit: dict[str, Any]) -> list[dict[str, Any]]:
@@ -161,6 +168,8 @@ async def correct_in_place(
         return True
 
     for number in range(ROUNDS):
+        if number >= ROUNDS_ONCE_SOUND and _passes(best, threshold):
+            break
         points, slips = _points(at_work["audit"]), small_slips(at_work["audit"])
         if _passes(at_work, threshold) and not points and not (slips if number == 0 else [item for item in slips if was_there(item)]):
             break
@@ -184,15 +193,14 @@ async def tightened_draft(
     threshold: int,
     *,
     tighten: Callable[[str], Awaitable[Tighter]],
-    mend: Callable[[str, dict[str, Any]], Awaitable[ChapterEdit]],
     read: Callable[[str], Awaitable[Candidate]],
 ) -> tuple[Candidate, list[dict[str, Any]]]:
     """``(draft to keep, cuts that stayed)``: a sound chapter without what it says twice, or as it was.
 
     A sentence that is gone can be missed.  The new text is read like one that
-    was corrected; a seam that does not hold is mended, a cut that breaks
-    something is put back, and a chapter that is no longer sound is not kept
-    for being shorter.
+    was corrected; a cut that breaks something is put back, and a chapter that
+    is no longer sound is not kept for being shorter.  Nothing is mended here:
+    what was left over from the corrections had its turn there.
     """
     def sound(candidate: Candidate) -> bool:
         real = [item for item in _points(candidate["audit"]) if not _in_both(best, candidate, item)]
@@ -202,7 +210,7 @@ async def tightened_draft(
     shorter = await tighten(best["draft"])
     if not shorter.changed:
         return best, []
-    candidate, _corrected, _left = await correct_in_place(await read(shorter.draft), threshold, mend=mend, read=read)
+    candidate = await read(shorter.draft)
     if not sound(candidate):
         whole = _without_the_break(best, candidate)
         if whole in {candidate["draft"], best["draft"]}:

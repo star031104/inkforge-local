@@ -317,7 +317,7 @@ def test_slips_that_were_there_before_never_speak_against_a_correction():
     chosen, corrected, _left, rounds = _correct(_with(old, _slip("e")), _with(broken), _with())
     assert chosen["draft"].endswith("改1。改2。") and [item["issue_id"] for item in corrected] == ["a", "e"] and rounds == 2, "what it broke is mended first"
     chosen, corrected, _left, rounds = _correct(_with(old), _with(broken), _with(broken), _with(broken))
-    assert chosen["draft"] == DRAFT and corrected == [] and rounds == 3
+    assert chosen["draft"] == DRAFT and corrected == [] and rounds == 2, "a chapter that has passed is not worked on for ever"
     chosen, _corrected, _left, rounds = _correct(_with(old, _slip("e")), _with(_slip("e")), _with())
     assert chosen["draft"].endswith("改1。") and rounds == 1, "what an earlier reading had seen and one pass left alone is no reason for a second"
 

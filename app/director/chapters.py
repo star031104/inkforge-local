@@ -682,7 +682,7 @@ def install(ctx: DirectorContext) -> None:
                         task = _save_director_task(task, *step_event(index + 1, revised, best, sound))
                 if sound:
                     best, cuts = await tightened_draft(
-                        best, threshold, **in_place,
+                        best, threshold, read=in_place["read"],
                         tighten=lambda text: _director_tighten(project, chapter, text, int(config["target_words"]), config),
                     )
                     if cuts:

@@ -4,6 +4,12 @@ A chapter in the middle of a book is corrected with the two in front of it in
 mind.  The one behind it was written after the old words: three days become
 two, and the next morning goes on counting from three.  Whoever changes a line
 in front of written pages has to look one chapter further.
+
+One reader alone sees more than there is.  On the page in front a date had been
+put to an hour, 八月十八; he took it for the day of the measuring, and asked for
+the third and fourth of the sixth month to be written over with it.  Nobody
+would have stopped the author who did as the list says, so what is found here
+is judged a second time like the findings of an audit.
 """
 from __future__ import annotations
 
@@ -12,6 +18,7 @@ from typing import Any
 
 from app.review.focused_critics import CHECKER_SYSTEM, NEAR_CHECKER, NoAnswer, _ask_checkers
 from app.review.page_reading import CHANGES_CHARS, _shown, _task_messages, changes
+from app.review.second_look import second_look
 from app.story.evidence import bind_evidence, number_draft, verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -50,7 +57,12 @@ async def told_the_old_way(
     if isinstance(answer, NoAnswer):
         return []
     found = [bind_evidence(following, item) for item in answer[0].get("issues", [])[:MOST] if isinstance(item, dict)]
-    return [
+    sound = [
         {**item, "checker": NEAR_CHECKER.key, "category": CATEGORY, "severity": "medium"} for item in found
         if item["evidence_verified"] and verify_quote(new, item.get("authority_evidence", ""), aside=True)["verified"]
     ]
+    looked = await second_look(
+        settings, [{**item, "issue_id": f"N{place}"} for place, item in enumerate(sound, start=1)], {"near": new}, number_draft(following),
+        draft=following, system=CHECKER_SYSTEM, completion=completion,
+    )
+    return looked["kept"]

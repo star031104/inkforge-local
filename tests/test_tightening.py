@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from app.review.tightening import CHOICE_SCHEMA, CUTS_SCHEMA, tighten
 
 DRAFT = (
@@ -112,6 +114,32 @@ def test_the_second_reader_reads_across_the_seam():
     shown = seen[1]["user"]
     assert "窗纸上的影子停了一停，咳了一声，没有进来。\n\n他想起三年前。隔壁有人在劈柴" in shown
     assert "外面有人走过去，又走回来。\n\n他想起三年前，他站在门外" in shown, "nothing is left between the two"
+
+
+MIND = [
+    {"text": "三年前那一夜，他在门外站到天亮", "words": ["三年前", "脚趾"]},
+    {"text": "开市那天，全镇的人都会到柜上来取信，掌柜也在", "words": []},
+]
+
+
+@pytest.mark.parametrize(("left", "stays"), [("", True), ("他想起雪下了一夜。", True), ("他想起三年前。", False)])
+def test_what_the_whole_book_has_to_remember_is_not_struck_out(left, stays):
+    """It had been said thirty paragraphs up, and that is all the reader of one chapter can know."""
+    better, seen = _cut([{**TWICE, "text": left}, TOLD], mind=MIND)
+    assert (better.draft.count("冻坏了两根脚趾") == 2) is stays and "怕丢了差事" not in better.draft
+    assert "- 三年前那一夜，他在门外站到天亮\n- 开市那天" in seen[0]["user"] and "refused" not in seen[0]
+
+
+def test_whoever_will_stand_in_the_way_of_the_danger_is_not_struck_out():
+    """八月十八天字塘祭潮 was left, and 三千民夫和满城百姓都上塘 was gone."""
+    crowd = DRAFT.replace("隔壁有人在劈柴", "开市那天，全镇的人都会到柜上来取信。隔壁有人在劈柴")
+    row = {"from": "P4-S2", "to": "P4-S2", "why": "讲过", "text": "开市那天。"}
+
+    def cut(**options):
+        completion, _seen = _asked([row], _shorter)
+        return asyncio.run(tighten("第一章", crowd, settings={}, completion=completion, **options)).draft
+
+    assert "全镇的人" not in cut() and "全镇的人都会到柜上来取信" in cut(mind=MIND)
 
 
 def test_a_short_chapter_is_not_cut_below_its_length():

@@ -15,6 +15,7 @@ from app.planning.danger import (
     danger_task,
     greatest_danger,
     keep_told,
+    kept_in_mind,
     let_him_think,
     tell_danger,
     tells,
@@ -23,6 +24,7 @@ from app.planning.danger import (
 from app.planning.schedule import Finale, finale_problems
 from app.planning.service import build_planning_handlers
 from app.planning.stalemates import split_events, stalemates
+from app.review.tightening import _forgotten
 from app.story.anchors import anchor_due, anchor_task, past_note, past_task, quiet_anchors, reminders, render_quiet_anchors
 from app.story.chapter_contract import build_contract, render_contract
 from app.writing.requests import ChapterActionRequest
@@ -180,6 +182,24 @@ def test_an_anchor_is_found_without_its_gloss_and_counts_once():
     assert anchor_due(project, 7)["text"] == "他原是观测员"
     anchors[1]["words"] = ["大潮"]
     assert quiet_anchors(project, 7)[0] == {"text": "实际大潮早来一个多时辰（十一刻）", "last_chapter": 0, "words": ["一个多时辰"]}
+
+
+def test_what_no_cut_may_take_off_a_page_is_known_to_the_program():
+    """三千民夫和满城百姓都上塘 was struck out: a reader of one chapter only knows that it had been said."""
+    project = _tide()
+    project["planning"]["master"]["reader_anchors"] = [{"text": "他原在潮位站干了十四年", "words": ["潮位站"]}]
+    kept = kept_in_mind(project)
+    assert [item["text"] for item in kept] == ["他原在潮位站干了十四年", PASSAGE]
+    lost, left = "日间有人说过，八月十八天字塘祭潮，三千民夫和满城百姓都上塘。", "日间有人说过，八月十八天字塘祭潮。"
+    assert _forgotten(lost, left, kept) == PASSAGE and not _forgotten("日间有人说过，八月十八天字塘祭潮。", "", [kept[0]])
+    # What weighs on the lead is one matter, whoever wrote it down, and any of its words calls it to mind.
+    project["characters"][0].update(name="孟川", role="主角", aliases=["宋九"], secrets="六年前他晚报了二十分钟，老梁没能撤下来")
+    project["planning"]["master"]["reader_anchors"] = [{"text": "他晚报二十分钟，老梁没撤下来", "words": ["二十分钟", "风暴潮"]}]
+    past = kept_in_mind(project)[0]
+    assert past["text"] == "他晚报二十分钟，老梁没撤下来" and {"二十分钟", "风暴潮", "六年前", "老梁"} == set(past["words"])
+    told = "六年前他也盯着一行数，等核完，晚了二十分钟，老梁没撤下来。"
+    assert _forgotten(told, "", [past]) and not _forgotten(told, "六年前他也盯着一行数。", [past])
+    assert kept_in_mind({"planning": {"master": {}}, "characters": [], "chapters": []}) == []
 
 
 def test_what_the_lead_used_to_be_comes_back_sooner_than_the_rest():

@@ -21,7 +21,7 @@ WRONG = {
 
 
 def _refine(
-    tmp_path, *, score: int, later: str = "", corrected: str = RIGHT, both: bool = False, reader=None, cut=None,
+    tmp_path, *, score: int, later: str = "", corrected: str = RIGHT, both: bool = False, reader=None, cut=None, judge=None,
 ) -> tuple[dict, list[str], list[str]]:
     """``(the book, what was said, the drafts that were read)`` after a refinement of the first of two chapters, or of both."""
     store = ProjectStore(tmp_path / "refine.db")
@@ -64,6 +64,8 @@ def _refine(
     async def silent(_settings, messages, **_options):
         if reader is not None and "前一章改过以后，这一章还接不接得上" in messages[-1]["content"]:
             return reader(messages[-1]["content"]), []
+        if judge is not None and "复判的问题】" in messages[-1]["content"]:
+            return {"results": [{"id": "N1", "check": "说的是另一天", "authority": "他把红灯挂上桅杆", "verdict": judge}]}, []
         said.append("线索核对")
         return {"threads": [], "issues": []}, []
 
@@ -135,6 +137,18 @@ def test_the_chapter_behind_is_read_for_what_it_still_says_the_old_way(tmp_path)
     assert any("第 2 章有 1 处还照着第 1 章改以前的写法" in line for line in said)
 
 
+@pytest.mark.parametrize(("judge", "noted"), [("keep", 1), ("reject", 0)])
+def test_what_one_reader_finds_in_the_chapter_behind_is_judged_again(tmp_path, judge, noted):
+    """八月十八 stands next to the hour now, and he wanted the third of the sixth month written over with it."""
+    def reader(_task):
+        return {"issues": [{"severity": "medium", "message": "灯的颜色对不上", "suggestion": "改成红灯", "evidence_ids": ["P1-S1"],
+                            "authority_evidence": "他把红灯挂上桅杆"}]}
+
+    book, said, _read = _refine(tmp_path, score=92, later=NEXT, reader=reader, judge=judge)
+    assert len([item for item in book["repair_queue"] if item["chapter_id"] == "c2"]) == noted
+    assert any("改以前的写法" in line for line in said) is bool(noted)
+
+
 @pytest.mark.parametrize("options", [{"corrected": TEXT}, {"later": ""}, {"both": True}])
 def test_nobody_reads_on_when_there_is_nothing_to_look_for(tmp_path, options):
     """No word was changed, no next chapter is written, or it is refined itself in a moment."""
@@ -163,6 +177,18 @@ def test_what_is_said_twice_goes_when_the_chapter_is_right(tmp_path):
     book, said, read = _refine(tmp_path, score=92, cut=cut)
     assert book["chapters"][0]["content"] == RIGHT.replace(old, "") == read[-1]
     assert any("第 1 章删去 1 处讲了两遍或替读者说破的话，共 19 字（每一级都一样）" in line for line in said)
+
+
+def test_what_could_not_be_put_right_is_not_tried_again_after_the_cut(tmp_path):
+    """The incense in chapter 5 burned too long: three passes had not mended it, and the shorter chapter got three more."""
+    old = "\n\n第3级台阶上有水，他扶着墙慢慢往下走。"
+
+    def cut(text):
+        return Tighter(text.replace(old, ""), [{"why": "每一级都一样", "old": old.strip(), "new": "", "against": ""}])
+
+    book, said, read = _refine(tmp_path, score=92, corrected=TEXT, cut=cut)
+    assert book["chapters"][0]["content"] == TEXT.replace(old, "") and read == [TEXT, TEXT.replace(old, "")]
+    assert any("改过一次没有改好，已留作提醒" in line for line in said) and any("第 1 章删去 1 处" in line for line in said)
 
 
 def test_a_cut_that_breaks_something_is_put_back(tmp_path):
