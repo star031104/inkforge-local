@@ -124,6 +124,9 @@ COURSES: dict[str, tuple[str, ...]] = {
 }
 # So many clauses make one thing that he does; with more of them it is two or three.
 ONE_THING, _PARTS = 3, re.compile(r"[^，；。：]+")
+# He destroys something, and what makes a man do that.
+_BREAKS = re.compile(r"[撕砸摔烧剪]|扯[下破断开碎]|割[下破断开]|折断|掰断|捏碎")
+_BY_FORCE = re.compile(r"[夺抢抽拽扯揪扑搜掰]|[伸动]手")
 _WORDS = re.compile(r"\W+")
 # 他没有交, 还打算接着记: two things that somebody keeps back.
 _AND_ALSO = re.compile(r"[；;]|，(?=还|又|也|另|并|且)")
@@ -364,10 +367,19 @@ def _blemishes(
             faults.append(f"“{move['does'][:24]}”里的“{slip['said']}”不对，照尺度表，{slip['fact']}")
         if told_there.get(LENGTHS) and (strange := MODERN.search(move["does"])):
             faults.append(f"“{move['does'][:24]}”里的“{strange[0]}”{told_there['to']}听不懂，照【时长换算】说，也不提原来的说法")
-    faults += _in_a_heap(moves, found, names)
+    faults += [*_in_a_heap(moves, found, names), *_without_cause(moves, blocks)]
     if not YIELDS_CHARS[0] <= len(row["yields"]) <= YIELDS_CHARS[1]:
         faults.append("yields 要写 20 到 50 个字")
     return faults
+
+
+def _without_cause(moves: list[dict[str, str]], blocks: str) -> list[str]:
+    """撕掉空白角, and the clerk before that had only asked him what right he had: nobody tears a paper over a question."""
+    return [
+        f"第 {place + 2} 手里的“{torn[0]}”没有来由，第 {place + 1} 手{before['who']}只是说话：让他这一手动了手，来夺、来抽、来搜，那一下是逼出来的"
+        for place, (before, move) in enumerate(zip(moves, moves[1:], strict=False))
+        if (torn := _BREAKS.search(move["does"])) and not _one_of(move["who"], blocks) and not _BY_FORCE.search(before["does"])
+    ]
 
 
 def _in_a_heap(moves: list[dict[str, str]], found: dict[str, Any], names: dict[str, str]) -> list[str]:

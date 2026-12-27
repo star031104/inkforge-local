@@ -14,7 +14,7 @@ from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
     BY_ANOTHER, COURSES, HEARD_SYSTEM, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, contested, course_for, own_moves,
-    rounds_note, settle_rounds,
+    _without_cause, rounds_note, settle_rounds,
 )
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import render_contract
@@ -96,6 +96,17 @@ def _settle(plan: dict, *answers: dict, told: tuple[int, ...] = ()) -> tuple[dic
 def _with(place: int, **change) -> dict:
     """The exchange with one of its moves another one."""
     return {"moves": [move | change if number == place else move for number, move in enumerate(MOVES, start=1)]}
+
+
+def test_nobody_tears_a_paper_over_a_question():
+    """The clerk asks what right he has, and he tears off the blank corner: what for?"""
+    def after(does: str, then: str = "撕下空白的一角，把残签交给巡使", who: str = "孟川") -> list[str]:
+        return _without_cause([{"who": "书吏", "does": does, "with": ""}, {"who": who, "does": then, "with": ""}], "书吏")
+
+    [fault] = after("问他一个书手凭什么翻牌账")
+    assert fault.startswith("第 2 手里的“撕”没有来由，第 1 手书吏只是说话")
+    assert after("一把攥住签角往回夺") == [] and after("伸手把签往柜里抽") == []
+    assert after("问他凭什么", "把签递给巡使") == [] and after("问他凭什么", "当场把签撕了", "书吏") == [], "whoever stands in the way may begin it"
 
 
 def test_the_main_scene_is_worked_out_and_another_only_when_nobody_stands_there():

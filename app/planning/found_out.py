@@ -16,10 +16,11 @@ the first, and nobody else says them for him.
 
 Asked only which thing he finds out, the model found one in every chapter that
 is called a revelation: that the files stay shut for now, or a suspicion that
-belongs to a chapter five weeks on.  So it says first how he comes to know what
-this chapter has to tell the reader, and only what he has seen for himself goes
-on; and the words are to be found in just those lines.  What he does then is
-copied from the plan: left to itself it had him ask the inspector to his face.
+belongs to a chapter five weeks on.  So nothing is asked where no question of
+the book is answered; the model says first how he comes to know what this
+chapter has to tell the reader, and only what he has seen for himself goes on;
+and the words are to be found in just those lines.  What he does then is copied
+from the plan: left to itself it had him ask the inspector to his face.
 """
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.planning.amounts import figures
 from app.planning.opening import author_block
+from app.planning.reveals import last_chapter, split_answers
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
 from app.story.authority_text import render_settled
@@ -55,6 +57,8 @@ _FELT, _CUT = re.compile(r"[摸触]"), re.compile(r"[刻凿凸凹铸烙]")
 _CLAUSE = re.compile(r"[^，。；：、]+")
 _SEVERAL = re.compile(r"[、，,；;和与及]")
 _MARKS = re.compile(r"[“”「」『』\"']")
+# 空白角撕到一半: he has only just read the name; what he does about it comes after.
+_DEED = re.compile(r"[撕扯砸摔烧剪割]|(?:交|递|塞|推)[给到进]")
 # What any man does in any book when he learns something.
 _WORN = re.compile(r"瞳孔|心跳|心头一[震紧沉跳]|倒吸|凉气|[愣怔]住|脑[中子海]|呼吸一[滞窒]|如遭|浑身一[震僵颤]|后背[发一]")
 _TEXT = {"type": "string"}
@@ -75,15 +79,22 @@ FOUND_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计划�
 - guess：在这以前他当是怎样。照资料里他已经知道的写：猜错了的，只敢疑心、说不准的，或者根本没有往那上头想的。10 到 40 字；
 - first：他先看到的是哪一样，对上了一半，要紧的那一点还没有露出来；这里不能出现 key。10 到 45 字；
 - last：接着是哪一下让他落到 key 上：他自己看见的、认出来的，把 key 写进来。first 里做过的不再做一遍；别人念给他听、替他报出来都不算；写在纸上的字是看见的，摸不出来。10 到 45 字；
-- shows：认出来的那一刻，旁人看得见他身上是什么样：手停在哪里，正做着的哪一件没有做完，话说到哪里没有接下去。用这一场里他手边的东西、他身上已经有的伤和习惯写，不写到处都能用的那几样。8 到 40 字；
+- shows：认出来的那一刻，旁人看得见他身上是什么样：手停在哪里，正做着的哪一件没有做完，话说到哪里没有接下去。用这一场里他手边的东西、他身上已经有的伤和习惯写，不写到处都能用的那几样；after 那一件这时还没有动手。8 到 40 字；
 - hides：在场的谁不能看出他认出来了，只写名字。都可以知道，写“{NOBODY_TO_HIDE_FROM}”；
 - after：弄明白以后他当场做的那一件，从计划的这一场里照抄写他做的那几个字，不另编一件。4 到 40 字。
 守住：计划写好的结果不改；资料里没有的人、东西、数目不要添；谁还不知道的事，他不能拿来用；后面的章才揭开的事，碰都不碰。
 只输出严格 JSON：{{"found":{{"how":"","scene":1,"who":"","answer":"","key":"","guess":"","first":"","last":"","shows":"","hides":"","after":""}}}}"""
 
 
-def _answers_a_question(plan: dict[str, Any]) -> bool:
-    return plan.get("chapter_type") == "revelation" or any("payoff" in str(action) for action in plan.get("thread_actions") or [])
+def _questions(project: dict[str, Any], index: int) -> list[str]:
+    """The questions of the book that this chapter answers."""
+    answers = project.get("planning", {}).get("master", {}).get("mystery_answers", [])
+    total = max(last_chapter(project, index + 1), len(project["chapters"]), int(project.get("narrative", {}).get("target_chapters", 0) or 0))
+    return [str(item["question"]) for item in split_answers(answers, index + 1, index + 1, total)[0]]
+
+
+def _paid(plan: dict[str, Any]) -> list[str]:
+    return [str(action) for action in plan.get("thread_actions") or [] if "payoff" in str(action)]
 
 
 def _line(value: Any) -> str:
@@ -92,8 +103,7 @@ def _line(value: Any) -> str:
 
 def _to_tell(plan: dict[str, Any], lesson: str) -> str:
     """What this chapter is to make clear, as the route has it; without a route, what the plan answers and where it is going."""
-    paid = [str(action) for action in plan.get("thread_actions") or [] if "payoff" in str(action)]
-    return "\n".join([line for line in (lesson.strip(), *paid) if line] or [str(plan.get(key, "") or "") for key in ("goal", "turning_point")])
+    return "\n".join([line for line in (lesson.strip(), *_paid(plan)) if line] or [str(plan.get(key, "") or "") for key in ("goal", "turning_point")])
 
 
 def _faults(row: dict[str, Any], others: list[str], to_tell: str) -> list[str]:
@@ -121,10 +131,15 @@ def _blemishes(row: dict[str, Any], beat: str) -> tuple[list[str], dict[str, str
     did, does = _chinese_bigrams(row["first"]), _chinese_bigrams(row["last"])
     if len(did & does) > SAME_AGAIN * len(does):
         faults.append("last 把 first 又做了一遍：first 停在对上一半的地方，last 接着往下走")
-    worn = _WORN.search(row["shows"])
-    if worn or not STEP_CHARS[0] <= len(row["shows"]) <= STEP_CHARS[1]:
+    worn, deed = _WORN.search(row["shows"]), _DEED.search(row["shows"])
+    if deed and deed[0] in row["first"] + row["last"]:
+        deed = None
+    if worn or deed or not STEP_CHARS[0] <= len(row["shows"]) <= STEP_CHARS[1]:
         without["shows"] = ""
-        faults.append(f"shows 里的“{worn[0]}”哪本书里都有：写他手上、眼前这一场才有的" if worn else "shows 没有写，或者长短不合")
+        faults.append(
+            f"shows 里的“{worn[0]}”哪本书里都有：写他手上、眼前这一场才有的" if worn
+            else f"shows 里的“{deed[0]}”是认出来以后才做的：这一刻只写他停下来的样子" if deed else "shows 没有写，或者长短不合"
+        )
     if not verify_quote(beat, row["after"])["verified"]:
         without["after"] = ""
         faults.append(f"after“{row['after'][:24]}”计划的这一场里没有：从他的“选择”和“结果”里照抄几个字")
@@ -139,7 +154,8 @@ async def settle_findings(project: dict[str, Any], index: int, plan: dict[str, A
     """
     scenes, names = normalize_scenes(plan.get("scenes")), card_names(project)
     told = [row for row in plan.get("confided") or [] if isinstance(row, dict)]
-    if plan.get("debate") or not scenes or not _answers_a_question(plan) or any(row.get("lead") and row.get("own", True) for row in told):
+    questions = _questions(project, index)
+    if plan.get("debate") or not scenes or not (questions or _paid(plan)) or any(row.get("lead") and row.get("own", True) for row in told):
         return {**plan, "found": {}}
     listed = "\n".join(f"第 {number} 场：{scene_beat(scene)}" for number, scene in enumerate(scenes, start=1))
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
@@ -148,7 +164,7 @@ async def settle_findings(project: dict[str, Any], index: int, plan: dict[str, A
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600), render_settled(project, listed, index),
         f"【第{index + 1}章的合同】\n{contract}", f"【这一章的场次】\n{listed}", f"【我们跟着谁看】{pov}" if pov else "",
-        f"【这一章要让读者明白的】\n{to_tell}",
+        f"【读者一直等着的问题】\n{chr(10).join(questions)}" if questions else "", f"【这一章要让读者明白的】\n{to_tell}",
     ) if part)
     unknown = {names_of(card)[0]: kept_past(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) and names_of(card)}
     held: dict[str, Any] = {}

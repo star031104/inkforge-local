@@ -54,7 +54,7 @@ FOUND = {"how": SEEN_HIMSELF, "scene": 2, "who": "宋九", "answer": "另外半�
 ROW = {key: value for key, value in FOUND.items() if key != "how"} | {"who": "孟川"}
 
 
-def _project(plan: dict | None = None, **card) -> dict:
+def _project(plan: dict | None = None, answered: int = 1, **card) -> dict:
     return ensure_project_defaults({
         "title": "对牌", "premise": "孟川借了宋九的名字，一直在找另外半块牌。", "settings": {"target_words": 3000},
         "characters": [
@@ -62,6 +62,10 @@ def _project(plan: dict | None = None, **card) -> dict:
             {"name": "裴让之", "role": "巡使"}, {"name": "韩敬斋", "role": "通判"}, {"name": "书吏", "role": "看柜的"},
         ],
         "chapters": [{"id": "one", "title": "收存人", "content": "", "plan": plan or deepcopy(PLAN)}, {"id": "two", "title": "台上", "content": "", "plan": {}}],
+        "planning": {"master": {"mystery_answers": [
+            {"question": "另外半块牌在谁手里？", "truth": "在韩敬斋手里。", "reveal_chapter": answered},
+            {"question": "是谁把宋九推下望潮台？", "truth": "韩敬斋。", "reveal_chapter": 2},
+        ]}},
     })
 
 
@@ -87,7 +91,8 @@ def test_the_order_is_settled_with_the_words_of_the_plan():
     found, [asked] = _settled({"found": FOUND})
     assert found == ROW, "by the name on the card"
     assert asked["system"] == FOUND_SYSTEM and asked["workload"] == "planning" and asked["think"]
-    assert "第 2 场：" in asked["user"] and "【我们跟着谁看】孟川" in asked["user"] and asked["user"].endswith(f"【这一章要让读者明白的】\n{LESSON}")
+    assert "第 2 场：" in asked["user"] and "【我们跟着谁看】孟川" in asked["user"]
+    assert asked["user"].endswith(f"【读者一直等着的问题】\n另外半块牌在谁手里？\n\n【这一章要让读者明白的】\n{LESSON}"), "and not what the next chapter answers"
     for hides, kept in ((NOBODY_TO_HIDE_FROM, ""), ("书吏，拿袖子遮住", "书吏"), ("崔守拙", ""), ("孟川自己", "")):
         assert _settled({"found": {**FOUND, "hides": hides}})[0]["hides"] == kept, "who is there in the scene, by name and no more"
 
@@ -116,6 +121,7 @@ def test_an_order_that_gives_it_away_or_has_another_say_it_goes_back(change, fau
 @pytest.mark.parametrize(("change", "fault", "kept"), [
     ({"shows": "他瞳孔一缩，手停在半空"}, "shows 里的“瞳孔”哪本书里都有", {"shows": ""}),
     ({"shows": ""}, "shows 没有写", {"shows": ""}),
+    ({"shows": "撕到一半的空白角翘在指下，人停住"}, "shows 里的“撕”是认出来以后才做的", {"shows": ""}),
     ({"after": "当面直问裴让之是谁派来的"}, "计划的这一场里没有", {"after": ""}),
     ({"last": "指腹摸到收存人三字：韩敬斋"}, "last 里的字是写在纸上的，摸不出来", {}),
     ({"last": "半块牌按到签上的墨线里，缺口一处一处合上，韩敬斋"}, "last 把 first 又做了一遍", {}),
@@ -158,7 +164,7 @@ def test_a_scene_in_which_he_is_told_is_none_in_which_he_finds_it():
 
 
 @pytest.mark.parametrize("plan", [
-    {**PLAN, "chapter_type": "escalation"}, {**PLAN, "scenes": []}, {**PLAN, "debate": {"question": "牌归谁管"}},
+    {**PLAN, "scenes": []}, {**PLAN, "debate": {"question": "牌归谁管"}},
     {**PLAN, "confided": [{**PASSED_ON, "own": True, "what": "他不是原来的宋九"}]},
 ])
 def test_only_a_chapter_that_answers_something_is_asked(plan):
@@ -168,8 +174,10 @@ def test_only_a_chapter_that_answers_something_is_asked(plan):
 
 def test_a_question_that_is_paid_off_counts_whatever_the_chapter_is_called():
     plan = {**PLAN, "chapter_type": "escalation", "thread_actions": ["另外半块牌在谁手里：payoff + 收存人是韩敬斋", "赌债：advance"]}
-    found, [asked] = _settled({"found": FOUND}, plan=plan, lesson="")
+    found, [asked] = _settled({"found": FOUND}, plan=plan, project=_project(answered=2), lesson="")
     assert found == ROW and asked["user"].endswith("【这一章要让读者明白的】\n另外半块牌在谁手里：payoff + 收存人是韩敬斋")
+    assert "【读者一直等着的问题】" not in asked["user"]
+    assert _settled({"found": FOUND}, project=_project(answered=2)) == ({}, []), "a revelation by name that answers nothing anybody has asked"
     assert _settled({"found": FOUND}, lesson="")[1][0]["user"].endswith("查出另外半块牌由韩敬斋收存\n"), "nobody has said what the chapter is to tell"
 
 
