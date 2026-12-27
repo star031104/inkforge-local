@@ -28,11 +28,12 @@ def _on(when: str, day: str, before: list[Any]) -> tuple[bool, list[Any]]:
     return bool(fixed) and any(gap_days(date, fixed[0]) == 0 for date in dates), dates
 
 
-def awaited(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[str, Any]:
+def awaited(project: dict[str, Any], index: int, plan: dict[str, Any], *, loosely: bool = False) -> dict[str, Any]:
     """``{"scene", "since", "date", "event", "deed"}`` where one of the author's fixed days comes in chapter ``index``; else ``{}``.
 
     ``since`` is the chapter that first speaks of the day, ``deed`` what the plan says of an answer it brings.  Where its coming
     has been worked out (``arrival.py``), that is its scene, and in the chapters after that one nobody waits for it any more.
+    ``loosely`` names the likeliest scene of the day however few words it shares with the event, for somebody who will look at it.
     """
     def coming(chapter_plan: Any) -> dict[str, Any]:
         row = chapter_plan.get("arrival") if isinstance(chapter_plan, dict) else {}
@@ -52,9 +53,10 @@ def awaited(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[s
             on, dates = _on(scene["when"], date, dates)
             there += [number] if on else []
         words = _chinese_bigrams(f"{date}，{event}")
-        deeds = [found["deed"].strip() for action in plan.get("thread_actions") or [] if (found := _PAYOFF.search(str(action)))]
-        deed = max(deeds, key=lambda text: len(words & _chinese_bigrams(text)), default="")
-        deed = deed if words & _chinese_bigrams(deed) else ""
+        # The day may stand in the question alone: 八月十八大潮究竟何时到？：payoff + 潮头午时初刻到.
+        deeds = [(str(action), found["deed"].strip()) for action in plan.get("thread_actions") or [] if (found := _PAYOFF.search(str(action)))]
+        whole, deed = max(deeds, key=lambda pair: len(words & _chinese_bigrams(pair[0])), default=("", ""))
+        deed = deed if words & _chinese_bigrams(whole) else ""
         words |= _chinese_bigrams(deed)
 
         def shares(number: int, words: set[str] = words) -> int:
@@ -63,7 +65,7 @@ def awaited(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[s
         best = max(there, key=lambda number: (shares(number), number), default=0)
         if settled.get("date") == date and settled.get("scene") in range(1, len(scenes) + 1):
             best = settled["scene"]
-        elif best and shares(best) < FEWEST_WORDS:
+        elif best and shares(best) < FEWEST_WORDS and not loosely:
             best = 0
         if best:
             return {"scene": best, "since": since, "date": date, "event": event, "deed": deed}

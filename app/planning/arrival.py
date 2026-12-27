@@ -6,10 +6,10 @@ turn spent the scene on the prefect.  The flood had a hundred and sixty characte
 round the altar while it wet the steps.  A draft that had it 高过塘面半人多，拍在石塘上 was thrown away, for drafts are weighed
 scene by scene, and in this one the prefect had been better.
 
-``awaited`` finds the scene.  The model sorts its results into those that are there before the thing comes and those that come
-with it, one by one, and works out the coming: who stands where, what is heard first, what it runs into, what it takes.  The
-program makes two scenes of it when there are results of both kinds, and looks after what can be looked after: everybody present
-has a place, nothing is done twice, no figure is made up, and the thing is not called small.
+``awaited`` finds the scene.  The model sorts what happens in it into what is there before the thing comes, what comes with it and
+what people go on to do when it has passed, line by line, and works out the coming: who stands where, what is heard first, what it
+runs into, what it takes.  The program gives each of the three a scene of its own, and looks after what can be looked after:
+everybody present has a place, nothing is done twice, no figure is made up, and the thing is not called small.
 
 Only what comes by itself is worked out here.  A trial or a wedding is made by the people in it, move by move (``standoff``).
 """
@@ -35,7 +35,7 @@ from app.story.lead_names import seen_by
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 BY_ITSELF, BY_HANDS, NOT_HERE = "它自己到跟前", "靠人一步一步办成", "这一章里没有来"
-BEFORE, WITH_IT = "它来以前", "它来了才有"
+BEFORE, WITH_IT, AFTER = "它来以前", "它来了才有", "它过去以后"
 SAFE, IN_REACH = "它够不着", "它够得着"
 STEPS = ("far", "near", "here", "strikes", "takes", "left")
 STEP_CHARS, PLACE_CHARS, DEED_CHARS = (6, 90), (2, 50), (4, 80)
@@ -58,7 +58,7 @@ _UNTIL = re.compile(r"(?:至|到|—+|–|-|~)\s*(?P<end>[^至到—–~-]+)$")
 _TEXT = {"type": "string"}
 ARRIVAL_SCHEMA = object_schema({"arrival": object_schema({
     "kind": {"type": "string", "enum": [BY_ITSELF, BY_HANDS, NOT_HERE]},
-    "results": {"type": "array", "items": {"type": "string", "enum": [BEFORE, WITH_IT]}}, "when": _TEXT,
+    "results": {"type": "array", "items": {"type": "string", "enum": [BEFORE, WITH_IT, AFTER]}}, "when": _TEXT, "over": _TEXT,
     "stands": {"type": "array", "items": object_schema({"who": _TEXT, "where": _TEXT, "reach": {"type": "string", "enum": [SAFE, IN_REACH]}}, ["who", "where", "reach"])},
     "does": _TEXT, **{key: _TEXT for key in STEPS},
 }, ["kind"])}, ["arrival"])
@@ -69,8 +69,8 @@ ARRIVAL_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 - {BY_HANDS}：审、谈、比、行礼，要人一句一句、一手一手做出来；
 - {NOT_HERE}：只有人提到它。
 不是“{BY_ITSELF}”，别的都留空。是，接着写：
-- results：给【这一场的结果】每一条写一个词，照编号的次序：“{BEFORE}”，它到跟前以前就已经办成了；“{WITH_IT}”，它到了才有，是它带来的；
-- when：它到跟前是什么时候，照计划里写的；
+- results：给【这一场里的事】每一条写一个词，照编号的次序：“{BEFORE}”，它到跟前以前就已经办成了；“{WITH_IT}”，它到的那一下带来的；“{AFTER}”，它已经过去了，人接着做的；
+- when：它到跟前是什么时候，照计划里写的；over：它过去了，人又走得动了，是什么时候，照计划里写的；
 - stands：它到的时候，【在场的人】一个一个在哪里。它到以前，人都退到它够不着的地方：where 写他退到了哪里，从那里看不看得见它，reach 写“{SAFE}”。真有非留下不可的，最多一个，写他为什么留下、它来了他身上会怎样，reach 写“{IN_REACH}”；
 - does：我们跟着看的那个人，这时候做的那一件，是他自己挑的：看哪里，守什么，护什么；他盯着、守着的那样东西这时候摆在哪里，也写明。他心里一直放不下的那件事，落在这个动作里，不说破；
 - far：头一个动静。它还远，先听见或者先看见的是什么，谁先觉出来；
@@ -78,10 +78,10 @@ ARRIVAL_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 - here：它到跟前的那一下。有多大，来得多快：拿场上最高最大的那一样去比，拿人的身量和脚步去比，不写数目；
 - strikes：它头一个碰上的是什么，那一下听见什么，人身上觉得什么；
 - takes：它带走了、毁掉了、改了样子的是哪几样，怎样没的。先写最沉最大的那一样，平时几个人才动得了的；再写前文里有分量的那一样；
-- left：过去以后，眼前剩下什么；谁头一个动，或者谁头一个开口。
+- left：过去以后，眼前剩下什么，原先摆在那里的要紧东西各自成了什么样；谁头一个动。【这一场里的事】有“{AFTER}”的，那些事另有一场写，这里不先做。
 far 到 left 一项接一项往前走，每项 10 到 60 字，只写看得见、听得见、碰得到的事，不打比方；前一项写过的东西，后一项不再写。
 守住：计划写好的结果不改，写了没有伤人就没有人受伤。可是不要把它写小：“只坏了什么”是事后点出来的，它来得越重，前面担的那些心才越值得。资料里没有的人、东西、数目不要添；后面的章才揭开的事，碰都不碰。
-只输出严格 JSON：{{"arrival":{{"kind":"","results":[""],"when":"","stands":[{{"who":"","where":"","reach":""}}],"does":"","far":"","near":"","here":"","strikes":"","takes":"","left":""}}}}"""
+只输出严格 JSON：{{"arrival":{{"kind":"","results":[""],"when":"","over":"","stands":[{{"who":"","where":"","reach":""}}],"does":"","far":"","near":"","here":"","strikes":"","takes":"","left":""}}}}"""
 
 
 def _line(value: Any) -> str:
@@ -99,30 +99,39 @@ def _in_common(line: str, words: set[str]) -> float:
     return len(own & words) / len(own) if own else 0.0
 
 
-def _apart(scene: dict[str, str], results: list[str], kinds: list[str], row: dict[str, Any]) -> list[dict[str, str]]:
-    """The scene and the one it comes in; ``[scene]`` when everything in it comes with it.
+def _apart(scene: dict[str, str], results: list[str], kinds: list[str], row: dict[str, Any]) -> list[tuple[str, dict[str, str]]]:
+    """The scene as what is done before it comes, its coming, and what people do when it has passed; each with its kind.
 
+    ``kinds`` has one more entry than ``results``, for what the lead does.  What follows the coming is a scene of its own only if
+    that deed is in it: 宋九认下私潮 is, 知府没作声 is the last line of the flood.
     The hour it comes at goes with it: 浮箭指到午时初刻 was left in the scene before, and there the clock had struck already.
     """
-    first = [line for line, kind in zip(results, kinds) if kind == BEFORE]
-    if not first:
-        return [scene]
-    after = [line for line, kind in zip(results, kinds) if kind == WITH_IT]
-    words, when = _chinese_bigrams("；".join(after)), row["when"] or scene["when"]
+    *sorts, deed = kinds
+    parts = {kind: [line for line, sort in zip(results, sorts) if sort == kind] for kind in (BEFORE, WITH_IT, AFTER)}
+    if deed != AFTER or not parts[AFTER]:
+        parts[WITH_IT], parts[AFTER] = [line for line, sort in zip(results, sorts) if sort != BEFORE], []
+    if not parts[BEFORE] and not parts[AFTER]:
+        return [(WITH_IT, scene)]
+    words = {kind: _chinese_bigrams("；".join([*lines, *([scene["choice"]] if kind == AFTER else [])])) for kind, lines in parts.items() if lines}
+    when, rest = row["when"] or scene["when"], BEFORE if parts[BEFORE] else AFTER
     hours = [time.text for time, _start, _end in clock_times(when) if time.exact]
-    before, late = {}, {}
+    shares: dict[str, dict[str, str]] = {kind: {} for kind in parts}
     for key in ("by", "tells"):
-        parts = [part.strip() for part in _SENTENCE.split(scene[key]) if part.strip()]
-        late[key] = [part for part in parts if _in_common(part, words) >= SAME_MATTER or key == "by" and any(hour in part for hour in hours)]
-        before[key] = "；".join(part for part in parts if part not in late[key])
+        clauses: dict[str, list[str]] = {kind: [] for kind in parts}
+        for clause in (part.strip() for part in _SENTENCE.split(scene[key]) if part.strip()):
+            goes = max((kind for kind in (WITH_IT, AFTER) if kind in words), key=lambda kind: _in_common(clause, words[kind]))
+            timed = key == "by" and any(hour in clause for hour in hours)
+            clauses[WITH_IT if timed else goes if _in_common(clause, words[goes]) >= SAME_MATTER else rest].append(clause)
+        for kind, lines in clauses.items():
+            shares[kind][key] = "；".join(lines)
     ends = _UNTIL.search(scene["when"])
-    return [
-        {**scene, "when": scene["when"][:ends.start()] if ends and ends.start() and ends["end"].strip() in when else scene["when"], "outcome": "；".join(first), **before},
-        {
-            **dict.fromkeys(SCENE_KEYS, ""), "when": when, "place": scene["place"], "choice": f"{row['who']}{row['does']}",
-            "outcome": "；".join(after), "by": "；".join(late["by"]), "starts": row["who"], "size": ORDINARY, "tells": "；".join(late["tells"]),
-        },
-    ]
+    until = scene["when"][:ends.start()] if ends and ends.start() and ends["end"].strip() in when else scene["when"]
+    staged = {
+        BEFORE: {**scene, "when": until, **({"choice": "；".join(parts[BEFORE])} if parts[AFTER] else {})},
+        WITH_IT: {**dict.fromkeys(SCENE_KEYS, ""), "when": when, "place": scene["place"], "choice": f"{row['who']}{row['does']}", "starts": row["who"], "size": ORDINARY},
+        AFTER: {**scene, "when": row["over"] or f"{when}以后"},
+    }
+    return [(kind, {**staged[kind], "outcome": "；".join(lines), **shares[kind]}) for kind, lines in parts.items() if lines]
 
 
 def _places(given: Any, names: dict[str, str], known: str) -> list[dict[str, str]]:
@@ -174,7 +183,7 @@ async def settle_arrival(project: dict[str, Any], index: int, plan: dict[str, An
 
     ``{}`` where no day comes that the reader has waited for, and where it is people who bring it about.
     """
-    day, scenes = awaited(project, index, {**plan, "arrival": {}}), normalize_scenes(plan.get("scenes"))
+    day, scenes = awaited(project, index, {**plan, "arrival": {}}, loosely=True), normalize_scenes(plan.get("scenes"))
     if not day:
         return {**plan, "arrival": {}}
     names, scene = card_names(project), scenes[day["scene"] - 1]
@@ -193,7 +202,7 @@ async def settle_arrival(project: dict[str, Any], index: int, plan: dict[str, An
         f"【我们跟着谁看】{pov}\n{render_people(project, pov, index + 1, CARD_CHARS, secrets=True)}" if pov else "",
         f"【等了很久的那一下】{day['date']}，{day['event']}" + (f"：{day['deed']}" if day["deed"] else "")
         + f"\n读者从第 {day['since']} 章起就在等，它在第 {day['scene']} 场。",
-        f"【第 {day['scene']} 场的结果】\n" + "\n".join(f"{number}. {line}" for number, line in enumerate(results, start=1)),
+        f"【这一场里的事】\n" + "\n".join(f"{number}. {line}" for number, line in enumerate([*results, f"他做的：{scene['choice']}"], start=1)),
         f"【在场的人】{'、'.join([pov, *present])}；场次里写到的别的人也算",
     ) if part)
     unknown = [
@@ -208,14 +217,14 @@ async def settle_arrival(project: dict[str, Any], index: int, plan: dict[str, An
             held.clear()
             return
         kinds = [str(kind or "").strip() for kind in given.get("results") or []] if isinstance(given.get("results"), list) else []
-        row = {key: _line(given.get(key)) for key in ("when", "does", *STEPS)}
+        row = {key: _line(given.get(key)) for key in ("when", "over", "does", *STEPS)}
         row["does"] = row["does"].removeprefix(pov)
         row["stands"] = _places(given.get("stands"), names, user)
         faults = []
-        if len(kinds) != len(results) or set(kinds) - {BEFORE, WITH_IT}:
-            faults.append(f"results 要正好 {len(results)} 个词，每条结果一个，“{BEFORE}”或者“{WITH_IT}”")
-        elif kinds[comes] == BEFORE:
-            faults.append(f"结果第 {comes + 1} 条“{results[comes][:24]}”写的就是它到了，不能算“{BEFORE}”")
+        if len(kinds) != len(results) + 1 or set(kinds) - {BEFORE, WITH_IT, AFTER}:
+            faults.append(f"results 要正好 {len(results) + 1} 个词，每条一个，“{BEFORE}”“{WITH_IT}”或者“{AFTER}”")
+        elif kinds[comes] != WITH_IT:
+            faults.append(f"第 {comes + 1} 条“{results[comes][:24]}”写的就是它到了，是“{WITH_IT}”")
         if short := [key for key in STEPS if not STEP_CHARS[0] <= len(row[key]) <= STEP_CHARS[1]]:
             faults.append(f"{'、'.join(short)} 没有写，或者长短不合")
         if not DEED_CHARS[0] <= len(row["does"]) <= DEED_CHARS[1]:
@@ -246,11 +255,13 @@ async def settle_arrival(project: dict[str, Any], index: int, plan: dict[str, An
     if not held:
         return {**plan, "arrival": {}}
     place, row = day["scene"] - 1, held
-    pair = _apart(scene, results, row.pop("results"), row) if len(scenes) < MAX_SCENES + 2 else [scene]
-    staged = [*scenes[:place], *pair, *scenes[place + 1:]]
+    parts = _apart(scene, results, row.pop("results"), row)
+    parts = parts if len(scenes) + len(parts) <= MAX_SCENES + 3 else [(WITH_IT, scene)]
+    staged = [*scenes[:place], *(part for _kind, part in parts), *scenes[place + 1:]]
+    comes_in = place + 1 + next(number for number, (kind, _part) in enumerate(parts) if kind == WITH_IT)
     return {
         **plan, "scenes": staged, "scene_beats": list(map(scene_beat, staged)),
-        "arrival": {"scene": place + len(pair), "since": day["since"], "date": day["date"], "event": day["event"], **row},
+        "arrival": {"scene": comes_in, "since": day["since"], "date": day["date"], "event": day["event"], **row},
     }
 
 
@@ -264,13 +275,18 @@ def _in_their_places(row: dict[str, Any]) -> str:
 
 
 def arrival_note(day: dict[str, Any], plan: dict[str, Any], number: int) -> str:
-    """For the writer of the scene in which it comes, and of the one before it; ``day`` is what ``awaited`` says of the chapter."""
+    """For the writer of the scene in which it comes, of the one before it and the one after; ``day`` is what ``awaited`` says of the chapter."""
     row, places = _settled(plan), ""
     if not row:
         return awaited_note(day, number)
     places = _in_their_places(row)
     if number == row["scene"] - 1:
         return f"下一场{row['date']}的那一下才到跟前，这一场它还没有到。末了把人安顿好，各人已经在：{places}。"
+    if number == row["scene"] + 1:
+        return (
+            f"上一场{row['date']}的那一下已经过去。带走的：{row['takes']}；眼前：{row['left']}。从这以后写起，不再写它来；"
+            "它没了的、坏了的、挪了地方的，这一场里也是那样，人也是从退开的地方过来的。"
+        )
     if number != row["scene"]:
         return ""
     return (

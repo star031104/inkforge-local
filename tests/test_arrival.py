@@ -8,6 +8,7 @@ import pytest
 
 from app.director.prose import scene_instruction
 from app.planning.arrival import (
+    AFTER,
     ARRIVAL_SYSTEM,
     BEFORE,
     BY_HANDS,
@@ -45,7 +46,7 @@ PLAN = {
     "thread_actions": ["大潮何时到？：payoff + 八月十八大潮午时初刻到，只冲走祭器。"],
 }
 COMES = {
-    "kind": BY_ITSELF, "results": [BEFORE, BEFORE, WITH_IT], "when": "午时初刻",
+    "kind": BY_ITSELF, "results": [BEFORE, BEFORE, WITH_IT, BEFORE], "when": "午时初刻", "over": "潮头退后",
     "stands": [
         {"who": "孟川", "where": "塘后的高坡上，左臂还被差役架着", "reach": SAFE},
         {"who": "知府、裴让之", "where": "坡顶的石栏边，看得见整段塘面", "reach": SAFE}, {"who": "韩敬斋", "where": "坡道半腰，走在最后一个", "reach": SAFE},
@@ -104,7 +105,7 @@ def test_what_was_half_a_line_of_an_outcome_becomes_a_scene():
     assert (row["scene"], row["since"], row["date"], row["who"]) == (2, 3, "八月十八", "孟川") and all(row[key] == COMES[key] for key in STEPS)
     assert [item["who"] for item in row["stands"]] == ["孟川", "知府", "裴让之", "韩敬斋"], "one by one, though they stand together"
     assert asked["system"] == ARRIVAL_SYSTEM and asked["workload"] == "planning" and asked["think"]
-    assert "【第 1 场的结果】\n1. 知府喝令敲锣\n2. 民夫退尽，六十二户上高墩\n3. 大潮午时初刻到，只冲走祭器" in asked["user"]
+    assert "【这一场里的事】\n1. 知府喝令敲锣\n2. 民夫退尽，六十二户上高墩\n3. 大潮午时初刻到，只冲走祭器\n4. 他做的：把铜漏的浮箭指给裴让之看" in asked["user"]
     assert "【在场的人】孟川、裴让之、韩敬斋；" in asked["user"] and "老梁没能撤下来" in asked["user"], "and what he has carried about with him"
 
 
@@ -132,14 +133,56 @@ def test_what_people_bring_about_themselves_is_left_to_the_exchange(kind):
 
 def test_a_scene_with_nothing_else_in_it_stays_one_and_gets_its_order():
     alone = {**PLAN, "scenes": normalize_scenes([{**ORDER, "outcome": "大潮午时初刻到，只冲走祭器"}, CONFESSES])}
-    plan, _asked = _settle({**COMES, "results": [WITH_IT, WITH_IT]}, plan=alone)
+    plan, _asked = _settle({**COMES, "results": [WITH_IT, WITH_IT, WITH_IT]}, plan=alone)
     assert plan["scenes"] == alone["scenes"] and plan["arrival"]["scene"] == 1
     assert results_of("大潮午时初刻到，只冲走祭器。") == ["大潮午时初刻到", "只冲走祭器"] and results_of("") == []
 
 
+FLOOD = {
+    "when": "八月十八午时初刻至潮退", "place": "祭台前湿沙", "want": "当众认下私潮", "obstacle": "知府没有应声", "starts": "孟川", "cost": "罪名落实", "size": "普通",
+    "choice": "潮头冲走祭器后，他把左手按在湿沙上，说午时初刻是宋九推的，私潮宋九认", "outcome": "潮头午时初刻到，只冲走祭器；知府见与所报相合，没应声，只叫两名差役站到他两边",
+    "by": "孟川看铜漏的浮箭正指午时初刻；知府看见潮头与所报相合", "tells": "知府不认功，宋九当众认下私潮",
+}
+
+
+def test_what_he_does_when_it_has_passed_is_a_scene_after_it():
+    alone = {**PLAN, "scenes": normalize_scenes([{**ORDER, "outcome": "知府喝令敲锣；民夫退尽，六十二户上高墩"}, FLOOD])}
+    stands = [*COMES["stands"], {"who": "钟四娘", "where": "内高墩上", "reach": SAFE}]
+    plan, [asked] = _settle({**COMES, "results": [WITH_IT, AFTER, AFTER], "stands": stands}, plan=alone)
+    order, tide, confession = plan["scenes"]
+    assert plan["arrival"]["scene"] == 2 and order == alone["scenes"][0] and not asked["faults"]
+    assert tide["outcome"] == "潮头午时初刻到，只冲走祭器" and tide["choice"].startswith("孟川不去看韩敬斋") and tide["by"] == "孟川看铜漏的浮箭正指午时初刻"
+    assert (confession["when"], confession["cost"], confession["choice"]) == ("潮头退后", "罪名落实", FLOOD["choice"])
+    assert confession["outcome"] == "知府见与所报相合，没应声，只叫两名差役站到他两边" and confession["by"] == "知府看见潮头与所报相合" and confession["tells"] == FLOOD["tells"]
+    both = {**PLAN, "scenes": normalize_scenes([{**FLOOD, "outcome": f"知府喝令敲锣；{FLOOD['outcome']}"}])}
+    order, tide, confession = _settle({**COMES, "results": [BEFORE, WITH_IT, AFTER, AFTER]}, plan=both)[0]["scenes"]
+    assert order["choice"] == order["outcome"] == "知府喝令敲锣" and tide["outcome"] == "潮头午时初刻到，只冲走祭器" and confession["choice"] == FLOOD["choice"]
+
+
+def test_a_last_line_of_the_flood_makes_no_scene_of_its_own():
+    alone = {**PLAN, "scenes": normalize_scenes([{**ORDER, "outcome": "大潮午时初刻到，只冲走祭器；知府没有作声"}, CONFESSES])}
+    plan, _asked = _settle({**COMES, "results": [WITH_IT, AFTER, WITH_IT]}, plan=alone)
+    assert plan["scenes"] == alone["scenes"] and plan["arrival"]["scene"] == 1
+    plan, _asked = _settle({**COMES, "results": [BEFORE, BEFORE, WITH_IT, AFTER]})
+    assert [scene["outcome"] for scene in plan["scenes"][:2]] == ["知府喝令敲锣；民夫退尽，六十二户上高墩", "大潮午时初刻到，只冲走祭器"], "nothing comes of the deed after it"
+
+
+def test_the_day_is_known_by_the_question_too_and_somebody_looks_at_it_where_no_word_is_shared():
+    project = _project()
+    asks = {**PLAN, "scenes": normalize_scenes([FLOOD]), "thread_actions": ["八月十八大潮究竟何时到？：payoff + 潮头午时初刻到，官历未时三刻，只冲走祭器。"]}
+    day = awaited(project, 10, asks)
+    assert day["scene"] == 1 and day["deed"].startswith("潮头午时初刻到")
+    silent = {**asks, "thread_actions": [], "scenes": normalize_scenes([{**FLOOD, "outcome": "塘上的人都看见了；知府没应声", "choice": "他把左手按进湿沙，认了", "by": ""}])}
+    assert awaited(project, 10, silent) == {} and awaited(project, 10, silent, loosely=True)["scene"] == 1
+    assert len(_settle({**COMES, "kind": NOT_HERE}, plan=silent)[1]) == 1
+    later = {**silent, "scenes": normalize_scenes([{**FLOOD, "when": "八月十九清早"}])}
+    assert awaited(project, 10, later, loosely=True) == {} and not _settle(COMES, plan=later)[1], "but not on another day"
+
+
 @pytest.mark.parametrize(("change", "fault"), [
-    ({"results": [BEFORE, WITH_IT]}, "results 要正好 3 个词"),
-    ({"results": [BEFORE, BEFORE, BEFORE]}, "结果第 3 条“大潮午时初刻到，只冲走祭器”写的就是它到了"),
+    ({"results": [BEFORE, WITH_IT]}, "results 要正好 4 个词"),
+    ({"results": [BEFORE, BEFORE, BEFORE, BEFORE]}, "第 3 条“大潮午时初刻到，只冲走祭器”写的就是它到了"),
+    ({"results": [BEFORE, BEFORE, AFTER, AFTER]}, "第 3 条“大潮午时初刻到，只冲走祭器”写的就是它到了"),
     ({"stands": COMES["stands"][:2]}, "stands 里没有韩敬斋"), ({"stands": []}, "stands 里没有孟川、裴让之、韩敬斋"),
     ({"near": ""}, "near 没有写"), ({"does": "看"}, "does 没有写"),
     ({"here": "潮头高出塘面三丈，眨眼就到了祭台跟前"}, "“三丈”资料里没有"),
@@ -209,7 +252,8 @@ def test_the_writers_of_both_scenes_know_where_everybody_is():
     order, tide = arrival_note(day, plan, 1), arrival_note(day, plan, 2)
     assert "这一场它还没有到" in order and "韩敬斋，坡道半腰，走在最后一个" in order and COMES["here"] not in order
     assert "从第 3 章起" in tide and all(COMES[key] in tide for key in STEPS) and "孟川这时候：不去看韩敬斋" in tide and "韩敬斋，坡道半腰" in tide
-    assert not arrival_note(day, plan, 3)
+    after = arrival_note(day, plan, 3)
+    assert after.startswith("上一场八月十八的那一下已经过去") and COMES["takes"] in after and COMES["left"] in after and not arrival_note(day, plan, 4)
     assert arrival_note(awaited(project, 10, PLAN), PLAN, 1) == awaited_note(awaited(project, 10, PLAN), 1) != ""
     told = scene_instruction("写", plan["scenes"], 1, "", order, plan)
     assert "下一场才轮到的事" in told and "只冲走祭器" in told.partition("下一场才轮到的事")[2]
