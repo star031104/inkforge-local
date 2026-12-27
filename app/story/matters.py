@@ -52,7 +52,7 @@ RECENT_CHAPTERS = 5
 # After so many days there is at least one night nobody has written about.
 SKIPPED = 2
 # 还赌坊四十贯 and 还廖三的四十贯, both due on one day, are one debt.
-_FIGURE = re.compile(r"[\d零〇一二两三四五六七八九十百千万]{1,8}(?:贯|两|吊|文|元|块|册|张|页|本|石|斤|斗|亩|条|根|件|箱|车|船)")
+FIGURE = re.compile(r"[\d零〇一二两三四五六七八九十百千万]{1,8}(?:贯|两|吊|文|元|块|册|张|页|本|石|斤|斗|亩|条|根|件|箱|车|船)")
 TWIN = 0.6
 # One of the few matters the same chapter began: nearly half the words are enough, fewer when it falls due the same day.
 SAME_START, SAME_DAY = 0.5, 0.25
@@ -116,12 +116,12 @@ def _twin(what: str, due: str, states: dict[str, dict[str, Any]]) -> str:
     The extraction that does not recognise a debt enters it once more, and from
     then on it falls due twice in every plan.
     """
-    figures = set(_FIGURE.findall(what))
+    figures = set(FIGURE.findall(what))
     for code, item in states.items():
         if item.get("status") != "open" or days_between(due, item.get("due")) != 0:
             continue
         said = str(item.get("what", "") or "")
-        if figures & set(_FIGURE.findall(said)) or lexical_similarity(what, said) >= TWIN:
+        if figures & set(FIGURE.findall(said)) or lexical_similarity(what, said) >= TWIN:
             return code
     return ""
 

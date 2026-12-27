@@ -21,7 +21,7 @@ from app.planning.danger import danger_passage, greatest_danger, tells
 from app.planning.price import main_scene, scene_weight
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
-from app.story.anchors import lead_past, reader_anchors, touches
+from app.story.anchors import anchor_today, lead_past, reader_anchors, touches
 from app.story.calendar import days_between, find_dates, parse_story_dates
 from app.story.cast import cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
@@ -273,23 +273,27 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
     for line in plan.get("owed") or []:
         what, _colon, asked = str(line).partition("：")
         tasks.append(_chore(str(line), what, asked))
-    if anchor := _recalled(project, plan):
-        tasks.append(_named(recall_line(anchor["text"]), lambda text, words=anchor["words"]: any(word in text for word in words)))
+    if anchor := _recalled(project, index, plan):
+        tasks.append(_named(recall_line(anchor), lambda text, words=anchor["words"]: any(word in text for word in words)))
     quotes = plan.get("told_by") if isinstance(plan.get("told_by"), dict) else {}
     return [_reworded(task, quotes[task.text], longest_first) if quotes.get(task.text) else task for task in tasks]
 
 
-def recall_line(text: str) -> str:
-    return f"{text}（一个动作、一样东西或一句话带到）"
+def recall_line(anchor: dict[str, Any]) -> str:
+    now = f"；如今是这样：{anchor['now']}" if anchor["now"] else ""
+    return f"{anchor['text']}（一个动作、一样东西或一句话带到{now}）"
 
 
-def _recalled(project: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any] | None:
-    """What the reader of this chapter is to be reminded of, with the words that show it on a page."""
+def _recalled(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[str, Any] | None:
+    """What the reader of this chapter is to be reminded of, as it stands by now, with the words that show it on a page."""
     recall = str(plan.get("recall", "") or "")
-    return next((anchor for anchor in reader_anchors(project, set(cast_names(project))) if recall.startswith(anchor["text"])), None) if recall else None
+    found = next((
+        anchor for anchor in reader_anchors(project, set(cast_names(project))) if recall.startswith(anchor["text"])
+    ), None) if recall else None
+    return anchor_today(project, index, found) if found else None
 
 
-def recall_told_by(project: dict[str, Any], plan: dict[str, Any], words: Any) -> dict[str, str]:
+def recall_told_by(project: dict[str, Any], index: int, plan: dict[str, Any], words: Any) -> dict[str, str]:
     """``{the reminder: the planner's words for it}``, when they really stand in one of his scenes.
 
     跟当年在水位站把一天读数排满才肯签字一个样 was his fourteen years at the tide
@@ -297,12 +301,12 @@ def recall_told_by(project: dict[str, Any], plan: dict[str, Any], words: Any) ->
     more, the first scene was told that nobody had spoken of them yet, and the
     chapter said the same thing twice.
     """
-    anchor = _recalled(project, plan)
+    anchor = _recalled(project, index, plan)
     if not anchor:
         return {}
     staged = "\n".join(map(scene_beat, normalize_scenes(plan.get("scenes"))))
     quote = verify_quote(staged, str(words or "").strip(), THERE)
-    return {recall_line(anchor["text"]): quote["quote"]} if quote["verified"] and len(quote["quote"]) >= FEWEST_QUOTED else {}
+    return {recall_line(anchor): quote["quote"]} if quote["verified"] and len(quote["quote"]) >= FEWEST_QUOTED else {}
 
 
 def still_told(plan: dict[str, Any]) -> dict[str, str]:

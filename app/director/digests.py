@@ -25,6 +25,7 @@ from app.planning.validation import _chinese_bigrams
 from app.story.cast import named_in, names_of
 from app.story.evidence import verify_quote
 from app.story.story_digest import chapter_lines, store_digest
+from app.story.summary_names import name_people, pronouns
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -36,6 +37,8 @@ CHECKED_TOGETHER, THINK_TOKENS = 5, 20000
 QUOTE_MATCH, MIN_QUOTE = 0.85, 6
 # A corrected line is still that line.
 SAME_LINE = 0.4
+# Whole chapters are read to find out whom a summary means by 他, so few of them at a time.
+READ_TOGETHER = 3
 MENTIONED = "只提到"
 
 _TEXT = {"type": "string"}
@@ -229,6 +232,16 @@ async def short_lines(
     return {code: line for part in checked for code, line in part.items()}, report
 
 
+async def _with_names(project: dict[str, Any], numbers: range, completion: Completion) -> list[int]:
+    """Names for whoever these summaries only call 他, before what is around them is left out."""
+    unnamed = [number for number in numbers if pronouns(str(project["chapters"][number - 1].get("summary") or ""))]
+    changed = await all_answers(project.get("settings", {}), [
+        lambda group=unnamed[first:first + READ_TOGETHER]: name_people(project, group, completion)
+        for first in range(0, len(unnamed), READ_TOGETHER)
+    ])
+    return sorted(number for group in changed for number in group)
+
+
 async def digest_arc(project: dict[str, Any], start: int, end: int, whole: bool, completion: Completion) -> str:
     """Store the lines of these chapters, or one line for all of them, in ``project``; returns what to tell the author."""
     lines = chapter_lines(project, start, end) if whole else []
@@ -239,10 +252,12 @@ async def digest_arc(project: dict[str, Any], start: int, end: int, whole: bool,
         store_digest(project, start, end, lines, told[code])
         message = f"第 {start}-{end} 章合成了一行，最早的故事在全书回顾里只留要点"
     else:
+        named = await _with_names(project, range(start, end + 1), completion)
         sources = {str(number): _text(project["chapters"][number - 1].get("summary")) for number in range(start, end + 1)}
         told, report = await short_lines(project, sources, LINE_CHARS, completion)
         store_digest(project, start, end, list(told.values()))
         message = f"第 {start}-{end} 章的摘要各缩成了一行，全书回顾放不下全文时，从最早的章用起"
+        message += f"；第 {'、'.join(map(str, named))} 章的摘要先把“他”换成了名字" if named else ""
     for text, codes in (
         ("和原文核对，改正了第 {} 章", report.corrected),
         ("第 {} 章核对不上，改用原文的开头", report.cut),

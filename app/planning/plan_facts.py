@@ -92,6 +92,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 再替写正文的人把数目定下来。先在计划里找出只说有数、没说是多少的地方：抄下、翻到、念出、报出、数出、比对、量得、开价、讲定。写手到了那里只能现编，编出来就和前面打架。照输入里已有的数目把它们推算好，写进 figures，最多 4 个：
 - what 写是什么的数目，带上哪年哪天、谁的、哪里的，不超过30字；value 写定下来的数目，不超过15字，要写得出口（一个时刻、一笔钱、几个人），几份记录各有各的数就分开列；sum 写它从哪个已有的数目推出来，带上那个数目，不超过40字。
 - 设定里说某件事比记载早、晚、多、少的，旧记录和实测的数都要落在那个范围里，年年略有出入。记载、报上去的数和实际的数本来就差着一截：拿这一边推那一边，先照输入写的早晚、多少把这一截加上或减去，写进 sum；不能把一边的数直接当成另一边的。
+- 谁报出、谁写下的数，得是他那时候知道得了的：只有视角人物自己量过、推过的，不派给别人说。
 - 前文或计划已经写明是多少的，离某天还有几天、两个数差多少这种一算就有的，不列。几条之间也要合得上，也要合常理。没有就返回空数组。
 只输出 JSON：{"conflicts":[{"code":"","quote":"","fact":"","rewrite":""}],"figures":[{"what":"","value":"","sum":""}]}"""
 
@@ -219,19 +220,18 @@ def _untaught(lesson: str, settled: str, conflicts: list[dict[str, str]]) -> lis
     ]
 
 
-def settled_figures(result: Any, known: str) -> list[str]:
-    """``是什么：数目（怎么算的）`` for each figure whose sum starts from a number the book has and comes out right."""
+def settled_figures(result: Any, known: str) -> list[tuple[str, str]]:
+    """``(是什么：数目, 怎么算的)`` for each figure whose sum starts from a number the book has and comes out right."""
     figures = result.get("figures") if isinstance(result, dict) else None
-    lines = []
+    found: dict[str, str] = {}
     for item in figures if isinstance(figures, list) else []:
         what, value, how = (str(item.get(key, "") or "").strip(" 。；，") for key in ("what", "value", "sum")) if isinstance(item, dict) else ("", "", "")
         if not (what and value and how) or len(what) > 60 or len(value) > 30 or len(how) > 90 or not _NUMBER.search(value):
             continue
-        line = f"{what}：{value}（{how}）"
         if value in what or not any(number in known for number in _NUMBER.findall(how)) or clock_slips(f"{value}，{how}"):
             continue
-        lines.append(line)
-    return list(dict.fromkeys(lines))[:MAX_FIGURES]
+        found.setdefault(f"{what}：{value}", how)
+    return list(found.items())[:MAX_FIGURES]
 
 
 async def check_plan_facts(
@@ -244,7 +244,9 @@ async def check_plan_facts(
     the chapters after this one, and ``early`` the scenes that seem to spend
     some of it here.  Lines of a route the author locked are
     reported and left alone.  ``plan["figures"]`` holds the numbers settled
-    for this chapter before it is written.
+    for this chapter before it is written, without how they were found: the
+    inspector set his day by a difference only the lead had measured, because
+    the sum stood behind it, and no critic objected to what the contract said.
     """
     plan, counted = _count_days(project, index, plan)
     rows = plan_rows(plan)
@@ -302,8 +304,11 @@ async def check_plan_facts(
         fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
     figures = settled_figures(result, f"{settled}\n{listed}")
     return {
-        **fixed, "figures": figures,
-        "review": {**review, "facts": applied, "facts_locked": kept, "facts_needed": sorted(needed), "figures": figures},
+        **fixed, "figures": [line for line, _how in figures],
+        "review": {
+            **review, "facts": applied, "facts_locked": kept, "facts_needed": sorted(needed),
+            "figures": [f"{line}（{how}）" for line, how in figures],
+        },
     }
 
 

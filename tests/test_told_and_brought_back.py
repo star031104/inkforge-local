@@ -21,11 +21,12 @@ from app.planning.danger import (
     tells,
     with_danger,
 )
+from app.planning.reader_tasks import reader_tasks
 from app.planning.schedule import Finale, finale_problems
 from app.planning.service import build_planning_handlers
 from app.planning.stalemates import split_events, stalemates
 from app.review.tightening import _forgotten
-from app.story.anchors import anchor_due, anchor_task, past_note, past_task, quiet_anchors, reminders, render_quiet_anchors
+from app.story.anchors import anchor_due, anchor_task, anchor_today, past_note, past_task, quiet_anchors, reminders, render_quiet_anchors
 from app.story.chapter_contract import build_contract, render_contract
 from app.writing.requests import ChapterActionRequest
 from tests.test_plan_facts_and_second_look import _plan, _project
@@ -172,6 +173,53 @@ def test_what_has_been_away_longest_is_asked_for_and_no_longer_offered():
     assert anchor_task(None) == "" and anchor_due(project, 0) is None
 
 
+def _owing(count: int, *told: int) -> dict:
+    """A debt the author put at forty strings, and what has become of it since."""
+    project = _anchored(count, ("四十贯的债月底到期", "四十贯", (1,)), ("衣里半块木牌", "宇十七", (2, count)))
+    entry = {"code": "K1", "what": "还廖三的四十贯", "who": "宋九", "to": "廖三", "due": "", "set_chapter": 1, "set_date": ""}
+    project["memory"]["matters"] = [
+        {**entry, "status": "open", "progress": "", "chapter_number": 1},
+        {**entry, "status": "done", "progress": "旧据划销，新据重定三十六贯；先交十册", "chapter_number": 3},
+        {"code": "K2", "what": "新据按月抵四十贯余下的数", "status": "open", "progress": "两册没核过，这月不抵。", "chapter_number": 4},
+        {"code": "K3", "what": "台口的灯", "status": "open", "progress": "灯坏了三十六盏", "chapter_number": 4},
+    ]
+    for number in told:
+        project["chapters"][number - 1]["content"] += "廖三要那三十六贯。"
+    return project
+
+
+def test_a_matter_that_has_moved_on_is_asked_for_as_it_stands():
+    """四十贯 had been settled as 三十六贯 in chapter nine; chapter seventeen was asked for the author's sentence, and the collector named the old sum."""
+    project = _owing(8)
+    due = anchor_due(project, 8)
+    now = "第3章，旧据划销，新据重定三十六贯；先交十册；第4章，两册没核过，这月不抵"
+    assert due["text"] == "四十贯的债月底到期" and due["now"] == now and "三十六贯" in due["words"] and "十册" not in due["words"]
+    task = anchor_task(due)
+    assert task.startswith("四十贯的债月底到期（第1章以后没再提") and f"和前面那句对不上的以这个为准：{now}）" in task
+    assert now in render_quiet_anchors(project, 8, due).splitlines()[0]
+    assert reminders(project, 8) == [f"四十贯的债月底到期（如今是这样，和前面那句对不上的以这个为准：{now}）"]
+    # The page may call it by today's figure: that is the same debt.
+    assert quiet_anchors(_owing(8, 7), 8) == [] and anchor_due(_owing(8, 7), 8) is None
+    # Before chapter three it stood as the author had written it.
+    assert anchor_today(project, 2, {"text": "四十贯", "words": ["四十贯"]}) == {"text": "四十贯", "words": ["四十贯"], "now": ""}
+    # What was offered with its state counts as offered: next time it is the turn of the other.
+    offered = reminders(project, 8)
+    project["planning"]["master"]["reader_anchors"][1]["words"] = ["没人提的木牌"]
+    project["chapters"][0]["content"] = project["chapters"][0]["content"].replace("四十贯", "那笔钱")
+    assert [item["text"] for item in quiet_anchors(project, 8)] == ["四十贯的债月底到期", "衣里半块木牌"]
+    project["chapters"][6]["plan"] = {"reminders": offered}
+    assert [item["text"] for item in quiet_anchors(project, 8)] == ["衣里半块木牌", "四十贯的债月底到期"]
+
+
+def test_the_writer_and_the_judges_get_the_state_of_today_with_it():
+    project = _owing(8)
+    plan = {**_plan(), "recall": anchor_task(anchor_due(project, 8))}
+    task, = [task for task in reader_tasks(project, 8, {"plan": plan}) if task.text.startswith("四十贯的债")]
+    assert "如今是这样：第3章，旧据划销，新据重定三十六贯" in task.text
+    assert task.told("他欠着三十六贯") and not task.told("他欠着一笔债")
+    assert "三十六贯" in render_contract({"plan": plan, "route": {}})
+
+
 def test_an_anchor_is_found_without_its_gloss_and_counts_once():
     """一个多时辰（十一刻） stood on no page of the book, was offered in every chapter, and took the turn of the lead's own trade."""
     project = _anchored(7, ("大潮早来", "大潮", (6,)), ("他原是观测员", "观测员", (1,)))
@@ -181,7 +229,9 @@ def test_an_anchor_is_found_without_its_gloss_and_counts_once():
     assert [item["text"] for item in quiet_anchors(project, 7)] == ["他原是观测员"]
     assert anchor_due(project, 7)["text"] == "他原是观测员"
     anchors[1]["words"] = ["大潮"]
-    assert quiet_anchors(project, 7)[0] == {"text": "实际大潮早来一个多时辰（十一刻）", "last_chapter": 0, "words": ["一个多时辰"]}
+    assert quiet_anchors(project, 7)[0] == {
+        "text": "实际大潮早来一个多时辰（十一刻）", "last_chapter": 0, "words": ["一个多时辰"], "now": "",
+    }
 
 
 def test_what_no_cut_may_take_off_a_page_is_known_to_the_program():

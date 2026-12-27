@@ -172,12 +172,12 @@ def _recalling() -> tuple[dict, dict]:
 
 def test_the_planners_own_words_for_a_reminder_are_known_to_the_program():
     project, plan = _recalling()
-    task = recall_line(ANCHOR["text"])
+    task = recall_line({**ANCHOR, "now": ""})
     assert unplaced(project, 4, plan) == [task], "水位站 is no word of the reminder"
-    told = recall_told_by(project, plan, SAID)
+    told = recall_told_by(project, 4, plan, SAID)
     assert told == {task: SAID} and unplaced(project, 4, {**plan, "told_by": told}) == []
-    assert recall_told_by(project, plan, "他想起海边的那些年") == {} == recall_told_by(project, plan, ""), "these words stand in no scene"
-    assert recall_told_by(project, {**plan, "recall": ""}, SAID) == {}
+    assert recall_told_by(project, 4, plan, "他想起海边的那些年") == {} == recall_told_by(project, 4, plan, ""), "these words stand in no scene"
+    assert recall_told_by(project, 4, {**plan, "recall": ""}, SAID) == {}
     chapter = {**project["chapters"][4], "plan": {**plan, "told_by": told}}
     first = reader_note(project, 4, chapter, plan["scenes"], 1)
     second = reader_note(project, 4, chapter, plan["scenes"], 2, "钥匙归邬书手管，他先认下欠的页子。")
@@ -187,7 +187,7 @@ def test_the_planners_own_words_for_a_reminder_are_known_to_the_program():
 
 def test_words_a_correction_took_out_of_the_plan_say_nothing_any_more():
     project, plan = _recalling()
-    told = recall_told_by(project, plan, SAID)
+    told = recall_told_by(project, 4, plan, SAID)
     assert still_told({**plan, "told_by": told}) == told
     changed = normalize_scenes([RECALLING[0], {**RECALLING[1], "tells": "缺的是三页。"}])
     assert still_told({**plan, "scenes": changed, "told_by": told}) == {} == still_told(plan)
@@ -195,7 +195,7 @@ def test_words_a_correction_took_out_of_the_plan_say_nothing_any_more():
 
 def test_the_review_keeps_what_the_planner_had_placed():
     project, plan = _recalling()
-    plan["told_by"] = recall_told_by(project, plan, SAID)
+    plan["told_by"] = recall_told_by(project, 4, plan, SAID)
     plan |= {"owed": ["每夜到水尺边量潮时：五月初八以后正文没有再说起；写明白"], "key_choice": "先认下欠的页子，才拿得到钥匙"}
 
     async def completion(_settings, _messages, **_options):
@@ -203,7 +203,7 @@ def test_the_review_keeps_what_the_planner_had_placed():
 
     assert [item["kind"] for item in review_plan(project, 4, plan, 3000)] == ["读者不明白"]
     better = asyncio.run(improve_plan(project, 4, plan, 3000, completion))
-    assert set(better["told_by"]) == {recall_line(ANCHOR["text"]), plan["owed"][0]}
+    assert set(better["told_by"]) == {recall_line({**ANCHOR, "now": ""}), plan["owed"][0]}
 
 
 # -- one thought, one place ----------------------------------------------------

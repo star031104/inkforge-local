@@ -29,9 +29,14 @@ from app.story.core_facts import told_in
 from app.story.crossing import begins_with_it, crossing
 from app.story.fact_slips import SURNAMES
 from app.story.lead_names import lead_of, narrated_name, told_by_him
+from app.story.matters import FIGURE, matter_states
 
 STALE_AFTER = 3
 MAX_REMINDERS = 2
+# How a matter the anchor speaks of stands today: so many of them, the last touched, and so much of each.
+NOW_MATTERS, NOW_CHARS = 2, 80
+# 三十六贯 is that debt and no other; 四贯 and 两册 may be anything.
+OWN_FIGURE = 3
 # An anchor offered in one of the chapters just before makes room for the next.
 OFFERED_LATELY = 3
 # Away for so long, an anchor is asked for and no longer offered; one no page has mentioned waits for the opening to pass.
@@ -88,6 +93,38 @@ def reader_anchors(project: dict[str, Any], names: set[str]) -> list[dict[str, A
     ]
 
 
+def _matters_of(project: dict[str, Any], index: int, words: list[str]) -> list[dict[str, Any]]:
+    """The matters of the chapters before ``index + 1`` that speak of an anchor, the last touched at the end."""
+    memory = project.get("memory") if isinstance(project.get("memory"), dict) else {}
+    found = [
+        state for state in matter_states(memory, index + 1).values()
+        if str(state.get("progress", "") or "").strip() and any(word in str(state.get("what", "") or "") for word in words)
+    ]
+    return sorted(found, key=lambda state: int(state.get("chapter_number") or 0))
+
+
+def anchor_today(project: dict[str, Any], index: int, anchor: dict[str, Any]) -> dict[str, Any]:
+    """The anchor as it stands before chapter ``index + 1``: ``now`` says what has become of it, ``words`` how it is spoken of since.
+
+    An anchor is the author's sentence from before the first page.  四十贯, due
+    on the last of the sixth month, had been settled as 三十六贯 in chapter
+    nine; chapter seventeen was asked for it in the old words, the collector
+    named the old sum, and the judge let it pass because the contract did.
+    """
+    matters = _matters_of(project, index, anchor["words"])
+    figures = [
+        figure for state in matters for figure in FIGURE.findall(str(state["progress"])) if len(figure) >= OWN_FIGURE
+    ]
+    now = "；".join(
+        f"第{state['chapter_number']}章，{str(state['progress']).strip(' 。；')[:NOW_CHARS]}" for state in matters[-NOW_MATTERS:]
+    )
+    return {**anchor, "words": list(dict.fromkeys([*anchor["words"], *figures])), "now": now}
+
+
+def _stands(item: dict[str, Any]) -> str:
+    return f"；如今是这样，和前面那句对不上的以这个为准：{item['now']}" if item.get("now") else ""
+
+
 def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
     """Anchors off the page for ``STALE_AFTER`` chapters before chapter ``index``.
 
@@ -100,19 +137,20 @@ def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
     names = cast_names(project)
     chapters = project.get("chapters", [])[:index]
     offered = [
-        text for chapter in chapters[-OFFERED_LATELY:] if isinstance(chapter.get("plan"), dict)
+        str(text) for chapter in chapters[-OFFERED_LATELY:] if isinstance(chapter.get("plan"), dict)
         for text in chapter["plan"].get("reminders") or []
     ]
     quiet = []
     for anchor in reader_anchors(project, names):
+        anchor = anchor_today(project, index, anchor)
         last = max(
             (number for number, chapter in enumerate(chapters, start=1)
              if any(word in str(chapter.get("content", "")) for word in anchor["words"])),
             default=0,
         )
         if last == 0 or index - last >= STALE_AFTER:
-            quiet.append({"text": anchor["text"], "last_chapter": last, "words": anchor["words"]})
-    return sorted(quiet, key=lambda item: (offered.count(item["text"]), item["last_chapter"]))
+            quiet.append({**anchor, "last_chapter": last})
+    return sorted(quiet, key=lambda item: (sum(text.startswith(item["text"]) for text in offered), item["last_chapter"]))
 
 
 def _asked(project: dict[str, Any], index: int, key: str, chapters: int) -> str:
@@ -182,20 +220,19 @@ def anchor_task(item: dict[str, Any] | None) -> str:
     """The same as a task of the chapter's contract."""
     return (
         f"{item['text']}（{_away(item)}；用一个动作、一样东西或一句话带到，要正好碍着或帮上眼前这件事，不讲来历；"
-        "照它今天的样子写，已经了结的就写它留下了什么）" if item else ""
+        f"照它今天的样子写，已经了结的就写它留下了什么{_stands(item)}）" if item else ""
     )
 
 
 def reminders(project: dict[str, Any], index: int, asked: dict[str, Any] | None = None) -> list[str]:
-    left = [item["text"] for item in quiet_anchors(project, index) if not asked or item["text"] != asked["text"]]
-    return left[:MAX_REMINDERS]
+    left = [item for item in quiet_anchors(project, index) if not asked or item["text"] != asked["text"]]
+    return [f"{item['text']}（{_stands(item).strip('；')}）" if item.get("now") else item["text"] for item in left[:MAX_REMINDERS]]
 
 
 def render_quiet_anchors(project: dict[str, Any], index: int, asked: dict[str, Any] | None = None) -> str:
-    lines = [f"- 【本章必须碰到，排进其中一场】{asked['text']}（{_away(asked)}）"] if asked else []
-    offered = set(reminders(project, index, asked))
-    lines += [f"- {item['text']}（{_away(item)}）" for item in quiet_anchors(project, index) if item["text"] in offered]
-    return "\n".join(lines)
+    lines = [f"- 【本章必须碰到，排进其中一场】{asked['text']}（{_away(asked)}{_stands(asked)}）"] if asked else []
+    left = [item for item in quiet_anchors(project, index) if not asked or item["text"] != asked["text"]]
+    return "\n".join([*lines, *(f"- {item['text']}（{_away(item)}{_stands(item)}）" for item in left[:MAX_REMINDERS])])
 
 
 def _pairs(text: str) -> set[str]:

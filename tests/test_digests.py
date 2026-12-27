@@ -6,7 +6,10 @@ import asyncio
 import pytest
 
 from app.director.digests import cut_to, digest_arc, short_lines
+from app.story.memory_extraction import CHAPTER_MEMORY_COMPACT_PROMPT, MEMORY_STAGES
 from app.story.story_digest import arc_line, chapter_lines, next_digest, render_story_digest, store_digest
+from app.story.summary_names import SYSTEM as NAMES_SYSTEM
+from app.story.summary_names import name_people, pronouns
 from app.storage.schema.project import ensure_project_defaults
 
 ASKED = "宋九翻定波四年旧簿，认下欠页，换来值房钥匙，限酉时前还。"
@@ -179,3 +182,67 @@ def test_the_author_is_told_what_was_put_right():
     message = asyncio.run(digest_arc(project, 11, 15, False, completion))
     assert "第 11-15 章的摘要各缩成了一行" in message and "和原文核对，改正了第 12 章" in message
     assert chapter_lines(project, 11, 15)[1] == RIGHT
+
+
+# -- whom a summary means by 他 ------------------------------------------------
+
+PAGE = "廖三夹走六册，扬了扬手里的欠据。钟四娘把绳收起来，盯着宋九：“三十一个，你把名字找给我。”他应了一声。"
+UNNAMED = "廖三夹走六册、扬了扬欠据；钟四娘收绳，说“他要赖”，要他找出三十一个人的名字，她明早来取，其他人散了，他们没有拦。"
+NAMED = UNNAMED.replace("要他找出", "要孟川找出").replace("，她明早", "，钟四娘明早")
+WHOM = "盯着宋九：“三十一个，你把名字找给我。”"
+
+
+def _unnamed() -> dict:
+    project = _book()
+    for number in (11, 13):
+        project["chapters"][number - 1] |= {"content": PAGE, "summary": UNNAMED, "settlement": {"summary": UNNAMED}}
+    project["chapters"][9]["summary"] = "第10件事，孟川办完了。" * 9
+    return project
+
+
+def _name(n: int, who: str, quote: str = WHOM) -> dict:
+    return {"n": n, "quote": quote, "who": who}
+
+
+def test_only_a_pronoun_that_stands_for_one_person_is_asked_for():
+    assert [UNNAMED[place:place + 3] for place in pronouns(UNNAMED)] == ["他找出", "她明早"]
+    assert not pronouns("其他人散了，他们没有拦，不关他人的事，廖三说“他要赖”。")
+    assert "每个人都写名字，不写他、她" in MEMORY_STAGES[0].schema and "每个人都写名字，不写他、她" in CHAPTER_MEMORY_COMPACT_PROMPT
+
+
+def test_the_page_says_whom_the_summary_means():
+    """The task was the lead's; behind a sentence about the collector it read as his, and the short line gave it to him."""
+    project = _unnamed()
+    first = {"names": [_name(1, "廖三", "廖三被要求找出三十一个人"), _name(3, "宋九"), _name(4, "钟四娘")]}
+    second = {"names": [_name(1, "宋九"), _name(2, "钟四娘"), _name(3, "孟川"), _name(4, "不明")]}
+    completion, sent, refused = _answering([first, second])
+    assert asyncio.run(name_people(project, [10, 11, 13], completion)) == [11, 13]
+    assert "编号 1 的 quote 在第 11 章的【正文】里找不到" in refused[0] and "names 里漏了编号 2" in refused[0]
+    assert project["chapters"][10]["summary"] == project["chapters"][10]["settlement"]["summary"] == NAMED, "the name the summaries use, not the one on the page"
+    assert project["chapters"][12]["summary"] == NAMED.replace("，钟四娘明早", "，她明早"), "nobody guesses"
+    messages, options = sent[0]
+    asked = messages[1]["content"]
+    assert messages[0]["content"] == NAMES_SYSTEM and options["think"] and "第10章" not in asked
+    assert f"第11章【正文】\n{PAGE}\n第11章【摘要】\n" in asked and "要他〔1〕找出" in asked and "，她〔4〕明早" in asked and "“他要赖”" in asked
+
+
+def test_somebody_nobody_knows_and_a_call_that_fails_leave_the_word_as_it_is():
+    project = _unnamed()
+    stranger = {"names": [_name(1, "王五"), _name(2, "他"), _name(3, "宋九"), _name(4, "钟四娘")]}
+    assert asyncio.run(name_people(project, [11, 13], _answering([stranger, stranger])[0])) == [13]
+    assert project["chapters"][10]["summary"] == UNNAMED
+    assert asyncio.run(name_people(project, [11], _answering([asyncio.TimeoutError()])[0])) == []
+    with pytest.raises(RuntimeError):
+        asyncio.run(name_people(project, [11], _answering([RuntimeError("a fault of the program")])[0]))
+    assert asyncio.run(name_people(project, [10], _answering()[0])) == [], "nothing to ask"
+
+
+def test_a_chapter_is_shortened_from_a_summary_with_names():
+    project = _unnamed()
+    store_digest(project, 1, 10, [f"第{number}件事。" for number in range(1, 11)])
+    names = {"names": [_name(1, "宋九"), _name(2, "钟四娘"), _name(3, "宋九"), _name(4, "钟四娘")]}
+    lines = {"lines": [{"code": str(number), "text": f"第{number}件事办完了。"} for number in range(11, 16)]}
+    completion, sent, _refused = _answering([names], [lines], [{"people": [], "wrong": []}])
+    told = asyncio.run(digest_arc(project, 11, 15, False, completion))
+    assert "第 11、13 章的摘要先把“他”换成了名字" in told and f"11. {NAMED}" in sent[1][0][1]["content"]
+    assert chapter_lines(project, 11, 15), "written from the summaries as they now read"

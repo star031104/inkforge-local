@@ -71,7 +71,7 @@ MEMORY_STAGES: tuple[MemoryStage, ...] = (
         label="摘要与场景结算",
         fields=("summary", "story_so_far", "scene_settlement", "continuity_notes"),
         schema="""{{
-  "summary":"120-220字因果摘要，包含关键选择、结果和结尾状态",
+  "summary":"120-220字因果摘要，包含关键选择、结果和结尾状态；后面的章只看得到这一段，看不到正文，所以每个人都写名字，不写他、她",
   "story_so_far":"在已有全书进展基础上更新成300-500字滚动摘要",
   "scene_settlement":{{"goal_achieved":"yes/partial/no","irreversible_changes":["最多{notes}条"],"open_questions":["最多{notes}条"],"closing_state":"不超过60字","moves":{{"kind":"从这些里选一个：{kinds}","scene":"主要场景","obstacle":"主要阻力","means":"主角靠什么手段推进","new_info":"读者新知道的事","result":"造成的结果"}}}},
   "continuity_notes":["正文里两处写得对不上的地方：两处都照抄原句，说明对不上在哪，最多{notes}条"]
@@ -565,7 +565,7 @@ CHAPTER_MEMORY_COMPACT_PROMPT = """你是长篇小说的状态观察员。上一
 只根据“本章正文”取证；旧状态和计划仅用于判断什么是新增，绝不能当作已发生事实。内容宁少勿猜。必须先闭合 JSON，不要解释。
 返回严格 JSON：
 {
-  "summary":"80-160字因果摘要，只写本章关键选择、结果和结尾状态",
+  "summary":"80-160字因果摘要，只写本章关键选择、结果和结尾状态，每个人都写名字，不写他、她",
   "facts":[{"text":"以后必须保持一致的一条原子事实，不超过45字","tags":["人物或地点，最多3个"],"importance":1,"confidence":"confirmed或suspected","visibility":"objective/private/rumor","evidence":"正文连续原句8-30字"}],
   "character_updates":[{"name":"人物","state":"章末新状态，不超过35字","location":"章末地点，不超过20字","knowledge_gain":"本章新增知情，不超过35字","evidence":"正文连续原句8-30字"}],
   "scene_settlement":{"goal_achieved":"yes/partial/no","irreversible_changes":["最多2条"],"open_questions":["最多2条"],"closing_state":"不超过60字"}

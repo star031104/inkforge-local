@@ -365,7 +365,7 @@ def build_planning_handlers(
                     project, index + 1, str(route_value("ending_hook", result.get("ending_hook", "")))
                 )["reasons"],
             }
-            plan["told_by"] = recall_told_by(project, plan, result.get("recall_words"))
+            plan["told_by"] = recall_told_by(project, index, plan, result.get("recall_words"))
             plan["past"] = past_task(project, index, plan)
             plan["explain"] = first_told(
                 project, index, json.dumps({key: plan[key] for key in (*CORE_KEYS, "opening_beat", "scenes")}, ensure_ascii=False),

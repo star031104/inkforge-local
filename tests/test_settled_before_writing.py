@@ -100,11 +100,12 @@ def test_numbers_the_chapter_needs_are_settled_with_their_sum():
         {"what": "来的人", "value": "不少", "sum": "照六十二户算"}, "不是对象", {"what": "", "value": "", "sum": ""},
     ]}
     plan = _checked(_plan(), answer, production_spec=AUTHOR)
-    line = "定波三年八月十七大潮的时刻：午时初刻（官历未时三刻，早一个多时辰）"
-    assert plan["figures"] == plan["review"]["figures"] == [line]
-    assert any("先算好了" in text and level == "info" for text, level in plan_facts_events(plan["review"], 5))
+    line, how = "定波三年八月十七大潮的时刻：午时初刻", "官历未时三刻，早一个多时辰"
+    assert plan["figures"] == [line] and plan["review"]["figures"] == [f"{line}（{how}）"]
+    assert any("先算好了" in text and how in text and level == "info" for text, level in plan_facts_events(plan["review"], 5))
     contract = render_contract({"plan": plan, "route": {}})
-    assert f"F2 {line}" in contract and "写到时照这个写" in contract
+    # How it was found stays with the author: the sum was put into the mouth of somebody who could not have done it.
+    assert f"F2 {line}" in contract and how not in contract and "写到时照这个写" in contract
     assert settled_figures({"figures": None}, "") == settled_figures(None, "") == []
 
 
