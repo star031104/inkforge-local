@@ -58,7 +58,7 @@ function settingsModal() {
       <label class="toggle-row span-two"><input id="qThinkPlans" type="checkbox" ${s.think_plans!==false?"checked":""}><span>规划时先想再写<small>DeepSeek 和智谱专用：写全书规划、分卷梗概、节拍表、逐章路线和每章计划时，先让模型把前因后果想一遍再下笔；每章约多花一美分、多等一分钟</small></span></label>
       <label class="toggle-row span-two"><input id="qThinkProse" type="checkbox" ${s.think_prose!==false?"checked":""}><span>写正文时先想再写<small>DeepSeek 和智谱专用：每一场动笔前，先让模型把人在哪里、手里有什么、几时几刻、数目对不对理一遍；每章约多花不到一美分、多等一分钟</small></span></label>
       <label class="toggle-row span-two"><input id="qLiteraryReview" type="checkbox" ${s.literary_review!==false?"checked":""}><span>文学评审<small>自动写作每章多一次调用，只看人物、张力、节奏和新鲜感；不影响通过，评语供下一章规划参考</small></span></label>
-      <label class="toggle-row span-two"><input id="qStoryUpkeep" type="checkbox" ${s.story_upkeep!==false?"checked":""}><span>故事弧整理<small>约每 10 章整理一次剧情概要，并合并、关闭旧伏笔；反复出场的配角到第三章时按正文补一张人物卡</small></span></label>
+      <label class="toggle-row span-two"><input id="qStoryUpkeep" type="checkbox" ${s.story_upkeep!==false?"checked":""}><span>故事弧整理<small>约每 10 章把各章摘要各缩成一行、和原文核对，并合并、关闭旧伏笔；反复出场的配角到第三章时按正文补一张人物卡</small></span></label>
       <label class="toggle-row span-two"><input id="qSmallIssues" type="checkbox" ${s.small_issues!==false?"checked":""}><span>质量债清单<small>记下没有拦章的小问题；同类问题近十章出现三次，就提醒写手。不额外调用模型</small></span></label>
       <label class="toggle-row span-two"><input id="qCraftStudy" type="checkbox" ${s.craft_study!==false?"checked":""}><span>使用写法卡<small>写作和规划时参考“拆书与写法”里勾选的卡片</small></span></label>
       <label class="toggle-row span-two"><input id="qAuditVotes" type="checkbox" ${+s.audit_votes>=3?"checked":""}><span>初稿三次投票审校<small>同一稿审三遍，两次以上提到的问题才算数，分数取中位数；初审费用约为三倍</small></span></label>

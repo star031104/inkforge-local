@@ -23,7 +23,7 @@ from app.story.focus import active_guidance, chinese_number, opening_focus
 from app.story.memory import render_thread_agenda, select_thread_agenda
 from app.story.memory_integrity import derive_story_so_far
 from app.story.scales import SOURCE, TITLE
-from app.story.story_digest import arc_ranges, pending_digests, store_digest, valid_digest
+from app.story.story_digest import arc_ranges, chapter_lines, next_digest, store_digest
 from app.story.temporal_context import chapter_context
 from app.story.thread_ledger import merge_duplicate_threads, new_thread_allowance, same_thread
 from app.writing.context_builder import build_prompt
@@ -254,34 +254,12 @@ def test_long_recap_keeps_every_chapter_and_respects_volumes():
         chapter["summary"] *= 4
     recap = derive_story_so_far(project)
     assert len(recap) <= 4000 and all(f"第{number}章" in recap for number in range(1, 37))
-    store_digest(project, 1, 10, "陈默保住了证人。")
-    assert "第1-10章概要：陈默保住了证人。" in derive_story_so_far(project)
+    store_digest(project, 1, 10, [f"陈默保住了第{number}个证人。" for number in range(1, 11)])
+    assert "第1章·章1：陈默保住了第1个证人。" in derive_story_so_far(project)
     # Writing chapter 5 must not see what happened by chapter 10.
-    assert "保住了证人" not in chapter_context(project, 4)["memory"]["story_so_far"]
+    assert "第10个证人" not in chapter_context(project, 4)["memory"]["story_so_far"]
     project["chapters"][3]["summary"] = "改写后的摘要。"
-    assert valid_digest(project, 1, 10) == "" and pending_digests(project, 12) == [(1, 10)]
-
-
-def test_the_digest_of_a_volume_is_written_from_its_arcs_and_read_only_when_they_no_longer_fit():
-    project = _project(30)
-    project["planning"]["volumes"] = [{"chapter_start": 1, "chapter_end": 15}, {"chapter_start": 16, "chapter_end": 30}]
-    for chapter in project["chapters"]:
-        chapter["summary"] *= 4
-    asked = []
-
-    async def completion(_settings, messages, **_options):
-        asked.append(messages[1]["content"])
-        if "【概要】" in asked[-1]:
-            return {"people": [], "wrong": []}, []
-        return {"digest": f"第{len(asked)}段概要，写到这里为止的来龙去脉都在里头。" * 4}, []
-
-    updated, _notes = asyncio.run(run_arc_upkeep(project, 14, completion))
-    assert len(asked) == 4 and "第15章：" in asked[2], "each arc is written and checked, the volume put together from them"
-    assert valid_digest(updated, 1, 15) == valid_digest(updated, 1, 10) + valid_digest(updated, 11, 15) != ""
-    recap = derive_story_so_far(updated)
-    assert "第1-10章概要" in recap and "第11-15章概要" in recap and "第1-15章概要" not in recap, "as long as there is room for it"
-    short = derive_story_so_far(updated, 2000)
-    assert "第1-15章概要" in short and "第1-10章概要" not in short and len(short) <= 2000
+    assert not chapter_lines(project, 1, 10) and next_digest(project, 12) == (1, 10, False)
 
 
 def test_arc_upkeep_writes_digest_and_survives_model_failure():
@@ -292,12 +270,15 @@ def test_arc_upkeep_writes_digest_and_survives_model_failure():
     ]
     before = deepcopy(project)
 
-    async def completion(_settings, _messages, **_kwargs):
-        return {"digest": "陈默在县署保住证人并停职，亏空仍未查清。" * 3}, []
+    async def completion(_settings, messages, **options):
+        answer = {"people": [], "wrong": []} if "【缩写】" in messages[1]["content"] else {
+            "lines": [{"code": str(number), "text": f"陈默在县署保住第{number}个证人。"} for number in range(1, 11)]}
+        options["validate"](answer)
+        return answer, []
 
     updated, notes = asyncio.run(run_arc_upkeep(project, 9, completion))
     assert project == before
-    assert valid_digest(updated, 1, 10) and any("合并重复伏笔" in message for _level, message in notes)
+    assert chapter_lines(updated, 1, 10)[9] == "陈默在县署保住第10个证人。" and any("合并重复伏笔" in message for _level, message in notes)
 
     async def failing(*_args, **_kwargs):
         raise RuntimeError("offline")

@@ -1,22 +1,27 @@
-"""Three-level story recap: chapters → arcs → volumes.
+"""Recap of a book within a budget: every written chapter is in it, the oldest in the fewest words.
 
 A flat list of chapter summaries outgrows any budget, and cutting its middle
-drops the causes that later chapters depend on.  Finished arcs and volumes are
-represented by a digest written once; without one, their chapter summaries are
-shortened instead of omitted.  A digest is used only while the summaries it was
-written from are unchanged, and the digest of a volume only when those of its
-arcs no longer fit: a book must not know less of its beginning on the day the
-first volume is finished.
+drops the causes that later chapters depend on.  When an arc of about ten
+chapters is finished, each of its chapters gets one short line; in a long book
+that outgrows those as well, the oldest arcs get one line as a whole.  As long
+as there is room the recap is made of whole summaries, and then the oldest
+chapters give up their detail first, one after the other.  A line counts only
+while the summaries it was written from are unchanged.
 """
 from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterator
 from typing import Any
 
 ARC_CHAPTERS = 10
 MIN_LAST_ARC = 5
 RECENT_CHAPTERS = 6
+RECAP_CHARS = 4000
+# Without a line of its own an older chapter keeps this much of its summary, and so much when that is too long as well.
+CUT_TO = 120
+CUT_FURTHER = ((80, 260), (50, 200), (30, 140), (18, 90))
 
 
 def _number(value: Any) -> int:
@@ -82,51 +87,60 @@ def source_hash(project: dict[str, Any], start: int, end: int) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def valid_digest(project: dict[str, Any], start: int, end: int) -> str:
-    """Stored digest for exactly this range, if its sources did not change."""
+def _digest(project: dict[str, Any], start: int, end: int) -> dict[str, Any]:
+    """What is stored for exactly this arc, if the summaries it was written from did not change."""
     digests = (project.get("memory") or {}).get("digests", [])
     for item in digests if isinstance(digests, list) else []:
         if (
             isinstance(item, dict)
             and (_number(item.get("start")), _number(item.get("end"))) == (start, end)
-            and str(item.get("text", "")).strip()
             and range_is_written(project, start, end)
             and item.get("source_hash") == source_hash(project, start, end)
         ):
-            return str(item["text"]).strip()
-    return ""
+            return item
+    return {}
 
 
-def store_digest(project: dict[str, Any], start: int, end: int, text: str) -> None:
+def chapter_lines(project: dict[str, Any], start: int, end: int) -> list[str]:
+    """The line of each chapter of this arc; empty unless every one has its own."""
+    lines = _digest(project, start, end).get("lines")
+    lines = [str(line or "").strip() for line in lines] if isinstance(lines, list) else []
+    return lines if len(lines) == end - start + 1 and all(lines) else []
+
+
+def arc_line(project: dict[str, Any], start: int, end: int) -> str:
+    """The arc in one line; ``""`` as long as the lines of its chapters fit."""
+    return str(_digest(project, start, end).get("whole", "") or "").strip()
+
+
+def store_digest(project: dict[str, Any], start: int, end: int, lines: list[str], whole: str = "") -> None:
     memory = project.setdefault("memory", {})
     digests = memory.get("digests")
     kept = [
         item for item in (digests if isinstance(digests, list) else [])
         if isinstance(item, dict) and (_number(item.get("start")), _number(item.get("end"))) != (start, end)
+        and isinstance(item.get("lines"), list)
     ]
-    kept.append({"start": start, "end": end, "text": text.strip(), "source_hash": source_hash(project, start, end)})
+    kept.append({
+        "start": start, "end": end, "lines": [line.strip() for line in lines],
+        **({"whole": whole.strip()} if whole.strip() else {}), "source_hash": source_hash(project, start, end),
+    })
     memory["digests"] = sorted(kept, key=lambda item: (_number(item.get("start")), _number(item.get("end"))))
 
 
-def pending_digests(project: dict[str, Any], through: int) -> list[tuple[int, int]]:
-    """Finished arcs, then finished volumes, that still need a digest."""
-    arcs = arc_ranges(project)
-    wanted = [item for item in arcs if item[1] <= through]
-    wanted += [
-        (start, end) for start, end in volume_ranges(project)
-        if end <= through and sum(1 for arc in arcs if start <= arc[0] and arc[1] <= end) > 1
-    ]
-    return [
-        (start, end) for start, end in wanted
-        if range_is_written(project, start, end) and not valid_digest(project, start, end)
-    ]
-
-
-def arc_digests(project: dict[str, Any], start: int, end: int) -> list[str]:
-    """The digests of the arcs a volume is made of; none when it has only one, or lacks one of them."""
-    arcs = [(first, last) for first, last in arc_ranges(project) if start <= first and last <= end and (first, last) != (start, end)]
-    digests = [valid_digest(project, first, last) for first, last in arcs]
-    return digests if len(arcs) > 1 and all(digests) else []
+def next_digest(project: dict[str, Any], through: int) -> tuple[int, int, bool] | None:
+    """The next arc whose chapters need their lines, or with ``True`` the next one that needs a line as a whole."""
+    finished = [item for item in arc_ranges(project) if item[1] <= through and range_is_written(project, *item)]
+    for start, end in finished:
+        if not chapter_lines(project, start, end):
+            return start, end, False
+    older = _older(_written(project))
+    *_longer, shortest = _recaps(project)
+    if len(shortest) > RECAP_CHARS:
+        for start, end in finished:
+            if older and end <= older[-1] and not arc_line(project, start, end):
+                return start, end, True
+    return None
 
 
 def _shorten(summary: str, limit: int) -> str:
@@ -140,41 +154,55 @@ def _shorten(summary: str, limit: int) -> str:
     return text if len(text) <= limit else text[: max(1, limit - 1)] + "…"
 
 
-def _line(project: dict[str, Any], number: int, limit: int = 0) -> str:
+def _line(project: dict[str, Any], number: int, limit: int = 0, line: str = "") -> str:
+    """A chapter in the recap: its own ``line`` when it has one, else its summary, cut to ``limit``."""
     summary = _written_summary(project, number)
-    if not summary:
-        return ""
+    told = line if line and len(line) < len(summary) else summary
     title = str(project["chapters"][number - 1].get("title", "")).strip() or f"第{number}章"
-    return f"第{number}章·{title}：{_shorten(summary, limit) if limit else summary}"
+    return f"第{number}章·{title}：{_shorten(told, limit) if limit else told}"
 
 
-def render_story_digest(project: dict[str, Any], max_chars: int = 4000) -> str:
+def _written(project: dict[str, Any]) -> list[int]:
+    return [number for number in range(1, len(project.get("chapters", [])) + 1) if _written_summary(project, number)]
+
+
+def _older(written: list[int]) -> list[int]:
+    """The chapters that may give up their detail."""
+    return written[:-RECENT_CHAPTERS] if len(written) > RECENT_CHAPTERS else []
+
+
+def _recaps(project: dict[str, Any], further: tuple[tuple[int, int], ...] = ()) -> Iterator[str]:
+    """The recap in ever fewer words: the oldest chapters in a line each, the oldest arcs in one, then everything cut."""
+    written, arcs = _written(project), arc_ranges(project)
+    older = _older(written)
+    lines = {
+        number: line for start, end in arcs for number, line in enumerate(chapter_lines(project, start, end), start=start)
+    }
+    rows = {number: _line(project, number) for number in written}
+    yield "\n".join(rows.values())
+    for number in older:
+        rows[number] = _line(project, number, CUT_TO, lines.get(number, ""))
+        yield "\n".join(rows.values())
+    folded: set[int] = set()
+    for start, end in arcs:
+        if older and end <= older[-1] and (whole := arc_line(project, start, end)):
+            rows[start] = f"第{start}-{end}章：{whole}"
+            rows = {number: row for number, row in rows.items() if not start < number <= end}
+            folded.update(range(start, end + 1))
+            yield "\n".join(rows.values())
+    for cut_to, recent in further:
+        for number in written:
+            if number not in folded:
+                old = number in older
+                rows[number] = _line(project, number, cut_to if old else recent, lines.get(number, "") if old else "")
+        yield "\n".join(rows.values())
+
+
+def render_story_digest(project: dict[str, Any], max_chars: int = RECAP_CHARS) -> str:
     """Whole-book recap within ``max_chars``; no written chapter is left out."""
-    total = len(project.get("chapters", []))
-    full = "\n".join(line for number in range(1, total + 1) if (line := _line(project, number)))
-    if len(full) <= max_chars:
-        return full
-    written = [number for number in range(1, total + 1) if _written_summary(project, number)]
-    recent_from = written[-RECENT_CHAPTERS] if len(written) > RECENT_CHAPTERS else 1
-
-    volumes = [item for item in volume_ranges(project) if item[1] < recent_from and valid_digest(project, *item)]
-    rendered = ""
-    for coarse in range(len(volumes) + 1):  # the oldest volumes give up their detail first
-        blocks: list[tuple[int, str]] = []
-        covered: set[int] = set()
-        for start, end in [*volumes[:coarse], *arc_ranges(project)]:
-            if end >= recent_from or start in covered:
-                continue
-            if text := valid_digest(project, start, end):
-                blocks.append((start, f"第{start}-{end}章概要：{text}"))
-                covered.update(range(start, end + 1))
-        loose = [number for number in written if number < recent_from and number not in covered]
-        limits = ((120, 0), (80, 260), (50, 200), (30, 140), (18, 90))
-        for old_limit, recent_limit in limits if coarse == len(volumes) else limits[:2]:
-            parts = [*blocks, *((number, _line(project, number, old_limit)) for number in loose)]
-            parts += [(number, _line(project, number, recent_limit)) for number in written if number >= recent_from]
-            rendered = "\n".join(text for _number_, text in sorted(parts))
-            if len(rendered) <= max_chars:
-                return rendered
+    recap = ""
+    for recap in _recaps(project, CUT_FURTHER):
+        if len(recap) <= max_chars:
+            return recap
     # Hundreds of chapters without digests: keep the latest part whole.
-    return "…" + rendered[-(max_chars - 1):]
+    return "…" + recap[-(max_chars - 1):]
