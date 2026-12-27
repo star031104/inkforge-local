@@ -21,7 +21,9 @@ LINES = [
     "库房的门开了一条缝。",
 ]
 DRAFT = "\n\n".join(LINES)
-LINE = "师父把它系在他腰上那天，说过人在钥匙在。他的手在绳扣上停住了"
+LINE = "钥匙一离手，这道门往后就由不得他了；揣着它转身回去，今晚什么事也没有"
+SEEN = {"choice": "P4-S1", "weighs": "P3-S2", "about": "师父给的钥匙"}
+NOWHERE = {"choice": "P4-S1", "weighs": "没有", "about": ""}
 
 
 def _asked(*answers, draft=DRAFT, **options):
@@ -42,16 +44,22 @@ def _asked(*answers, draft=DRAFT, **options):
     return shown, seen
 
 
-def _put(line=LINE, before="P4-S1"):
-    return {"loses": "师父给的钥匙", "easier": "转身回去", "line": line, "before": before}
+def _put(line=LINE, before="P4-S1", loses="钥匙", where="P3-S1"):
+    return {"loses": loses, "from": where, "easier": "转身回去", "line": line, "before": before}
 
 
 def test_where_he_weighs_it_nothing_is_touched():
-    shown, seen = _asked({"choice": "P4-S1", "weighs": "P3-S2", "about": "师父给的钥匙"})
-    assert shown == Weighed(DRAFT, seen="钥匙是师父给的，磨得发亮。") and len(seen) == 1
+    shown, seen = _asked(SEEN, SEEN)
+    assert shown == Weighed(DRAFT, seen="钥匙是师父给的，磨得发亮。") and len(seen) == 2
     system, page = (message["content"] for message in seen[0]["messages"])
     assert "沈三做出关键选择时" in system and '{"choice":"P3-S2"' in system
     assert CHOICE in page and "[P4-S1]" in page and seen[0]["think"] == CHECK
+
+
+def test_what_one_reader_misses_the_other_may_find():
+    """推的时候他只想着一样：灯掉下去，这台口他这辈子别想再近: the first reader said that there was nothing."""
+    shown, _seen = _asked(NOWHERE, SEEN)
+    assert shown.seen == "钥匙是师父给的，磨得发亮。" and shown.draft == DRAFT
 
 
 @pytest.mark.parametrize("weighs", [
@@ -60,56 +68,57 @@ def test_where_he_weighs_it_nothing_is_touched():
     "P2-S4",  # said aloud too: the speech began two sentences before
 ])
 def test_where_nothing_shows_it_a_line_goes_in_before_the_choice(weighs):
-    shown, seen = _asked({"choice": "P4-S1", "weighs": weighs, "about": ""}, _put())
-    assert shown.added == f"{LINE}。" and not shown.seen and len(seen) == 2
+    shown, seen = _asked({**NOWHERE, "weighs": weighs}, NOWHERE, _put())
+    assert shown.added == f"{LINE}。" and not shown.seen and len(seen) == 3
     assert shown.draft == "\n\n".join([*LINES[:3], f"{LINE}。", *LINES[3:]])
-    page = seen[1]["messages"][1]["content"]
+    page = seen[2]["messages"][1]["content"]
     assert "他做出选择的是 P4-S1" in page and "P3-S1" in page
 
 
 def test_a_thought_far_from_the_choice_is_about_something_else():
     draft = "\n\n".join(["他怕丢了这份差事，值房也住不成。", *(f"第{n}级石阶是湿的。" for n in range(30)), *LINES])
-    shown, _seen = _asked({"choice": "P35-S1", "weighs": "P1-S1", "about": "差事"}, _put(before="P35-S1"), draft=draft)
+    far = {"choice": "P35-S1", "weighs": "P1-S1", "about": "差事"}
+    shown, _seen = _asked(far, far, _put(before="P35-S1"), draft=draft)
     assert shown.added
 
 
 def test_inside_a_paragraph_the_line_joins_it():
-    shown, _seen = _asked({"choice": "P4-S1", "weighs": "没有"}, _put(before="P3-S2"))
+    shown, _seen = _asked(NOWHERE, NOWHERE, _put(before="P3-S2"))
     assert shown.draft.split("\n\n")[2] == f"他摸着腰里那把钥匙。{LINE}。钥匙是师父给的，磨得发亮。"
 
 
 @pytest.mark.parametrize("answer, why", [
     (_put(before="P5-S1"), "可以插的地方"),
     (_put(before="P2-S4"), "可以插的地方"),  # in the middle of what the gatekeeper says
-    (_put(line="舍不得"), "20 到 60 字"),
-    (_put(line="他想起师父的话：“人在钥匙在。”手就停住了。"), "不用引号"),
+    (_put(where="没有"), "正文没有写过的不能用"),
+    (_put(line="舍不得钥匙"), "20 到 60 字"),
+    (_put(line="他想，钥匙交出去就收不回来了，“人在钥匙在。”"), "不用引号"),
+    (_put(loses="师父的恩情"), "照正文里的叫法"),
+    (_put(loses="库房"), "line 里没有写到“库房”"),
     (_put(line="他知道这把钥匙交出去，往后就再也没有回头路了。"), "他知道"),
-    (_put(line="为了打这把钥匙，师父当掉了三亩水田，他一直没有还上。"), "三亩"),
-    (_put(line="他想起阿芸，要是她在，一准不许他把钥匙交出去。"), "阿芸"),
-    (_put(line="钥匙是师父给的，磨得发亮。他的手停了停。"), ""),
-    (_put(line="他摸着腰里那把钥匙。钥匙是师父给的，磨得发亮。"), "已经有了"),
+    (_put(line="他想起守门人收钥匙的时候，总要拿左手压一压衣襟，往后怕也一样。"), "想起"),
+    (_put(line="他的手在钥匙上停了一停，朝守门人看了一眼，又慢慢收回来。"), "只写了动作和样子"),
+    (_put(line="为了打这把钥匙，当掉了三亩水田，交出去就更还不上了。"), "三亩"),
+    (_put(line="钥匙交出去，阿芸往后就只能在门外头等他了。"), "阿芸"),
+    (_put(line="他摸着腰里那把钥匙。钥匙是师父给的，磨得发亮。"), "只写了动作"),
 ])
 def test_what_may_not_go_in_is_sent_back(answer, why):
-    shown, seen = _asked({"choice": "P4-S1", "weighs": "没有"}, answer, _put(), names=["阿芸", "沈三"])
-    if why:
-        assert why in seen[1]["sent_back"][0] and shown.added == f"{LINE}。"
-    else:
-        assert shown.added == answer["line"]
+    """想起宋九收牌时总要压一压衣襟: he had never seen the man; and a hand that stops above the inkstone says nothing."""
+    shown, seen = _asked(NOWHERE, NOWHERE, answer, _put(), names=["阿芸", "沈三"])
+    assert why in seen[2]["sent_back"][0] and shown.added == f"{LINE}。"
 
 
 def test_a_figure_or_a_person_the_book_knows_may_be_thought_of():
-    line = "他想起阿芸，三亩水田换来的钥匙，一口气也没有喘匀，就要交出去了。"
-    shown, seen = _asked(
-        {"choice": "P4-S1", "weighs": "没有"}, _put(line=line), names=["阿芸"], known="阿芸家的三亩水田是那年当掉的。"
-    )
-    assert shown.added == line and "sent_back" not in seen[1]
+    line = "三亩水田换来的钥匙，一口气也没有喘匀就要交出去，阿芸往后还能指望谁。"
+    shown, seen = _asked(NOWHERE, NOWHERE, _put(line=line), names=["阿芸"], known="阿芸家的三亩水田是那年当掉的。")
+    assert shown.added == line and "sent_back" not in seen[2]
 
 
 def test_whoever_writes_the_line_is_told_what_was_thought_of_lately_and_what_was_wrong_before():
     _shown, seen = _asked(
-        {"choice": "P4-S1", "weighs": "没有"}, _put(), contract="这一章要进库房", lately=["他想起师父。"], refused=["“旧的一句”：前文说钥匙已经丢了"]
+        NOWHERE, NOWHERE, _put(), contract="这一章要进库房", lately=["他想起师父。"], refused=["“旧的一句”：前文说钥匙已经丢了"]
     )
-    page = seen[1]["messages"][1]["content"]
+    page = seen[2]["messages"][1]["content"]
     assert "这一章换一样】\n- 他想起师父。" in page and "没有采用，因为】\n- “旧的一句”：前文说钥匙已经丢了" in page and "这一章要进库房" in page
 
 
@@ -196,15 +205,15 @@ def test_the_director_asks_with_what_the_book_has_said(settings, asks):
 
     async def completion(_settings, messages, *, validate=None, **_options):
         seen.append(messages)
-        answer = {"choice": "P4-S1", "weighs": "没有"} if len(seen) == 1 else _put(line="守着三亩水田的时候，钥匙就挂在他腰上，他的手停住了。")
+        answer = NOWHERE if "【可以插的地方】" not in messages[1]["content"] else _put(line="钥匙交出去，守了这些年的三亩水田往后就由不得他了。")
         validate(answer)
         return answer, []
 
     book = _book(**settings)
     shown = asyncio.run(_steps(completion)[0](book, book["chapters"][1], 1, DRAFT, [], {}))
-    assert bool(shown.added) is asks and len(seen) == (2 if asks else 0)
+    assert bool(shown.added) is asks and len(seen) == (3 if asks else 0)
     if asks:
-        assert "- 他舍不得那盏灯。" in seen[1][1]["content"] and "这一章里沈三做了一个要紧的选择" in seen[1][0]["content"]
+        assert "- 他舍不得那盏灯。" in seen[2][1]["content"] and "这一章里沈三做了一个要紧的选择" in seen[2][0]["content"]
 
 
 def test_the_book_goes_on_when_nobody_answers():
