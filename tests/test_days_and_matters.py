@@ -190,6 +190,19 @@ def test_daily_work_whose_last_day_is_past_and_told_is_over():
     assert "已经过期 64 天，那天怎么样前面已经写过；到第3章：没有还，利钱照加" in render_matters(project, 3, days[3])
 
 
+def test_a_key_that_nobody_spoke_of_again_is_not_owed_for_ever():
+    """Twelve chapters after 酉时前还钥匙 a plan was told to say what had come of it, and made up that he had it still."""
+    days = [f"定波七年七月{day}" for day in ("二十", "廿二", "廿三", "廿五", "廿六", "廿九")]
+    key = _stretch(code="K9", what="值房钥匙限酉时前还给邬书手", due="定波七年七月二十酉时", date=days[0], set_date=days[0], progress="")
+    project = _project([_chapter(number, day) for number, day in enumerate(days, start=1)], memory={"matters": [key]})
+    for index in (1, 3):
+        assert "本章要带一句" in render_matters(project, index, days[index]), "the chapters that come next still say what became of it"
+    late = render_matters(project, 5, days[5])
+    assert "已经过期 9 天，正文一直没有再说起：这一章用不着它就不提" in late and "本章要带一句" not in late
+    project["memory"]["matters"] = [key | {"what": "还廖三四十贯"}]
+    assert "本章要带一句" in render_matters(project, 5, days[5]), "forty strings of cash are not forgotten by anybody"
+
+
 def test_whoever_settles_a_chapter_sees_every_open_matter():
     """What never stood on the list of twelve was never closed: five pages were owed long after all of them were handed in."""
     matters = [{"code": f"K{number}", "what": f"第{number}件差事", "status": "open", "chapter_number": number, "set_chapter": number} for number in range(1, 9)]

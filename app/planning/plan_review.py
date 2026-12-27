@@ -180,12 +180,14 @@ def _left_open(scenes: list[dict[str, str]]) -> str:
 
 
 def _unstaged(plan: dict[str, Any], scenes: list[dict[str, str]]) -> str:
-    """What the chapter is to do for a thread and does in none of its scenes.
+    """What the chapter is to do for a thread and does in none of its scenes, nor in the lines it ends on.
 
     八月初十实测差十刻，记进册子 stood among the threads alone.  In the chapter two sticks of incense were taken out to
-    measure the tide and put back unlit, and then the figure was in the book.
+    measure the tide and put back unlit, and then the figure was in the book.  What she says as she leaves is the end of
+    the chapter: asked for in a scene as well, it was put into the one before, and she said it twice.
     """
-    staged = _chinese_bigrams("。".join(f"{scene_beat(scene)}。{scene.get('cost', '')}" for scene in scenes))
+    ending = str(plan.get("ending_hook", "") or "")
+    staged = _chinese_bigrams("。".join([*(f"{scene_beat(scene)}。{scene.get('cost', '')}" for scene in scenes), ending]))
     for action in map(str, plan.get("thread_actions") or []):
         deed = _FOR_A_THREAD.search(action)
         words = _chinese_bigrams(deed["deed"]) if deed else set()

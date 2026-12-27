@@ -61,6 +61,8 @@ SAME_START, SAME_DAY = 0.5, 0.25
 MAX_UNSAID = 2
 # A chapter that was asked for a word and did not give it leaves the next ones in peace, and nobody asks a third time.
 ASKED_LATELY, ASKED_AT_MOST = 2, 2
+# So many chapters after the last word about it, a small thing that was due has been settled for any reader; money has not.
+OWED_FOR = 3
 # Offered 办成了、宽限了，还是误了 to choose from, an editor took the one in the middle: 底下批的是“宽限一日”, which nobody in the book had granted.
 CAME_OF_IT = "办成了没有、因为什么，写明白；前文写过缘由的照前文说，不另编一个结果"
 # What a chapter closed on, or began between two people when most of it was over, is what its reader turns the page for.
@@ -257,8 +259,13 @@ def _stretch_text(item: dict[str, Any], today: str) -> str:
     return text + f"（从定下的第二天数起；定下那天要是也做过一回，连它数今天是第 {day + 1} 回，两种数法不要混在一句里）"
 
 
-def _due_text(item: dict[str, Any], today: str) -> str:
-    """How far off its day is; a day nobody has written to its end needs a word."""
+def _due_text(item: dict[str, Any], today: str, number: int = 0) -> str:
+    """How far off its day is; a day nobody has written to its end needs a word, from the chapters that come next.
+
+    A key was to be handed back at 酉时 and no page said so.  Twelve chapters
+    later the plan of another matter altogether was corrected because of it:
+    he had it still, and neither of them dared to speak of it.
+    """
     due = str(item.get("due", "") or "")
     gap = days_between(today, due) if due else None
     if not due:
@@ -267,9 +274,12 @@ def _due_text(item: dict[str, Any], today: str) -> str:
         return f"{due}到期"
     if gap >= 0:
         return f"{due}到期，{distance_label(gap)}"
-    return f"{due}到期，已经过期 {-gap} 天" + (
-        f"；那天的结果正文还没有交代，本章要带一句：{CAME_OF_IT}" if _untold(item) else "，那天怎么样前面已经写过"
-    )
+    late = f"{due}到期，已经过期 {-gap} 天"
+    if not _untold(item):
+        return f"{late}，那天怎么样前面已经写过"
+    if number - int(item.get("chapter_number", 0) or 0) > OWED_FOR and not FIGURE.search(str(item.get("what", "") or "")):
+        return f"{late}，正文一直没有再说起：这一章用不着它就不提，也不为它另编一个结果"
+    return f"{late}；那天的结果正文还没有交代，本章要带一句：{CAME_OF_IT}"
 
 
 def _has_an_end(item: dict[str, Any]) -> bool:
@@ -398,7 +408,8 @@ def left_behind(project: dict[str, Any], index: int, who: set[str], route: str) 
     )
 
 
-def matter_line(item: dict[str, Any], today: str) -> str:
+def matter_line(item: dict[str, Any], today: str, number: int = 0) -> str:
+    """One open matter as chapter ``number`` finds it."""
     where = f"第{item.get('set_chapter') or item.get('chapter_number')}章"
     if item.get("set_date"):
         where += f"，{item['set_date']}定下"
@@ -406,7 +417,7 @@ def matter_line(item: dict[str, Any], today: str) -> str:
     who, to = (str(item.get(key) or "").removesuffix(ending) for key, ending in (("who", "来办"), ("to", "在等")))
     people = "，".join(part for part in (f"{who}来办" if who else "", f"{to}在等" if to and to != who else "") if part)
     parts = [f"{item.get('what')}（{where}{'；' + people if people else ''}）"]
-    if due := _due_text(item, today):
+    if due := _due_text(item, today, number):
         parts.append("，".join(part for part in (due, _stretch_text(item, today)) if part))
     if item.get("progress"):
         parts.append(f"到第{item.get('chapter_number')}章：{item['progress']}")
@@ -434,7 +445,7 @@ def render_matters(project: dict[str, Any], index: int, today: str, focus: str =
     lines = []
     for item in open_matters(project, index, focus, ALL_LINES if codes else LINES):
         code = f"[{item['code']}] " if codes else ""
-        lines.append(f"- {code}{matter_line(item, today)}")
+        lines.append(f"- {code}{matter_line(item, today, index + 1)}")
     return "\n".join(lines)
 
 

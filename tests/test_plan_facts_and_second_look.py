@@ -10,6 +10,7 @@ from app.director.final_fixes import correct_in_place, correction_event
 from app.director.prose import scene_instruction
 from app.review.chapter_edits import ChapterEdit, edit_messages, findings_to_mend
 from app.planning.plan_facts import (
+    _renamed,
     accepted_conflicts,
     check_plan_facts,
     plan_facts_events,
@@ -233,6 +234,60 @@ def test_contradicting_lines_are_corrected_and_the_rest_stays():
     assert "[scene1.want] 第1场想要：交出钥匙" in sent[0][0] and "东西现在在哪" in sent[0][0]
     message, level = plan_facts_events(fixed["review"], 5)[0]
     assert "第 5 章写前核对" in message and "3 处" in message and level == "success"
+
+
+def _page_plan() -> dict:
+    """The page he shows her is named by its hour in two scenes, in the conflict, in the turning point and among the things."""
+    plan = _plan(
+        conflict="钟四娘不信，宋九翻出潮簿五月初五那页，逼她定夺", turning_point="她见他左手按在潮簿五月初五那页上",
+        must_avoid=["不得提前说出五月初五那场大潮"], things=["潮簿：实测的潮时（“五月初五那页”写在它里面）"],
+    )
+    plan["scenes"][0] |= {"choice": "把潮簿翻到五月初五那页，念给她听", "outcome": "钟四娘看着那页不作声"}
+    plan["scenes"][1] |= {"by": "见他左手按在潮簿五月初五那页上，认定他肯担责"}
+    return plan
+
+
+def _page_corrected(*codes: str, project: dict | None = None) -> dict:
+    rewrites = {
+        "scene1.choice": "把潮簿翻到五月初三那页，念给她听，口说大潮的日子", "scene2.by": "见他左手按在潮簿五月初三那页上，认定他肯担责",
+    }
+
+    async def completion(*_args, **_kwargs):
+        return {"conflicts": [
+            {"code": code, "quote": "潮簿翻到五月初五那页" if "choice" in code else "潮簿五月初五那页", "fact": "陈书手奉命取走潮房钥匙", "rewrite": rewrites[code]}
+            for code in codes
+        ]}, []
+
+    return asyncio.run(check_plan_facts(project or _facts_project(), 4, _page_plan(), completion))
+
+
+def test_what_no_scene_calls_by_its_old_hour_is_called_so_nowhere():
+    """Both scenes had the right page; the conflict and the turning point sent the writer back to the other one."""
+    fixed = _page_corrected("scene1.choice", "scene2.by")
+    assert fixed["conflict"] == "钟四娘不信，宋九翻出潮簿五月初三那页，逼她定夺" and fixed["turning_point"] == "她见他左手按在潮簿五月初三那页上"
+    assert fixed["things"] == ["潮簿：实测的潮时（“五月初三那页”写在它里面）"]
+    assert fixed["must_avoid"] == ["不得提前说出五月初五那场大潮"], "another thing with that date in it"
+    assert route_changes(fixed)["conflict"]["after"] == fixed["conflict"], "and the route is told"
+    assert "4 处" in plan_facts_events(fixed["review"], 5)[0][0]
+
+
+def test_an_hour_that_still_stands_in_a_scene_stays_where_it_is():
+    half = _page_corrected("scene1.choice")
+    assert half["conflict"] == _page_plan()["conflict"] and half["things"] == _page_plan()["things"], "he turns two pages, for all the program knows"
+    project = _facts_project()
+    project["chapters"][4]["route"]["author_locked"] = True
+    locked = _page_corrected("scene1.choice", "scene2.by", project=project)
+    assert locked["conflict"] == _page_plan()["conflict"] and route_changes(locked) == {}, "the author's own line"
+
+
+@pytest.mark.parametrize("before, after", [
+    ("念出官历上的未时三刻，叫她撤", "念出量到的午时初刻，叫她撤"),
+    ("只知全页已誊未送", "只知全页还没有送"),
+    ("翻到五月初五那页和五月初七那页", "翻到五月初三那页"),
+])
+def test_only_what_goes_by_its_hour_is_followed_through_the_plan(before, after):
+    """What the calendar says and what the water does are two hours, and the plan needs both."""
+    assert _renamed(_plan(), [{"code": "scene1.choice", "before": before, "after": after, "fact": "事实"}]) == {}
 
 
 def test_the_plan_check_is_told_which_scene_misses_its_hour(monkeypatch):

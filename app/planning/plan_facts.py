@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
+from functools import reduce
 from typing import Any
 
 from app.llm.json_schemas import object_schema
@@ -66,6 +67,9 @@ _KEPT_AWAY = re.compile(
     r"死|身亡|丧命|断气|咽气|下葬|出殡|昏迷|失踪|逃走|逃离|被抓|被捕|押[进在走到送往回]|关[进在]|下狱|收监|入狱|锁在"
     r"|出城|离城|出海|回乡|动身|启程|上路|调走|搬走|搬离|人不在|不在(?:家|城|场|此地|本地)|(?:还没|没有|尚未|未)回来?|才回"
 )
+# 午时初刻那页, 七月初十那夜: something the plan names by its hour, its day or its number.  An hour alone is not looked
+# for: what the calendar says and what the water does are two of them, and both are right.
+_GOES_BY = re.compile(r"[今昨前当第]?[零一二两三四五六七八九十百千万半廿初月日年时刻更子丑寅卯辰巳午未申酉戌亥0-9]{2,}那一?[页行条张本册块天夜日回次笔格栏]")
 _CERTAIN = re.compile(r"明白|断定|认定|料定|意识到|认出|看出|看破|识破|确认|坐实|想通|醒悟|知道")
 # These come from the chapter route, which the author may have locked.
 ROUTE_FIELDS = ("goal", "conflict", "turning_point", "ending_hook", "must_keep", "must_avoid")
@@ -244,6 +248,36 @@ def settled_figures(result: Any, known: str) -> list[tuple[str, str]]:
     return list(found.items())[:MAX_FIGURES]
 
 
+def _renamed(plan: dict[str, Any], applied: list[dict[str, str]]) -> dict[str, tuple[str, dict[str, str]]]:
+    """``{old: (new, the correction)}`` for a page, a line or a night that no scene of the corrected plan calls by its old hour any more."""
+    staged = "\n".join(text for code, _label, text in plan_rows(plan) if _scene_of(code))
+    names = {}
+    for item in applied:
+        old, new = (
+            {name for name in _GOES_BY.findall(one) if name not in other}
+            for one, other in ((item["before"], item["after"]), (item["after"], item["before"]))
+        )
+        if _scene_of(item["code"]) and len(old) == len(new) == 1 and (name := old.pop()) not in staged:
+            names[name] = (new.pop(), item)
+    return names
+
+
+def _followed(project: dict[str, Any], index: int, plan: dict[str, Any], names: dict[str, tuple[str, dict[str, str]]]) -> list[dict[str, str]]:
+    """The lines about the whole chapter that go on calling it what they called it, put right like the scenes.
+
+    The page he shows her was corrected in both scenes that have it.  The
+    conflict and the turning point went on naming the other one, and whoever
+    writes the chapter is handed the two of them.
+    """
+    found = []
+    for code, label, text in plan_rows(plan):
+        held = [old for old in names if old in text]
+        if held and not _scene_of(code) and not route_stands(project, index, code):
+            after = reduce(lambda line, old: line.replace(old, names[old][0]), held, text)
+            found.append({"code": code, "label": label, "before": text, "after": after, "fact": names[held[0]][1]["fact"], "quote": held[0]})
+    return found
+
+
 async def check_plan_facts(
     project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion,
     later: list[str] | None = None, early: list[str] | None = None,
@@ -306,8 +340,14 @@ async def check_plan_facts(
     kept = [item for item in conflicts if route_stands(project, index, item["code"])]
     applied = [item for item in conflicts if item not in kept]
     figures = settled_figures(result, f"{settled}\n{listed}")
+    plan = rewritten(plan, {item["code"]: item["after"] for item in applied})
+    if names := _renamed(plan, applied):
+        followed = _followed(project, index, plan, names)
+        plan, applied = rewritten(plan, {item["code"]: item["after"] for item in followed}), [*applied, *followed]
+        things = [reduce(lambda line, old: line.replace(old, names[old][0]), names, str(line)) for line in plan.get("things") or []]
+        plan = {**plan, "things": things} if things else plan
     return {
-        **rewritten(plan, {item["code"]: item["after"] for item in applied}), "figures": [line for line, _how in figures],
+        **plan, "figures": [line for line, _how in figures],
         "review": {
             **review, "facts": [*counted, *applied], "facts_locked": kept, "facts_needed": sorted(needed),
             "figures": [f"{line}（{how}）" for line, how in figures],

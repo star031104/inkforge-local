@@ -135,6 +135,36 @@ def test_an_exchange_that_is_none_goes_back(change, fault):
     assert plan["rounds"] == [SETTLED]
 
 
+ASKED = {
+    "when": "巳时", "place": "值房", "want": "叫韩敬斋缓两天", "obstacle": "韩敬斋按着登记簿问，牌账三年没有销，凭什么由他留着",
+    "choice": "把登记簿翻到待核那一页指给他看", "outcome": "韩敬斋不认，也不走", "by": "", "starts": "韩敬斋", "cost": "", "size": "普通", "tells": "",
+}
+
+
+def test_what_the_scene_before_has_played_is_not_played_again():
+    """She asked by what right he moved sixty-two households, and he showed her the page; one scene later both of them did so again."""
+    plan = _plan([ASKED, SCENES[0]])
+    again = SETTLED | {"scene": 2} | {"moves": [
+        MOVES[0] | {"does": "韩敬斋按着登记簿，说牌账三年没有销，问凭什么由他留着"}, MOVES[1] | {"does": "把登记簿翻到待核那一页，指给韩敬斋看"}, *MOVES[2:],
+    ]}
+    settled, asked = _settle(plan, {"scenes": [again]}, {"scenes": [SETTLED | {"scene": 2}]})
+    assert asked[0]["fault"].count("第 1 场已经演过了") == 2 and settled["rounds"] == [SETTLED | {"scene": 2}]
+    kept, _asked = _settle(plan, {"scenes": [again]}, {"scenes": [again]})
+    assert kept["rounds"] == [again], "better than no exchange at all"
+    first, asked = _settle(_plan([SCENES[0], ASKED]), {"scenes": [SETTLED | {"moves": again["moves"]}]})
+    assert "fault" not in asked[0] and first["rounds"], "what a later scene has is not over yet"
+
+
+def test_the_exchange_goes_on_from_where_the_same_two_were_left():
+    _settled, asked = _settle(_plan([ASKED, SCENES[0]]), {"scenes": [SETTLED | {"scene": 2}]})
+    user = asked[0]["messages"][1]["content"]
+    assert "【第 2 场从哪里接起】第 1 场停在：韩敬斋不认，也不走。韩敬斋那一场里就在" in user
+    alone = ASKED | {"obstacle": "天黑，看不清字", "outcome": "他摸到了夹层"}
+    for scenes in ([alone, SCENES[0]], [SCENES[0], ASKED]):
+        _settled, asked = _settle(_plan(scenes), {"scenes": [SETTLED | {"scene": scenes.index(SCENES[0]) + 1}]})
+        assert f"【第 {scenes.index(SCENES[0]) + 1} 场从哪里接起】" not in asked[0]["messages"][1]["content"]
+
+
 def test_a_blemish_is_asked_about_once_and_costs_no_scene():
     """The whole exchange of a chapter was thrown away because one line of it was three characters too long."""
     long = SETTLED | _with(1, does="站在门槛里面" * 20)

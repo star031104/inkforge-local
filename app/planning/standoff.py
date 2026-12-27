@@ -29,6 +29,11 @@ measuring three times was not to hear that he measures.  Asked again
 because of that, the model may change its moves and not its list: the first time
 it found its way out of the complaint by keeping other secrets.  The outcome
 stays what the plan says.
+
+Where the same two have met in the scene before, the exchange goes on from what
+came of it: given all scenes and told to begin with what stands in the way, the
+model began with the question she had asked a page earlier, and he showed her
+the same line of the same book.
 """
 from __future__ import annotations
 
@@ -45,7 +50,7 @@ from app.planning.amounts import figures
 from app.planning.confided import LENGTHS, confided_in, course_of, in_the_way, others_there
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
-from app.planning.scenes import PASSING, normalize_scenes, scene_beat
+from app.planning.scenes import PASSING, normalize_scenes, scene_beat, staged_text
 from app.story.authority_text import render_settled
 from app.story.cast import card_names, person_meant, named_in, names_of
 from app.story.chapter_contract import render_contract, unsaid_lines
@@ -53,7 +58,7 @@ from app.story.clock import clock_times
 from app.story.epistemics import gives_away, lines_about, not_yet_known
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
-from app.story.lead_names import seen_by
+from app.story.lead_names import lead_of, seen_by
 from app.story.matters import chapter_day
 from app.story.memory import nearness
 from app.story.scales import render_scales
@@ -71,6 +76,8 @@ UNSAID_CHARS = (4, 90)
 OF_A_KIND = 2
 # So much of one move stands in another of the same man: he says it once more.
 SAME = 0.6
+# So much of it stands in a scene before this one: the reader has just watched it.
+SEEN = 0.5
 # So much of a secret stands in something both of them were there for: it is none.
 TOLD = 0.35
 # Of everything he has seen and heard, so many lines that are about it.
@@ -148,7 +155,7 @@ STANDOFF_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 - 手里的东西：对方还不知道在他身上、在他屋里的一样东西；
 - 心里的数：他私下量出来、算出来、查出来的数目、时刻和结论，和官面上、对方嘴上说的不一样的那一句。
 kind 照抄上面四个名称；who 谁；before 在场的谁，只写名字；what 不能说的是哪一件，照资料写具体，8 到 25 字。对方早就知道、已经当面说过的，不算；这一章正要他当面对这个人说破的，也不算。
-然后排 moves，单数是拦的人，双数是要过关的人或者帮他的人。这一场走输入里给的“走法”，它写了几手就排几手，每一手照它写的去排。
+然后排 moves，单数是拦的人，双数是要过关的人或者帮他的人。这一场走输入里给的“走法”，它写了几手就排几手，每一手照它写的去排；它说的“受阻”“结果”“代价”，都是这一场自己写着的，不是别场的。
 每一手：who 谁；does 他做了什么，或者说的是什么意思，一句话 15 到 45 字，不写台词原话；with 他这一手凭的是什么：手里的东西、管着的事、知道的一件事、在场的哪个人，照资料里的叫法写。
 最后写 yields：拦的人为什么到这一步才停手：他怕什么、图什么，眼前还有什么更要紧，20 到 50 字。计划的结果是没有办成的，倒数第二手就把路堵死，末一手写他怎么收场，yields 写对方拿什么堵的。
 排的时候守住这几条：
@@ -188,9 +195,22 @@ def _pairs(text: str) -> set[str]:
     return {packed[at:at + 2] for at in range(len(packed) - 1)}
 
 
-def _same(one: str, other: str) -> bool:
+def _share(one: str, other: str) -> float:
     left, right = _pairs(one), _pairs(other)
-    return bool(left and right) and len(left & right) >= SAME * min(len(left), len(right))
+    return len(left & right) / min(len(left), len(right)) if left and right else 0.0
+
+
+def _same(one: str, other: str) -> bool:
+    return _share(one, other) >= SAME
+
+
+def _seen_in(does: str, scenes: list[dict[str, str]], number: int) -> int:
+    """The scene before ``number`` that has played this move, or 0: she asked 凭什么让六十二户撤 and saw the page there already."""
+    def share(scene: dict[str, str]) -> float:
+        return max(_share(does, scene.get(key, "")) for key in ("obstacle", "choice", "outcome", "cost"))
+
+    least = max(SEEN, share(scenes[number - 1]))
+    return next((place for place, scene in enumerate(scenes[: number - 1], start=1) if share(scene) >= least), 0)
 
 
 def _rows(raw: Any, keys: tuple[str, ...], needed: tuple[str, ...]) -> list[dict[str, str]]:
@@ -214,6 +234,22 @@ def course_for(project: dict[str, Any], index: int, scenes: list[dict[str, Any]]
     cast = [item for item in project.get("characters", []) or [] if isinstance(item, dict)]
     there = min(sum(named_in(item, scene_beat(scene)) for item in cast) for scene in scenes)
     return min((name for name in COURSES if name != BY_ANOTHER or there > 2), key=lambda name: used.get(name, -1))
+
+
+def _picked_up(project: dict[str, Any], scenes: list[dict[str, str]], number: int) -> str:
+    """Where the scene before left him with somebody who is in this one too; empty when he meets others in it.
+
+    There is whoever stood in his way.  Her name in what he wants, or in what he is told of her, does not bring her in.
+    """
+    if number < 2:
+        return ""
+    before, now = scenes[number - 2 : number]
+    cast = [item for item in project.get("characters", []) or [] if isinstance(item, dict) and names_of(item) and item is not lead_of(project)]
+    met = "、".join(names_of(item)[0] for item in cast if named_in(item, f"{before['place']}。{before['obstacle']}") and named_in(item, staged_text(now)))
+    return (
+        f"【第 {number} 场从哪里接起】第 {number - 1} 场停在：{before['outcome'].rstrip('。')}。{met}那一场里就在，"
+        "那里问过的、答过的、拿出来过的，读者刚看过，不再来一遍，头一手就从这里往下走"
+    ) if met else ""
 
 
 def _lines_of_today(project: dict[str, Any], index: int, plan: dict[str, Any]) -> list[str]:
@@ -299,10 +335,15 @@ def _faults(row: dict[str, Any], known: str, names: dict[str, str], pov: str, co
     return faults
 
 
-def _blemishes(row: dict[str, Any], table: str, today: str, told_there: dict[str, Any], unknown: dict[str, list[str]]) -> list[str]:
+def _blemishes(
+    row: dict[str, Any], scenes: list[dict[str, str]], table: str, today: str, told_there: dict[str, Any], unknown: dict[str, list[str]],
+) -> list[str]:
     """What is asked for once more, and does not cost the scene its exchange when it is still there."""
     blocks, moves, faults = row["blocks"], row["moves"], []
     his = [move for move in moves if _one_of(move["who"], blocks)]
+    for move in moves:
+        if seen := _seen_in(move["does"], scenes, row["scene"]):
+            faults.append(f"“{move['does'][:24]}”第 {seen} 场已经演过了，读者刚看过：从那一场停下的地方往下走，换一样还没有问过、没有拿出来过的")
     for place, move in enumerate(his):
         if any(_same(move["does"], other["does"]) for other in his[:place]):
             faults.append(f"“{move['does'][:24]}”是{blocks}前面那一手又来一遍，换一样凭的")
@@ -426,6 +467,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         f"【时长换算】说给{told_there['to']}听的，照这个说：{told_there[LENGTHS]}" if told_there.get(LENGTHS) else "",
         gaps_note(f"{listed}\n{contract}", table, day),
         f"【拦的人】{holder}：blocks 就写这个名字，单数的手都归他。别的在场的人做了什么，写进要过关的人那几手里" if holder else "",
+        *(_picked_up(project, scenes, number) for number in numbers),
         "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
         f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
     ) if part)
@@ -461,7 +503,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 "scene": number, "course": course, "blocks": blocks, "unsaid": stands or unsaid_in(item),
                 "moves": _rows(item.get("moves"), ("who", "does", "with"), ("who", "does")), "yields": yields,
             }
-            broken, found = _faults(row, user, names, pov, len(steps)), _blemishes(row, table, day, told_there, unknown)
+            broken, found = _faults(row, user, names, pov, len(steps)), _blemishes(row, scenes, table, day, told_there, unknown)
             if broken or found:
                 faults += [f"第 {number} 场：{fault}" for fault in (*broken, *found)]
                 if not broken:

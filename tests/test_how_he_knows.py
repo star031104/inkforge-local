@@ -56,14 +56,15 @@ def test_a_word_given_for_a_case_is_asked_after():
 
 
 def test_what_the_chapter_does_for_a_thread_is_done_in_a_scene():
-    def found(*actions: str, scenes: tuple = (TIDE, BET)) -> list[str]:
-        plan = _plan(scenes=normalize_scenes(list(scenes)), thread_actions=list(actions))
+    def found(*actions: str, scenes: tuple = (TIDE, BET), ending: str = "") -> list[str]:
+        plan = _plan(scenes=normalize_scenes(list(scenes)), thread_actions=list(actions), **({"ending_hook": ending} if ending else {}))
         return [item["message"] for item in review_plan(_project(), 4, plan, 3000) if item["kind"] == UNSTAGED]
 
     (nowhere,) = found("谁撕了那三页？：advance + 掌柜问起旧箱子的下落，他说早已上了锁")
     assert nowhere.startswith("这一章要办的“掌柜问起旧箱子的下落，他说早已上了锁”，没有哪一场写谁在哪里把它做出来")
     asked = {**TIDE, "outcome": "掌柜问起旧箱子，他说箱子早上了锁"}
     assert found("谁撕了那三页？：advance + 掌柜问起旧箱子的下落，他说早已上了锁", scenes=(asked, BET)) == []
+    assert found("谁撕了那三页？：advance + 他回头说旧箱子还锁着", ending="他走到门口，回头说旧箱子还锁着。") == [], "said once, as the chapter ends"
     assert found("水来得早不早？：advance——子时初刻水到，记差三刻") == [], "however the planner joins the two"
     assert found("水来得早不早？", "谁撕了那三页？：payoff") == [], "nothing is said of what is to be done"
     plan = _plan(scenes=[], thread_actions=["谁撕了那三页？：advance + 掌柜问起旧箱子的下落，他说早已上了锁"])
