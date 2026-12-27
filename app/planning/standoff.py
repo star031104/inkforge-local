@@ -463,7 +463,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         await completion(
             project.get("settings", {}),
             [{"role": "system", "content": STANDOFF_SYSTEM}, {"role": "user", "content": f"{user}\n\n{again}" if again else user}],
-            temperature=0.6, max_tokens=2200, timeout_seconds=240, workload="planning",
+            temperature=0.6, max_tokens=2600, timeout_seconds=240, workload="planning",
             schema=STANDOFF_SCHEMA, validate=validate, think=PLAN,
         )
         return next((settled[number] for number in numbers if settled.get(number)), {})

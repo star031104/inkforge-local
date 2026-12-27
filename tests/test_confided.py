@@ -35,7 +35,8 @@ SPOKEN = {"scene": 2, "who": "宋九", "to": "钟四娘", "quote": "说出自己
 ROW = {"scene": 2, "who": "孟川", "to": "钟四娘", "lead": True, **{key: value for key, value in TOLD.items() if key != "scene"}}
 TWO = {
     "what": "他不是原来的宋九", "asks": "原来那个宋九到哪里去了", "answer": "从台上摔下来的那一夜就没有醒，醒来的是他",
-    "then": "六年前他报晚了，老梁没有回来", "then_asks": "晚了多久，够不够一个人从塘脚跑上来", "then_answer": "一刻多，跑得上来，是他没有喊",
+    "then": "六年前他报晚了，老梁没有回来", "cue": "一塘的人命压在她绳上，他一个外头来的替谁担惊受怕",
+    "then_asks": "晚了多久，够不够一个人从塘脚跑上来", "then_answer": "一刻多，跑得上来，是他没有喊",
 }
 
 
@@ -50,7 +51,7 @@ def _project(plan: dict | None = None) -> dict:
     })
 
 
-def _settled(*answers: dict, plan: dict = PLAN) -> tuple[list[dict], list[dict]]:
+def _settled(*answers: dict, plan: dict = PLAN, project: dict | None = None) -> tuple[list[dict], list[dict]]:
     asked, left = [], list(answers)
 
     async def completion(_settings, messages, *, validate=None, **options):
@@ -66,7 +67,7 @@ def _settled(*answers: dict, plan: dict = PLAN) -> tuple[list[dict], list[dict]]
                 return answer, []
         raise RuntimeError("nobody answers")
 
-    return asyncio.run(settle_confidences(_project(), 0, plan, completion))["confided"], asked
+    return asyncio.run(settle_confidences(project or _project(), 0, plan, completion))["confided"], asked
 
 
 def test_how_it_is_taken_is_settled_with_the_words_of_the_plan():
@@ -136,14 +137,49 @@ def test_two_things_do_not_come_out_in_one_breath():
     row = rows[0]
     assert {key: row[key] for key in TWO} == TWO
     hers = course_of(row, SCENES[1]["obstacle"], "孟川", "塘丁")
-    assert len(hers) == 8 and "塘丁这时候要是在跟前听得见，先有一件看得见的事把人支开" in hers[3] and TWO["asks"] in hers[4]
-    assert TWO["then"] in hers[5] and TWO["then"] not in "".join(hers[:5]) and TWO["then_asks"] in hers[6] and TWO["then_answer"] in hers[7]
+    assert len(hers) == 10 and "塘丁这时候要是在跟前听得见，先有一件看得见的事把人支开" in hers[3] and TWO["asks"] in hers[4]
+    assert "答完不往下讲" in hers[5] and hers[6].startswith("钟四娘") and TWO["cue"] in hers[6], "she makes him say it"
+    assert TWO["then"] in hers[7] and TWO["then"] not in "".join(hers[:7]) and TWO["then_asks"] in hers[8] and TWO["then_answer"] in hers[9]
     his = course_of({**row, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")
-    assert len(his) == 8 and his[6].startswith("钟四娘答") and TWO["then"] in his[6] and TWO["then_asks"] in his[7]
+    assert len(his) == 10 and his[6].startswith("钟四娘答") and TWO["cue"] in his[7] and TWO["then"] in his[8] and TWO["then_asks"] in his[9]
     plan = {**deepcopy(PLAN), "confided": rows}
-    assert "两件不要一口气说完" in confided_note(plan, 2) and "两件" not in confided_note({**PLAN, "confided": [ROW]}, 2)
-    assert TWO["then_asks"] in own_part(plan, ["钟四娘"])[0] and TWO["then_answer"] in own_part(plan, ["孟川"])[0]
+    note = confided_note(plan, 2)
+    assert "两件不要一口气说完" in note and "钟四娘没有听过这件事，问话里不能先提到它" in note and "两件" not in confided_note({**PLAN, "confided": [ROW]}, 2)
+    hears, says = own_part(plan, ["钟四娘"])[0], own_part(plan, ["孟川"])[0]
+    assert TWO["cue"] in hears and TWO["then_asks"] in hears and TWO["cue"] in says and TWO["then_answer"] in says
     assert "他不是原来的宋九；六年前他报晚了" in render_contract({"plan": plan})
+
+
+@pytest.mark.parametrize("change, fault", [
+    ({"cue": ""}, "没有写 cue：钟四娘哪一句话逼得孟川把第二件也说出来"),
+    ({"cue": "那老梁没有回来，是不是也怪他"}, "的 cue 里有“老梁没有”，这时候钟四娘还没有听孟川说起第二件"),
+    ({"then_answer": "是他想再核一遍，老梁没有回来"}, "的 then_answer 又说了一遍“老梁没有回来”"),
+    ({"then": "六年前他晚报二十分钟，老梁没有回来", "then_asks": "一个数怎么就要了一条命"}, "“二十分钟”钟四娘听不懂"),
+])
+def test_the_second_thing_is_drawn_out_of_him_and_told_once(change, fault):
+    """为什么非再核一遍不可, she asked, before he had said that he ever checked anything twice."""
+    project = _project()
+    project["premise"] += "一个时辰分八刻，二十分钟是一刻多。"
+    rows, asked = _settled({"scenes": [SPOKEN], "told": [TOLD | TWO | change]}, project=project)
+    said = "；".join(asked[0]["faults"])
+    assert fault in said and rows and rows[0]["then_asks"] == (TWO | change)["then_asks"], "it is worth having all the same"
+    assert not _settled({"scenes": [SPOKEN], "told": [TOLD | TWO]}, project=project)[1][0].get("faults")
+
+
+def test_without_what_draws_it_out_it_comes_after_a_pause():
+    row = {**ROW, **TWO, "cue": ""}
+    hers = course_of(row, SCENES[1]["obstacle"], "孟川")
+    assert len(hers) == 8 and "停一停，才说出第二件" in hers[5] and TWO["then_asks"] in hers[6]
+    assert len(course_of({**row, "who": "钟四娘", "to": "孟川"}, "钟四娘不肯说", "孟川")) == 8
+    assert "答完停一停" in confided_note({**PLAN, "confided": [row]}, 2)
+
+
+def test_minutes_are_asked_about_or_put_into_quarters():
+    project = _project()
+    project["premise"] += "一个时辰分八刻，二十分钟是一刻多。"
+    late = {"then": "六年前他晚报二十分钟，老梁没有回来"}
+    for change in (late | {"then_asks": "二十分钟是多久，够不够跑上来"}, late | {"then": "六年前他晚报了一刻多，老梁没有回来"}):
+        assert not _settled({"scenes": [SPOKEN], "told": [TOLD | TWO | change]}, project=project)[1][0].get("faults")
 
 
 def test_the_one_in_the_way_is_not_to_wave_it_aside():

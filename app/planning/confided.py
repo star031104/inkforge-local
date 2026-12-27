@@ -20,6 +20,12 @@ one breath: whoever listens takes up the second, and 我不是原来的宋九 ha
 the air.  So the second waits until the first has been asked about.  And asked
 what she asks about, the model let her go on demanding proof, as she had all
 along; the program sends that back.
+
+Told to say the second thing after a pause, the writer had nobody who made him:
+it let her ask 为什么非再核一遍 before a word of it had been said, and the story
+became the answer.  So she says something first that he cannot get around, out
+of what she has to answer for herself and without a trace of what she does not
+know yet; and what he answers to her question is not the same story again.
 """
 from __future__ import annotations
 
@@ -48,12 +54,23 @@ HEART_TO_HEART = "谈心交底"
 AT_MOST = 2
 WHAT_CHARS, LINE_CHARS = (4, 60), (6, 90)
 LINES, SECOND = ("takes", "asks", "answer", "after"), ("then", "then_asks", "then_answer")
+# What makes him come out with the second thing.
+CUE = "cue"
 # So much of the quotation stands in the plan: 那一夜的门是我开的, for 是他开的.
 AS_PLANNED = 0.4
 # So much of what he asks stands in what he was stopping the other one with all along.
 ASKED_BEFORE = 0.5
 # So much of the second thing stands in the first answer: it is out already.
 OUT_ALREADY = 0.6
+# Words she cannot have before he has said them: 再核一遍.
+FORETOLD = 4
+# So much of a clause of the second thing stands in the answer to her question: he tells it again.
+OVER_AGAIN = 0.8
+_CLAUSE, _WHOLE = re.compile(r"[^\W_]{5,}"), re.compile(r"[\u3400-\u9fff]+")
+# A length of time nobody can count who lives by 时辰 and 刻, and how she would ask about it.
+_NEW_TIME = re.compile(r"[零〇一二两三四五六七八九十百半几\d]+个?(?:分钟|小时|钟头|秒钟?)")
+_OLD_TIME = re.compile(r"时辰|[一二两三四五六七八九十半几]刻|炷香|支香|盏茶")
+_HOW_LONG = re.compile(r"多久|多长|多少工夫|多大工夫|几刻|是多少|什么意思|分钟|小时")
 _WANTS_PROOF = re.compile(r"凭什么[^，。；？]{0,6}[信听]|凭据|凭证|作证|拿什么[^，。；？]{0,4}[担保赔]|谁[来去]?担|担责")
 # Somebody opens his mouth there; whether it is news or a secret is for the model to say.
 _SAYS = re.compile(r"[说讲答]|告诉|开口")
@@ -68,7 +85,7 @@ CONFIDED_SCHEMA = object_schema({
         "kind": {"type": "string", "enum": [FIRST_TIME, KNOWN, NEWS, ASKS_HIM, UNSAID]},
     }, ["scene", "kind"])},
     "told": {"type": "array", "items": object_schema({
-        "scene": {"type": "integer"}, "what": _TEXT, **{key: _TEXT for key in ("takes", "asks", "answer", *SECOND, "after")},
+        "scene": {"type": "integer"}, "what": _TEXT, **{key: _TEXT for key in ("takes", "asks", "answer", CUE, *SECOND, "after")},
     })},
 }, ["scenes", "told"])
 
@@ -86,11 +103,12 @@ CONFIDED_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 - takes：听的人头一个念头把它当成什么。从他自己过的日子、他懂的事去想；他没见过的，他只会往他见过的上面靠。10 到 40 字；
 - asks：他当场追问这一件的哪一处：他最听不懂的，或者和他自己最要紧的那件事碰上了的。对方说自己不是他以为的那个人，他多半先问原来那个人呢。他先前拿来拦人的话（凭什么信、谁担责、要什么凭据）不算追问，那等于没有听见。写意思，不写台词，10 到 45 字；
 - answer：说的人怎么答这一问：只用听的人懂的东西讲，讲得比他想说的短；资料里他这时候已经知道的，照实说，资料里没有的、要留到后面的，他说不知道，或者只说一半，不编。第二件不在这里说出来；第二件要是正好就是这一问的答案，这里写他停住了、没有接上话。说到时候长短，换成听的人用的说法，不能算错：一个时辰是两小时，一刻约十五分钟。10 到 45 字；
-- then：停了一停，他自己接着说出来的第二件，照资料写，30 字以内；计划里只有一件，then、then_asks、then_answer 都留空；
-- then_asks、then_answer：第二件他追问哪一处，说的人怎么答，规矩和 asks、answer 一样；
+- then：接着说出来的第二件，照资料写，30 字以内；计划里只有一件，then、cue、then_asks、then_answer 都留空；
+- cue：第二件不会自己冒出来。听的人听完头一件，拿自己正担着的人和事回来逼他一句，说的人绕不过去，才讲出第二件。他还没有听过第二件，这一句里不能有它的影子。10 到 40 字；
+- then_asks、then_answer：听完第二件，他追问哪一处，说的人怎么答，规矩和 asks、answer 一样；then_answer 只答他没听过的那一点，then 里说过的不再说一遍；
 - after：从这一刻起，听的人待他哪一样和先前不同，要当场看得见：一个动作，一个叫法，给他或者不再给他的一样东西。他还瞒着别人的，当着别人一切照旧，写明只在没有旁人的时候。10 到 40 字。
 守住：计划写好的结果不改；资料里没有的人、东西、数目不要添，资料里写定的数目和东西的样子不要动；谁还不知道的事，他不能拿来问；后面的章才揭开的事，碰都不碰。
-只输出严格 JSON：{{"scenes":[{{"scene":1,"who":"","to":"","quote":"","kind":"{NEWS}"}}],"told":[{{"scene":1,"what":"","takes":"","asks":"","answer":"","then":"","then_asks":"","then_answer":"","after":""}}]}}"""
+只输出严格 JSON：{{"scenes":[{{"scene":1,"who":"","to":"","quote":"","kind":"{NEWS}"}}],"told":[{{"scene":1,"what":"","takes":"","asks":"","answer":"","then":"","cue":"","then_asks":"","then_answer":"","after":""}}]}}"""
 
 
 def _speaking(plan: dict[str, Any]) -> list[int]:
@@ -128,11 +146,46 @@ def _asked_before(line: str, scene: dict[str, str], said: str) -> bool:
     return bool(_WANTS_PROOF.search(line)) or len(words & _chinese_bigrams(f"{scene['want']}；{scene['obstacle']}")) > ASKED_BEFORE * len(words)
 
 
+def _second_faults(number: int, row: dict[str, Any]) -> list[str]:
+    """What is wrong with how the second thing comes out and is taken; the row is worth having all the same."""
+    who, to, then, faults = row["who"], row["to"], row["then"], []
+    second = _chinese_bigrams(then)
+    if len(second & _chinese_bigrams(f"{row['what']}；{row['answer']}")) >= OUT_ALREADY * len(second):
+        faults.append(f"第 {number} 场的第二件（{then[:24]}）前面已经说出来了：换成资料里他还没有说的那一件；没有就把 then、cue、then_asks、then_answer 留空")
+    known = f"{row['what']}；{row['takes']}；{row['answer']}"
+    for key in ("asks", CUE):
+        said = row.get(key, "")
+        early = next((
+            then[place:place + FORETOLD] for place in range(len(then) - FORETOLD + 1)
+            if _WHOLE.fullmatch(then[place:place + FORETOLD]) and then[place:place + FORETOLD] in said and then[place:place + FORETOLD] not in known
+        ), "")
+        if early:
+            faults.append(f"第 {number} 场的 {key} 里有“{early}”，这时候{to}还没有听{who}说起第二件，不会这样问；换成{to}自己正担着的事")
+    if CUE not in row:
+        faults.append(f"第 {number} 场没有写 cue：{to}哪一句话逼得{who}把第二件也说出来")
+    again = next((clause for clause in _CLAUSE.findall(then) if len(_chinese_bigrams(clause) & _chinese_bigrams(row["then_answer"])) >= OVER_AGAIN * len(_chinese_bigrams(clause))), "")
+    if again:
+        faults.append(f"第 {number} 场的 then_answer 又说了一遍“{again}”，then 里已经说过；只答{to}问的那一处")
+    return faults
+
+
+def _strange_time(row: dict[str, Any], user: str) -> str:
+    """A length of time she cannot count, which nobody explains: 二十分钟, to somebody who lives by 时辰 and 刻."""
+    if "时辰" not in user:
+        return ""
+    for said, asked, answer in (("answer", "asks", "answer"), ("then", "then_asks", "then_answer")):
+        line = row.get(said, "")
+        if (found := _NEW_TIME.search(line)) and not _OLD_TIME.search(line) and not (_HOW_LONG.search(row.get(asked, "")) and _OLD_TIME.search(row.get(answer, ""))):
+            return found[0]
+    return ""
+
+
 async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion) -> dict[str, Any]:
     """The plan with ``confided``: ``[{"scene", "who", "to", "lead", "what", "takes", "asks", "answer", "after"}]``.
 
-    ``lead`` where it is the one we look on with who says it: that is the scene the chapter is there for.  With ``then``,
-    ``then_asks`` and ``then_answer`` where he has a second thing to say.  Without a row the scene is written as planned.
+    ``lead`` where it is the one we look on with who says it: that is the scene the chapter is there for.  Where he has a
+    second thing to say, ``then`` with ``cue``, what makes him say it, ``then_asks`` and ``then_answer``.  Without a row
+    the scene is written as planned.
     """
     numbers = _speaking(plan)
     if not numbers:
@@ -167,6 +220,8 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
                 continue
             answer = told.get(number) or {}
             lines = {key: _line(answer.get(key)) for key in ("what", *LINES, *(SECOND if _line(answer.get("then")) else ()))}
+            if "then" in lines and LINE_CHARS[0] <= len(cue := _line(answer.get(CUE))) <= LINE_CHARS[1]:
+                lines[CUE] = cue
             short = [
                 key for key, line in lines.items()
                 if not (WHAT_CHARS if key in ("what", "then") else LINE_CHARS)[0] <= len(line) <= (WHAT_CHARS if key in ("what", "then") else LINE_CHARS)[1]
@@ -177,14 +232,14 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
             elif figure:
                 faults.append(f"第 {number} 场里的“{figure}”资料里没有，数目不要自己添")
             else:
-                rows.append({"scene": number, "who": who, "to": to, "lead": who == pov, **lines})
+                rows.append(row := {"scene": number, "who": who, "to": to, "lead": who == pov, **lines})
                 faults += [
                     f"第 {number} 场的 {key}“{lines[key][:24]}”是他先前就拿来拦人的话，等于没有听见；换成他对刚听见的这件事的一问"
                     for key in ("asks", "then_asks") if key in lines and _asked_before(lines[key], scene, f"{lines['what']}；{lines.get('then', '')}")
                 ]
-                second = _chinese_bigrams(lines.get("then", ""))
-                if second and len(second & _chinese_bigrams(f"{lines['what']}；{lines['answer']}")) >= OUT_ALREADY * len(second):
-                    faults.append(f"第 {number} 场的第二件（{lines['then'][:24]}）前面已经说出来了：换成资料里他还没有说的那一件；没有就把 then、then_asks、then_answer 留空")
+                faults += _second_faults(number, row) if "then" in row else []
+                if strange := _strange_time(row, user):
+                    faults.append(f"第 {number} 场的“{strange}”{to}听不懂：换成{to}用的说法（一刻、几刻、半个时辰），或者让{to}当场问这是多久，答的时候用{to}的说法讲")
         held[:] = rows[:AT_MOST]
         if faults:
             raise ValueError("；".join(faults[:6]))
@@ -193,7 +248,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
         await completion(
             project.get("settings", {}),
             [{"role": "system", "content": CONFIDED_SYSTEM}, {"role": "user", "content": user}],
-            temperature=0.6, max_tokens=1700, timeout_seconds=200, workload="planning",
+            temperature=0.6, max_tokens=1900, timeout_seconds=200, workload="planning",
             schema=CONFIDED_SCHEMA, validate=validate, think=PLAN,
         )
     except Exception:  # noqa: BLE001 - what holds of the answer is better than nothing, and nothing is the plan as it was
@@ -215,7 +270,7 @@ def others_there(project: dict[str, Any], scene: dict[str, str], row: dict[str, 
 
 
 def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") -> tuple[str, ...]:
-    """The moves of a scene in which it comes out, the odd ones his who stands in the way: six, and eight where he has two things to say."""
+    """The moves of a scene in which it comes out, the odd ones his who stands in the way: six, and ten where he has two things to say."""
     who, to = row["who"], row["to"]
     held_by_hearer = to in obstacle if (to in obstacle) != (who in obstacle) else who == pov
     aside = f"。{others}这时候要是在跟前听得见，先有一件看得见的事把人支开，或者两个人挪到听不见的地方，再开口；不靠一路咬耳朵" if others else ""
@@ -224,19 +279,27 @@ def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") ->
         "拦的人拿计划里“受阻”写的那一样拦住他",
         "他拿面上说得过去的理由应付，不管用",
     )
+    answers = f"{who}答这一问：{row['answer']}"
+    if not row.get("then"):
+        second: tuple[str, ...] = ()
+    elif row.get(CUE):
+        answers += "，答完不往下讲"
+        second = (
+            f"{to}拿自己担着的事逼回来：{row[CUE]}。{to}还没有听过第二件，这一手里不提", f"{who}绕不过去，才说出第二件（{row['then']}），也只说最短的一句",
+        )
+    else:
+        answers += f"。停一停，才说出第二件（{row['then']}），也只说最短的一句"
+        second = ()
     if held_by_hearer:
         moves = (
             *begun,
             f"拦的人加码：换一样凭的，逼到{who}一直绕开的那一处",
             f"{who}把瞒着的事说出了口（{row['what']}），只说最短的一句，说完停住{aside}",
             takes if row.get("then") else f"{takes}。这一手最难接",
-            f"{who}答这一问：{row['answer']}",
+            answers, *second,
         )
         if row.get("then"):
-            moves = (
-                *moves[:-1], f"{moves[-1]}。停一停，才说出第二件（{row['then']}），也只说最短的一句",
-                f"{to}接这第二件，不转去谈别的，追问的是{row['then_asks']}。这一手最难接", f"{who}答：{row['then_answer']}",
-            )
+            moves = (*moves, f"{to}接这第二件，不转去谈别的，追问的是{row['then_asks']}。这一手最难接", f"{who}答：{row['then_answer']}")
         return (
             *moves[:-1], f"{moves[-1]}；计划里“代价”写的那一样也在这时候丢掉。计划里的“结果”就是靠说出来的这些来的，"
             f"{to}听完是什么样子、怎么答应的，写在 yields 里，不挤进这一手",
@@ -244,11 +307,8 @@ def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") ->
     said = f"{who}把一直瞒着的事说出了口（{row['what']}），说得最短，不是服了，是再瞒不下去{aside}"
     begun = (*begun, "拦的人加码：换一样凭的，或者不说话先动手", "他拿出真正管用的那一样，拦的人守不住了", said)
     if row.get("then"):
-        return (
-            *begun, takes, f"{who}答：{row['answer']}。停一停，才说出第二件（{row['then']}），也只说最短的一句",
-            f"{to}接这第二件，追问的是{row['then_asks']}；{who}答：{row['then_answer']}",
-        )
-    return (*begun, f"{takes}；{who}答：{row['answer']}")
+        return (*begun, takes, answers, *second, f"{to}接这第二件，追问的是{row['then_asks']}；{who}答：{row['then_answer']}")
+    return (*begun, f"{takes}；{answers}")
 
 
 def confided_note(plan: dict[str, Any], number: int) -> str:
@@ -257,9 +317,12 @@ def confided_note(plan: dict[str, Any], number: int) -> str:
     if not row:
         return ""
     who, to = row["who"], row["to"]
-    second = (
-        f"- 答完停一停，{who}才说出第二件：{row['then']}，也说得短；{to}追问：{row['then_asks']}；{who}答：{row['then_answer']}。两件不要一口气说完；\n"
-    ) if row.get("then") else ""
+    second = "" if not row.get("then") else (
+        (
+            f"- 答完不往下讲。{to}拿自己担着的事逼回来：{row[CUE]}；{who}绕不过去，才说出第二件：{row['then']}，也说得短。"
+            f"这一句出口以前，{to}没有听过这件事，问话里不能先提到它；\n" if row.get(CUE) else f"- 答完停一停，{who}才说出第二件：{row['then']}，也说得短；\n"
+        ) + f"- {to}追问：{row['then_asks']}；{who}答：{row['then_answer']}，刚说过的不再说一遍。两件不要一口气说完；\n"
+    )
     return (
         f"这一场里{who}把一直瞒着的一件事头一回说给了{to}：{row['what']}。这是读者等了很久的一下，给它留够地方。\n"
         f"- {who}说得短，说完停住，不接着讲道理；\n"
@@ -279,9 +342,11 @@ def own_part(plan: dict[str, Any], names: list[str]) -> list[str]:
         if not isinstance(row, dict) or not row.get("asks"):
             continue
         if any(name and name in str(row.get("who", "")) for name in names):
-            second = f"；然后你才说出第二件：{row['then']}；再追问，你答：{row['then_answer']}" if row.get("then") else ""
+            pressed = f"；答完先停住，等对方再逼一句（{row[CUE]}），你" if row.get(CUE) else "；然后你"
+            second = f"{pressed}才说出第二件：{row['then']}；再追问，你答：{row['then_answer']}" if row.get("then") else ""
             lines.append(f"把一直瞒着的事说给{row['to']}：{row['what']}，只说一两句；对方追问，你答：{row['answer']}{second}")
         elif any(name and name in str(row.get("to", "")) for name in names):
-            second = f"；他又说出第二件：{row['then']}，你追问：{row['then_asks']}" if row.get("then") else ""
+            pressed = f"；听他答完，你拿自己担着的事逼回去：{row[CUE]}" if row.get(CUE) else ""
+            second = f"{pressed}；他这才说出第二件，你先前不知道：{row['then']}，你追问：{row['then_asks']}" if row.get("then") else ""
             lines.append(f"头一回听{row['who']}说：{row['what']}。你头一个念头：{row['takes']}；你追问：{row['asks']}{second}")
     return lines

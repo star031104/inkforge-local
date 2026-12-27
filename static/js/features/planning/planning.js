@@ -297,7 +297,7 @@ function planThingsBox(p){
 /* Read-only: what somebody says for the first time, and how the one who hears it takes it up. */
 function planConfidedBox(p){
   const rows=asArray(p.confided).filter(r=>r?.asks);
-  return rows.length?`<details class="entry-card"><summary><b>头一回说破</b> · 第 ${rows.map(r=>+r.scene).join("、")} 场，听的人先接住再谈别的</summary>${rows.map(r=>`<p><b>${escapeHtml(r.who||"")}说给${escapeHtml(r.to||"")}</b>：${escapeHtml(r.what||"")}<br>头一个念头：${escapeHtml(r.takes||"")}<br>追问：${escapeHtml(r.asks||"")}<br>回答：${escapeHtml(r.answer||"")}${r.then?`<br>跟着说出第二件：${escapeHtml(r.then)}<br>追问：${escapeHtml(r.then_asks||"")}<br>回答：${escapeHtml(r.then_answer||"")}`:""}<br><span class="muted">从这以后：${escapeHtml(r.after||"")}</span></p>`).join("")}</details>`:"";
+  return rows.length?`<details class="entry-card"><summary><b>头一回说破</b> · 第 ${rows.map(r=>+r.scene).join("、")} 场，听的人先接住再谈别的</summary>${rows.map(r=>`<p><b>${escapeHtml(r.who||"")}说给${escapeHtml(r.to||"")}</b>：${escapeHtml(r.what||"")}<br>头一个念头：${escapeHtml(r.takes||"")}<br>追问：${escapeHtml(r.asks||"")}<br>回答：${escapeHtml(r.answer||"")}${r.then?`${r.cue?`<br>再逼一句：${escapeHtml(r.cue)}`:""}<br>跟着说出第二件：${escapeHtml(r.then)}<br>追问：${escapeHtml(r.then_asks||"")}<br>回答：${escapeHtml(r.then_answer||"")}`:""}<br><span class="muted">从这以后：${escapeHtml(r.after||"")}</span></p>`).join("")}</details>`:"";
 }
 /* Read-only: how the two sides of a contested scene come back at each other, as the writer is given it. */
 function planRoundsBox(p){

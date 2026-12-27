@@ -1,4 +1,4 @@
-"""Slips a program can prove: a wrong office, a wrong sum of clock times, frost in June.
+"""Slips a program can prove: a wrong office, a wrong sum of clock times, frost in June, a question before there is cause for it.
 
 A 通判 who is called 主事 from chapter seventeen on, or a tide that comes 差一个
 时辰 when the two times named are two and a half apart, reads as forgetting.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.story.asked_too_soon import asked_too_soon
 from app.story.clock import clock_shifts, clock_slips, shift_slips
 from app.story.day_count import day_slips
 from app.story.matters import chapter_day
@@ -170,6 +171,17 @@ def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[di
             "source": SLIPS,
         }
         for item in season_slips(project, draft, today)[:3]
+    ]
+    chapters = project.get("chapters") or []
+    issues += [
+        {
+            "severity": "medium", "category": "问早了",
+            "message": f"{item['to']}问“{item['question']}”的时候，{item['who']}还没有说过这件事（{item['thing']}），后面才说出来",
+            "suggestion": f"把{item['who']}说出这件事的几句挪到{item['to']}问以前；问过以后，{item['who']}只答{item['to']}问的那一处，不从头再说一遍。",
+            "evidence": [item["question"], item["telling"]], "authority_evidence": f"计划里{item['who']}先说出这件事，{item['to']}听了才问",
+            "source": SLIPS,
+        }
+        for item in asked_too_soon(chapters[index].get("plan") if index < len(chapters) else {}, draft)
     ]
     return issues
 
