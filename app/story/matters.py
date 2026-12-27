@@ -87,7 +87,7 @@ def _due(raw: dict[str, Any], today: str) -> str:
 
 
 def matter_states(memory: dict[str, Any], before_number: int = 0) -> dict[str, dict[str, Any]]:
-    """The latest entry of every matter from chapters before ``before_number``."""
+    """The latest entry of every matter from chapters before ``before_number``; ``due_chapter`` is where its present day was named."""
     states: dict[str, dict[str, Any]] = {}
     entries = sorted(
         (item for item in memory.get("matters", []) if isinstance(item, dict) and item.get("code")),
@@ -98,6 +98,8 @@ def matter_states(memory: dict[str, Any], before_number: int = 0) -> dict[str, d
             continue
         earlier = states.get(item["code"], {})
         kept = {key: item.get(key) or earlier.get(key, "") for key in ("what", "who", "to", "due", "set_chapter", "set_date")}
+        same_day = kept["due"] == earlier.get("due", "") or days_between(kept["due"], earlier.get("due")) == 0
+        kept["due_chapter"] = earlier["due_chapter"] if earlier and same_day else int(item.get("chapter_number", 0) or 0)
         states[item["code"]] = {**earlier, **item, **kept}
     return states
 
@@ -183,14 +185,19 @@ def apply_matter_updates(
     return warnings
 
 
-def _untold(seen: str, due: str) -> bool:
+def _untold(item: dict[str, Any]) -> bool:
     """Whether the page left an open matter before its day was over.
 
     “今日抄齐，戌时我来收”: the chapter closed on that line, the next began five
-    days later, and nobody ever learned what happened at 戌时.
+    days later, and nobody ever learned what happened at 戌时.  A day an earlier
+    chapter had named, and a later one took up when it came, has been told: what
+    is owed every month stays open after it, and a reckoning that filled one
+    chapter was asked for once more in the next, and read there for the third time.
     """
-    left = days_between(seen, due)
-    return left is not None and left >= 0
+    left = days_between(item.get("date"), item.get("due"))
+    if left is None or left < 0:
+        return False
+    return left > 0 or int(item.get("chapter_number", 0) or 0) == int(item.get("due_chapter", 0) or 0)
 
 
 def _day_of(item: dict[str, Any], today: str) -> tuple[int, int]:
@@ -223,8 +230,9 @@ def _stretch_text(item: dict[str, Any], today: str) -> str:
     return text + f"（从定下的第二天数起；定下那天要是也做过一回，连它数今天是第 {day + 1} 回，两种数法不要混在一句里）"
 
 
-def _due_text(due: str, today: str, seen: str = "") -> str:
-    """``seen`` is the day the matter was last on the page: a day nobody has written to its end needs a word."""
+def _due_text(item: dict[str, Any], today: str) -> str:
+    """How far off its day is; a day nobody has written to its end needs a word."""
+    due = str(item.get("due", "") or "")
     gap = days_between(today, due) if due else None
     if not due:
         return ""
@@ -232,8 +240,9 @@ def _due_text(due: str, today: str, seen: str = "") -> str:
         return f"{due}到期"
     if gap >= 0:
         return f"{due}到期，{distance_label(gap)}"
-    unwritten = _untold(seen, due)
-    return f"{due}到期，已经过期 {-gap} 天" + ("；那天的结果正文还没有交代，本章要带一句：办成了、宽限了，还是误了" if unwritten else "")
+    return f"{due}到期，已经过期 {-gap} 天" + (
+        "；那天的结果正文还没有交代，本章要带一句：办成了、宽限了，还是误了" if _untold(item) else ""
+    )
 
 
 def _has_an_end(item: dict[str, Any]) -> bool:
@@ -302,7 +311,7 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
         if gap is not None and gap < 0:
             # Two things one man owes another on one day have one outcome.
             between = (due, str(item.get("who", "") or ""), str(item.get("to", "") or ""))
-            if _untold(seen, due) and not tired(what, due) and between not in told:
+            if _untold(item) and not tired(what, due) and between not in told:
                 told.add(between)
                 lines.append(f"{what}：{due}已经过了，那天的结果还没有交代，写明是办成了、宽限了，还是误了")
         elif (
@@ -327,7 +336,7 @@ def matter_line(item: dict[str, Any], today: str) -> str:
     who, to = (str(item.get(key) or "").removesuffix(ending) for key, ending in (("who", "来办"), ("to", "在等")))
     people = "，".join(part for part in (f"{who}来办" if who else "", f"{to}在等" if to and to != who else "") if part)
     parts = [f"{item.get('what')}（{where}{'；' + people if people else ''}）"]
-    if due := _due_text(str(item.get("due", "") or ""), today, str(item.get("date", "") or "")):
+    if due := _due_text(item, today):
         parts.append("，".join(part for part in (due, _stretch_text(item, today)) if part))
     if item.get("progress"):
         parts.append(f"到第{item.get('chapter_number')}章：{item['progress']}")

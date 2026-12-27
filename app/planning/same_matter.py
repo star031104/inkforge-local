@@ -15,16 +15,17 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.planning.scenes import PASSING
 from app.planning.validation import _chinese_bigrams, character_name_bigrams
+from app.planning.whole_route import route_lines
 
 NEAR = 3
 # So many rare pairs two texts share, and so much of the shorter one, when they tell one matter: a scene and a clause of
 # a later event; two scenes; two clauses.
 SPENT, SPENT_SHARE = 8, 0.28
-PLAYED, PLAYED_SHARE = 14, 0.22
+PLAYED, PLAYED_SHARE = 14, 0.18
 TWICE, TWICE_SHARE = 7, 0.25
 # What one chapter in three of a volume, or one in five of the book, speaks of is their daily work and tells nothing about two of them.
 USUAL_IN, IN_VOLUME, IN_BOOK = 3, 3, 5
@@ -32,6 +33,15 @@ MOST_DOUBTS, SHOWN = 4, 70
 PLAYED_IN = ("want", "obstacle", "choice", "outcome", "tells")
 PLANNED_IN = ("goal", "conflict", "turning_point", "ending_hook")
 _CLAUSE = re.compile(r"[^。；！？\n]+")
+
+
+class Played(NamedTuple):
+    """A clause of what chapter ``chapter`` is planned to be, the line of a finished scene that has it already, and how that scene ended."""
+
+    chapter: int
+    planned: str
+    said: str
+    outcome: str
 
 
 def _usual(texts: Iterable[str], names: set[str], one_in: int = IN_VOLUME) -> set[str]:
@@ -60,9 +70,13 @@ def _clauses(text: Any, usual: set[str]) -> Iterator[tuple[str, set[str]]]:
             yield found[0].strip(), words
 
 
+def _events(volume: dict[str, Any]) -> dict[int, str]:
+    return {int(item["number"]): str(item.get("event", "") or "") for item in volume.get("beats") or []}
+
+
 def spent_early(project: dict[str, Any], volume: dict[str, Any], number: int, scenes: list[dict[str, Any]]) -> list[str]:
     """The scenes of chapter ``number`` that play what a chapter behind it is there for, each with the words of both."""
-    events = {int(item["number"]): str(item.get("event", "") or "") for item in volume.get("beats") or []}
+    events = _events(volume)
     usual = _usual(events.values(), character_name_bigrams(project)) | _chinese_bigrams(events.get(number, ""))
     found = []
     for place, scene in enumerate(scenes, start=1):
@@ -74,6 +88,26 @@ def spent_early(project: dict[str, Any], volume: dict[str, Any], number: int, sc
         ), default=None)
         if best:
             found.append(f"第{place}场（结果是“{str(scene.get('outcome', ''))[:SHOWN]}”）和第{-best[1]}章要写的“{best[2]}”是同一件事")
+    return found
+
+
+def played_in_routes(project: dict[str, Any], volume: dict[str, Any], index: int, numbers: Iterable[int]) -> list[Played]:
+    """What the chapters ``numbers`` are still to tell though a scene of chapter ``index + 1``, written now, has told it; one for each."""
+    events, scenes = _events(volume), _scenes(project["chapters"][index])
+    usual = _usual(events.values(), character_name_bigrams(project)) | _chinese_bigrams(events.get(index + 1, ""))
+    found = []
+    for number in numbers:
+        route = project["chapters"][number - 1].get("route")
+        lines = [events.get(number, ""), *(text for _key, _label, text in route_lines(route if isinstance(route, dict) else {}))]
+        best = max((
+            (len(words & said) / len(words), clause, scene) for line in lines for clause, words in _clauses(line, usual)
+            for scene, said in ((scene, _chinese_bigrams(_staged(scene))) for scene in scenes)
+            if len(words & said) >= max(SPENT, SPENT_SHARE * len(words))
+        ), key=lambda row: row[0], default=None)
+        if best:
+            _share, clause, scene = best
+            told = max((str(scene.get(key, "") or "") for key in PLAYED_IN), key=lambda text: len(_chinese_bigrams(text) & _chinese_bigrams(clause)))
+            found.append(Played(number, clause, told, str(scene.get("outcome", "") or "")))
     return found
 
 

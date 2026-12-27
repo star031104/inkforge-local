@@ -64,7 +64,7 @@ from app.planning.plan_facts import check_plan_facts
 from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
 from app.planning.price import render_owed
-from app.planning.reader_tasks import first_seen, first_told, known_before
+from app.planning.reader_tasks import first_seen, first_told, known_before, recall_told_by, still_told
 from app.planning.route_validation import volume_beat
 from app.planning.same_matter import spent_early
 from app.planning.scenes import normalize_scenes, scene_beat
@@ -365,6 +365,7 @@ def build_planning_handlers(
                     project, index + 1, str(route_value("ending_hook", result.get("ending_hook", "")))
                 )["reasons"],
             }
+            plan["told_by"] = recall_told_by(project, plan, result.get("recall_words"))
             plan["past"] = past_task(project, index, plan)
             plan["explain"] = first_told(
                 project, index, json.dumps({key: plan[key] for key in (*CORE_KEYS, "opening_beat", "scenes")}, ensure_ascii=False),
@@ -380,6 +381,7 @@ def build_planning_handlers(
                     project, index, plan, structured_completion, later_events(volume or {}, index + 1),
                     spent_early(project, volume or {}, index + 1, plan["scenes"]),
                 )
+                plan["told_by"] = still_told(plan)
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
             fixed = json.dumps(project.get("planning", {}).get("fixed_dates", []), ensure_ascii=False)

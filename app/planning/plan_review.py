@@ -27,7 +27,7 @@ from app.llm.structured_output import PLAN
 from app.planning.conflicts import bare_line
 from app.planning.model import find_planning_for_chapter
 from app.planning.price import price_findings
-from app.planning.reader_tasks import unplaced
+from app.planning.reader_tasks import FEWEST_QUOTED, THERE, unplaced
 from app.planning.route_validation import volume_beat
 from app.planning.same_matter import played_before
 from app.planning.scenes import MAIN, MAX_SCENES, PASSING, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
@@ -55,8 +55,7 @@ CHAPTER_LINES = (("opening_beat", "开场"), ("key_choice", "关键选择"), ("e
 SIZES = (MAIN, "普通", PASSING)
 EMPTY, NOTHING = "（空）", ("无", "没有", "（空）", "空")
 LONGEST_LINE, FEWEST_CHARS = 160, 2
-# Words quoted from the plan have to stand there; what a scene told its reader before stays when it is to tell one thing more.
-THERE, FEWEST_QUOTED = 0.9, 6
+# What a scene told its reader before stays when it is to tell one thing more.
 KEEPS_LESSON = 0.6
 # Something is told where somebody wants, does or finds out something, not where the scene is or who begins it.
 TOLD_IN = {"want", "obstacle", "choice", "outcome", "tells"}
@@ -99,7 +98,7 @@ REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计�
 说同一件事讲了两遍的，只在最要紧的一场里讲全，那一场不动；另一场的 tells 去掉这件事，换成他当场的一个动作，让读者自己接上，没有别的要讲就写“无”。
 说“没有来由”的，补那一场的 by：写一样他在那个地方看得见、听得见、摸得着的东西，它一变他就知道；或者写谁当场告诉他。只写“量过”“算过”“一看便知”不算。结果里有几时几刻的，两样都写：凭什么知道那件事来了，身边哪一样东西报得出是几刻；报不出，就把结果里的时刻改成他说得出的早晚。
 说“没有下文”的，看讲定的那个情况在后面哪一场里来了：在那一场的 outcome 里接上半句，写谁照着做了，或者谁、为了什么放过了。要到这一章以后才会来的，不用改。
-说“重演”的，读者刚在前面读过：这一场改成从那时的结果往下走一步，多知道一样、换了条件、换了人、这一回成了或者断了；没有下一步可走，就把它的 size 写成“过场”，只用一句带出结果，把“重头戏”给别的场。
+说“重演”的，读者刚在前面读过：这一场改成从那时的结果往下走一步，多知道一样、换了条件、换了人、这一回成了或者断了；没有下一步可走，就把它的 size 写成“过场”，outcome 缩成半句，只说它如今怎么样，把“重头戏”给别的场。只是用着同样的东西、办的是另一件事，不用改。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
 场次太多的，把能并的并进别的场：要紧的内容写进留下来的那一场，并掉的场次编号写进 drop，实在装不下的写进 may_defer。伏笔太多的，在 thread_actions 里照抄留下的两条。
 改过的每一场仍然要有人想要一样东西、有人挡着、有人选择、有新的结果；相邻两场的选择和结果不能一样；关键选择要让人物放弃或承担一样具体的东西。starts 写这一场谁先动手，写名字；cost 写他为这个结果付出了什么、被谁拿住了什么；size 写“重头戏”“普通”或“过场”，重头戏一章只有一场。每一场的日子不改。
@@ -358,7 +357,7 @@ async def improve_plan(
     if not scenes and len(first := normalize_scenes(result.get("scenes"))) >= 2:
         scenes, base["scenes"], base["scene_beats"] = first, first, list(map(scene_beat, first))
     if told := _covered(scenes, findings, result.get("answers")):
-        base["told_by"] = told
+        base["told_by"] = {**(plan.get("told_by") or {}), **told}
     if len(known := plan.get("thread_actions") or []) > MAX_THREAD_ACTIONS:
         # It may drop thread work, not invent new work.
         named = result.get("thread_actions") if isinstance(result.get("thread_actions"), list) else []

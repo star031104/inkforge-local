@@ -25,6 +25,9 @@ chapters (default 3, as in novel-studio's sealed 3-chapter window):
   themselves before him (``whole_route``): a note may have dropped the half
   sentence that lets the old route stand, and where the route does give way
   all of its lines go along, those the chapter must keep included;
+* before all this, what the chapter just written has played already is taken
+  out of the routes behind it (``played_out``): the page never forbids playing
+  it again, so nobody who looks for what no longer stands would find it;
 * every change is returned as a field-level diff for the task event log.
 """
 from __future__ import annotations
@@ -37,9 +40,10 @@ from typing import Any
 
 from app.llm.structured_output import PLAN
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.played_out import routes_without_what_was_played
 from app.planning.route_validation import breaks_author_limit, route_issues, volume_beat
 from app.planning.validation import _chinese_bigrams
-from app.planning.whole_route import FIELD_NAMES, line_at, put_line, settle_whole_routes
+from app.planning.whole_route import EVENT, FIELD_NAMES, line_at, put_line, settle_whole_routes
 from app.story.authority_text import render_events
 from app.story.calendar import countdown_lines
 from app.story.cast import cast_names
@@ -231,8 +235,15 @@ async def rolling_replan(
     report["targets"] = [number + 1 for number in targets]
     if not targets:
         return project, report
+    volume = _volume_for(project, project["chapters"][targets[0]])
+    if volume is not None:
+        played, report["kept"], failed = await routes_without_what_was_played(
+            project, index, targets, volume, settings=settings, completion=completion,
+        )
+        report["warnings"] += [failed] if failed else []
+        project = _apply_checked(project, index, played, report)
+        volume = _volume_for(project, project["chapters"][targets[0]])
     chapters = project["chapters"]
-    volume = _volume_for(project, chapters[targets[0]])
     rows = [
         (f"{number + 1}.{key}", f"第{number + 1}章{FIELD_NAMES[key]}", text)
         for number in targets for key in ADJUSTABLE_FIELDS if (text := str(chapters[number]["route"].get(key, "") or "").strip())
@@ -290,28 +301,33 @@ async def rolling_replan(
             proposals.append(proposal)
         proposal["reason"] = proposal["reason"] or f"正文：{item['fact'][:SHOWN_FACT]}"
         proposal["fields"][key] = {"before": item["before"], "after": item["after"], "fact": item["fact"]}
-    proposals, report["kept"], failed = await settle_whole_routes(
+    proposals, kept, failed = await settle_whole_routes(
         project, index, proposals, beats, settings=settings, completion=completion,
     )
+    report["kept"] += kept
     if failed:
         report["warnings"].append(failed)
+    return _apply_checked(project, index, proposals, report), report
+
+
+def _apply_checked(project: dict[str, Any], index: int, proposals: list[dict[str, Any]], report: dict[str, Any]) -> dict[str, Any]:
+    """The project with every proposal that brings no new fault into a route; what was done is entered in ``report``."""
     if not proposals:
-        return project, report
-    updated, applied = project, []
-    faults = _route_faults(project, volume)
+        return project
+    chapter = project["chapters"][int(proposals[0]["chapter"]) - 1]
+    updated, faults = project, _route_faults(project, _volume_for(project, chapter))
     for proposal in proposals:
         tried, taken = apply_replan_changes(updated, [proposal], index)
         if not taken:
             continue
-        tried_faults = _route_faults(tried, _volume_for(tried, chapters[targets[0]]))
+        tried_faults = _route_faults(tried, _volume_for(tried, chapter))
         if fault := _new_fault(faults, tried_faults):
             report["reverted"] = True
             report["warnings"].append(f"第{proposal['chapter']}章的路线调整没有通过校验，已保留原路线：{fault}")
             continue
         updated, faults = tried, tried_faults
-        applied += taken
-    report["changes"] = applied
-    return updated, report
+        report["changes"] += taken
+    return updated
 
 
 def _route_faults(project: dict[str, Any], volume: dict[str, Any] | None) -> list[str] | None:
@@ -357,6 +373,12 @@ def apply_replan_changes(
             continue
         diff = {}
         for key, values in (change.get("fields") or {}).items():
+            if key == EVENT:
+                beat = volume_beat(_volume_for(updated, chapter) or {}, number)
+                if beat and str(beat.get(EVENT, "") or "").strip() == str(values.get("before", "") or "").strip():
+                    beat[EVENT] = values["after"]
+                    diff[key] = values
+                continue
             now = line_at(route, key)
             if now is None or now != str(values.get("before", "") or "").strip():
                 continue  # no such line, or changed by someone else meanwhile

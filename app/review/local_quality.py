@@ -113,6 +113,34 @@ def _claim_supported_by_context(claim: str, context: str) -> bool:
 
 TOLD_TWICE = 0.86
 TOLD_AGAIN = "同一句写了两遍"
+# A thought that comes back in narration: so many pairs of characters in common, so much of the shorter
+# sentence, so far apart.  Two sentences next to each other go on with one thing.
+SAME_THOUGHT, THOUGHT_SHARE, APART = 10, 0.42, 120
+_IN_QUOTES = re.compile(r"[“”「」『』\"]")
+
+
+def _long_sentences(draft: str) -> list[tuple[str, dict[str, Any]]]:
+    parts = re.finditer(r"[^\s。！？!?][^。！？!?\n]*[。！？!?]?[”’」』]?", draft)
+    rows = [(normalize(part[0]), {"quote": part[0].strip(), "start": part.start()}) for part in parts]
+    return [row for row in rows if len(row[0]) >= 12]
+
+
+def thought_twice(draft: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Narration of one chapter that has the same thought in two places, in words of its own each time.
+
+    他测潮测了十四年，一天的数要一格一格排满才肯落笔: one scene had been asked to
+    remind the reader, the next had it in its plan as well.  What people say to
+    each other after somebody has thought it is no repetition.
+    """
+    rows = [(_char_bigrams(text), place) for text, place in _long_sentences(draft) if not _IN_QUOTES.search(place["quote"])]
+    found = []
+    for number, (left, first) in enumerate(rows):
+        for right, second in rows[number + 1:]:
+            shared = len(left & right)
+            if shared >= max(SAME_THOUGHT, THOUGHT_SHARE * min(len(left), len(right))) and second["start"] - first["start"] >= APART:
+                found.append((first, second))
+                break
+    return found
 
 
 def told_twice(draft: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -121,9 +149,7 @@ def told_twice(draft: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     A correction that leaves the old line next to the new one, or a sum done
     twice, reads as a misprint.  Short lines may come back on purpose.
     """
-    parts = re.finditer(r"[^\s。！？!?][^。！？!?\n]*[。！？!?]?[”’」』]?", draft)
-    rows = [(normalize(part[0]), {"quote": part[0].strip(), "start": part.start()}) for part in parts]
-    rows = [row for row in rows if len(row[0]) >= 12]
+    rows = _long_sentences(draft)
     found = []
     for number, (left, first) in enumerate(rows):
         for right, second in rows[number + 1:]:
@@ -229,13 +255,25 @@ def local_quality_check(
         )
 
     if not {item["category"] for item in issues} & {"重复段落", "短句循环"}:
-        for first, second in told_twice(draft)[:3]:
+        literal = told_twice(draft)[:3]
+        for first, second in literal:
             issues.append(
                 {
                     "severity": "medium",
                     "category": TOLD_AGAIN,
                     "message": f"本章里这句话写了两遍：{first['quote'][:60]}",
                     "suggestion": "留下更合适的一处，另一处删掉。",
+                    "evidence": [first, second],
+                }
+            )
+        known = {first["start"] for first, _second in literal}
+        for first, second in [pair for pair in thought_twice(draft) if pair[0]["start"] not in known][:2]:
+            issues.append(
+                {
+                    "severity": "low",
+                    "category": TOLD_AGAIN,
+                    "message": f"本章里同一个意思说了两遍：前面“{first['quote'][:60]}”，后面又说“{second['quote'][:60]}”",
+                    "suggestion": "留下和眼前这件事贴得最紧的一处；另一处删掉，或者只留它自己才有的那半句。有意让它回来、回来时已经不一样的，不动。",
                     "evidence": [first, second],
                 }
             )

@@ -25,6 +25,7 @@ from app.story.anchors import lead_past, reader_anchors, touches
 from app.story.calendar import days_between, find_dates, parse_story_dates
 from app.story.cast import cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
+from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
 from app.story.matters import chapter_day
 
@@ -36,6 +37,8 @@ TOLD = 0.2
 KNOWN = 0.5
 # A scene's plan speaks of something when it has this share of it.
 SPOKEN_OF = 0.3
+# Words quoted from the plan: so much of them has to stand there, and so many characters say something.
+THERE, FEWEST_QUOTED = 0.9, 6
 FEWEST_PAIRS = 4
 # What a scene has to make clear besides its own business needs lines of its own.
 ROOM_PER_TASK, MOST_ROOM = 0.25, 2.2
@@ -270,16 +273,43 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
     for line in plan.get("owed") or []:
         what, _colon, asked = str(line).partition("：")
         tasks.append(_chore(str(line), what, asked))
-    recall = str(plan.get("recall", "") or "")
-    for anchor in reader_anchors(project, set(names)) if recall else []:
-        if recall.startswith(anchor["text"]):
-            tasks.append(_named(
-                f"{anchor['text']}（一个动作、一样东西或一句话带到）",
-                lambda text, words=anchor["words"]: any(word in text for word in words),
-            ))
-            break
+    if anchor := _recalled(project, plan):
+        tasks.append(_named(recall_line(anchor["text"]), lambda text, words=anchor["words"]: any(word in text for word in words)))
     quotes = plan.get("told_by") if isinstance(plan.get("told_by"), dict) else {}
     return [_reworded(task, quotes[task.text], longest_first) if quotes.get(task.text) else task for task in tasks]
+
+
+def recall_line(text: str) -> str:
+    return f"{text}（一个动作、一样东西或一句话带到）"
+
+
+def _recalled(project: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any] | None:
+    """What the reader of this chapter is to be reminded of, with the words that show it on a page."""
+    recall = str(plan.get("recall", "") or "")
+    return next((anchor for anchor in reader_anchors(project, set(cast_names(project))) if recall.startswith(anchor["text"])), None) if recall else None
+
+
+def recall_told_by(project: dict[str, Any], plan: dict[str, Any], words: Any) -> dict[str, str]:
+    """``{the reminder: the planner's words for it}``, when they really stand in one of his scenes.
+
+    跟当年在水位站把一天读数排满才肯签字一个样 was his fourteen years at the tide
+    station, and shared no word with them.  So the plan was asked for them once
+    more, the first scene was told that nobody had spoken of them yet, and the
+    chapter said the same thing twice.
+    """
+    anchor = _recalled(project, plan)
+    if not anchor:
+        return {}
+    staged = "\n".join(map(scene_beat, normalize_scenes(plan.get("scenes"))))
+    quote = verify_quote(staged, str(words or "").strip(), THERE)
+    return {recall_line(anchor["text"]): quote["quote"]} if quote["verified"] and len(quote["quote"]) >= FEWEST_QUOTED else {}
+
+
+def still_told(plan: dict[str, Any]) -> dict[str, str]:
+    """``told_by`` without the words a later correction has taken out of the plan."""
+    told = plan.get("told_by") if isinstance(plan.get("told_by"), dict) else {}
+    staged = "\n".join(map(scene_beat, normalize_scenes(plan.get("scenes"))))
+    return {task: words for task, words in told.items() if verify_quote(staged, words, THERE)["verified"]}
 
 
 def _scene_of(task: ReaderTask, scenes: list[dict[str, str]]) -> int:

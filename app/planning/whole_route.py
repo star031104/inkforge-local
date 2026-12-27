@@ -29,6 +29,8 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 FIELD_NAMES = {"goal": "目标", "conflict": "阻力", "turning_point": "转折", "ending_hook": "章末"}
 KEEP = "must_keep"
+# The line of the beat a route stands on; it is no part of the route itself.
+EVENT = "event"
 # A line that goes along with a change still says most of what it said.
 KEEPS_LINE = 0.5
 MOST_LINES = 9
@@ -59,7 +61,7 @@ def route_lines(route: dict[str, Any]) -> list[tuple[str, str, str]]:
 
 def line_name(key: str) -> str:
     name, _, number = key.partition(".")
-    return FIELD_NAMES.get(name) or f"必须写到{number}"
+    return "事件" if name == EVENT else FIELD_NAMES.get(name) or f"必须写到{number}"
 
 
 def line_at(route: dict[str, Any], key: str) -> str | None:

@@ -85,6 +85,7 @@ CHAPTER_PLAN_SCHEMA = {
         "hard_facts": _STRINGS,
         "knowledge_limits": _STRINGS,
         "may_defer": _STRINGS,
+        "recall_words": _STRING,
         # Optional: only debate / court-council chapters fill it.
         "debate": {
             "type": "object",
