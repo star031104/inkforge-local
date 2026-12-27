@@ -1,0 +1,143 @@
+"""One matter is told in one chapter: not a little too early, and not once more."""
+from __future__ import annotations
+
+import asyncio
+
+from app.planning.beats import later_events, reserved_notes
+from app.planning.doubts import program_doubts, route_rows
+from app.planning.plan_facts import check_plan_facts
+from app.planning.plan_review import PLAYED, improve_plan, review_plan
+from app.planning.same_matter import played_before, spent_early, told_twice
+from app.planning.scenes import PASSING, normalize_scenes
+from app.planning.validation import character_name_bigrams
+from tests.test_plan_facts_and_second_look import _plan, _project
+
+COUNTED = "掌柜当面点那六册抄本：四册是练手的旧账，不抵钱，两册新抄，还缺三册"
+LATER = f"宋九押着船从上游回来，在码头上碰见巡丁，说清楚货单才放行，天黑以前赶回铺里。{COUNTED}；掌柜不催，叫他补齐再来。"
+EVENTS = {
+    1: "宋九头一天到铺里帮工。", 5: "宋九求陈书手让大家先别下河，自己留下来等水。", 6: LATER,
+    7: "陈书手拿出那封信，宋九认出是自己从前的字。", 8: "大水来的那天，铺里的人都上了坡。", 9: "宋九把信烧了。",
+}
+COUNTING = {
+    "when": "上午", "place": "铺里", "want": "把抄本交出去抵这个月的钱", "obstacle": "掌柜只认新抄的册子，练手的旧账不抵钱",
+    "choice": "宋九把六册抄本都摊开，认下四册是练手的旧账", "outcome": "掌柜收下两册新抄，点出还缺三册，叫他补齐", "size": "普通",
+}
+WAITING = {"when": "午后", "place": "河边", "want": "劝大家别下河", "obstacle": "陈书手不信", "choice": "宋九自己留下来等", "outcome": "水漫过石阶，谁也没有下去"}
+
+
+def _volume() -> dict:
+    return {"id": "v", "chapter_start": 1, "chapter_end": 9, "beats": [
+        {"number": number, "date": "", "event": event, "covers": [], "duties": []} for number, event in EVENTS.items()
+    ]}
+
+
+# -- what the later chapters keep ---------------------------------------------
+
+def test_the_next_chapters_are_shown_with_all_that_happens_in_them():
+    shown = later_events(_volume(), 5)
+    assert shown[0] == f"第6章（日期未定）：{LATER}", "what chapter 6 is there for stands behind its first sixty characters"
+    assert len(LATER) > 60 and [line[:3] for line in shown] == ["第6章", "第7章", "第8章", "第9章"]
+    far = later_events({"beats": [{"number": number, "date": "", "event": "很" * 100} for number in range(2, 8)]}, 1)
+    assert [line.count("很") for line in far] == [100, 100, 100, 60, 60, 60]
+
+
+def test_the_writer_is_told_the_part_he_might_spend():
+    project = _project()
+    stage = "宋九把六册抄本摊开，掌柜点过：四册练手的旧账不抵钱，两册新抄，还缺三册。他说清楚货单，在码头上碰见巡丁。"
+    volume = _volume()
+    assert reserved_notes(project, volume, 5, stage) == [COUNTED]
+
+
+# -- a scene that belongs to a later chapter ----------------------------------
+
+def test_a_scene_that_plays_a_later_event_is_named_with_both_sides():
+    project = _project()
+    found = spent_early(project, _volume(), 5, normalize_scenes([COUNTING, WAITING]))
+    assert found == [f"第1场（结果是“{COUNTING['outcome']}”）和第6章要写的“{COUNTED}”是同一件事"]
+    assert spent_early(project, _volume(), 6, normalize_scenes([COUNTING])) == [], "it is this chapter's own event"
+    assert spent_early(project, _volume(), 1, normalize_scenes([COUNTING])) == [], "five chapters off it is only a likeness"
+    assert spent_early(project, {}, 5, normalize_scenes([COUNTING])) == []
+
+
+def test_the_plan_check_hears_of_it_and_may_not_prove_it_with_the_plan_itself():
+    project, sent = _project(), []
+
+    async def completion(_settings, messages, **_options):
+        sent.append(messages)
+        return {"conflicts": [
+            {"code": "scene1.outcome", "quote": "点出还缺三册", "fact": COUNTED, "rewrite": "掌柜看一眼没有抄齐，叫他过三天再来，册子没有点"},
+            {"code": "scene1.choice", "quote": "把六册抄本都摊开", "fact": "掌柜收下两册新抄，点出还缺三册", "rewrite": "宋九把抄本藏起来，认下四册是练手的旧账"},
+        ]}, []
+
+    scenes = normalize_scenes([COUNTING, WAITING])
+    plan = _plan(scenes=scenes)
+    early = spent_early(project, _volume(), 5, scenes)
+    fixed = asyncio.run(check_plan_facts(project, 4, plan, completion, later_events(_volume(), 5), early))
+    said = sent[0][1]["content"]
+    assert f"【程序看出来的（这几场写的像是后面那一章的事）】\n{early[0]}" in said and "逐场照这一条查" in sent[0][0]["content"]
+    assert fixed["scenes"][0]["outcome"] == "掌柜看一眼没有抄齐，叫他过三天再来，册子没有点"
+    assert fixed["scenes"][0]["choice"] == COUNTING["choice"], "the second fact stands nowhere but in the plan"
+    asyncio.run(check_plan_facts(project, 4, plan, completion, later_events(_volume(), 5)))
+    assert "【程序看出来的" not in sent[1][1]["content"]
+
+
+# -- a scene the reader has just read -----------------------------------------
+
+def _written() -> dict:
+    project = _project()
+    project["chapters"][3]["plan"]["scenes"] = normalize_scenes([WAITING, COUNTING])
+    return project
+
+
+AGAIN = {
+    **COUNTING, "when": "三天后", "want": "把抄本的事交代清楚，争这个月抵上钱", "obstacle": "掌柜只认新抄，练手的旧账不抵钱，今天还缺三册",
+    "choice": "宋九认下四册是练手的旧账，两册新抄", "outcome": "掌柜记下六册抄本，这个月不抵", "size": "重头戏",
+}
+
+
+def test_a_scene_just_played_is_not_played_again():
+    project = _written()
+    scenes = normalize_scenes([AGAIN, {**WAITING, "want": "弄清那封信", "obstacle": "陈书手把信锁着", "choice": "宋九直接开口要", "outcome": "陈书手把信给了他"}])
+    assert played_before(project, 4, scenes) == [(1, 4, COUNTING["outcome"])]
+    assert played_before(project, 4, [{**scenes[0], "size": PASSING}]) == [], "half a sentence may come back to it"
+    assert played_before(project, 0, scenes) == [] and played_before(_project(), 4, scenes) == []
+    found = [item["message"] for item in review_plan(project, 4, _plan(scenes=scenes), 3000) if item["kind"] == PLAYED]
+    assert found == [f"第 1 场和第 4 章的一场几乎是同一件事，那时的结果是“{COUNTING['outcome']}”，读者刚读过"]
+
+
+def test_it_becomes_a_passage_and_leaves_its_room_to_another_scene():
+    asked = []
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages)
+        return {"changes": [{"problem": 1, "code": "1.size", "rewrite": "过场"}, {"problem": 1, "code": "2.size", "rewrite": "重头戏"}]}, []
+
+    other = {**WAITING, "want": "弄清那封信", "obstacle": "陈书手把信锁着", "choice": "宋九直接开口要", "outcome": "陈书手把信给了他"}
+    better = asyncio.run(improve_plan(_written(), 4, _plan(scenes=normalize_scenes([AGAIN, other])), 3000, completion))
+    assert "说“重演”的" in asked[0][0]["content"] and "重演：第 1 场和第 4 章" in asked[0][1]["content"]
+    assert [scene["size"] for scene in better["scenes"]] == ["过场", "重头戏"]
+
+
+# -- two routes of a volume ---------------------------------------------------
+
+def _route(number: int, goal: str, conflict: str = "") -> dict:
+    return {"number": number, "title": f"第{number}章的名字", "goal": goal, "conflict": conflict}
+
+
+def test_two_routes_that_settle_one_matter_are_laid_side_by_side():
+    routes = [
+        _route(1, "宋九头一天到铺里帮工"), _route(2, "宋九求陈书手让大家别下河", "掌柜来点抄本，新抄只有两册，四册练手的旧账不抵钱，限三天补齐"),
+        _route(3, COUNTED), _route(4, "陈书手拿出那封信"), _route(9, COUNTED),
+    ]
+    names = character_name_bigrams(_project())
+    doubts = [text for text in program_doubts(route_rows(routes), {}, [], names, _project()) if "办了两遍" in text]
+    assert len(doubts) == 1 and doubts[0].startswith("第 2 章“掌柜来点抄本，新抄只有两册，四册练手的旧账不抵钱，限三天补齐”，第 3 章又写“掌柜当面点那六册抄本")
+    assert "从那个结果往下走一步" in doubts[0] and "只是把前面得来的东西、讲定的话拿来用，不用改" in doubts[0]
+
+
+def test_daily_work_and_far_chapters_are_no_doubts():
+    names = character_name_bigrams(_project())
+    daily = [(number, f"宋九天不亮就上望楼听鼓抄册子，然后回铺里{word}") for number, word in enumerate(("扫地", "搬货", "算账", "修门", "喂马", "看信"), start=1)]
+    assert told_twice(daily, names) == [], "what every chapter speaks of is no single matter"
+    assert told_twice([(1, COUNTED), (6, COUNTED)], names) == []
+    assert len(told_twice([(number, f"{COUNTED}，第{number}回") for number in (1, 2, 3)], names)) == 3

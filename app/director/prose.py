@@ -120,7 +120,7 @@ def _said_again(written: str, scene: str) -> int:
 # Half of what a proof-reader finds is a thing in the wrong hand: pressed under a page here, taken out of a sleeve there.
 HANDS_NOTE = (
     "动笔前先想清楚：这会儿谁站在哪里，谁手里拿着什么，要用的东西放在哪里。用不着的收起、放下就不写；写了就算数，下回用到时从那里拿。"
-    "写到数目、时辰，先和上文写过的对一遍、算一遍。"
+    "写到数目、时辰，先和上文写过的对一遍、算一遍。他报得出一个结果，正文里就要有告诉他的那一样：看见的、听见的，或者谁的一句话。"
 )
 
 
@@ -149,7 +149,8 @@ def scene_instruction(
         lines.append(passed)
     if number < len(scenes):
         lines.append(
-            "写到这一场的结果为止。下一场才轮到的事，这里不要让它发生，也不要让人物先说出来："
+            "写到这一场的结果为止。下一场才轮到的事，这里不要让它发生，不要让人物先说出来，也不要让他心里先知道"
+            "（他打算、推算只用眼下手里有的；合同和计划里写着的后来的结果，他还不知道）："
             f"{scene_beat(scenes[number])}"
         )
         lines.append("章末结果和结尾类型也还没轮到，不要收束全章。")

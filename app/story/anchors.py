@@ -43,6 +43,8 @@ FORMER_LIFE_AFTER = 3
 # A chapter that was asked for it and told it in words nobody can look for leaves the next ones in peace.
 PAST_AFTER = 4
 PAST_ASKED = 2
+# Before it is due the planner may use it, for a chapter in which he has to decide the very thing he once decided wrongly.
+PAST_OFFERED = 2
 PAST_BY = 2
 PAST_CHARS = 100
 # Pairs of characters two sentences in a row must share with it when none of its own words is there.
@@ -229,19 +231,32 @@ def touches(content: str, past: dict[str, Any], names: set[str]) -> bool:
     )
 
 
+def _past_open(project: dict[str, Any], index: int) -> dict[str, Any] | None:
+    """The lead's own past, unless the plot keeps it for later or a chapter just before was asked for it."""
+    past = lead_past(project)
+    if past is None or told_in(project, {"line": past["text"]}) > index + 1 or past["text"] in _asked(project, index, "past", PAST_ASKED):
+        return None
+    return past
+
+
+def _last_touched(project: dict[str, Any], index: int, past: dict[str, Any]) -> int:
+    """The last chapter before ``index + 1`` that came back to it, or 0."""
+    names = cast_names(project)
+    return max((
+        number for number, chapter in enumerate(project.get("chapters", [])[:index], start=1)
+        if touches(str(chapter.get("content", "") or ""), past, names)
+    ), default=0)
+
+
 def past_due(project: dict[str, Any], index: int) -> dict[str, Any] | None:
     """``{"text", "chapters"}`` when the lead's own past has been away too long before chapter ``index + 1``.
 
     What the plot keeps from the reader until a later chapter is never due.
     """
-    past = lead_past(project)
-    if past is None or told_in(project, {"line": past["text"]}) > index + 1 or past["text"] in _asked(project, index, "past", PAST_ASKED):
+    past = _past_open(project, index)
+    if past is None:
         return None
-    names = cast_names(project)
-    last = max((
-        number for number, chapter in enumerate(project.get("chapters", [])[:index], start=1)
-        if touches(str(chapter.get("content", "") or ""), past, names)
-    ), default=0)
+    last = _last_touched(project, index, past)
     away = index - last if last else 0
     waited = away >= PAST_AFTER if last else index >= PAST_BY
     return {"text": past["text"], "chapters": away} if waited else None
@@ -267,13 +282,29 @@ def _first_shock(project: dict[str, Any]) -> str:
     )
 
 
+def _past_offer(project: dict[str, Any], index: int) -> str:
+    """Before it is due: a word for the planner, who alone can see that today is like that day.
+
+    The man who once reported too late had to choose whether to speak too early,
+    a whole chapter was about nothing else, and he did not think of it.
+    """
+    past = _past_open(project, index)
+    last = _last_touched(project, index, past) if past else 0
+    if not last or index - last < PAST_OFFERED:
+        return ""
+    return (
+        f"上一次碰到是第 {last} 章：{past['text']}。\n本章要是有一场，他正要在很像的事上拿主意，就让那一次影响这个选择，"
+        "把这一下写进那一场的 choice，只在他自己心里；没有这样的一场就不写。"
+    )
+
+
 def past_note(project: dict[str, Any], index: int) -> str:
     """For the planner of a chapter: what to let the lead run into."""
     if index == 0 and (shock := _first_shock(project)):
         return f"{shock}。\n开头一场就写这件事，写够一整场，不要用一两句交代过去；这一场的 want 是弄清自己在哪里、成了谁。"
     due = past_due(project, index)
     if due is None:
-        return ""
+        return _past_offer(project, index)
     away = f"已经 {due['chapters']} 章没有碰到" if due["chapters"] else "正文还没有写到过"
     return (
         f"{away}：{due['text']}。\n本章挑一场，让眼前的处境和那一次有相像的地方，他因此多犹豫一下，或者反而快了一步；"

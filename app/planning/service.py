@@ -66,6 +66,7 @@ from app.planning.read_through import read_routes
 from app.planning.price import render_owed
 from app.planning.reader_tasks import first_seen, first_told, known_before
 from app.planning.route_validation import volume_beat
+from app.planning.same_matter import spent_early
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.unspoken import meeting_note, unspoken_lines
 from app.planning.written import standing, volume_text
@@ -294,7 +295,7 @@ def build_planning_handlers(
                     {"role": "user", "content": context},
                 ],
                 temperature=0.25,
-                max_tokens=2800,
+                max_tokens=3000,
                 timeout_seconds=180,
                 validate=require_schema(
                     "goal",
@@ -376,7 +377,8 @@ def build_planning_handlers(
                 plan = await improve_plan(project, index, plan, target_words, structured_completion)
             if craft_setting(project, "plan_facts", body.config):
                 plan = await check_plan_facts(
-                    project, index, plan, structured_completion, later_events(volume or {}, index + 1)
+                    project, index, plan, structured_completion, later_events(volume or {}, index + 1),
+                    spent_early(project, volume or {}, index + 1, plan["scenes"]),
                 )
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned

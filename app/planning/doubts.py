@@ -14,6 +14,7 @@ from app.planning.amounts import unearned
 from app.planning.answers import unnamed_people
 from app.planning.custody import out_of_custody
 from app.planning.reveals import HALF_SEEN, known_words, seen_too_soon
+from app.planning.same_matter import told_twice
 from app.planning.validation import _chinese_bigrams
 from app.story.calendar import find_dates
 from app.story.cast import names_of
@@ -46,6 +47,7 @@ WORN_LENGTH, WORN_LONGEST, WORN_CHAPTERS = 5, 12, 5
 # Endings this near to each other stop at the same spot when they share this part of the shorter one's words.
 ENDINGS_APART, SAME_ENDING, SAME_WORDS = 4, 0.26, 7
 _SHOWN = (".title", ".goal", ".turning_point", ".ending_hook", ".event")
+_HAPPENS = (".event", ".goal", ".conflict", ".turning_point", ".ending_hook")
 # 同日到赌坊领账页，又到旧闸帮抬民夫: a chapter has room for two such places at most.
 _ON_TO, PLACES = re.compile(r"(?:同日|同一天|当天|当日|又|再|接着|随后|然后|转身)(?:又|再)?(?:赶|跑|绕)?(?:到|去|回到|回)(?!来)[^，。；！？\n]{1,14}"), 2
 _HAN = re.compile(r"[\u3400-\u9fff]+")
@@ -261,6 +263,7 @@ def program_doubts(
     doubts += _crowded(rows)
     doubts += _firsts(chapters, names) + _handed_around(chapters, names) + _worn_out(rows, names)
     doubts += _same_endings(rows, names)
+    doubts += told_twice([(chapter_of(code), text) for code, _label, text in rows if code.endswith(_HAPPENS)], names)
     doubts += [
         f"第 {number} 章里{'、'.join(found)}，说的是不是这个人" for number, text in chapters.items()
         if project and (found := unnamed_people(project, text))

@@ -17,8 +17,9 @@ and a quote that really stands in a scene settles the matter.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
+from functools import reduce
 from typing import Any
 
 from app.llm.json_schemas import object_schema
@@ -28,10 +29,12 @@ from app.planning.model import find_planning_for_chapter
 from app.planning.price import price_findings
 from app.planning.reader_tasks import unplaced
 from app.planning.route_validation import volume_beat
+from app.planning.same_matter import played_before
 from app.planning.scenes import MAIN, MAX_SCENES, PASSING, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
 from app.planning.validation import _chinese_bigrams
 from app.story.cast import named_in, names_of
 from app.story.chapter_moves import MOVE_KINDS, about_records, move_kind, overused_means, plan_means
+from app.story.clock import clock_times
 from app.story.evidence import verify_quote
 from app.story.memory import lexical_similarity
 
@@ -45,7 +48,7 @@ SAME_TOLD = 10
 LOOKBACK = 6
 # What an answer may rewrite: the lines of a scene, all but its day, and the three that speak of the whole chapter.
 SCENE_LINES = (
-    ("place", "地点"), ("want", "想要"), ("obstacle", "受阻"), ("choice", "选择"), ("outcome", "结果"),
+    ("place", "地点"), ("want", "想要"), ("obstacle", "受阻"), ("choice", "选择"), ("outcome", "结果"), ("by", "凭什么知道"),
     ("starts", "谁先动手"), ("cost", "代价"), ("size", "轻重"), ("tells", "让读者弄明白"),
 )
 CHAPTER_LINES = (("opening_beat", "开场"), ("key_choice", "关键选择"), ("emotional_turn", "态度变化"))
@@ -57,7 +60,21 @@ THERE, FEWEST_QUOTED = 0.9, 6
 KEEPS_LESSON = 0.6
 # Something is told where somebody wants, does or finds out something, not where the scene is or who begins it.
 TOLD_IN = {"want", "obstacle", "choice", "outcome", "tells"}
-UNTOLD, TWICE, WORN = "读者不明白", "讲了两遍", "手段重复"
+UNTOLD, TWICE, WORN, GROUNDLESS, PLAYED, OPEN = "读者不明白", "讲了两遍", "手段重复", "没有来由", "重演", "没有下文"
+# Lines that may stay empty: not every scene costs somebody something, teaches the reader something or finds something out.
+MAY_BE_EMPTY = {"by", "cost", "tells"}
+# Somebody measures, counts, recognises; what comes of it has to come to him from something.
+_FINDS_OUT = re.compile(r"[测量数核算查验辨认听看][出得](?!来)|断定|认定|料定|识破|看破|坐实|对得上|对不上")
+_ARRANGED = re.compile(r"约|限|说好|定在|改到|等到")
+# 水漫过石槛 tells him that it has come, and not that it is six quarters past the hour.
+_KEEPS_TIME = re.compile(r"[漏香钟鼓梆锣更晷影刻星月表铃哨]|时辰|日头|太阳|报时")
+# 晚一刻就贴条子, 误一次就别来, 否则不抵: a word given for a case that may come.
+_GIVEN = re.compile(
+    r"(?:(?:再|要是|若是?|如果|倘若|只要|但凡)[^，。；“”]{1,14}，?(?:就|便)|[晚早误差少迟多缺错漏过][^，。；“”]{1,8}(?:就|便)|否则|不然)"
+    r"(?P<then>[^，。；“”]{2,18})"
+)
+_LATER_DAY = re.compile(r"[限等到]|往后|以后|下[次回月]|明[天日]|月底|年底")
+TAKEN_UP = 2
 
 _TEXT, _NUMBER = {"type": "string"}, {"type": "integer"}
 REVIEW_SCHEMA = object_schema(
@@ -80,6 +97,9 @@ REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计�
 - 已经写明白的，把写明白它的那半句从场次的某一行里逐字抄进 answers 的 there，这一处就不用改。
 - 只沾到一点边，少了是谁、多少、结果怎么样的，不算写明白。挑最合适的一场，改它的 tells：原来写了的留着，把这一件接在后面，数目、日子和谁在场照抄。那一场里没有地方说的，把 choice 或者 outcome 也改半句，让他的一个念头、一句话或一个动作把它带出来。
 说同一件事讲了两遍的，只在最要紧的一场里讲全，那一场不动；另一场的 tells 去掉这件事，换成他当场的一个动作，让读者自己接上，没有别的要讲就写“无”。
+说“没有来由”的，补那一场的 by：写一样他在那个地方看得见、听得见、摸得着的东西，它一变他就知道；或者写谁当场告诉他。只写“量过”“算过”“一看便知”不算。结果里有几时几刻的，两样都写：凭什么知道那件事来了，身边哪一样东西报得出是几刻；报不出，就把结果里的时刻改成他说得出的早晚。
+说“没有下文”的，看讲定的那个情况在后面哪一场里来了：在那一场的 outcome 里接上半句，写谁照着做了，或者谁、为了什么放过了。要到这一章以后才会来的，不用改。
+说“重演”的，读者刚在前面读过：这一场改成从那时的结果往下走一步，多知道一样、换了条件、换了人、这一回成了或者断了；没有下一步可走，就把它的 size 写成“过场”，只用一句带出结果，把“重头戏”给别的场。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
 场次太多的，把能并的并进别的场：要紧的内容写进留下来的那一场，并掉的场次编号写进 drop，实在装不下的写进 may_defer。伏笔太多的，在 thread_actions 里照抄留下的两条。
 改过的每一场仍然要有人想要一样东西、有人挡着、有人选择、有新的结果；相邻两场的选择和结果不能一样；关键选择要让人物放弃或承担一样具体的东西。starts 写这一场谁先动手，写名字；cost 写他为这个结果付出了什么、被谁拿住了什么；size 写“重头戏”“普通”或“过场”，重头戏一章只有一场。每一场的日子不改。
@@ -128,6 +148,28 @@ def _told_twice(scenes: list[dict[str, str]]) -> str:
     return ""
 
 
+def _groundless(scene: dict[str, str], number: int, names: Iterable[str]) -> str:
+    """What is missing where a scene finds something out, or names the hour it came, and does not say by what anybody there knows."""
+    parts, ground = re.split(r"[；。]", scene["outcome"]), scene.get("by", "")
+    seen = reduce(lambda text, name: text.replace(name, ""), names, ground)  # 钟四娘 is no clock
+    timed = [part for part in parts if any(time.exact for time, _start, _end in clock_times(part)) and not _ARRANGED.search(part)]
+    if ground and timed and not _KEEPS_TIME.search(seen):
+        return f"第 {number} 场的结果写着“{timed[0][:60]}”，{number}.by 只说得出它来了（“{ground[:40]}”），说不出是几刻"
+    found = next((part for part in parts if part in timed or _FINDS_OUT.search(part)), "") if not ground else ""
+    return f"第 {number} 场的结果是“{found[:60]}”，{number}.by 却空着：他在那个地方凭哪一样知道的，没有写" if found else ""
+
+
+def _left_open(scenes: list[dict[str, str]]) -> str:
+    """A word given in one scene for a case that a later one may bring, and no later scene speaks of it again."""
+    for number, scene in enumerate(scenes[:-1], start=1):
+        behind = _chinese_bigrams("。".join(f"{staged_text(later)}。{later.get('cost', '')}" for later in scenes[number:]))
+        for part in re.split(r"[；。]", f"{scene['outcome']}。{scene.get('cost', '')}"):
+            given = _GIVEN.search(part) if not _LATER_DAY.search(part) else None
+            if given and len(_chinese_bigrams(given["then"]) & behind) < TAKEN_UP:
+                return f"第 {number} 场讲定了“{part.strip()[:60]}”，后面哪一场也没有写那个情况来了没有、谁照着做了"
+    return ""
+
+
 def review_plan(
     project: dict[str, Any], index: int, plan: dict[str, Any], target_words: int
 ) -> list[dict[str, str]]:
@@ -163,6 +205,14 @@ def review_plan(
         add(TWICE, twice)
     for text in unplaced(project, index, plan) if scenes else []:
         add(UNTOLD, f"没有哪一场让读者弄明白这件事：{text}", task=text)
+    names = [name for person in project.get("characters", []) or [] for name in names_of(person)]
+    for number, scene in enumerate(scenes, start=1):
+        if missing := _groundless(scene, number, names):
+            add(GROUNDLESS, missing)
+    if left := _left_open(scenes):
+        add(OPEN, left)
+    for number, chapter, result in played_before(project, index, scenes):
+        add(PLAYED, f"第 {number} 场和第 {chapter} 章的一场几乎是同一件事，那时的结果是“{result[:80]}”，读者刚读过")
     for kind, message in price_findings(project, plan, scenes):
         add(kind, message)
     drifted = _drifts_to_paper(project, index, scenes)
@@ -226,7 +276,7 @@ def _edits(
                 text = f"{before.rstrip('。；')}；{text}" if text else before
         if text == before or len(text) > LONGEST_LINE or _people(project, text) - here:
             continue
-        if not text and key not in {"cost", "tells"} or text and len(text) < FEWEST_CHARS or key == "size" and text not in SIZES:
+        if not text and key not in MAY_BE_EMPTY or text and len(text) < FEWEST_CHARS or key == "size" and text not in SIZES:
             continue
         task = finding.get("task", "") if text and key in TOLD_IN else ""
         taken.append({"code": code, "label": label, "before": before, "after": text, **({"task": task} if task else {})})

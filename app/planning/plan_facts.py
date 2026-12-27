@@ -49,7 +49,7 @@ LIST_FIELDS = (
 )
 SCENE_FIELDS = (
     ("when", "时候"), ("place", "地点"), ("want", "想要"), ("obstacle", "受阻"), ("choice", "选择"), ("outcome", "结果"),
-    ("cost", "代价"), ("tells", "让读者弄明白"),
+    ("by", "凭什么知道"), ("cost", "代价"), ("tells", "让读者弄明白"),
 )
 # So many corrected lines without a person who stood in them take him out of the chapter.
 TAKEN_OUT = 3
@@ -75,10 +75,11 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 1. 东西：计划让人交出、取走、打开、归还或拿到一件东西，而事实写明它已经不在此人手里、在别的地方，或者要先做某件事才拿得到；要交出、凑齐的钱和数目，已有的加上本章得到的不够数（写明差的从谁那里来，或者改成交不齐时怎么办）。
 2. 做过的事：计划把前面已经发生的事当作头一回再安排一遍（再交一次、再发现一次、再揭穿一次、再定一次期限）。
 3. 底和设定：计划把“不能写反的底”写反了（谁早谁晚、谁对谁错、差多少、一个数字指的是什么人、哪一年的什么事），把早先一件事的数目、死伤、留下的东西当成眼下这件事的，让人物做设定写明做不到的事，或者改了设定里的身份、数字、物件的来历和含义。
-4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事；人物在这一章断定了一件事，前文和这一章都没有写他凭什么（这时 fact 抄计划里离它最近、他确实看见或拿到的那一句；改成写明他当场看见、听见、摸到的哪一样，凭的东西不够就改成起了疑心）。
+4. 知情：计划让人物用上他还不知道的事，或者忘了他已经知道的事；人物在这一章断定了一件事，前文和这一章都没有写他凭什么（这时 fact 抄计划里离它最近、他确实看见或拿到的那一句；改成写明他当场看见、听见、摸到的哪一样，凭的东西不够就改成起了疑心）。“凭什么知道”那一行写的东西，照设定和前文，他在那个地方、那个时候看不见、听不见，或者它告诉不了他那个结果，也报（这时 fact 抄设定或前文里写那个地方、那样东西、那条规矩的一句；改成他在那里看得见、听得见、又告诉得了他的一样，或者谁当场告诉他）。
 5. 时间：计划的日期、早晚、还剩几天、第几夜、活计办到哪一步，和“日子、期限和没办完的事”里程序算好的对不上，或者和上一章结束的时间接不上；两章之间已经到期的事，计划当作还没有到期，或者没有交代那天的结果；新定的期限落在后面两章之间没人写的日子；一件长短有定数的事（一支香、一趟路、一锅水），从开始到计划说它还没有完，隔得比它该有的长短还久；几场连着写的，后一场碰上的钟点和前一场接不上。本章日期以程序给的为准，不要改早也不要改晚；改了一场的钟点，跟着它走的几行一起改。
-6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌）。改成只露出一点苗头，或者换成不碰那件事的一步；这时 fact 抄那一章的安排。
+6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌，或者那一章要点的账、要算的数、要忍住不说的话，在本章已经点过、算过、忍过一回）。改成只露出一点苗头，或者换成不碰那件事的一步；在本章到了期、躲不开的，只用半句写它来了、没有成、改到哪天，要紧的过程留给那一章。这时 fact 抄那一章的安排。“程序看出来的”点了名的场次，逐场照这一条查。
 7. 两场一样：后一场查到、说破、争定的，前一场的结果里已经有了。把后一场改成承接前一场结果的下一步：人物拿着已经知道的去做一件新的事，碰上新的阻力。这时 code 写后一场的编号，fact 抄前一场的原话。
+8. 话没有下文：前一场讲定了“到时候怎样，就怎么办”，后一场里那个情况来了，计划却没有写谁照着做，也没有写为什么不照做。在后一场的结果里补上：谁照做了，或者谁、为了什么放过了。这时 code 写后一场结果的编号，fact 抄前一场讲定它的原话。
 不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到，本人把自己一直瞒着的事说出来）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；“让读者弄明白”写着的事在场的人还不知道（那是给读者看的，视角人物心里清楚就行）；事实里没有提到的事；写法可以更好。拿不准就不报。
 改写要求：
 - 只改冲突的部分，保留这一行原来要达到的目的和长短；目的已经达成过时，改成承接已有结果的下一步。
@@ -234,12 +235,14 @@ def settled_figures(result: Any, known: str) -> list[str]:
 
 
 async def check_plan_facts(
-    project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion, later: list[str] | None = None
+    project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion,
+    later: list[str] | None = None, early: list[str] | None = None,
 ) -> dict[str, Any]:
     """The plan with contradicting lines corrected; ``plan["review"]`` says what changed.
 
-    ``project`` is the chapter-local view and ``later`` what the volume keeps
-    for the chapters after this one.  Lines of a route the author locked are
+    ``project`` is the chapter-local view, ``later`` what the volume keeps for
+    the chapters after this one, and ``early`` the scenes that seem to spend
+    some of it here.  Lines of a route the author locked are
     reported and left alone.  ``plan["figures"]`` holds the numbers settled
     for this chapter before it is written.
     """
@@ -262,6 +265,8 @@ async def check_plan_facts(
         settled += "\n【钟点（程序照尺度表算的）】\n" + "\n".join(hours)
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
+    # It repeats lines of the plan, which prove nothing against the plan.
+    hint = "\n【程序看出来的（这几场写的像是后面那一章的事）】\n" + "\n".join(early) if early else ""
     lesson = "；".join(still_to_learn(project["chapters"][index].get("route"), plan))
     told = f"\n【读者到这一章末要弄明白（这一章里总要有人说到、做到）】\n{lesson}" if lesson else ""
     try:
@@ -269,7 +274,7 @@ async def check_plan_facts(
             settings,
             [
                 {"role": "system", "content": PLAN_FACTS_SYSTEM},
-                {"role": "user", "content": f"{settled}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}{told}"},
+                {"role": "user", "content": f"{settled}{hint}\n\n【第{index + 1}章的计划（还没有动笔）】\n{listed}{told}"},
             ],
             temperature=0.1, max_tokens=1800, timeout_seconds=180, workload="planning", schema=PLAN_FACTS_SCHEMA, think=CHECK,
         )

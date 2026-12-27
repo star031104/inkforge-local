@@ -1,0 +1,121 @@
+"""One matter told in two chapters near each other.
+
+On the day the first copies fall due the creditor counts six books, four of
+them worth nothing, and gives the lead three days more.  Three days later he
+counts the same six books and says the same of them: that was what the later
+chapter had been planned for, and whoever planned the earlier one had been
+shown its event up to the sixtieth character.  Chapters that are alike as a
+whole are judged in ``repeats``; these two have nothing in common but one
+scene.  So clause is laid beside clause, by the pairs of characters hardly
+any other chapter uses, and a model is asked only about what stands out, with
+both sides before it.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from typing import Any
+
+from app.planning.scenes import PASSING
+from app.planning.validation import _chinese_bigrams, character_name_bigrams
+
+NEAR = 3
+# So many rare pairs two texts share, and so much of the shorter one, when they tell one matter: a scene and a clause of
+# a later event; two scenes; two clauses.
+SPENT, SPENT_SHARE = 8, 0.28
+PLAYED, PLAYED_SHARE = 14, 0.22
+TWICE, TWICE_SHARE = 7, 0.25
+# What one chapter in three of a volume, or one in five of the book, speaks of is their daily work and tells nothing about two of them.
+USUAL_IN, IN_VOLUME, IN_BOOK = 3, 3, 5
+MOST_DOUBTS, SHOWN = 4, 70
+PLAYED_IN = ("want", "obstacle", "choice", "outcome", "tells")
+PLANNED_IN = ("goal", "conflict", "turning_point", "ending_hook")
+_CLAUSE = re.compile(r"[^。；！？\n]+")
+
+
+def _usual(texts: Iterable[str], names: set[str], one_in: int = IN_VOLUME) -> set[str]:
+    bags = [_chinese_bigrams(text) for text in texts]
+    spread = Counter(word for bag in bags for word in bag)
+    return names | {word for word, count in spread.items() if count > max(USUAL_IN, len(bags) // one_in)}
+
+
+def _staged(scene: dict[str, Any]) -> str:
+    return "。".join(str(scene.get(key, "") or "") for key in PLAYED_IN)
+
+
+def _scenes(chapter: dict[str, Any]) -> list[dict[str, Any]]:
+    plan = chapter.get("plan")
+    return [scene for scene in plan.get("scenes") or [] if isinstance(scene, dict)] if isinstance(plan, dict) else []
+
+
+def _planned(chapter: dict[str, Any]) -> str:
+    route = chapter.get("route") if isinstance(chapter.get("route"), dict) else {}
+    return "。".join([*(str(route.get(key, "") or "") for key in PLANNED_IN), *(str(text) for text in route.get("must_keep") or [])])
+
+
+def _clauses(text: Any, usual: set[str]) -> Iterator[tuple[str, set[str]]]:
+    for found in _CLAUSE.finditer(str(text or "")):
+        if words := _chinese_bigrams(found[0]) - usual:
+            yield found[0].strip(), words
+
+
+def spent_early(project: dict[str, Any], volume: dict[str, Any], number: int, scenes: list[dict[str, Any]]) -> list[str]:
+    """The scenes of chapter ``number`` that play what a chapter behind it is there for, each with the words of both."""
+    events = {int(item["number"]): str(item.get("event", "") or "") for item in volume.get("beats") or []}
+    usual = _usual(events.values(), character_name_bigrams(project)) | _chinese_bigrams(events.get(number, ""))
+    found = []
+    for place, scene in enumerate(scenes, start=1):
+        said = _chinese_bigrams(_staged(scene))
+        best = max((
+            (len(words & said), -later, clause) for later in range(number + 1, number + 1 + NEAR)
+            for clause, words in _clauses(events.get(later), usual)
+            if len(words & said) >= max(SPENT, SPENT_SHARE * len(words))
+        ), default=None)
+        if best:
+            found.append(f"第{place}场（结果是“{str(scene.get('outcome', ''))[:SHOWN]}”）和第{-best[1]}章要写的“{best[2]}”是同一件事")
+    return found
+
+
+def played_before(project: dict[str, Any], index: int, scenes: list[dict[str, Any]]) -> list[tuple[int, int, str]]:
+    """``(scene, chapter, what came of it there)`` for the scenes one of the last chapters has played already.
+
+    A passage is none: half a sentence may well come back to it.
+    """
+    chapters = project.get("chapters", [])
+    written = {number: _scenes(chapters[number - 1]) for number in range(max(1, index + 1 - NEAR), index + 1) if chapters[number - 1].get("content")}
+    usual = _usual(("。".join([_planned(chapter), *map(_staged, _scenes(chapter))]) for chapter in chapters), character_name_bigrams(project), IN_BOOK)
+    found = []
+    for place, scene in enumerate(scenes, start=1):
+        own = _chinese_bigrams(_staged(scene)) - usual
+        best = max((
+            (len(same), number, str(earlier.get("outcome", ""))) for number, played in written.items() for earlier in played
+            if (words := _chinese_bigrams(_staged(earlier)) - usual)
+            and len(same := own & words) >= max(PLAYED, PLAYED_SHARE * min(len(own), len(words)))
+        ), default=None) if scene.get("size") != PASSING else None
+        if best:
+            found.append((place, best[1], best[2]))
+    return found
+
+
+def told_twice(lines: Iterable[tuple[int, str]], names: set[str]) -> list[str]:
+    """For the reader of a volume: what two chapters near each other both tell; ``lines`` are ``(chapter, text)``."""
+    chapters: dict[int, list[str]] = {}
+    for number, text in lines:
+        chapters.setdefault(number, []).append(text)
+    usual = _usual(("。".join(texts) for texts in chapters.values()), names)
+    parts = {number: [part for text in texts for part in _clauses(text, usual)] for number, texts in chapters.items()}
+    found = []
+    for later, clauses in parts.items():
+        for earlier in range(later - NEAR, later):
+            best = max((
+                (len(words & known), said, clause) for clause, words in clauses for said, known in parts.get(earlier, [])
+                if len(words & known) >= max(TWICE, TWICE_SHARE * min(len(words), len(known)))
+            ), default=None)
+            if best:
+                found.append((-best[0], earlier, later, best[1], best[2]))
+    return [
+        f"第 {earlier} 章“{said[:SHOWN]}”，第 {later} 章又写“{clause[:SHOWN]}”：是不是同一件事办了两遍、结果也一样？是，就让后一章"
+        "从那个结果往下走一步（多知道一样，换了条件，这回成了或者断了），或者前一章只留半句；只是把前面得来的东西、讲定的话拿来用，不用改"
+        for _shared, earlier, later, said, clause in sorted(found)[:MOST_DOUBTS]
+    ]

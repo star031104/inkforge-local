@@ -74,9 +74,11 @@ DAY_SLACK = 3
 LOCAL_BATCH = 8
 CLOUD_ROUNDS, LOCAL_ROUNDS = 3, 2
 LATER_LIMIT = 30
+# So many of the next chapters are shown with everything that happens in them, and so much of each one behind them.
+LATER_FULL, LATER_LINE = 3, 60
 # A later event is close to a chapter when this much of its wording is on stage.
 RESERVED_WORDS, RESERVED_SHARE = 5, 0.3
-MAX_RESERVED = 3
+MAX_RESERVED, RESERVED_LINE = 3, 60
 WRITTEN_LENGTH = 260
 # How much of a planned chapter an earlier volume is told by, at least; as much as ``WRITTEN_LENGTH`` where there is room.
 PLANNED_LENGTH = 90
@@ -682,13 +684,26 @@ def _own_lines(beat: dict[str, Any]) -> list[str]:
     return lines
 
 
-def later_events(volume: dict[str, Any], number: int, near: int = 2, limit: int = LATER_LIMIT) -> list[str]:
-    """What the volume keeps for later chapters, the next ones in more detail."""
+def later_events(volume: dict[str, Any], number: int, near: int = LATER_FULL, limit: int = LATER_LIMIT) -> list[str]:
+    """What the volume keeps for later chapters, the next ones in full.
+
+    Cut after sixty characters, an event had lost the very thing its chapter was
+    there for: the words that stop on his tongue in chapter 13 stopped there in
+    chapter 11, and six books were counted twice.
+    """
     rows = [item for item in volume.get("beats", []) if int(item["number"]) > number and item.get("event")]
     return [
-        f"第{item['number']}章（{item['date'] or '日期未定'}）：{item['event'][:60 if order < near else 40]}"
+        f"第{item['number']}章（{item['date'] or '日期未定'}）：{item['event'] if order < near else item['event'][:LATER_LINE]}"
         for order, item in enumerate(rows[:limit])
     ]
+
+
+def _in_danger(event: str, stage: set[str]) -> str:
+    """The part of a later event that speaks of what is on this chapter's stage."""
+    parts = [part for part in re.split(r"(?<=[。；！？])", event) if part.strip()]
+    if len(event) <= RESERVED_LINE or len(parts) < 2:
+        return event[:RESERVED_LINE]
+    return max(parts, key=lambda part: len(_chinese_bigrams(part) & stage)).strip("。； ")[:2 * RESERVED_LINE]
 
 
 def reserved_notes(
@@ -711,7 +726,7 @@ def reserved_notes(
         if int(item["number"]) <= number or shared < RESERVED_WORDS or shared < RESERVED_SHARE * len(words):
             continue
         answered = leaks([item["event"]], [{**answer, "reveal_chapter": 0} for answer in answers], known)
-        what = f"“{answered[0][0]['question']}”的答案" if answered else str(item["event"])[:60]
+        what = f"“{answered[0][0]['question']}”的答案" if answered else _in_danger(str(item["event"]), words & stage)
         rows.append((-shared / len(words), int(item["number"]), what))
     return [what for _share_of_words, _number, what in sorted(rows)[:limit]]
 
