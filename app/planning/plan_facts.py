@@ -27,8 +27,9 @@ from app.planning.hours import missed_hours
 from app.planning.opening import author_block
 from app.planning.scenes import scene_beat
 from app.planning.rolling_replan import route_is_locked
+from app.planning.same_matter import Kept, left_out
 from app.story.authority_text import OWN_SECRETS, render_settled
-from app.story.cast import named_in
+from app.story.cast import in_full, named_in
 from app.story.clock import clock_slips
 from app.story.core_facts import authors_words
 from app.story.day_count import YESTERDAY, correct_day_counts, day_names
@@ -160,6 +161,34 @@ def rewritten(plan: dict[str, Any], lines: dict[str, str]) -> dict[str, Any]:
     if fixed.get("scenes"):
         fixed["scene_beats"] = [scene_beat(scene) for scene in fixed["scenes"]]
     return fixed
+
+
+def names_in_full(project: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    """The planner's own lines with 韩 and 崔 written out as 韩敬斋 and 崔守拙; those of the route stay as they are."""
+    full = {
+        code: text for code, _label, before in plan_rows(plan) if not route_field(code) and (text := in_full(project, before)) != before
+    }
+    return rewritten(plan, full) if full else plan
+
+
+def held_back(plan: dict[str, Any], kept: list[Kept]) -> dict[str, Any]:
+    """The plan without what a later chapter is to bring out, where it stands beside something else; the rest is for the check to see."""
+    lines = {
+        code: (label, text) for code, label, before in plan_rows(plan) if not route_field(code) and (text := left_out(before, kept)) != before
+    }
+    rounds = [
+        {**row, "moves": [{**move, **{key: left_out(move.get(key), kept) for key in ("does", "with")}} for move in row.get("moves") or []]}
+        for row in plan.get("rounds") or [] if isinstance(row, dict)
+    ]
+    if rounds:
+        plan = {**plan, "rounds": rounds}
+    if not lines:
+        return plan
+    review = plan.get("review") if isinstance(plan.get("review"), dict) else {}
+    return {
+        **rewritten(plan, {code: text for code, (_label, text) in lines.items()}),
+        "review": {**review, "held_back": [*(review.get("held_back") or []), *(label for label, _text in lines.values())]},
+    }
 
 
 def _count_days(project: dict[str, Any], index: int, plan: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
@@ -346,7 +375,7 @@ async def check_plan_facts(
         return {**plan, "review": {**review, "facts": counted}} if counted else plan
     settings = project.get("settings", {})
     settled = "\n".join(part for part in (
-        author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700),
+        author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700, number=index + 1),
         render_settled(project, listed, index),
     ) if part)
     if slips:
@@ -430,6 +459,8 @@ def plan_facts_events(review: dict[str, Any], number: int) -> list[tuple[str, st
         events.append((
             f"第 {number} 章写前核对：有几处改法会让{'、'.join(review['facts_needed'])}从这一章里消失，前文没有写他来不了，已保留原计划", "info"
         ))
+    if review.get("held_back"):
+        events.append((f"第 {number} 章写前核对：有一样东西是后面的章才拿出来的，已从{'、'.join(review['held_back'][:4])}里拿掉", "info"))
     if review.get("facts_own"):
         events.append((
             f"第 {number} 章写前核对：有几处改法会把本章路线自己要写的让给后面的章（{'、'.join(review['facts_own'][:4])}），已保留原计划", "info"

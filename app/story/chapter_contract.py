@@ -18,7 +18,7 @@ CORE_KEYS = ("goal", "conflict", "turning_point", "ending_hook")
 LET_GO = "（里面有一处已经照要求删去，见“删去的”那几行：那一处没写到不算缺失，不要补）"
 STATUS_LABELS = {"done": "完成", "partial": "部分完成", "missing": "未完成"}
 # What the checks of a plan noted on it; a line they have corrected still stands there as it was.
-PLAN_NOTES = ("review", "warnings", "fallback", "reminders", "known_before", "told_by", "stands", "weighed", "pleas")
+PLAN_NOTES = ("review", "warnings", "fallback", "reminders", "known_before", "told_by", "stands", "weighed", "pleas", "answer_scene")
 # Checked one by one: a fact among twenty lines of plan is easily read over.
 FACT_KEYS = {
     "grounds": "全书的底，写到时不能反过来（没写到不算缺失）",

@@ -32,9 +32,15 @@ USUAL_IN, IN_VOLUME, IN_BOOK = 3, 3, 5
 MOST_DOUBTS, SHOWN = 4, 70
 PLAYED_IN = ("want", "obstacle", "choice", "outcome", "tells")
 PLANNED_IN = ("goal", "conflict", "turning_point", "ending_hook")
-_CLAUSE, _PART, _HAN = re.compile(r"[^。；！？\n]+"), re.compile(r"[^。；，！？\n]+"), re.compile(r"(?:(?![的了着和与])[\u3400-\u9fff])+")
-# A paper, a plate, a book is brought out there; and so many characters in a row are its name, or part of it.
-_BRINGS_OUT, RUN = re.compile(r"[亮摆拿掏取抽交呈抖摸]出|摊[开给在]|[递交亮]给|[拆打翻]开|呈[上案堂]|念[出给]"), 4
+_CLAUSE, _PART, _HAN = re.compile(r"[^。；！？\n]+"), re.compile(r"[^。；，！？\n]+"), re.compile(r"[\u3400-\u9fff]+")
+# 私记与推算另纸: two things, and one of them may go.
+_AND = re.compile(r"(以及|连同|[、与和及])")
+# A paper, a plate, a book is brought out there; and so many characters two pieces have in common make them the same thing.
+_BRINGS_OUT, SAME_THING = re.compile(r"[亮摆拿掏取抽交呈抖摸]出|摊(?![子派主贩位牌])|[递交亮]给|[拆打翻]开|呈[上案堂]|念[出给]"), 4
+# How a thing is held or handed over is no part of its name.
+_HOW = frozenset({"左手", "右手", "双手", "一并", "当众", "当面", "当堂", "当场"})
+# 袖中 in front of 推算另纸 goes with it; 推算另纸摊在石上 has the verb of the line behind it, and stays for somebody who can write.
+MODIFIER = 2
 
 
 class Played(NamedTuple):
@@ -94,36 +100,86 @@ def spent_early(project: dict[str, Any], volume: dict[str, Any], number: int, sc
     return found
 
 
-def _runs(texts: Iterable[Any]) -> set[str]:
-    return {run[place:place + RUN] for text in texts for run in _HAN.findall(str(text or "")) for place in range(len(run) - RUN + 1)}
+class Kept(NamedTuple):
+    """What chapter ``chapter`` lays on the table for the first time, how it is put there, and the pairs of characters it goes by."""
+
+    chapter: int
+    thing: str
+    how: str
+    pairs: frozenset[str]
 
 
-def _brought_out(texts: Iterable[Any]) -> set[str]:
-    return _runs(part for text in texts for part in _PART.findall(str(text or "")) if _BRINGS_OUT.search(part))
+def _pieces(texts: Iterable[Any], brought_out: bool = True) -> list[str]:
+    """逐日实测私记, 袖中推算原本: the things a text speaks of, only those it brings out unless told otherwise."""
+    return [
+        piece for text in texts for part in _PART.findall(str(text or "")) if not brought_out or _BRINGS_OUT.search(part)
+        for piece in map("".join, map(_HAN.findall, _AND.split(part)[::2])) if len(piece) > 1
+    ]
 
 
-def shown_early(project: dict[str, Any], volume: dict[str, Any], number: int, scenes: list[dict[str, Any]]) -> list[str]:
-    """The scenes of chapter ``number`` that lay on the table what one of the next chapters is to bring out for the first time.
+def _shared(piece: str, thing: Kept) -> list[bool]:
+    """Which characters of ``piece`` stand, two and two together, in ``thing``: 推算另纸 is 袖中另纸推算原本."""
+    here = [piece[place:place + 2] in thing.pairs for place in range(len(piece) - 1)]
+    return [before or after for before, after in zip([False, *here], [*here, False], strict=True)]
 
-    One paper is no scene: 亮出私记和袖中推算原本 took two days before the flood what the flood had been written for.  The
-    book has known of that sheet since chapter 15, where it stays in his hand; so what counts is whether anybody has
-    brought it out so far, or this one's own route names it.
+
+def _same_thing(piece: str, thing: Kept) -> bool:
+    return sum(_shared(piece, thing)) >= SAME_THING
+
+
+def kept_for_later(project: dict[str, Any], volume: dict[str, Any], number: int) -> list[Kept]:
+    """What the next chapters bring out and nobody has seen so far.
+
+    The sheet with his sums has been in the book since chapter 15, where it stays in his hand; so what counts is whether
+    anybody has brought it out, or this chapter's own route names it.
     """
-    events, chapters = _events(volume), project.get("chapters", [])
-    known = _runs([*map(_planned, chapters[number - 1:number]), events.get(number, "")]) | _brought_out([
+    events, chapters, usual = _events(volume), project.get("chapters", []), character_name_bigrams(project) | _HOW
+    out = _pieces([*map(_planned, chapters[number - 1:number]), events.get(number, "")], brought_out=False) + _pieces([
         *(chapter.get("content") for chapter in chapters[:number - 1]), *map(_planned, chapters[:number - 1]),
         *(event for place, event in events.items() if place < number),
     ])
     found = []
-    for place, scene in enumerate(scenes, start=1):
-        shown = _brought_out(scene.get(key) for key in PLAYED_IN) - known
-        best = max((
-            (len(same), -later, part.strip()) for later in range(number + 1, number + 1 + NEAR) for part in _PART.findall(events.get(later, ""))
-            if _BRINGS_OUT.search(part) and (same := _runs([part]) & shown)
-        ), default=None)
-        if best:
-            found.append(f"第{place}场已经拿了出来的，第{-best[1]}章才拿：“{best[2]}”。本章路线自己写明要拿出来的照写，别的留在他身上，等那一章")
+    for later in range(number + 1, number + 1 + NEAR):
+        for part in filter(_BRINGS_OUT.search, _PART.findall(events.get(later, ""))):
+            for named in _pieces([part]):
+                name = named.rpartition("的")[2]
+                thing = Kept(later, name, part.strip(), frozenset({name[place:place + 2] for place in range(len(name) - 1)} - usual))
+                if _same_thing(name, thing) and not any(_same_thing(piece, thing) for piece in out):
+                    found.append(thing)
     return found
+
+
+def shown_early(kept: list[Kept], scenes: list[dict[str, Any]]) -> list[str]:
+    """The scenes that lay on the table what is kept for a later chapter.
+
+    One paper is no scene: 亮出私记和袖中推算原本 took two days before the flood what the flood had been written for.
+    """
+    found = []
+    for place, scene in enumerate(scenes, start=1):
+        shown = _pieces(scene.get(key) for key in PLAYED_IN)
+        if early := next((thing for thing in kept if any(_same_thing(piece, thing) for piece in shown)), None):
+            found.append(f"第{place}场已经拿了出来的，第{early.chapter}章才拿：“{early.how}”。本章路线自己写明要拿出来的照写，别的留在他身上，等那一章")
+    return found
+
+
+def left_out(text: Any, kept: list[Kept]) -> str:
+    """The line without the thing of a later chapter where it is named beside another: 摊私记与推算另纸 is 摊私记.
+
+    The keeper speaks because the page lies there.  Asked to keep the sheet back a model took both away, or neither.
+    """
+    def goes(member: str) -> bool:
+        name = member.rpartition("的")[2]
+        marks = [_shared(name, thing) for thing in kept] if len(name) > 1 else []
+        return any(sum(here) >= SAME_THING and here[-1] and (here[0] or here.count(False) <= MODIFIER) for here in marks)
+
+    def thinned(part: re.Match[str]) -> str:
+        members = _AND.split(part[0])
+        for place in range(len(members) - 1, 0, -2):
+            if goes(members[place]):
+                del members[place - 1:place + 1]
+        return "".join(members)
+
+    return _PART.sub(thinned, str(text or "")) if kept else str(text or "")
 
 
 def played_in_routes(project: dict[str, Any], volume: dict[str, Any], index: int, numbers: Iterable[int]) -> list[Played]:

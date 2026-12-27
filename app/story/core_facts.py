@@ -109,11 +109,18 @@ def is_hidden(project: dict[str, Any], item: dict[str, Any], number: int) -> boo
 
 
 def render_core_facts(project: dict[str, Any], number: int = 0) -> str:
-    """One line per fact for planners and critics; what the reader may not know yet is marked."""
+    """One line per fact for planners and critics; what the reader may not know yet is marked, and what he learns in this very chapter.
+
+    第 26 章揭开之前不能说破 stood over the plan of chapter 26 itself, and the check of it took the name out of the
+    mouth of the witness for whom the book had waited.
+    """
     lines = []
     for item in core_facts(project):
         hidden = is_hidden(project, item, number)
-        chapter = told_in(project, item) if hidden else 0
+        chapter = told_in(project, item) if item.get("secret") else 0
+        if number and chapter == number:
+            lines.append(f"- {fact_line(item)}｜就在这一章揭开：该说破的说破，写明是谁、做了什么，不再瞒着")
+            continue
         until = f"第 {chapter} 章揭开之前" if chapter else "揭开之前"
         kept = (
             f"｜两边各说各的，当面说、当面争都可以；{until}谁也拿不出证据，不能写成已经证实" if hidden and both_claimed(authors_words(project), item["line"])

@@ -22,6 +22,10 @@ _STAGE = (
 _MARK = re.compile(r"疤|痣|胎记|刺字|烙印|茧|盲|瞎|独眼|缺|断|瘸|跛|驼|六指|哑|聋|左撇子")
 # What a page writes behind a surname instead of the name: 裴大人, 崔伯, 周婶.
 _ADDRESS = "大人|老爷|[大二三四五六七八九][爷娘哥嫂姐叔]|先生|姑娘|娘子|夫人|小姐|太太|公子|师[傅父]|掌柜|东家|大夫|[爷公伯叔婶嫂娘姑哥姐兄弟妹婆妈头老]"
+# Surnames that are hardly anything else on a page; 钟, 石 and 高 are words, and 分钟 is no 钟四娘.
+_SURNAMES = frozenset("韩崔裴廖邬宋冯沈薛卢魏贾尹彭潘邵蒋蔡姚邓袁谭邱郝龚樊柯卞缪嵇邢荀芮靳郗栾蔺翟逄濮晏瞿阎庾匡聂晁阚逯刘吴赵孟吕")
+# 韩家, 韩氏, 韩国, 孟春: that is not he, or he has been named already.
+_NOT_ALONE = re.compile(rf"(?:{_ADDRESS}|[氏家府门某姓字国朝军王宫兵春夏秋冬])")
 # So much of what the page says about 崔爷爷 stands on the card of the one 崔 there is.
 SAME_LOOK = 0.3
 # Where an extraction names people: part of the result, fields with one name, fields with a list.
@@ -130,6 +134,31 @@ def card_name(names: dict[str, str], written: Any) -> str:
 def person_meant(names: dict[str, str], written: str) -> str:
     """The one name of whoever ``written`` speaks of, or ``written`` itself: the clerk has two, and each list used another."""
     return next((names[alias] for alias in sorted(names, key=len, reverse=True) if alias in written.casefold()), written)
+
+
+def in_full(project: dict[str, Any], text: Any) -> str:
+    """The line with everybody's name written out: 崔说韩拿半块木牌对牌 is 崔守拙说韩敬斋拿半块木牌对牌.
+
+    A planner that is short of room leaves the surname, a hundred and forty times in thirty-five plans, and whatever the
+    program looks up by name does not find him: 韩以崔左眼瞎为由不认 had nobody in it who stands in the way.
+    """
+    written = str(text or "")
+    cast = [names for item in project.get("characters", []) or [] if (names := names_of(item))]
+    known = [name for names in cast for name in names if len(name) > 1 and name[0] in _SURNAMES]
+    for surname in dict.fromkeys(name[0] for name in known):
+        whose = [names for names in cast if any(name[0] == surname and len(name) > 1 for name in names)]
+        if len(whose) != 1 or surname not in written:
+            continue
+        own = [name for name in whose[0] if name[0] == surname and len(name) > 1]
+        office = next(str(item.get("role", "") or "") for item in project["characters"] if names_of(item) == whose[0])
+
+        def spelled(found: re.Match[str], own: list[str] = own, office: str = office) -> str:
+            after = found.string[found.end():]
+            named = any(after.startswith(name[1:]) for name in own) or _NOT_ALONE.match(after) or len(after) > 1 and after[:2] in office
+            return found[0] if named else own[0]
+
+        written = re.sub(rf"(?<![老小阿姓“‘]){surname}", spelled, written)
+    return written
 
 
 def _pairs(*texts: Any) -> set[str]:

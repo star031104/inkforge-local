@@ -24,6 +24,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
+from app.planning.answer_scene import told_beside
 from app.planning.conflicts import bare_line
 from app.planning.face_to_face import still_to_hand_over
 from app.planning.long_stay import long_stay, one_visit, stay_message, when_and_where
@@ -62,7 +63,7 @@ KEEPS_LESSON = 0.6
 # Something is told where somebody wants, does or finds out something, not where the scene is or who begins it.
 TOLD_IN = {"want", "obstacle", "choice", "outcome", "tells"}
 UNTOLD, TWICE, WORN, GROUNDLESS, PLAYED, OPEN, UNSTAGED = "读者不明白", "讲了两遍", "手段重复", "没有来由", "重演", "没有下文", "没有落到场上"
-NOT_GIVEN, ALL_DAY = "当面没有交", "一待大半天"
+NOT_GIVEN, ALL_DAY, BESIDE = "当面没有交", "一待大半天", "谜底说破在小场里"
 # Lines that may stay empty: not every scene costs somebody something, teaches the reader something or finds something out.
 MAY_BE_EMPTY = {"by", "cost", "tells"}
 # Somebody measures, counts, recognises; what comes of it has to come to him from something.
@@ -107,6 +108,7 @@ REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计�
 说“没有下文”的，看讲定的那个情况在后面哪一场里来了：在那一场的 outcome 里接上半句，写谁照着做了，或者谁、为了什么放过了。要到这一章以后才会来的，不用改。
 说“当面没有交”的，等着的人自己来了，从前为什么没有送到就不作数了：在两个人都在的那一场的 outcome 里接上半句，写东西当场交到他手里，他收在身上哪里。跟前有不该看见的人，就写怎么避开那双眼睛递过去。
 说“一待大半天”的，一个人进来、说话、离开本来是一口气的事：照那一条里写的，只改他进来的那一场的 when。
+说“谜底说破在小场里”的，照那一条改两场的 size。那一条说谁来晚了的，只改说破那一场的 obstacle，让他在跟前当面不认；后一场里同一番话不再争，choice 从说破以后往下走。
 说“没有落到场上”的，挑时候、地方合得上的一场，把这件事写进它的 choice 或者 outcome：谁在那里亲手做了什么，于是得到了什么。要量、要数、要查出来的，写他量、数、翻看的那一下，不只写一个得数；原来那一行的内容留着。已经有一场换一种说法做了这件事的，不用改。
 说“重演”的，读者刚在前面读过：这一场改成从那时的结果往下走一步，多知道一样、换了条件、换了人、这一回成了或者断了；没有下一步可走，就把它的 size 写成“过场”，outcome 缩成半句，只说它如今怎么样，把“重头戏”给别的场。只是用着同样的东西、办的是另一件事，不用改。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
@@ -243,6 +245,8 @@ def review_plan(
         add(ALL_DAY, stay_message(scenes, *visit))
     if scenes and (nowhere := _unstaged(plan, scenes)):
         add(UNSTAGED, nowhere)
+    if beside := told_beside(project, index, scenes):
+        add(BESIDE, beside)
     for number, chapter, result in played_before(project, index, scenes):
         add(PLAYED, f"第 {number} 场和第 {chapter} 章的一场几乎是同一件事，那时的结果是“{result[:80]}”，读者刚读过")
     for kind, message in price_findings(project, index, plan, scenes):

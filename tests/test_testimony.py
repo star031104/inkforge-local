@@ -7,7 +7,8 @@ from copy import deepcopy
 import pytest
 
 from app.planning.confided import (
-    CONFIDED_SYSTEM, FIRST_TIME, HOLDS, NOT_OF_IT, ONCE_SYSTEM, WAS_NOT_SO, confided_note, course_of, in_the_way, own_part, settle_confidences,
+    CONFIDED_SYSTEM, FIRST_TIME, HOLDS, NOT_OF_IT, ONCE_SYSTEM, WAS_NOT_SO, confided_note, course_of, in_the_way, own_part, passed_on,
+    settle_confidences,
 )
 from app.planning.price import main_scene
 from app.planning.scenes import normalize_scenes
@@ -121,6 +122,68 @@ def test_the_lead_owns_up_only_to_the_one_he_told_it():
     assert asked[1]["user"].endswith("1. 这几个月没有记过账") and plan["confided"][0]["once"]["words"] == "这几个月没有记过账"
 
 
+NAMED = {**TOLD, "what": "那晚是沈行首解开了缆绳", "takes": "当他是受了顾文清的指使", "asks": "他那时候站在哪里", "after": "他不再叫他老魏，只叫看门的"}
+
+
+def _settle_twice(first: tuple[dict, dict], second: tuple[dict, dict], plan: dict = PLAN) -> tuple[dict, list[str]]:
+    faults, left = [], [first, second]
+
+    async def completion(_settings, messages, *, validate=None, **_options):
+        if messages[0]["content"] != CONFIDED_SYSTEM:
+            return {"items": []}, []
+        while True:
+            spoken, told = left.pop(0)
+            answer = {"scenes": [spoken], "told": [told]}
+            try:
+                validate(answer)
+                return answer, []
+            except ValueError as exc:
+                faults.append(str(exc))
+                if not left:
+                    raise
+
+    return asyncio.run(settle_confidences(_project(), 4, deepcopy(plan), completion)), faults
+
+
+def test_the_man_who_has_done_it_does_not_hear_it_for_the_first_time():
+    """推宋九的人是韩敬斋 was told to 韩敬斋: nobody else took it up, and the exchange went to another scene."""
+    to_him = {**SPOKEN, "to": "沈行首"}
+    plan, faults = _settle_twice((to_him, NAMED), (SPOKEN, TOLD))
+    assert "第 2 场说破的正是沈行首自己做过的事，他早就知道，算不上听见" in faults[0] and "巡检" in faults[0].split("听见这件事的人")[1]
+    assert plan["confided"][0]["to"] == "巡检" and plan["confided"][0]["against"] == "沈行首"
+    plan, faults = _settle_twice((to_him, NAMED), (to_him, NAMED))
+    [row] = plan["confided"]
+    assert len(faults) == 2 and row["against"] == row["to"] == "沈行首", "what there is of it is kept, and he is in the way"
+    assert main_scene(plan["scenes"], plan) == 2 and in_the_way(row, SCENE["obstacle"], "顾文清") == "沈行首"
+    steps = course_of(row, SCENE["obstacle"], "顾文清", "巡检")
+    assert len(steps) == 6 and steps[4].startswith("沈行首先接这件事本身") and "支开" not in "".join(steps)
+
+
+@pytest.mark.parametrize(("what", "obstacle"), [
+    ("沈行首的船那晚是空的", SCENE["obstacle"]), ("他三年来一直瞒着沈行首", SCENE["obstacle"]), ("那晚是沈行首解开了缆绳", "巡检不肯听一个看门的"),
+])
+def test_what_is_his_or_was_done_to_him_is_news_to_him(what, obstacle):
+    plan = {**PLAN, "scenes": normalize_scenes([PLAN["scenes"][0], {**SCENE, "obstacle": obstacle}])}
+    settled, faults = _settle_twice(({**SPOKEN, "to": "沈行首"}, {**NAMED, "what": what}), (SPOKEN, TOLD), plan)
+    assert not faults and settled["confided"][0]["to"] == "沈行首"
+
+
+def test_what_the_lead_only_passes_on_is_no_confession():
+    """What the errand boy had seen at night put the inspector in the way, and the clerk who held the sheet stood by."""
+    row = {"scene": 2, "who": "顾文清", "to": "巡检", "lead": True, "own": False, **{key: text for key, text in TOLD.items() if key != "scene"}}
+    assert passed_on(row) and not passed_on({**row, "against": "沈行首"}) and not passed_on({**row, "own": True}) and not passed_on({**row, "lead": False})
+    asked = []
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[1]["content"])
+        raise RuntimeError("enough")
+
+    asyncio.run(settle_rounds(_project(), 4, {**deepcopy(PLAN), "confided": [row]}, completion))
+    asyncio.run(settle_rounds(_project(), 4, {**deepcopy(PLAN), "confided": [{**row, "own": True}]}, completion))
+    assert "【拦的人】" not in asked[0] and "瞒着的事说出了口" not in asked[0]
+    assert "【拦的人】巡检" in asked[1] and "瞒着的事说出了口" in asked[1]
+
+
 DEBATE = {"topic": "一个看门的话能不能作数", "opponent_strongest_arguments": ["夜里隔着两条船，看不清人", "衙门没有验过缆绳"], "opponent_counterattack": "他孙女在船行做活，欠着船行的情"}
 
 
@@ -153,6 +216,7 @@ def test_the_odd_moves_are_his_and_nobody_is_sent_away():
     moves = course_of(row, SCENE["obstacle"], "顾文清", "顾文清、阿桃")
     assert len(moves) == 10 and all(move.startswith("沈行首") for move in moves[::2])
     assert row["what"] in moves[3] and "支开" not in "".join(moves) and OWN["then"] in moves[7]
+    assert "第 3 手他要收走的东西、要带走的人，到底收没收走" in moves[8], "the book was to be taken away, and nobody ever read whether it was"
     assert len(course_of(_settle(_project())[0]["confided"][0], SCENE["obstacle"], "顾文清")) == 8
 
 

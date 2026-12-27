@@ -162,7 +162,7 @@ async def settle_findings(project: dict[str, Any], index: int, plan: dict[str, A
     contract = render_contract({**project["chapters"][index], "plan": plan})
     pov, to_tell = seen_by(project, plan, names), _to_tell(plan, lesson)
     user = "\n\n".join(part for part in (
-        author_block(project, author, 3000, 600), render_settled(project, listed, index),
+        author_block(project, author, 3000, 600, number=index + 1), render_settled(project, listed, index),
         f"【第{index + 1}章的合同】\n{contract}", f"【这一章的场次】\n{listed}", f"【我们跟着谁看】{pov}" if pov else "",
         f"【读者一直等着的问题】\n{chr(10).join(questions)}" if questions else "", f"【这一章要让读者明白的】\n{to_tell}",
     ) if part)

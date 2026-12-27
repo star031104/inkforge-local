@@ -76,7 +76,7 @@ from app.planning.opening import author_block
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
 from app.story.authority_text import render_settled
-from app.story.cast import card_names, names_of, person_meant
+from app.story.cast import card_names, in_full, names_of, person_meant
 from app.story.chapter_contract import render_contract
 from app.story.chapter_moves import move_kind
 from app.story.debate import has_debate, normalize_debate
@@ -127,6 +127,8 @@ _INTO_A_BODY = re.compile(r"身[子体]里|[这那][副个具]?身[子体]|附[�
 _WANTS_PROOF = re.compile(r"凭什么[^，。；？]{0,6}[信听]|凭据|凭证|作证|拿什么[^，。；？]{0,4}[担保赔]|谁[来去]?担|担责")
 _BEFORE_ALL = re.compile(r"(?<![不别没能肯敢愿])(?:当众|当堂|在众人面前|当着[^，。；]{1,12}(?:的面|说|讲|认|指))")
 _PART = re.compile(r"[，。；：、,;:]+")
+# Somebody named as the one who does it, not as the one it is done to, nor by what is his.
+_DOER = r"(?<![对给向替跟和与把骗瞒害救帮])(?<![骗瞒害救帮欠][了着过]){}(?![的家])"
 _SPEECH, _SENTENCE = re.compile(r"“([^”]+)”"), re.compile(r"[^。！？；]+[。！？；]?")
 # Somebody opens his mouth there; whether it is news or a secret is for the model to say.
 _SPEAKS_UP = re.compile(
@@ -336,6 +338,25 @@ async def _said_otherwise(project: dict[str, Any], index: int, row: dict[str, An
     return {**once, SPOKEN: spoken} if spoken else once
 
 
+def _acting(obstacle: str, names: dict[str, str]) -> list[str]:
+    """Who does something in what stands in the way there, clause by clause; ``""`` where a clause begins with nobody's name."""
+    return [
+        next((names[alias] for alias in sorted(names, key=len, reverse=True) if part.strip().casefold().startswith(alias)), "")
+        for part in _PART.split(obstacle)
+    ]
+
+
+def _accused(row: dict[str, Any], scene: dict[str, str], names: dict[str, str]) -> bool:
+    """Whether he tells it to the very man who has done it and holds out against him.
+
+    推宋九的人是韩敬斋, said to 韩敬斋: what he makes of it is nothing new, and nobody hears it.  豆子的爹 is not 豆子,
+    and 他骗了钟四娘 is no deed of hers.
+    """
+    to, said = row["to"], f"{row['what']}；{row.get('then', '')}".casefold()
+    named = any(re.search(_DOER.format(re.escape(alias)), said) for alias, name in names.items() if len(alias) > 1 and name == to)
+    return named and to in _acting(scene["obstacle"], names)
+
+
 def _third_there(row: dict[str, Any], obstacle: str, names: dict[str, str]) -> str:
     """Somebody else who holds out there.  韩敬斋以他左眼瞎为由不认.
 
@@ -343,10 +364,7 @@ def _third_there(row: dict[str, Any], obstacle: str, names: dict[str, str]) -> s
     The keeper is afraid as well, and says so in half a sentence: that made him the one in the way, and the man he
     speaks against stood by for ten moves.
     """
-    acting = [
-        next((names[alias] for alias in sorted(names, key=len, reverse=True) if part.strip().casefold().startswith(alias)), "")
-        for part in _PART.split(obstacle)
-    ]
+    acting = _acting(obstacle, names)
     said, two = f"{row['what']}；{row.get('then', '')}".casefold(), {row["who"], row["to"]}
     spoken_of = {name for alias, name in names.items() if len(alias) > 1 and alias in said}
     accused = next((name for name in acting if name and name in spoken_of - two), "")
@@ -373,7 +391,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     lengths, today = conversions(f"{listed}\n{contract}", table) if "时辰" in table else "", chapter_day(project, index)
     lead, former = (names_of(lead_of(project)) or [""])[0], taken_over(project)
     user = "\n\n".join(part for part in (
-        author_block(project, author, 3000, 600),
+        author_block(project, author, 3000, 600, number=index + 1),
         render_settled(project, listed, index),
         f"【第{index + 1}章的合同】\n{contract}",
         f"【这一章的场次】\n{listed}",
@@ -412,6 +430,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
                 key for key, line in lines.items()
                 if not (WHAT_CHARS if key in ("what", "then") else LINE_CHARS)[0] <= len(line) <= (WHAT_CHARS if key in ("what", "then") else LINE_CHARS)[1]
             ]
+            lines = {key: in_full(project, line) for key, line in lines.items()}
             figure = next((found for found in figures("，".join(lines.values())) if found not in user), "")
             wrong_day = next(iter(gap_slips("。".join(lines.values()), table, today)), None)
             if short:
@@ -427,6 +446,11 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
                         if key != "what":
                             lines[key] = f"{who}照实说，这个他也不知道，没有人告诉过他"
                 rows.append(row := {"scene": number, "who": who, "to": to, "lead": who == pov, "own": _his_own(who, lines["what"], names), **lines})
+                if _accused(row, scene, names) and (listening := others_there(project, scenes, number, row)):
+                    faults.append(
+                        f"第 {number} 场说破的正是{to}自己做过的事，他早就知道，算不上听见：to 换成在场头一回听见这件事的人（{listening}里的一个），"
+                        f"takes、asks、after 都照那个人写；{to}当面不认，另外会排"
+                    )
                 faults += [
                     f"第 {number} 场的 {key}“{lines[key][:24]}”是他先前就拿来拦人的话，等于没有听见；换成他对刚听见的这件事的一问"
                     for key in ("asks", "then_asks") if key in lines and _asked_before(lines[key], scene, f"{lines['what']}；{lines.get('then', '')}")
@@ -457,14 +481,15 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
         scene = scenes[row["scene"] - 1]
         beat = scene_beat(scene)
         more = {
-            LENGTHS: lengths, AGAINST: _third_there(row, scene["obstacle"], names), IN_PUBLIC: bool(_BEFORE_ALL.search(beat)),
+            LENGTHS: lengths, AGAINST: row["to"] if _accused(row, scene, names) else _third_there(row, scene["obstacle"], names),
+            IN_PUBLIC: bool(_BEFORE_ALL.search(beat)),
             ONCE: await _said_otherwise(project, index, row, beat, pov, completion),
         }
         rows.append({**_her_way(row, user, table), **{key: value for key, value in more.items() if value}})
     # What he tells the very man somebody speaks up against there is a move in the quarrel with him.
     against = {row[AGAINST] for row in rows if row.get(AGAINST)}
-    plan = {**plan, "confided": [row for row in rows if row["to"] not in against]}
-    if not has_debate(plan.get("debate")) or not any(carries(row) for row in plan["confided"]):
+    plan = {**plan, "confided": [row for row in rows if row["to"] not in against or row.get(AGAINST)]}
+    if not has_debate(plan.get("debate")) or not any(carries(row) or row["scene"] == plan.get("answer_scene") for row in plan["confided"]):
         return plan
     debate = normalize_debate(plan["debate"])
     pleas = [*debate["opponent_strongest_arguments"], debate["opponent_counterattack"]]
@@ -474,6 +499,11 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
 def carries(row: dict[str, Any]) -> bool:
     """Whether a chapter can be there for it: the lead speaks of himself, or somebody speaks up against a man who stands there."""
     return bool(row.get("lead") and row.get("own", True) or row.get(AGAINST))
+
+
+def passed_on(row: dict[str, Any]) -> bool:
+    """Whether the one we look on with only tells what he has heard or found out about somebody else, and nobody stands up against it."""
+    return bool(row.get("lead") and not row.get("own", True) and not row.get(AGAINST))
 
 
 def _his_own(who: str, what: str, names: dict[str, str]) -> bool:
@@ -555,17 +585,18 @@ def _testimony(row: dict[str, Any]) -> tuple[str, ...]:
         f"{who}把一直瞒着的事说出了口（{row['what']}），只说最短的一句，说完停住",
         f"{against}当众拆这句话，不喊冤，挑{who}最难答的一处问：他凭什么知道得这么清楚。这一手最难接",
         taken, *second,
-        f"{against}不再争这句话，拿自己管得着的那一样压下来：计划里的“结果”是他占了上风的，就在这一手里定下来",
+        f"{against}不再争这句话，拿自己管得着的那一样压下来：第 3 手他要收走的东西、要带走的人，到底收没收走、带没带走，在这一手里写明；"
+        "计划里的“结果”是他占了上风的，也在这一手里定下来",
         "要过关的人接住：计划里“代价”写的那一样当场丢掉；说出口的话收不回去了，在场的人都听见了",
     )
 
 
 def course_of(row: dict[str, Any], obstacle: str, pov: str, others: str = "") -> tuple[str, ...]:
     """The moves of a scene in which it comes out, the odd ones his who stands in the way: six, and ten where he has two things to say."""
-    if row.get(AGAINST):
+    if row.get(AGAINST) and row[AGAINST] != row["to"]:
         return _testimony(row)
     who, to = row["who"], row["to"]
-    others = "" if row.get(IN_PUBLIC) else others
+    others = "" if row.get(IN_PUBLIC) or row.get(AGAINST) else others
     aside = (
         f"。{others}这时候要是在跟前听得见，先有一件看得见的事把人支开，或者两个人挪到听不见的地方，再开口；不靠一路咬耳朵。"
         f"谁是躲着{others}进来的，就不能叫{others}看见，更不去支使他"

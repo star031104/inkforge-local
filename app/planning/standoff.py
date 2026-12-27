@@ -47,13 +47,13 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, PLAN
 from app.llm.together import all_answers
 from app.planning.amounts import figures
-from app.planning.confided import LENGTHS, confided_in, course_of, in_the_way, others_there
+from app.planning.confided import LENGTHS, confided_in, course_of, in_the_way, others_there, passed_on
 from app.planning.found_out import found_in, found_line
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat, staged_text
 from app.story.authority_text import render_settled
-from app.story.cast import card_names, person_meant, named_in, names_of
+from app.story.cast import card_names, in_full, person_meant, named_in, names_of
 from app.story.chapter_contract import render_contract, unsaid_lines
 from app.story.clock import clock_times
 from app.story.epistemics import gives_away, kept_past, lines_about
@@ -486,14 +486,17 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     names, course = card_names(project), course_for(project, index, [scenes[number - 1] for number in numbers])
     pov, table, day = seen_by(project, plan, names), render_scales(project), chapter_day(project, index)
     steps, holder = COURSES[course], ""
-    if told_there := confided_in(plan, numbers[0]):
+    told_there = confided_in(plan, numbers[0])
+    if told_there and passed_on(told_there):
+        told_there = {}  # what the errand boy saw at night, passed on by the lead, is no confession: whoever is in the way there stays there
+    if told_there:
         there = scenes[numbers[0] - 1]
         steps, holder = course_of(told_there, there["obstacle"], pov, others_there(project, scenes, numbers[0], told_there)), in_the_way(told_there, there["obstacle"], pov)
         course, instead, numbers = OUT_WITH_IT, "", numbers[:1]
     today, contract = _lines_of_today(project, index, plan), render_contract(chapter)
     unknown = {name: kept_past(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) for name in names_of(card)}
     user = "\n\n".join(part for part in (
-        author_block(project, author, 3000, 600),
+        author_block(project, author, 3000, 600, number=index + 1),
         render_settled(project, listed, index),
         f"【第{index + 1}章的合同】\n{contract}",
         f"【这一章的场次】\n{listed}",
@@ -535,7 +538,11 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 continue
             row = {
                 "scene": number, "course": course, "blocks": blocks, "unsaid": stands or unsaid_in(item),
-                "moves": _rows(item.get("moves"), ("who", "does", "with"), ("who", "does")), "yields": yields,
+                "moves": [
+                    {**move, **{key: in_full(project, move[key]) for key in ("does", "with")}}
+                    for move in _rows(item.get("moves"), ("who", "does", "with"), ("who", "does"))
+                ],
+                "yields": in_full(project, yields),
             }
             broken = _faults(row, user, names, pov, len(steps))
             slight = _blemishes(row, scenes, table, day, told_there, unknown, found_in(plan, number), names)

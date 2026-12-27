@@ -6,9 +6,9 @@ from copy import deepcopy
 
 from app.planning.beats import later_events, reserved_notes
 from app.planning.doubts import program_doubts, route_rows
-from app.planning.plan_facts import check_plan_facts, plan_facts_events
+from app.planning.plan_facts import check_plan_facts, held_back, plan_facts_events
 from app.planning.plan_review import PLAYED, improve_plan, review_plan
-from app.planning.same_matter import played_before, shown_early, spent_early, told_twice
+from app.planning.same_matter import kept_for_later, left_out, played_before, shown_early, spent_early, told_twice
 from app.planning.scenes import PASSING, normalize_scenes
 from app.planning.validation import character_name_bigrams
 from tests.test_plan_facts_and_second_look import _plan, _project
@@ -80,20 +80,58 @@ def test_a_scene_that_plays_a_later_event_is_named_with_both_sides():
 def test_a_paper_that_the_next_chapters_are_to_bring_out_is_named():
     project, volume = _project(), _volume()
     volume["beats"][3] = {**volume["beats"][3], "event": f"{SHEET}。"}
-    shows = {**WAITING, "choice": "宋九亮出底册和袖中的推算草稿，说水要早到"}
-    found = shown_early(project, volume, 5, normalize_scenes([COUNTING, shows]))
-    assert found == [
+    shows = normalize_scenes([{**WAITING, "choice": "宋九亮出底册和袖中的推算草稿，说水要早到"}])
+
+    def early(book: dict, number: int) -> list[str]:
+        return shown_early(kept_for_later(book, volume, number), shows)
+
+    assert shown_early(kept_for_later(project, volume, 5), normalize_scenes([COUNTING, *shows])) == [
         "第2场已经拿了出来的，第7章才拿：“宋九从袖里抽出七月写的推算草稿”。本章路线自己写明要拿出来的照写，别的留在他身上，等那一章"
     ]
-    assert shown_early(project, volume, 7, normalize_scenes([shows])) == [], "it is this chapter's own"
-    assert shown_early(project, volume, 3, normalize_scenes([shows])) == [], "four chapters off it is only a likeness"
+    assert early(project, 7) == [], "it is this chapter's own"
+    assert early(project, 3) == [], "four chapters off it is only a likeness"
     project["chapters"][4]["route"]["must_keep"] = ["宋九亮出推算草稿"]
-    assert shown_early(project, volume, 5, normalize_scenes([shows])) == [], "the route asks for it"
+    assert early(project, 5) == [], "the route asks for it"
     known = _project()
     known["chapters"][1]["content"] += "他把推算草稿折好，塞回袖里。"
-    assert shown_early(known, volume, 5, normalize_scenes([shows])), "the reader knows of it, and nobody has been shown it"
+    assert early(known, 5), "the reader knows of it, and nobody has been shown it"
     known["chapters"][2]["content"] += "他拿出推算草稿，巡丁看过，还给了他。"
-    assert shown_early(known, volume, 5, normalize_scenes([shows])) == [], "it has been on the table before"
+    assert early(known, 5) == [], "it has been on the table before"
+
+
+def test_what_stands_beside_it_is_laid_on_the_table_without_it():
+    """Told of it, a model took the page away as well, for the sake of which the witness speaks."""
+    volume = _volume()
+    volume["beats"][3] = {**volume["beats"][3], "event": f"{SHEET}。"}
+    kept = kept_for_later(_project(), volume, 5)
+    for before, after in (
+        ("宋九亮出底册和袖中的推算草稿，说水要早到", "宋九亮出底册，说水要早到"),
+        ("宋九摊开那页水痕、推算草稿与底册", "宋九摊开那页水痕与底册"),
+        ("宋九抽出推算草稿，陈书手看了", "宋九抽出推算草稿，陈书手看了"),
+        ("宋九把底册和推算草稿摊在石上", "宋九把底册和推算草稿摊在石上"),
+        ("宋九和陈书手说起七月", "宋九和陈书手说起七月"),
+    ):
+        assert left_out(before, kept) == after, before
+    assert left_out("宋九亮出底册和袖中的推算草稿", []) == "宋九亮出底册和袖中的推算草稿"
+    project = _project()
+    project["characters"].append({"name": "推算先生"})
+    assert "推算" not in {pair for thing in kept_for_later(project, volume, 5) for pair in thing.pairs}, "a name is no thing"
+
+
+def test_the_plan_and_its_exchange_are_relieved_of_it_and_the_route_is_not():
+    volume = _volume()
+    volume["beats"][3] = {**volume["beats"][3], "event": f"{SHEET}。"}
+    kept = kept_for_later(_project(), volume, 5)
+    shows = "宋九亮出底册和袖中的推算草稿"
+    plan = _plan(
+        scenes=normalize_scenes([COUNTING, {**WAITING, "choice": shows}]), key_choice=f"{shows}，不再瞒", turning_point=shows,
+        rounds=[{"scene": 2, "moves": [{"who": "宋九", "does": f"{shows}，压在石上", "with": "底册与推算草稿"}]}],
+    )
+    left = held_back(plan, kept)
+    assert left["scenes"][1]["choice"] == "宋九亮出底册" and left["key_choice"] == "宋九亮出底册，不再瞒" and left["turning_point"] == shows
+    assert "推算草稿" not in "".join(left["scene_beats"]) and left["rounds"][0]["moves"][0] == {"who": "宋九", "does": "宋九亮出底册，压在石上", "with": "底册"}
+    assert ("第 5 章写前核对：有一样东西是后面的章才拿出来的，已从关键选择、第2场选择里拿掉", "info") in plan_facts_events(left["review"], 5)
+    assert held_back(plan, []) == plan and "held_back" not in (held_back(_plan(), kept).get("review") or {})
 
 
 LAID_OUT = "宋九把五月初四量下的那页水痕摊在桌上"

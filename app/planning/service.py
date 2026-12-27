@@ -60,15 +60,16 @@ from app.planning.beats import (
 )
 from app.planning.core_facts import settle_bible
 from app.planning.danger import danger_task
+from app.planning.answer_scene import with_answer_first
 from app.planning.opening import author_block
 from app.planning.learned import look_up
-from app.planning.plan_facts import check_plan_facts
+from app.planning.plan_facts import check_plan_facts, held_back, names_in_full
 from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
 from app.planning.price import render_owed
 from app.planning.reader_tasks import first_seen, first_told, known_before, recall_told_by, still_told
 from app.planning.route_validation import volume_beat
-from app.planning.same_matter import shown_early, spent_early
+from app.planning.same_matter import kept_for_later, shown_early, spent_early
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.confided import settle_confidences
 from app.planning.found_out import settle_findings
@@ -232,7 +233,7 @@ def build_planning_handlers(
             render_items(project, index, scene_text), render_injuries(project, index),
             crowded_items_note(project, index),
         ) if part)
-        author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700)
+        author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700, number=index + 1)
         context = f"""{author}
     【长期作者意图】
     {bounded_excerpt(project.get('author_intent', ''), 2500)}
@@ -389,14 +390,16 @@ def build_planning_handlers(
                     body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200
                 )
                 plan = await improve_plan(project, index, plan, target_words, structured_completion)
-
+            plan = with_answer_first(project, index, plan)
             if craft_setting(project, "tell_apart", body.config):
                 plan = await keep_apart(project, index, plan, structured_completion)
+            kept = kept_for_later(project, volume or {}, index + 1)
+            plan = held_back(names_in_full(project, plan), kept)
             if craft_setting(project, "plan_facts", body.config):
-                plan = await check_plan_facts(
+                plan = names_in_full(project, await check_plan_facts(
                     project, index, plan, structured_completion, later_events(volume or {}, index + 1),
-                    [*spent_early(project, volume or {}, index + 1, plan["scenes"]), *shown_early(project, volume or {}, index + 1, plan["scenes"])],
-                )
+                    [*spent_early(project, volume or {}, index + 1, plan["scenes"]), *shown_early(kept, plan["scenes"])],
+                ))
                 plan["told_by"] = still_told(plan)
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
@@ -418,7 +421,7 @@ def build_planning_handlers(
             if craft_setting(project, "standoffs", body.config):
                 plan = await settle_confidences(project, index, plan, structured_completion)
                 plan = await settle_findings(project, index, plan, structured_completion, lesson)
-                plan = await settle_rounds(project, index, plan, structured_completion)
+                plan = held_back(await settle_rounds(project, index, plan, structured_completion), kept)
             return plan
         except Exception as exc:
             if recoverable_model_error(exc):
