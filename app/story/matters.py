@@ -48,6 +48,7 @@ GROWS = "跟着这件事一天天多起来的数（几条、几根、几页）�
 LINES = 12
 # Whoever settles a chapter answers for every one of them: 补欠清页五张 was never on a list of twelve again, and never closed.
 ALL_LINES = 30
+ALL_OPEN = 999
 # Without a deadline, a matter nobody has touched for this many chapters is no longer pressing.
 QUIET_CHAPTERS = 10
 MAX_DAYS = 400
@@ -62,8 +63,11 @@ SAME_START, SAME_DAY = 0.5, 0.25
 MAX_UNSAID = 2
 # A chapter that was asked for a word and did not give it leaves the next ones in peace, and nobody asks a third time.
 ASKED_LATELY, ASKED_AT_MOST = 2, 2
-# So many chapters after the last word about it, a small thing that was due has been settled for any reader; money has not.
+# So many chapters after its day, a small thing that was due has been settled for any reader; money has not.
 OWED_FOR = 3
+# 八月十三当众验牌 was agreed in chapter 21.  On the eleventh and the twelfth it was no longer among the twelve that are
+# shown, newer things without a day had taken its place; the thirteenth went by, and nobody in the book ever spoke of it.
+SOON = 3
 # Offered 办成了、宽限了，还是误了 to choose from, an editor took the one in the middle: 底下批的是“宽限一日”, which nobody in the book had granted.
 # 缺一日具文不发: one day was missed, a scene later the paper was there all the same, and nobody lost a word about it.
 CAME_OF_IT = "办成了没有、因为什么，写明白；写没办成，约好的后果就跟着来，后面的场次不能照办成了写；前文写过缘由的照前文说，不另编一个结果"
@@ -261,6 +265,21 @@ def _stretch_text(item: dict[str, Any], today: str) -> str:
     return text + f"（从定下的第二天数起；定下那天要是也做过一回，连它数今天是第 {day + 1} 回，两种数法不要混在一句里）"
 
 
+def _long_settled(item: dict[str, Any], number: int = 0) -> bool:
+    """Whether its day lies so many chapters back that nobody waits to hear what came of it.
+
+    Counted from the day, not from the last word about it: what is agreed four chapters ahead is quiet until then.
+    """
+    since = item["late"] if "late" in item else number - int(item.get("chapter_number", 0) or 0)
+    return since > OWED_FOR and not FIGURE.search(str(item.get("what", "") or ""))
+
+
+def _pressing(item: dict[str, Any], today: str) -> bool:
+    """Whether its day is at hand, or went by the other day and no page has said what came of it."""
+    gap = days_between(today, item.get("due")) if item.get("due") else None
+    return gap is not None and (0 <= gap <= SOON or gap < 0 and _untold(item) and not _long_settled(item))
+
+
 def _due_text(item: dict[str, Any], today: str, number: int = 0) -> str:
     """How far off its day is; a day nobody has written to its end needs a word, from the chapters that come next.
 
@@ -279,7 +298,7 @@ def _due_text(item: dict[str, Any], today: str, number: int = 0) -> str:
     late = f"{due}到期，已经过期 {-gap} 天"
     if not _untold(item):
         return f"{late}，那天怎么样前面已经写过"
-    if number - int(item.get("chapter_number", 0) or 0) > OWED_FOR and not FIGURE.search(str(item.get("what", "") or "")):
+    if _long_settled(item, number):
         return f"{late}，正文一直没有再说起：这一章用不着它就不提，也不为它另编一个结果"
     return f"{late}；那天的结果正文还没有交代，本章要带一句：{CAME_OF_IT}"
 
@@ -341,7 +360,7 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
         return len(times) >= ASKED_AT_MOST or bool(times and index - times[-1] <= ASKED_LATELY)
 
     lines, told = [], set()
-    for item in open_matters(project, index):
+    for item in open_matters(project, index, limit=ALL_OPEN):
         what, due = str(item.get("what", "") or ""), str(item.get("due", "") or "")
         seen, count = str(item.get("date", "") or ""), running_count(item)
         passed, gap = days_between(seen, today) or 0, days_between(today, due) if due else None
@@ -350,7 +369,7 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
         if gap is not None and gap < 0:
             # Two things one man owes another on one day have one outcome.
             between = (due, str(item.get("who", "") or ""), str(item.get("to", "") or ""))
-            if _untold(item) and not tired(what, due) and between not in told:
+            if _untold(item) and not _long_settled(item) and not tired(what, due) and between not in told:
                 told.add(between)
                 lines.append(f"{what}：{due}已经过了，那天的结果还没有交代：{CAME_OF_IT}")
         elif (
@@ -429,16 +448,23 @@ def matter_line(item: dict[str, Any], today: str, number: int = 0) -> str:
 
 
 def open_matters(project: dict[str, Any], index: int, focus: str = "", limit: int = LINES) -> list[dict[str, Any]]:
-    """What is still open before chapter ``index + 1``: the chapter's own things first."""
+    """What is still open before chapter ``index + 1``: what falls due these days first, then the chapter's own things.
+
+    ``late`` is how many of the last chapters lie after its day; 0 for the first one after it, and for a day still to come.
+    """
     memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
-    today = chapter_day(project, index)
+    today, days = chapter_day(project, index), [chapter_day(project, place) for place in range(max(0, index - OWED_FOR - 1), index)]
     rows = [
-        item for item in matter_states(memory, index + 1).values()
+        {**item, "late": sum((days_between(day, item["due"]) or 0) < 0 for day in days) if item.get("due") else 0}
+        for item in matter_states(memory, index + 1).values()
         if item.get("status") == "open" and not _over(item, today)
         and (item.get("due") or index + 1 - int(item.get("chapter_number", 0) or 0) <= QUIET_CHAPTERS)
     ]
     near = nearness(focus, [f"{item.get('what')}{item.get('who')}{item.get('to')}" for item in rows])
-    order = sorted(range(len(rows)), key=lambda place: (near[place], int(rows[place].get("chapter_number", 0) or 0)), reverse=True)
+    order = sorted(
+        range(len(rows)), reverse=True,
+        key=lambda place: (_pressing(rows[place], today), near[place], int(rows[place].get("chapter_number", 0) or 0)),
+    )
     return [rows[place] for place in order[:limit]]
 
 

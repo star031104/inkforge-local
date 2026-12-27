@@ -169,6 +169,29 @@ def test_matters_keep_their_code_their_day_and_their_progress():
     assert open_matters(project, 25) and all(item.get("due") for item in open_matters(project, 25)), "quiet ones drop out"
 
 
+def test_a_day_agreed_on_chapters_ago_comes_back_when_it_is_near_and_is_asked_about_when_it_is_gone():
+    """当众验牌, set in one chapter for a day four chapters later, had been pushed off the list by a dozen newer things."""
+    box = {
+        "code": "K1", "what": "当众验木匣", "who": "程监院", "to": "顾平", "due": "八月十三", "progress": "木匣仍由顾平收着", "status": "open",
+        "date": "定波七年八月初七", "chapter_number": 2, "set_chapter": 2, "set_date": "定波七年八月初七",
+    }
+    newer = [
+        {"code": f"K{number}", "what": f"第{number}桩零碎差事", "status": "open", "date": "定波七年八月十一", "chapter_number": 4}
+        for number in range(2, 16)
+    ]
+    days = ("初五", "初七", "初九", "十一", "十二", "十四", "十五", "十六", "十七", "十八")
+    project = _project([_chapter(number, f"定波七年八月{day}") for number, day in enumerate(days, start=1)], memory={"matters": [box, *newer]})
+
+    assert open_matters(project, 4)[0]["code"] == "K1", "it falls due tomorrow"
+    assert "K1" not in {item["code"] for item in open_matters({**project, "memory": {"matters": [{**box, "due": "九月初一"}, *newer]}}, 4)}
+    for index in (5, 6):
+        assert open_matters(project, index)[0]["code"] == "K1"
+        assert "当众验木匣" in render_matters(project, index, f"定波七年八月{days[index]}").split("本章要带一句")[0]
+        assert [line.partition("：")[0] for line in unsaid(project, index, {"顾平"})] == ["当众验木匣"], "nobody has said what came of it"
+    assert not unsaid(project, 9, {"顾平"}), "so long after its day nobody waits for a word about it"
+    assert "K1" not in {item["code"] for item in open_matters(project, 9)}
+
+
 def _stretch(**extra) -> dict:
     return {
         "code": "K4", "what": "每天涨潮时上台听鼓，连测十五日", "who": "孟川", "to": "崔守拙", "due": "定波七年五月廿八", "status": "open",
