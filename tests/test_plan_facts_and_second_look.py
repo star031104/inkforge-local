@@ -8,7 +8,7 @@ import pytest
 
 from app.director.final_fixes import correct_in_place, correction_event
 from app.director.prose import scene_instruction
-from app.review.chapter_edits import ChapterEdit
+from app.review.chapter_edits import ChapterEdit, edit_messages, findings_to_mend
 from app.planning.plan_facts import (
     accepted_conflicts,
     check_plan_facts,
@@ -18,7 +18,7 @@ from app.planning.plan_facts import (
 )
 from app.planning.plan_review import review_plan
 from app.review.editorial_policy import accepted_contradictions
-from app.review.focused_critics import carry_prior_issue, run_focused_critics, _last_runs, _memory_issue
+from app.review.focused_critics import carry_prior_issue, run_focused_critics, verification_messages, _last_runs, _memory_issue
 from app.review.second_look import CONFIRMED, second_look
 from app.storage.schema.project import ensure_project_defaults
 from app.story.anchors import quiet_anchors, reminders, render_quiet_anchors
@@ -453,6 +453,29 @@ def test_an_excuse_is_judged_by_somebody_who_did_not_make_it():
     label, prompt = asked[1]
     assert label == "appeal" and "撤回的理由：可以指另一把钥匙" in prompt and "撤回的复核" in prompt
     assert "[I2]" not in prompt and "撤回的理由：" not in asked[0][1], "only what was withdrawn, and only the third reader sees why"
+
+
+def test_what_is_confirmed_goes_on_in_the_words_it_was_confirmed_in():
+    """第一行那个李阿六 stood against 第三行，李阿六; the finding guessed that he belonged below the eighth, and in the end he was moved there."""
+    guess = _issue(1, message="钥匙一处在宋九手里一处在陈书手手里，照理应在柜上", suggestion="改成一直挂在柜上")
+    keep = {"id": "I1", "verdict": "keep", "check": "第二句说钥匙在陈书手那里，和前文不能同时成立", "authority": "潮房钥匙一直在宋九手里", "fix": "第二句改成宋九从自己腰上解下钥匙"}
+    outcome, calls = _look([guess], [keep])
+    found = outcome["kept"][0]
+    assert found["suggestion"] == keep["fix"] and found["second_look_note"] == keep["check"] and "判 keep 的再写 fix" in calls[0][1][-1]["content"]
+    audit = {"issues": [{**found, "evidence_verified": True}], "local_checks": {"issues": []}}
+    asked = edit_messages("钥匙", DRAFT, findings_to_mend(DRAFT, audit))[-1]["content"]
+    assert f"复判认定：{keep['check']}" in asked and f"建议：{keep['fix']}" in asked and "挂在柜上" not in asked
+    checked = verification_messages([_memory_issue(DRAFT, found)], number_draft(DRAFT))[-1]["content"]
+    assert f"复判认定：{keep['check']}；建议：{keep['fix']}" in checked and "只看它认定的那一处改好了没有" in checked
+    outcome, _calls = _look([guess], [{**keep, "fix": ""}])
+    assert outcome["kept"][0]["suggestion"] == "改成一直挂在柜上", "without anything better the first advice stands"
+
+
+@pytest.mark.parametrize("cited", ["第2章：潮房钥匙一直……在宋九手里。", "F7：潮房钥匙一直在宋九手里", "“潮房钥匙一直在宋九手里”"])
+def test_a_quotation_that_says_where_it_is_from_is_still_one(cited):
+    """第19章：第三行，李阿……李阿六 was not found on any page, so the last mistake of a chapter was left for the author to look at."""
+    outcome, _calls = _look([_issue(1, checker="near", authority_evidence=cited)], [{"id": "I1", "verdict": "keep", "check": "对不上", "authority": cited}])
+    assert "潮房钥匙一直" in outcome["kept"][0]["authority_evidence"] and "needs_review" not in outcome["kept"][0]
 
 
 def test_notes_taken_after_a_chapter_do_not_outweigh_its_pages():

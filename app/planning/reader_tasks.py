@@ -21,13 +21,13 @@ from app.planning.danger import danger_passage, greatest_danger, tells
 from app.planning.price import main_scene, scene_weight
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.validation import _chinese_bigrams
-from app.story.anchors import anchor_today, lead_past, reader_anchors, touches
+from app.story.anchors import anchor_today, lead_past, reader_anchors, shows_side, side_given, speaks_of, touches
 from app.story.calendar import days_between, find_dates, parse_story_dates
 from app.story.cast import cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
 from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
-from app.story.matters import chapter_day
+from app.story.matters import LEFT_BEHIND, chapter_day
 
 # A clause is on the page when this share of its pairs of characters is; the ones the critics
 # found missing had none to a sixth of them, and most of those they found had a third and more.
@@ -37,6 +37,9 @@ TOLD = 0.2
 KNOWN = 0.5
 # A scene's plan speaks of something when it has this share of it.
 SPOKEN_OF = 0.3
+# So many of its telling pairs of characters say that a scene takes up what the last chapter broke off on.
+AFTERMATH_PAIRS = 3
+_QUOTED, _LITTLE = re.compile(r"“([^”]+)”"), re.compile(r"[不了的地得着过我你他她它这那从把被在是有也就再来去上下里外一]")
 # Words quoted from the plan: so much of them has to stand there, and so many characters say something.
 THERE, FEWEST_QUOTED = 0.9, 6
 FEWEST_PAIRS = 4
@@ -136,6 +139,19 @@ def _chore(line: str, what: str, asked: str) -> ReaderTask:
         return len(words & _chinese_bigrams(text)) / max(1, len(words))
 
     return ReaderTask(line, lambda text: near(text) >= TOLD and bool(_BETWEEN.search(text) or "已经过了" in asked), near)
+
+
+def _aftermath(line: str, names: list[str]) -> ReaderTask:
+    """What the last chapter broke off on: whoever takes it up uses some of its words, and nobody can say which."""
+    what, _colon, rest = line.partition("，")[2].partition("：")
+    said = _QUOTED.search(rest)
+    words = {pair for pair in _pairs(f"{what}。{said[1] if said else ''}", names) if not _LITTLE.search(pair)}
+    enough = min(AFTERMATH_PAIRS, max(1, len(words)))
+
+    def near(text: str) -> float:
+        return min(1.0, SPOKEN_OF * len(words & _chinese_bigrams(text)) / enough)
+
+    return ReaderTask(line, lambda text: near(text) >= SPOKEN_OF, near)
 
 
 def _reworded(task: ReaderTask, quote: str, names: list[str]) -> ReaderTask:
@@ -259,9 +275,10 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
         ))
     past = lead_past(project)
     if index and plan.get("past") and past:
+        side = side_given(project, plan["past"])
         tasks.append(_named(
-            f"他想起自己的旧事：{past['text']}（一两句念头或一个动作，因此多犹豫一下，或者反而快一步）",
-            lambda text: touches(text, past, names),
+            f"他想起自己的旧事：{side.what if side else past['text']}（一两句念头或一个动作，因此多犹豫一下，或者反而快一步）",
+            shows_side(project, index, side) if side else lambda text: touches(text, past, names),
         ))
     if explain := str(plan.get("explain", "") or ""):
         event = explain.partition("：")[2].partition("（")[0]
@@ -272,14 +289,19 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
             tasks.append(_introduction(str(line), person, "".join(scene["place"] for scene in normalize_scenes(plan.get("scenes")))))
     for line in plan.get("owed") or []:
         what, _colon, asked = str(line).partition("：")
-        tasks.append(_chore(str(line), what, asked))
+        tasks.append(_aftermath(str(line), longest_first) if what.startswith(LEFT_BEHIND) else _chore(str(line), what, asked))
     if anchor := _recalled(project, index, plan):
-        tasks.append(_named(recall_line(anchor), lambda text, words=anchor["words"]: any(word in text for word in words)))
+        tasks.append(_named(
+            recall_line(anchor), shows_side(project, index, anchor["side"]) if anchor.get("side")
+            else lambda text, words=anchor["words"]: any(word in text for word in words),
+        ))
     quotes = plan.get("told_by") if isinstance(plan.get("told_by"), dict) else {}
     return [_reworded(task, quotes[task.text], longest_first) if quotes.get(task.text) else task for task in tasks]
 
 
 def recall_line(anchor: dict[str, Any]) -> str:
+    if anchor.get("side"):
+        return f"他想起从前的日子：{anchor['side'].what}（一两句就够，他手上一顿、顺口一句或者眼前一晃，不讲来历）"
     now = f"；如今是这样：{anchor['now']}" if anchor["now"] else ""
     return f"{anchor['text']}（一个动作、一样东西或一句话带到{now}）"
 
@@ -288,9 +310,9 @@ def _recalled(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict
     """What the reader of this chapter is to be reminded of, as it stands by now, with the words that show it on a page."""
     recall = str(plan.get("recall", "") or "")
     found = next((
-        anchor for anchor in reader_anchors(project, set(cast_names(project))) if recall.startswith(anchor["text"])
+        anchor for anchor in reader_anchors(project, set(cast_names(project))) if speaks_of(recall, anchor)
     ), None) if recall else None
-    return anchor_today(project, index, found) if found else None
+    return {**anchor_today(project, index, found), "side": side_given(project, recall)} if found else None
 
 
 def recall_told_by(project: dict[str, Any], index: int, plan: dict[str, Any], words: Any) -> dict[str, str]:

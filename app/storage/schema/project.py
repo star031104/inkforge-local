@@ -606,6 +606,7 @@ def ensure_project_defaults(project: dict[str, Any]) -> dict[str, Any]:
         character.setdefault("fears", "")
         character.setdefault("contradictions", "")
         character.setdefault("mannerisms", "")
+        character.setdefault("before", "")
         character.setdefault("relationships", "")
         character.setdefault("arc", "")
         character.setdefault("hard_limits", "")

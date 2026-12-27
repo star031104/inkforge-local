@@ -42,6 +42,7 @@ from app.director.context import DirectorContext
 from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event, weighed_draft, weighed_event
 from app.review.audit_votes import voted_audit
 from app.story.chapter_contract import render_contract, unfinished_items
+from app.story.lead_names import one_man_line
 from app.story.standing_errors import note_standing_errors
 from app.writing.craft_settings import craft_setting
 from app.director.draft_choice import (
@@ -164,7 +165,7 @@ def install(ctx: DirectorContext) -> None:
             return task, Carried(text)
         carried = await carry_out(
             str(chapter.get("title", "")), text, items, settings=project.get("settings", {}), completion=run_structured_completion,
-            contract=render_contract(chapter),
+            contract=render_contract(chapter), naming=one_man_line(project, index, text),
         )
         if carried.notes:
             chapter["asked_for"] = [*chapter.get("asked_for", []), *(note[:200] for note in carried.notes)][-KEPT_NOTES:]

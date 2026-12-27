@@ -140,6 +140,16 @@ def naming_line(project: dict[str, Any], index: int, own: str = "") -> str:
     )
 
 
+def one_man_line(project: dict[str, Any], index: int, own: str = "") -> str:
+    """For a reader who has one chapter and nothing else; ``""`` for a lead with one name.
+
+    裴让之照宋九交的补页往下推 was called undone: 报数的是孟川，不是宋九.
+    """
+    name = narrated_name(project, index, own)
+    others = "、".join(other for other in _settled(project, index) if other != name) if name else ""
+    return f"{name}和{others}是同一个人：叙述里叫{name}，旁人叫他{others}。" if others else ""
+
+
 def strangers_line(project: dict[str, Any]) -> str:
     """A word to the writer when the lead goes on with another's life: every face is new to him.
 

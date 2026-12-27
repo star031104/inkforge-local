@@ -289,6 +289,7 @@ def _character_files(project: dict[str, Any]) -> dict[str, bytes]:
             _section("矛盾", character.get("contradictions")),
             _section("说话方式", character.get("voice")),
             _section("习惯动作", character.get("mannerisms")),
+            _section("从前的小事", character.get("before")),
             _section("人物关系", character.get("relationships")),
             _section("人物弧线", character.get("arc")),
             _section("不可违背", character.get("hard_limits")),

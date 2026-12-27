@@ -592,7 +592,7 @@ def _memory_issue(draft: str, issue: dict[str, Any]) -> dict[str, Any]:
         "category": str(issue.get("category", "")),
         "severity": str(issue.get("severity", "medium")).lower(),
         "message": str(issue.get("message", ""))[:200],
-        "suggestion": str(issue.get("suggestion", ""))[:120],
+        "suggestion": str(issue.get("suggestion", ""))[:160],
         "quotes": _issue_quotes(draft, issue),
         # Without its authority a contradiction would lose its weight on the next check;
         # and what was for the author to look at would count as proven the next time.
@@ -703,6 +703,7 @@ VERIFY_TASK = """【本轮为修订复核，不是重新审计】
 - resolved：问题已消除；
 - partially：有改善但仍有残留，evidence_ids 写出残留所在句编号；
 - unresolved：问题仍然存在，evidence_ids 写出新稿中的证据句编号。
+写着“复判认定”的，只看它认定的那一处改好了没有；问题和建议里说的别处是头一个人猜的，没有照着改不算残留。
 编号以 C 开头的是章节任务，上一轮没有写到位，或者写它的句子这一回动过：resolved 表示现在正文里写到了，partially 表示只写到一部分，unresolved 表示没有写；evidence_ids 写出能证明的句编号。
 只判断列出的问题，不得提出新问题，不得因措辞偏好改判；每个编号都必须给出一条结果。
 本轮输出格式改为：{"results":[{"id":"I1","status":"resolved/partially/unresolved","evidence_ids":["P3-S2"],"note":"不超过30字"}]}"""
@@ -795,7 +796,9 @@ def verification_messages(
         quotes = "｜".join(issue.get("quotes", [])) or "（无）"
         lines.append(
             f"[{issue['issue_id']}]（{issue.get('category') or issue.get('checker')}｜{issue.get('severity')}）"
-            f"问题：{issue.get('message', '')}；建议：{issue.get('suggestion', '') or '无'}；旧稿证据：{quotes}"
+            f"问题：{issue.get('message', '')}；"
+            + (f"复判认定：{issue['second_look_note']}；" if issue.get("second_look_note") else "")
+            + f"建议：{issue.get('suggestion', '') or '无'}；旧稿证据：{quotes}"
         )
     return [
         {"role": "system", "content": CHECKER_SYSTEM},

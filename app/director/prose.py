@@ -20,6 +20,7 @@ from app.planning.hours import hour_note
 from app.planning.price import main_note, price_note
 from app.planning.reader_tasks import reader_note, scene_lengths
 from app.planning.scenes import normalize_scenes, scene_beat
+from app.story.anchors import sides_given
 from app.story.authority_text import people_named
 from app.story.calendar import proper_days
 from app.story.cast import names_of
@@ -981,12 +982,13 @@ def install(ctx: DirectorContext) -> None:
         ):
             return Tighter(draft)
         weighed = str((chapter.get("plan") or {}).get("weighed", "") or "")
+        told = [*([weighed] if weighed and weighed in draft else []), *sides_given(project, chapter)]
         try:
             return await tighten(
                 str(chapter.get("title", "")), draft, settings=settings, completion=run_structured_completion,
                 contract=render_contract(chapter), least=int(SHORTEST * target_chars), names=cast_names(project),
                 # The line that shows what his choice costs him looks like one that explains it.
-                mind=[*kept_in_mind(project), *([{"text": weighed, "words": []}] if weighed and weighed in draft else [])],
+                mind=[*kept_in_mind(project), *({"text": line, "words": []} for line in told)],
             )
         except Exception as exc:  # noqa: BLE001 - the chapter passes without it
             if not recoverable_model_error(exc):

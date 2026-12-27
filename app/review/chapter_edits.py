@@ -75,7 +75,7 @@ EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的
 1. 先通读全章，把每个问题出现的每一处都找出来。审校给的编号只是例子：同一个错还会出现在后面的复述、念头、对话、记下的数目里，也会出现在东西的样子和去向里。
 2. 一处改了，后面受它牵连的句子一起改。东西换了样子，人换了位置，某句话没有说过，后文就不能再照原来的写。改完把每一处和它前后各三句连起来读一遍：后一句的回答、动作还接不接得上改过的话，接不上的一起改。
 3. 用最少的改动。能换几个字就不重写整句，能删一句就不补一段。
-4. 给了“以此为准”的，正文和它不合的说法一律照它改正，写得像本来就是这样，不解释，不补来历。
+4. 给了“以此为准”的，正文和它不合的说法一律照它改正，写得像本来就是这样，不解释，不补来历。写着“复判认定”的，只改它认定的那一处和受它牵连的句子；问题里说的别处是头一个人猜的，本来写对的不要跟着改。
 5. 同一个错出在几处，要说明白的那句话只在头一处说一次，别处只把数目、名字、说法换对；几处写上同一句解释，读者会觉得是补丁。
 6. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。任务的原话是写给你看的纲要，不搬进正文，更不塞进人物嘴里：换成他这个人在那时候会说的话。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。要补人物明白、断定一件事的，写出他当场看见、摸到、听见的是哪一样，读者看得出他怎样想到这里；凭的东西不够，就写他起了疑心，不写成断定。要补一个人是谁、做什么的，借旁人叫他的一声、他手里的家什、认得他的人看他的一眼带出来，不让他自己站出来报姓名、报来历。
 7. 这一章要做到的事不能改没；换到另一场，开头交代的时辰、地方也不能改没，写错了就换成对的；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
@@ -177,6 +177,7 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
             "category": str(item.get("category") or "问题"), "message": str(item.get("message", "")).strip(),
             "suggestion": str(item.get("suggestion", "") or "").strip(),
             "authority": str(item.get("authority_evidence", "") or "").strip(),
+            "confirmed": str(item.get("second_look_note", "") or "").strip(),
             "was": str(item.get("was", "") or ""), "was_wrong": str(item.get("was_wrong", "") or ""),
             "ids": places_of(draft, units, item),
         }
@@ -193,10 +194,11 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
 def _describe(number: int, row: dict[str, Any]) -> str:
     return "\n".join(part for part in (
         f"{number}.（{_WEIGHT[row['severity']]}）[{row['category']}] {row['message']}",
+        f"   复判认定：{row['confirmed']}" if row.get("confirmed") else "",
         f"   以此为准：{row['authority'][:240]}" if row["authority"] else "",
         f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
         f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
-        f"   上一次改过，还差这个：{row['short']}" if row.get("short") else "",
+        f"   上一次照这一条改的没有用上，正文还是原来的：{row['short']}。这一次一步改到位，把这个避开" if row.get("short") else "",
         f"   这一处上一轮刚改过，原来写的是“{row['was']}”"
         + (f"，当时的毛病是：{row['was_wrong']}" if row["was_wrong"] else "")
         + "。改回去，那个毛病就又回来了。两头一起看，换一种两边都对得上的写法，牵连到的别处一起改。" if row.get("was") else "",

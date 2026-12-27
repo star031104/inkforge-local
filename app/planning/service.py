@@ -38,7 +38,7 @@ from app.story.core_facts import chapter_core_facts, render_core_facts
 from app.story.focus import active_guidance
 from app.story.hook_ledger import evaluate_hook_admission
 from app.story.lead_names import lead_of
-from app.story.matters import render_reckoning, unsaid
+from app.story.matters import left_behind, render_reckoning, unsaid
 from app.story.minor_people import render_roster
 from app.story.names_apart import render_later_people
 from app.story.near_text import NEAR_TITLE, near_chapters, render_near
@@ -191,8 +191,11 @@ def build_planning_handlers(
         danger = danger_task(project, index, lesson)
         known = known_before(project, index, lesson)
         asked = None if danger or past_due(project, index) else anchor_due(project, index, scene_text)
-        hanging = left_hanging(project, index)
-        owed = [line for line in (hanging, *unsaid(project, index, set(names_of(lead_of(project))))) if line]
+        lead = set(names_of(lead_of(project)))
+        hanging = left_hanging(project, index) or left_behind(
+            project, index, lead, json.dumps(route or chapter.get("route") or {}, ensure_ascii=False)
+        )
+        owed = [line for line in (hanging, *unsaid(project, index, lead)) if line]
         earlier = project.get("chapters", [])[: max(0, index - 4)]
         previous = project.get("chapters", [])[len(earlier) : index]
         recap = render_story_digest({**project, "chapters": earlier}, 1500 if local else 4000)

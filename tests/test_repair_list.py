@@ -18,6 +18,8 @@ from app.review.next_chapter import CATEGORY
 from app.review.repair_list import (
     ASKED_SYSTEM,
     CHECK_SYSTEM,
+    CLASH_SYSTEM,
+    FITS_SYSTEM,
     GONE,
     NOT_HERE,
     THIS_TIME,
@@ -52,10 +54,11 @@ def _edit(number: int, place: str, text: str) -> dict:
 
 
 class Answers:
-    """Plays the two readers: ``edits`` and ``checks`` are what they answer, one for each time they are asked."""
+    """Plays the readers: ``edits``, ``checks``, ``fits`` and ``judged`` are what they answer, one for each time they are asked."""
 
-    def __init__(self, edits: list, checks: list) -> None:
+    def __init__(self, edits: list, checks: list, fits: list = (), judged: list = ()) -> None:
         self.edits, self.checks, self.asked, self.shown = list(edits), list(checks), [], []
+        self.fits, self.judged, self.read, self.weighed = list(fits), list(judged), [], []
 
     async def __call__(self, _settings, messages, *, validate=None, **_options):
         system, user = (message["content"] for message in messages)
@@ -65,6 +68,12 @@ class Answers:
         elif system == CHECK_SYSTEM:
             self.shown.append(user)
             answers = self.checks.pop(0)
+        elif system == FITS_SYSTEM and self.fits:
+            self.read.append(user)
+            answers = self.fits.pop(0)
+        elif system == CLASH_SYSTEM:
+            self.weighed.append(user)
+            answers = self.judged.pop(0)
         else:
             return {"threads": [], "issues": []}, []
         if isinstance(answers, Exception):
@@ -83,9 +92,15 @@ def _checked(*rows: tuple) -> dict:
     return {"checked": [{"n": number, "verdict": verdict, "now": now, "why": why} for number, verdict, now, why in rows]}
 
 
-def _carry(edits: list, checks: list, items: list[dict] | None = None):
-    readers = Answers(edits, checks)
-    done = asyncio.run(carry_out("灯", TEXT, items or [ASKS], settings={}, completion=readers, contract="他要问出台上还有谁"))
+def _fit(number: int, around: str = "通", again: str = "没有", agree: str = "合", what: str = "") -> dict:
+    return {"n": number, "around": around, "again": again, "agree": agree, "what": what}
+
+
+def _carry(edits: list, checks: list, items: list[dict] | None = None, fits: list = (), judged: list = (), naming: str = ""):
+    readers = Answers(edits, checks, fits, judged)
+    done = asyncio.run(carry_out(
+        "灯", TEXT, items or [ASKS], settings={}, completion=readers, contract="他要问出台上还有谁", naming=naming,
+    ))
     return done, readers
 
 
@@ -111,7 +126,7 @@ def test_what_is_not_what_was_asked_for_is_taken_back_and_tried_once_more():
         [_checked((1, "没做到", "我记得台上还有旁人", "他还是说自己记得")), _checked((1, "做到了", "那晚台上还有谁", ""))],
     )
     assert right in done.draft and done.done and not done.left
-    assert wrong not in readers.asked[1] and "上一次改过，还差这个：他还是说自己记得" in readers.asked[1]
+    assert wrong not in readers.asked[1] and "正文还是原来的：他还是说自己记得" in readers.asked[1]
 
 
 def test_after_the_second_time_it_stays_on_the_list_with_the_reason():
@@ -120,13 +135,87 @@ def test_after_the_second_time_it_stays_on_the_list_with_the_reason():
     assert done.draft == TEXT and not done.done and done.left[0]["why"] == "他还是说自己记得"
 
 
-def test_half_of_it_stays_in_the_text_and_on_the_list():
+def test_half_of_it_is_no_better_than_nothing():
+    """Two passages were to change places; the first was cut, the second never came, and the text kept the hole."""
     half = "“我记不清台上有几个人。”他说。"
-    done, _readers = _carry(
-        [{"edits": [_edit(1, "P2-S1", half)]}, {"edits": [], "left": [{"n": 1, "why": "再改就要动后面几场"}]}],
-        [_checked((1, "做了一半", "我记不清", "还说得像记得一点"))],
+    done, readers = _carry(
+        [{"edits": [_edit(1, "P2-S1", half), _edit(2, "P12-S1", "")]}, {"edits": [], "left": [{"n": 1, "why": "要挪动整段，得由作者来改"}]}],
+        [_checked((1, "做了一半", "我记不清", "还说得像记得一点"), (2, "做到了", GONE, ""))], [ASKS, CUTS],
     )
-    assert half in done.draft and [item["why"] for item in done.left] == ["再改就要动后面几场"]
+    assert half not in done.draft and LINES[1] in done.draft and "理了一遍" not in done.draft, "what was done of the others stays"
+    assert LINES[1] in readers.asked[1] and "还说得像记得一点" in readers.asked[1]
+    assert [item["why"] for item in done.left] == ["要挪动整段，得由作者来改"] and [item["id"] for item in done.done] == ["r2"]
+
+
+def test_the_reader_is_told_who_is_who_and_which_words_still_stand():
+    """一共报了三回 was right where it was said first, and the entry was called undone because it still stood there."""
+    asks = {**ASKS, "message": "“我记得台上不止一个人”改掉；“他数完台阶，又把灯绳理了一遍”留着；第三章的“灯是红的”不用管；改成“那晚台上还有谁”"}
+    _done, readers = _carry(
+        [{"edits": [_edit(1, "P2-S1", ASKED)]}], [_checked((1, "做到了", "那晚台上还有谁", ""))], [asks], [{"places": [_fit(1)]}],
+        naming="孟川和宋九是同一个人。",
+    )
+    assert readers.shown[0].startswith("孟川和宋九是同一个人。") and readers.read[0].startswith("孟川和宋九是同一个人。")
+    facts = readers.shown[0].partition("引的话：")[2]
+    assert "“我记得台上不止一个人”已经没有了" in facts and "理了一遍”还在" in facts
+    assert "“那晚台上还有谁”现在写上了" in facts and "“灯是红的”" not in facts, "four characters are no quotation"
+
+
+LAMP = {**CUTS, "id": "r3", "message": "开头点灯的一句压短，只留涨潮"}
+
+
+def test_what_does_not_fit_the_rest_is_tried_again_and_then_taken_back():
+    """The old man was made to come down the stairs, and two lines on he came down them once more."""
+    cut, reason = "潮还在涨。", "灯没有挂上去，结尾又理灯绳"
+    for second, kept in (([_checked((1, "做到了", "潮还在涨", ""))], True), ([_checked((1, "做到了", "潮还在涨", ""))], False)):
+        wrong = {"places": [_fit(1, again="他数完台阶，又把灯绳理了一遍", agree="不合", what=reason)]}
+        done, readers = _carry(
+            [{"edits": [_edit(1, "P1-S1", cut)]}, {"edits": [_edit(1, "P1-S1", "灯挂上了，潮还在涨。")]}],
+            [_checked((1, "做到了", "潮还在涨", "")), *second], [LAMP], [wrong, {"places": [_fit(1)]} if kept else wrong],
+            [{"checked": [{"n": 1, "verdict": "打架"}]}] * 2,
+        )
+        assert "后一句：" + LINES[1] in readers.read[0] and "前一句：（这是开头）" in readers.read[0] and cut in readers.read[0]
+        assert "后面还提到：“把灯" not in readers.read[0] and LINES[11] in readers.weighed[0] and reason in readers.weighed[0]
+        assert LINES[0] in readers.asked[1] and reason in readers.asked[1], "the second time it starts from what was there"
+        assert (done.draft.startswith("灯挂上了，潮还在涨。"), bool(done.done), bool(done.left)) == (kept, kept, not kept)
+        assert kept or done.draft == TEXT and reason in done.left[0]["why"]
+
+
+def test_a_doubt_nobody_shares_changes_nothing():
+    done, readers = _carry(
+        [{"edits": [_edit(1, "P2-S1", ASKED)]}], [_checked((1, "做到了", "那晚台上还有谁", ""))], None,
+        [{"places": [_fit(1, around="不通", what="老人没有应，像是没人问他")]}], [{"checked": [{"n": 1, "verdict": "不打架"}]}],
+    )
+    assert ASKED in done.draft and done.done and len(readers.asked) == 1 and "他说和它打架的" not in readers.weighed[0]
+
+
+def test_whoever_holds_the_places_against_each_other_has_to_point_at_another_one():
+    answers = [
+        {"places": [_fit(1, again="他在台上看见两个人", agree="不合", what="前后对不上")]},
+        {"places": [_fit(1, again="那晚台上还有谁", agree="不合", what="前后对不上")]},
+    ]
+    done, readers = _carry([{"edits": [_edit(1, "P2-S1", ASKED)]}], [_checked((1, "做到了", "那晚台上还有谁", ""))], None, [answers[:1]])
+    assert done.done and not readers.weighed, "words that are nowhere in the chapter are no reason"
+    done, readers = _carry(
+        [{"edits": [_edit(1, "P2-S1", ASKED)]}], [_checked((1, "做到了", "那晚台上还有谁", ""))], None, [answers],
+        [{"checked": [{"n": 1, "verdict": "不打架"}]}],
+    )
+    assert done.done and len(readers.read) == 1
+
+
+def test_words_a_later_line_comes_back_to_are_pointed_out():
+    drops = {**CUTS, "id": "r4", "message": "“老人低头擦鼓槌”一句删掉"}
+    longer = TEXT.replace(LINES[11], "他想起老人低头擦鼓槌的样子，又把灯绳理了一遍。")
+    readers = Answers([{"edits": [_edit(1, "P3-S1", "")]}], [_checked((1, "做到了", GONE, ""))], [{"places": [_fit(1)]}])
+    done = asyncio.run(carry_out("灯", longer, [drops], settings={}, completion=readers))
+    assert "没有应" not in done.draft and "后面还提到：“老人低头擦鼓槌”，在“他想起老人低头擦鼓槌的样子" in readers.read[0]
+
+
+def test_a_sentence_that_got_nothing_but_a_filler_is_left_alone():
+    filler = "他数完台阶，仍又把灯绳照旧理了一遍。"
+    done, _readers = _carry(
+        [{"edits": [_edit(1, "P2-S1", ASKED), _edit(1, "P12-S1", filler)]}], [_checked((1, "做到了", "那晚台上还有谁", ""))],
+    )
+    assert ASKED in done.draft and LINES[11] in done.draft and filler not in done.draft
 
 
 def test_nobody_is_believed_who_points_at_words_that_are_not_there():
@@ -142,9 +231,12 @@ def test_what_grew_is_not_gone():
     assert not done.done and done.left
 
 
-@pytest.mark.parametrize(("why", "off"), [(NOT_HERE, True), ("会改掉前一章读者读到的事", False)])
-def test_what_does_not_concern_the_chapter_leaves_the_list_and_what_may_not_be_changed_does_not(why, off):
-    done, readers = _carry([{"edits": [], "left": [{"n": 1, "why": why}]}], [])
+@pytest.mark.parametrize(("why", "message", "off"), [
+    (NOT_HERE, ASKS["message"], True), ("会改掉前一章读者读到的事", ASKS["message"], False),
+    ("本章为第1章，按要求保留这组对白", "第1章保留，第2章、第9章改掉", True), ("这一章保留这句才讲得通", ASKS["message"], False),
+])
+def test_what_does_not_concern_the_chapter_leaves_the_list_and_what_may_not_be_changed_does_not(why, message, off):
+    done, readers = _carry([{"edits": [], "left": [{"n": 1, "why": why}]}], [], [{**ASKS, "message": message}])
     assert done.draft == TEXT and bool(done.done) is off and bool(done.left) is not off
     assert len(readers.asked) == 1 and not readers.shown
 
@@ -329,7 +421,7 @@ def test_without_a_list_nobody_is_asked(tmp_path):
 
 
 def test_the_prompts_name_nothing_from_a_book():
-    for prompt in (ASKED_SYSTEM, CHECK_SYSTEM):
+    for prompt in (ASKED_SYSTEM, CHECK_SYSTEM, FITS_SYSTEM, CLASH_SYSTEM):
         assert not re.search("潮|塘|书手|盐户|宋九|鼓|绳结|知府|调查|证据|证物", prompt)
 
 

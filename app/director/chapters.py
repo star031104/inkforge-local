@@ -43,6 +43,7 @@ from app.director.common import TaskStoppedError, _craft_overrides
 from app.director.context import DirectorContext
 from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event, weighed_draft, weighed_event
 from app.planning.model import apply_volume_routes
+from app.planning.old_days import run_out
 from app.planning.plan_facts import plan_facts_events, route_changes
 from app.planning.rolling_replan import apply_replan_changes
 from app.director.draft_choice import (
@@ -54,6 +55,9 @@ from app.director.draft_choice import (
     what_went_wrong,
     with_what_both_have,
 )
+
+# The card says it in one sentence, and a chapter can be written with that.
+OLD_DAYS_TRIED = 2
 
 
 def _near_miss(audit: dict, threshold: int) -> bool:
@@ -129,6 +133,7 @@ def install(ctx: DirectorContext) -> None:
     _director_rolling_replan = ctx._director_rolling_replan
     _director_settle_scales = ctx._director_settle_scales
     director_read_routes = ctx.director_read_routes
+    director_old_days = ctx.director_old_days
     _director_chapter_memory = ctx._director_chapter_memory
     _director_generate_prose = ctx._director_generate_prose
     _director_initial_draft = ctx._director_initial_draft
@@ -367,6 +372,25 @@ def install(ctx: DirectorContext) -> None:
                 _save_director_task(task, f"第 {index + 1} 章记忆补写结束")
         return project
 
+    async def _stock_old_days(task: dict[str, Any], project: dict[str, Any], config: dict[str, Any], index: int) -> dict[str, Any]:
+        """The book with small things for the lead to remember, when the next chapter may need one and none is left."""
+        if (
+            not craft_setting(project, "old_days", config) or int(task.get("old_days_failed", 0) or 0) >= OLD_DAYS_TRIED
+            or not run_out(project, index)
+        ):
+            return project
+        _save_director_task(task, "人物卡上说主角从前的话只有一两句，正在给他备几件具体的小事，往后隔几章想起一件")
+        characters, notes = await director_old_days(project, index)
+        changed = characters != project.get("characters")
+        for note in notes:
+            _director_event(task, note, "success" if changed else "warning")
+        if changed:
+            project = store.save(project["id"], {**project, "characters": characters}, reason="director-old-days")
+        else:
+            task["old_days_failed"] = int(task.get("old_days_failed", 0) or 0) + 1
+        _save_director_task(task)
+        return project
+
     async def _plan_chapter(task: dict[str, Any], project: dict[str, Any], config: dict[str, Any], index: int) -> dict[str, Any]:
         """The book with the detailed plan of the chapter that is to be written next."""
         chapter = project["chapters"][index]
@@ -466,6 +490,7 @@ def install(ctx: DirectorContext) -> None:
                 if _begun(task, chapter):
                     _director_event(task, f"第 {index + 1} 章：正文是照存好的计划写的，计划不重排")
                 else:
+                    project = await _stock_old_days(task, project, config, index)
                     project = await _plan_chapter(task, project, config, index)
                 chapter = project["chapters"][index]
                 draft_checkpoint = task.get("chapter_draft_checkpoint", {})

@@ -18,10 +18,15 @@ And where he lives on in the life of somebody else, what he used to be is why
 the book was opened.  He measured the water with a stick of incense for six
 chapters, and not once did he think of the gauge he had read for fourteen
 years: that comes back sooner than the rest.
+
+Neither of the two comes back as the sentence on his card once the reader has
+had that.  The chapter is given one small thing out of his old days that no
+chapter has told (``old_days``).
 """
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from app.story.cast import cast_names, names_of
@@ -30,6 +35,7 @@ from app.story.crossing import begins_with_it, crossing
 from app.story.fact_slips import SURNAMES
 from app.story.lead_names import lead_of, narrated_name, told_by_him
 from app.story.matters import FIGURE, matter_states
+from app.story.old_days import EVERY_DAY, OLD_MATTER, THIS_TIME, Side, given_in, not_given, side_in
 
 STALE_AFTER = 3
 MAX_REMINDERS = 2
@@ -54,6 +60,8 @@ PAST_BY = 2
 PAST_CHARS = 100
 # Pairs of characters two sentences in a row must share with it when none of its own words is there.
 PAST_SHARED = 5
+# The mug on the sill is in no other chapter: so many pairs of characters of it on a page, and it has been told.
+SIDE_SHARED = 3
 _LONG_AGO = re.compile(r"[一二两三四五六七八九十几百0-9]+多?(?:年|个月)(?:以?前|之前)|当年|那年|早年|小时候|少年时|曾经|从前|上辈子|前世")
 _OWN_WORDS = re.compile(
     r"[零一二两三四五六七八九十百千半几0-9]+多?(?:年前|个月前|分钟|小时|秒)" + rf"|[老小阿][{''.join(sorted(SURNAMES))}]"
@@ -145,12 +153,23 @@ def quiet_anchors(project: dict[str, Any], index: int) -> list[dict[str, Any]]:
         anchor = anchor_today(project, index, anchor)
         last = max(
             (number for number, chapter in enumerate(chapters, start=1)
-             if any(word in str(chapter.get("content", "")) for word in anchor["words"])),
+             if any(word in str(chapter.get("content", "")) for word in anchor["words"]) or _given(chapter, anchor)),
             default=0,
         )
         if last == 0 or index - last >= STALE_AFTER:
             quiet.append({**anchor, "last_chapter": last})
     return sorted(quiet, key=lambda item: (sum(text.startswith(item["text"]) for text in offered), item["last_chapter"]))
+
+
+def speaks_of(recall: Any, anchor: dict[str, Any]) -> bool:
+    """Whether the reminder in a plan is this anchor: it begins with it, or names it behind the small thing it asks for."""
+    text = str(recall or "")
+    return text.startswith(anchor["text"]) or THIS_TIME in text and anchor["text"] in text
+
+
+def _given(chapter: dict[str, Any], anchor: dict[str, Any]) -> bool:
+    """Whether a chapter brought it back as one of the small things, which have none of its words."""
+    return given_in(chapter, "recall") and speaks_of(chapter["plan"]["recall"], anchor)
 
 
 def _asked(project: dict[str, Any], index: int, key: str, chapters: int) -> str:
@@ -176,7 +195,7 @@ def _coming(project: dict[str, Any], index: int) -> str:
     )
 
 
-def _former_life(project: dict[str, Any]) -> str:
+def former_life(project: dict[str, Any]) -> str:
     """What the lead's card says of him from before he woke up in the life of somebody else; ``""`` when he did not."""
     crossed, lead = crossing(project), lead_of(project)
     return "。".join(
@@ -185,14 +204,30 @@ def _former_life(project: dict[str, Any]) -> str:
     ) if crossed else ""
 
 
+def _today(project: dict[str, Any], index: int) -> str:
+    """What chapter ``index + 1`` is about, as far as the route and the beat say."""
+    chapters = project.get("chapters", [])
+    route = chapters[index].get("route") if index < len(chapters) else None
+    return "。".join(str(value) for row in [route, *_planned_rows(project, index + 1, index + 1)] if isinstance(row, dict) for value in row.values())
+
+
+def another_side(project: dict[str, Any], index: int, of: str) -> Side | None:
+    """The next small thing of his old days for chapter ``index + 1``: of those no chapter was given, the one nearest to it."""
+    today = _pairs(_today(project, index))
+    return max(
+        not_given(project, index, lead_of(project), of), key=lambda side: len(_pairs(side.when + side.what) & today), default=None,
+    )
+
+
 def anchor_due(project: dict[str, Any], index: int, planned: str = "") -> dict[str, Any] | None:
     """The anchor chapter ``index + 1`` has to bring back: what the lead used to be, else the one that has been away longest.
 
     ``planned`` is what the chapter does anyway: an anchor that stands in it
     comes back by itself.  So does the lead's own past, which has its own
     rule, and one the next chapters are about to tell for the first time.
+    ``side`` is what comes back of the lead's old days, once the reader knows of them.
     """
-    past, former = lead_past(project) or {"words": []}, _former_life(project)
+    past, former = lead_past(project) or {"words": []}, former_life(project)
 
     def waits(item: dict[str, Any]) -> int:
         return FORMER_LIFE_AFTER if any(word in former for word in item["words"]) else ASKED_AFTER
@@ -209,7 +244,10 @@ def anchor_due(project: dict[str, Any], index: int, planned: str = "") -> dict[s
             and not any(word in _coming(project, index) for word in words)
         )
 
-    return min(filter(wanted, quiet_anchors(project, index)), key=lambda item: (waits(item), item["last_chapter"]), default=None)
+    due = min(filter(wanted, quiet_anchors(project, index)), key=lambda item: (waits(item), item["last_chapter"]), default=None)
+    if due and due["last_chapter"] and waits(due) == FORMER_LIFE_AFTER and (side := another_side(project, index, EVERY_DAY)):
+        return {**due, "side": side}
+    return due
 
 
 def _away(item: dict[str, Any]) -> str:
@@ -218,6 +256,11 @@ def _away(item: dict[str, Any]) -> str:
 
 def anchor_task(item: dict[str, Any] | None) -> str:
     """The same as a task of the chapter's contract."""
+    if item and item.get("side"):
+        return (
+            f"他想起从前的日子，{item['side'].told}。一两句就够，写成他手上一顿、顺口一句或者眼前一晃，不讲来历，不说明白"
+            f"（{item['text']}：这一句读者早知道了，{_away(item)}，这回也不再说）"
+        )
     return (
         f"{item['text']}（{_away(item)}；用一个动作、一样东西或一句话带到，要正好碍着或帮上眼前这件事，不讲来历；"
         f"照它今天的样子写，已经了结的就写它留下了什么{_stands(item)}）" if item else ""
@@ -230,7 +273,8 @@ def reminders(project: dict[str, Any], index: int, asked: dict[str, Any] | None 
 
 
 def render_quiet_anchors(project: dict[str, Any], index: int, asked: dict[str, Any] | None = None) -> str:
-    lines = [f"- 【本章必须碰到，排进其中一场】{asked['text']}（{_away(asked)}{_stands(asked)}）"] if asked else []
+    what = "" if not asked else anchor_task(asked) if asked.get("side") else f"{asked['text']}（{_away(asked)}{_stands(asked)}）"
+    lines = [f"- 【本章必须碰到，排进其中一场】{what}"] if asked else []
     left = [item for item in quiet_anchors(project, index) if not asked or item["text"] != asked["text"]]
     return "\n".join([*lines, *(f"- {item['text']}（{_away(item)}{_stands(item)}）" for item in left[:MAX_REMINDERS])])
 
@@ -281,14 +325,33 @@ def _last_touched(project: dict[str, Any], index: int, past: dict[str, Any]) -> 
     names = cast_names(project)
     return max((
         number for number, chapter in enumerate(project.get("chapters", [])[:index], start=1)
-        if touches(str(chapter.get("content", "") or ""), past, names)
+        if given_in(chapter, "past") or touches(str(chapter.get("content", "") or ""), past, names)
     ), default=0)
+
+
+def shows_side(project: dict[str, Any], index: int, side: Side) -> Callable[[str], bool]:
+    """Whether a page of chapter ``index + 1`` has told one of the small things: by the words no page before it had."""
+    before = _pairs("\n".join(str(chapter.get("content", "") or "") for chapter in project.get("chapters", [])[:index]))
+    own = _pairs(side.what) - before or _pairs(side.what)
+    return lambda text: len(own & _pairs(text)) >= min(SIDE_SHARED, len(own))
+
+
+def side_given(project: dict[str, Any], task: Any) -> Side | None:
+    """The small thing out of the lead's old days that a task of the chapter's plan names."""
+    return side_in(lead_of(project), task)
+
+
+def sides_given(project: dict[str, Any], chapter: dict[str, Any]) -> list[str]:
+    """What the lead remembers in this chapter: no editor strikes it out for having nothing to do with the matter in hand."""
+    plan = chapter.get("plan") if isinstance(chapter.get("plan"), dict) else {}
+    return [side.what for key in ("past", "recall") if (side := side_given(project, plan.get(key)))]
 
 
 def past_due(project: dict[str, Any], index: int) -> dict[str, Any] | None:
     """``{"text", "chapters"}`` when the lead's own past has been away too long before chapter ``index + 1``.
 
     What the plot keeps from the reader until a later chapter is never due.
+    Once he has read of it, ``side`` is what the chapter tells of it.
     """
     past = _past_open(project, index)
     if past is None:
@@ -296,7 +359,7 @@ def past_due(project: dict[str, Any], index: int) -> dict[str, Any] | None:
     last = _last_touched(project, index, past)
     away = index - last if last else 0
     waited = away >= PAST_AFTER if last else index >= PAST_BY
-    return {"text": past["text"], "chapters": away} if waited else None
+    return {"text": past["text"], "chapters": away, "side": another_side(project, index, OLD_MATTER) if last else None} if waited else None
 
 
 def _first_shock(project: dict[str, Any]) -> str:
@@ -331,7 +394,7 @@ def _past_offer(project: dict[str, Any], index: int) -> str:
         return ""
     return (
         f"上一次碰到是第 {last} 章：{past['text']}。\n本章要是有一场，他正要在很像的事上拿主意，就让那一次影响这个选择，"
-        "把这一下写进那一场的 choice，只在他自己心里；没有这样的一场就不写。"
+        "把这一下写进那一场的 choice，只在他自己心里，不把上面这一句再说一遍；没有这样的一场就不写。"
     )
 
 
@@ -343,8 +406,9 @@ def past_note(project: dict[str, Any], index: int) -> str:
     if due is None:
         return _past_offer(project, index)
     away = f"已经 {due['chapters']} 章没有碰到" if due["chapters"] else "正文还没有写到过"
+    side = f"\n{due['side'].told}。用这一件；那件事本身读者早知道了，不再说一遍。" if due["side"] else ""
     return (
-        f"{away}：{due['text']}。\n本章挑一场，让眼前的处境和那一次有相像的地方，他因此多犹豫一下，或者反而快了一步；"
+        f"{away}：{due['text']}。{side}\n本章挑一场，让眼前的处境和那一次有相像的地方，他因此多犹豫一下，或者反而快了一步；"
         "把这一下写进那一场的 choice。路线没有安排他说出来，就只在他自己心里。"
     )
 
@@ -359,7 +423,10 @@ def past_task(project: dict[str, Any], index: int, plan: dict[str, Any]) -> str:
     if due is None:
         return ""
     name = narrated_name(project, index) or names_of(lead)[0]
+    calls = (
+        f"，{due['side'].told}（{due['text']}：这件事本身读者早知道了，不再说一遍）；" if due["side"] else f"（{due['text']}），"
+    )
     return (
-        f"眼前的事让{name}想起自己的旧事（{due['text']}），他因此多犹豫一下，或者反而快一步；"
+        f"眼前的事让{name}想起自己的旧事{calls}他因此多犹豫一下，或者反而快一步；"
         "一两句念头或一个动作就够；本章没有安排他说出来，就不对人说"
     )

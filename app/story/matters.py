@@ -61,6 +61,11 @@ SAME_START, SAME_DAY = 0.5, 0.25
 MAX_UNSAID = 2
 # A chapter that was asked for a word and did not give it leaves the next ones in peace, and nobody asks a third time.
 ASKED_LATELY, ASKED_AT_MOST = 2, 2
+# What a chapter closed on, or began between two people when most of it was over, is what its reader turns the page for.
+LEFT_BEHIND = "上一章留下的事"
+AT_THE_END, LATE = 0.9, 0.6
+SPOKEN_OF = 0.4
+_HAN = re.compile(r"[\u3400-\u9fff]+")
 
 
 def _integer(value: Any) -> int:
@@ -346,6 +351,49 @@ def unsaid(project: dict[str, Any], index: int, who: set[str]) -> list[str]:
                 + "；中间几天照做了还是断了，今天做到哪一步，写明白"
             )
     return list(dict.fromkeys(lines))[:MAX_UNSAID]
+
+
+def _runs(text: Any, size: int) -> set[str]:
+    return {run[place:place + size] for run in _HAN.findall(str(text or "")) for place in range(len(run) - size + 1)}
+
+
+def left_behind(project: dict[str, Any], index: int, who: set[str], route: str) -> str:
+    """What the last chapter left standing between ``who`` and somebody else, when the route of this one has forgotten it.
+
+    “宋九从石槛水沟进的塘，我记下了！” was shouted twice and carried to the man who
+    had forbidden it.  Two days later he stood in the door, had the room
+    searched for something else, and never said a word of it.  And the day after
+    he had been told before everybody to stop measuring, the lead measured on
+    under the eyes of that man's servant, and neither of them minded.
+    """
+    chapters = project.get("chapters", []) or []
+    if not 0 < index <= len(chapters):
+        return ""
+    before = str(chapters[index - 1].get("content", "") or "")
+    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
+    told, found = _runs(route, 3), []
+    for item in matter_states(memory, index + 1).values():
+        what, said = str(item.get("what", "") or ""), str(item.get("evidence", "") or "").strip()
+        others = [name for name in (str(item.get("to", "") or ""), str(item.get("who", "") or "")) if name and name not in who]
+        place = before.find(said[:12]) / max(1, len(before)) if said else -1
+        fresh = int(item.get("set_chapter", 0) or 0) == index and place >= LATE
+        if (
+            item.get("status") != "open" or int(item.get("chapter_number", 0) or 0) != index or not others or _EACH.search(what)
+            or not (fresh or place >= AT_THE_END)
+        ):
+            continue
+        pairs = _runs(what, 2)
+        if _runs(f"{what}，{said}", 3) & told or len(pairs & _runs(route, 2)) >= SPOKEN_OF * max(1, len(pairs)):
+            continue
+        doer = str(item.get("who", "") or "")
+        found.append((place, what, said, f"{doer}办到哪一步了" if doer in others else f"{others[0]}知道了没有、怎么处置"))
+    if not found:
+        return ""
+    _place, what, said, asked = max(found)
+    return (
+        f"{LEFT_BEHIND}，{what}：第{index}章写到“{said.strip('“”')[:40]}”；到这一章怎样了，{asked}，写明白；"
+        "要是有人故意放着不提，也让读者看出来为什么"
+    )
 
 
 def matter_line(item: dict[str, Any], today: str) -> str:

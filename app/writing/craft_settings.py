@@ -36,6 +36,8 @@ Keys (settings):
     weigh_choice            bool  – in a chapter that passes, a line goes in before the lead's key choice when
                                     nothing shows the reader what it costs him; cloud endpoints, not with the
                                     light budget (default True)
+    old_days                bool  – when the lead has a past, or a life before this one, he is given a list of small
+                                    things to remember, one for each chapter that has to come back to it (default True)
     think_checks            bool  – let DeepSeek and GLM reason before they answer a check that
                                     compares many lines; prose is never affected (default True)
     think_plans             bool  – the same before the story bible, a volume's synopsis, its beat sheet, a
@@ -80,6 +82,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "proof_pages": True,
     "tighten": True,
     "weigh_choice": True,
+    "old_days": True,
     "think_checks": True,
     "think_plans": True,
     "think_prose": True,

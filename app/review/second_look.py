@@ -7,6 +7,12 @@ the revision it causes spoils the text.  A real contradiction survives a
 second look, so every high or medium finding is judged again next to the
 authority line it relies on.  Rejected findings stay in the audit as
 ``dismissed_issues`` and cost nothing.
+
+What is confirmed goes on in the words it was confirmed in.  第一行那个李阿六
+stood against 第三行，李阿六, and the finding added a guess, that his name should
+be in the eighth line or below.  The editor put the first right; the guess was
+still there to be answered, so the next one moved the name to the ninth line
+and made up another man for the third.
 """
 from __future__ import annotations
 
@@ -36,8 +42,9 @@ CONFIRMED = "confirmed"
 AUTHORITY_MATCH = 0.75
 MIN_AUTHORITY = 6
 RELATED_LINES = 2
-# Several facts cited in one line, and what a quotation is wrapped in.
+# Several facts cited in one line, what a quotation is wrapped in, and what says where it is from.
 _SEVERAL, _AROUND = re.compile(r"[；;｜|＋+\n]"), " “”‘’「」『』\"'。"
+_FROM = re.compile(r"^\s*(?:第\s*\d{1,3}\s*章|[A-Z]{1,2}\d{1,3})\s*[：:]\s*")
 LINE_CHARS = 320
 CONTRACT_CHARS = 4000
 RECKONING_CHARS = 2400
@@ -52,7 +59,7 @@ SECOND_LOOK_SCHEMA = object_schema({
         "items": object_schema(
             {
                 "id": _TEXT, "check": _TEXT, "authority": _TEXT,
-                "verdict": {"type": "string", "enum": ["keep", "reject"]},
+                "verdict": {"type": "string", "enum": ["keep", "reject"]}, "fix": _TEXT,
             },
             ["id", "verdict"],
         ),
@@ -87,8 +94,9 @@ SECOND_LOOK_TASK = """【本轮为问题复判，不是重新审计】
 以“读不通”“改坏了”开头的问题，照字面从头读到那一句：读者会读成另一个意思，或者要倒回去才明白，就判 keep，authority 抄写本稿里和它对不上的那一句；往下两三句自己就说清楚了，判 reject。
 一条问题说到几处、几个钟点的，一处一处对：只要有一处成立就判 keep，check 写成立的那一处。两个钟点隔多久，以“钟点隔多久”里程序算好的为准。
 写着“上一轮刚改过”的，两头都看：照这条问题改回去，上一轮的毛病就又回来了。现在这样写，照字面读得通，按写明的一种算法也算得对，就判 reject；现在这样确实说不通，才判 keep，check 写明怎样写两头都对得上。
-只判断列出的问题，不提新问题，每个编号都要有结果。
-本轮输出格式改为：{"results":[{"id":"I1","check":"不超过60字","authority":"资料原文","verdict":"keep/reject"}]}"""
+""" + (_FIX := """判 keep 的再写 fix：只为 check 里写着成立的那一处，说清哪一句改成什么样，牵动越少越好。两处自相矛盾的，留下资料撑得住的那一处，改另一处。审计员的说法和建议里猜的、资料对不上的那一半，不写进 fix。判 reject 的，fix 写空字符串。
+""") + """只判断列出的问题，不提新问题，每个编号都要有结果。
+本轮输出格式改为：{"results":[{"id":"I1","check":"不超过60字","authority":"资料原文","verdict":"keep/reject","fix":"不超过60字"}]}"""
 
 
 # Two readers disagree.  Asked to judge and to say why in one breath, the second
@@ -111,8 +119,8 @@ APPEAL_TASK = """【本轮为撤回的复核，不是重新审计】
 理由站得住，判 reject：
 - 正文或资料里有一句明明白白的话支持它，authority 就抄那一句；
 - 问题说的本来就不是矛盾，或者是读者根本不会在意的小处。
-每个编号都要有结果，不提新问题。
-本轮输出格式改为：{"results":[{"id":"I1","check":"算出来的数，或者那一句话在哪里，不超过60字","authority":"和正文打架的那一句，或者支持撤回的那一句","verdict":"keep/reject"}]}"""
+""" + _FIX + """每个编号都要有结果，不提新问题。
+本轮输出格式改为：{"results":[{"id":"I1","check":"算出来的数，或者那一句话在哪里，不超过60字","authority":"和正文打架的那一句，或者支持撤回的那一句","verdict":"keep/reject","fix":"不超过60字"}]}"""
 
 
 def _source(key: str, line: str) -> str:
@@ -133,7 +141,12 @@ def _authority_lines(blocks: dict[str, str]) -> dict[str, str]:
 
 def _facts_in(authority: Any) -> list[str]:
     """What a finding cites, taken apart where it cites several facts in one line, without the marks around them."""
-    return [fact for part in _SEVERAL.split(str(authority or "")) if len(fact := part.strip(_AROUND)) >= MIN_AUTHORITY]
+    return [fact for part in _SEVERAL.split(str(authority or "")) if len(fact := _bare(part)) >= MIN_AUTHORITY]
+
+
+def _bare(quote: Any) -> str:
+    """A quotation without its marks and without the 第19章： in front of it, which no page has."""
+    return _FROM.sub("", str(quote or "").strip().strip(_AROUND)).strip(_AROUND)
 
 
 def _on_record(sources: str, *cited: Any) -> str:
@@ -143,7 +156,7 @@ def _on_record(sources: str, *cited: Any) -> str:
     both halves are true.  Such a finding, confirmed by a second reader, went for
     one without a ground, and nobody mended what it was about.
     """
-    whole = [[str(text or "").strip().strip(_AROUND)] for text in cited]
+    whole = [[_bare(text)] for text in cited]
     for facts in [*whole, *(_facts_in(text) for text in cited)]:
         located = [verify_quote(sources, fact, AUTHORITY_MATCH, aside=True) for fact in facts if len(fact) >= MIN_AUTHORITY]
         if found := [item["quote"] for item in located if item["verified"]]:
@@ -226,8 +239,8 @@ def _rejects(verdict: dict[str, Any]) -> bool:
     return str(verdict.get("verdict", "")).strip().lower() == "reject"
 
 
-def _said(verdict: dict[str, Any]) -> str:
-    return str(verdict.get("check", "") or "").strip()[:160]
+def _said(verdict: dict[str, Any], key: str = "check") -> str:
+    return str(verdict.get(key, "") or "").strip()[:160]
 
 
 async def second_look(
@@ -246,7 +259,8 @@ async def second_look(
     Findings without a verdict are kept.  A contradiction confirmed without
     any authority line that exists is kept for the author to check, one step
     lower.  A withdrawal is read by a third reader, who has only its reason to
-    judge: two of three decide.
+    judge: two of three decide.  Whoever confirms a finding says what of it holds
+    and how that is mended, and this takes the place of the first suggestion.
     """
     for issue in issues:
         apply_contradiction_conditions(issue)
@@ -261,7 +275,7 @@ async def second_look(
             {**settings, "_critic_budget": "appeal" if reasons else "second_look"},
             prepare(messages) if prepare is not None else messages,
             temperature=0.1,
-            max_tokens=250 + 170 * len(asked),
+            max_tokens=250 + 230 * len(asked),
             timeout_seconds=150,
             validate=_validate,
             schema=SECOND_LOOK_SCHEMA,
@@ -309,7 +323,7 @@ async def second_look(
                 "evidence_ids": issue.get("evidence_ids", []), "reason": check,
             })
             continue
-        confirmed = {**issue, "second_look": CONFIRMED, "second_look_note": check}
+        confirmed = {**issue, "second_look": CONFIRMED, "second_look_note": check, "suggestion": _said(verdict, "fix") or issue.get("suggestion", "")}
         # “他只写抱灯上台，全文没有取纸卷的句子” is his reason and no quotation: then the one the finding came with counts.
         if found := _on_record(sources, verdict.get("authority"), issue.get("authority_evidence")):
             confirmed["authority_evidence"] = found
