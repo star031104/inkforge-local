@@ -71,6 +71,10 @@ _COUNT = re.compile(r"^[零〇一二两三四五六七八九十百千万\d]+(?:�
 _SENTENCE, _CLAUSE = re.compile(r"(?<=[；。])"), re.compile(r"(?<=[，：])")
 _ENDING = "，；。"
 _HE = re.compile(r"[他她](?!们|人)")
+# 周敏不知道座机夜里会响: as true after a plan is put right as before, and what keeps the reader waiting.
+_NOT_KNOWN = re.compile(r"不知|不晓得|不清楚|(?:没有?|还?未曾?)(?:发现|察觉|看[见到]|见过|听[说见到]|想到|料到)")
+# So many letters of a clause that stands in the line already are no accident.
+AGAIN = 6
 # The title of the thread and what is done to it, and then what happens in this chapter.
 _THREAD = re.compile(r"(?s)(.*?(?:plant|advance|payoff)[\s—+：:，-]*)(.+)")
 _TEXT = {"type": "string"}
@@ -147,7 +151,8 @@ class MixUp:
     def names(self, text: str) -> bool:
         return any(name in text.casefold() for name in self.people)
 
-    def _all_his(self, code: str) -> bool:
+    def finds_in(self, code: str) -> bool:
+        """Whether the line belongs to a scene in which he finds the page."""
         return _scene(code) in self.found
 
     def _first(self, sentence: str, known: bool, words: list[str] | None = None) -> int:
@@ -175,12 +180,19 @@ class MixUp:
 
     def told(self, code: str, text: str) -> str:
         """What a line says of him; in a scene in which he finds the page that is all of it."""
-        return text if self._all_his(code) else "".join(sentence[start:] for sentence, _known, start in self._sentences(text))
+        if code.startswith("limit"):
+            return self.part(code, text)[1]
+        return text if self.finds_in(code) else "".join(sentence[start:] for sentence, _known, start in self._sentences(text))
 
     def part(self, code: str, text: str) -> tuple[str, str, str]:
-        """A line in three pieces, with all that is about him in the middle."""
-        if self._all_his(code):
+        """A line in three pieces, with all that is about him in the middle; what he does not know stays outside."""
+        if self.finds_in(code):
             return "", text, ""
+        if code.startswith("limit"):
+            clauses = re.split(r"(?<=[，；。])", text)
+            first = next((place for place, clause in enumerate(clauses) if clause and not _NOT_KNOWN.search(clause)), len(clauses))
+            last = next((place for place in range(first, len(clauses)) if _NOT_KNOWN.search(clauses[place])), len(clauses))
+            return ("".join(clauses[:first]), "".join(clauses[first:last]), "".join(clauses[last:])) if self.names(text) else (text, "", "")
         sentences = self._sentences(text)
         his = [place for place, (sentence, _known, start) in enumerate(sentences) if start < len(sentence)]
         if not his:
@@ -201,7 +213,7 @@ class MixUp:
         )]
         return [
             code for code, _label, text in rows
-            if _happens(code) and (self._all_his(code) or not self.made or _scene(code) != self.made)
+            if _happens(code) and (self.finds_in(code) or not self.made or _scene(code) != self.made)
             and not any(name in text for name in own)
             and any(word in _plain(self.told(code, text)) for word in self.words(least))
         ]
@@ -380,6 +392,22 @@ def _with(plan: dict[str, Any], lines: dict[str, str]) -> dict[str, Any]:
     return {**rewritten(plan, {code: text for code, text in lines.items() if not code.startswith("thread")}), "thread_actions": actions}
 
 
+def _said_once(new: str, before: str, after: str) -> str:
+    """A rewritten piece without what the rest of the line says already."""
+    def clauses(text: str) -> list[str]:
+        return [clause for clause in re.split(r"(?<=[，：；。])", text) if clause]
+
+    def again(clause: str) -> bool:
+        return len(bare := clause.strip(_ENDING)) >= AGAIN and (bare in before or bare in after)
+
+    parts = clauses(new)
+    while len(parts) > 1 and parts[0].strip(_ENDING) in before:
+        parts.pop(0)  # he has begun with the words that are not his to change
+    whole = "".join(parts)
+    left = [sentence for sentence in _SENTENCE.split(whole) if sentence and not any(map(again, clauses(sentence)))]
+    return "".join(left) or "".join(clause for clause in parts if not again(clause)) or whole
+
+
 def _setting_out(mix: MixUp) -> str:
     """Who has come for what, and what he does not get to see."""
     def told(item: dict[str, Any]) -> str:
@@ -411,7 +439,10 @@ async def _put_right(project: dict[str, Any], index: int, plan: dict[str, Any], 
         words = [*mix.words(), *(_plain(word) for word in _standing(result.get("gone"), listed) if len(word) > SHORT and word not in kept)]
         lines, faults = {}, []
         for code, (label, before, part, after) in parts.items():
-            new = rewrites.get(code, "").removeprefix(f"[{code}]").strip().removeprefix(f"{label}：").strip().rstrip(_ENDING) or part.rstrip(_ENDING)
+            if not (mix.finds_in(code) or code.startswith("limit") or code in his or any(word in _plain(part) for word in words)):
+                continue  # there is nothing of that page in it, whatever has been made of it
+            new = _said_once(rewrites.get(code, "").removeprefix(f"[{code}]").strip().removeprefix(f"{label}："), before, after).strip().rstrip(_ENDING)
+            new = new or part.rstrip(_ENDING)
             whole = before + new + part[len(part.rstrip(_ENDING)):] + after
             if left := next((word for word in words if word in _plain(mix.told(code, whole))), ""):
                 faults.append(f"{code} 里还有“{left}”，那是乙那一页的")
@@ -459,12 +490,21 @@ def thing_lines(plan: dict[str, Any], listing: Listing) -> list[str]:
     """
     texts = [text for _code, _label, text in plan_rows(plan)]
     pages = {said: page["of"] for page in listing.pages for said in page["said"]}
+
+    def part_of_another(item: dict[str, Any]) -> bool:
+        """作废页 as a thing of its own, and 作废那页的页角 in the notebook: one page, and it has its place."""
+        own = [word for word in map(_plain, (_bare(item["name"]), *item["called"])) if len(word) > SHORT]
+        return bool(_ONE_PAGE.search(_bare(item["name"]))) and any(of != item["name"] and word in _plain(said) for said, of in pages.items() for word in own)
+
     named: list[tuple[int, str]] = []
     for item in listing.things:
+        if part_of_another(item):
+            continue
         others = [word for other in listing.things if other is not item for word in (other["name"], *other["called"])]
         words = [word for word in item["called"] if pages.get(word, item["name"]) == item["name"] and not any(word in other or other in word for other in others)]
         parts = [said for said, of in pages.items() if of == item["name"] and len(said) > SHORT]
         times = sum(any(word in text for word in (item["name"], *item["called"], *parts)) for text in texts)
+        times += sum(page["of"] == item["name"] and bool(page["made"]) for page in listing.pages)
         standing = [[word for word in some if any(word in text for text in texts)][:3] for some in ([word for word in words if word not in item["name"] and word not in parts], parts)]
         notes = [f"“{'”“'.join(some)}”{what}" for some, what in zip(standing, ("就是它", "写在它里面"), strict=True) if some]
         holds = item["holds"][:HOLDS_CHARS] or (f"{item['whose']}的" if item["whose"] and item["whose"] not in item["name"] else "")

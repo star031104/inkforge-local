@@ -192,6 +192,27 @@ def test_he_is_meant_too_where_he_is_only_called_he():
     assert "fault" not in asked[1] and plan["conflict"] == lead["conflict"], "somebody else has been named since"
 
 
+def test_what_he_does_not_know_and_what_has_nothing_to_do_with_it_stays():
+    limits = ["廖三不知道孟川夜里还在量潮", "廖三不知潮差几刻，只听孟川念那几行缘由，也不知道谁画的叉"]
+    plan = {**PLAN, "ending_hook": "廖三走到门口回头，问他香还剩几支", "knowledge_limits": limits}
+    answer = _right(ending_hook="廖三走到门口回头，问他账还差几册", limit1="廖三不知道有一行是重抄的", limit2="只听孟川说了抄错另补的规矩，")
+    kept, asked = _kept(LISTED, answer, plan=plan)
+    offered = asked[1]["user"].split("【要改的几处】")[1]
+    assert "[limit1]" not in offered and "[limit2] 只听孟川念那几行缘由，\n" in offered, "that he knows nothing of it was right, and is what the reader waits for"
+    assert "fault" not in asked[1] and kept["ending_hook"] == plan["ending_hook"], "nobody had asked for another ending"
+    assert kept["knowledge_limits"] == [limits[0], "廖三不知潮差几刻，只听孟川说了抄错另补的规矩，也不知道谁画的叉"]
+
+
+def test_a_rewritten_piece_does_not_say_the_rest_of_the_line_again():
+    twice = {**PLAN, "stake": "今天再测不成，十三那天就没有数可报；画叉那页要是被廖三当真，账就不抵了。"}
+    answer = _right(stake="五册要是点不清，十三那天就没有数可报；抄错那一行要是被廖三当真，账就不抵了")
+    plan, _asked = _kept(LISTED, answer, plan=twice)
+    assert plan["stake"] == "今天再测不成，十三那天就没有数可报；抄错那一行要是被廖三当真，账就不抵了。"
+    whole = {**PLAN, "conflict": "风吹歪了香，孟川重燃一支再测，廖三翻到画叉那页不肯放"}
+    plan, _asked = _kept(LISTED, _right(conflict=f"风吹歪了香，孟川重燃一支再测，{RIGHT['conflict']}"), plan=whole)
+    assert plan["conflict"] == f"风吹歪了香，孟川重燃一支再测，{RIGHT['conflict']}"
+
+
 @pytest.mark.parametrize("answer, fault", [
     (_right("scene2.obstacle"), "scene2.obstacle 里还有“画叉页”"),
     (_right("scene2.choice"), "scene2.choice 里还有“缘由念给他听”"),
@@ -252,6 +273,8 @@ def test_the_writer_is_told_what_the_words_of_the_plan_stand_for():
     alone = Listing([NOTES | {"called": ["册子"]}, COPIES | {"called": ["五册"]}], LISTED["pages"])
     assert thing_lines(PLAN, alone)[0].endswith("（计划里说的“册子”就是它，“作废那页”“画叉那页”“作废的”写在它里面）")
     assert thing_lines(PLAN, Listing([NOTES], [])) == [], "one alone cannot be taken for another"
+    page = {"name": "画叉页", "whose": "孟川", "holds": "作废的读数", "called": ["画叉那页"]}
+    assert thing_lines(PLAN, Listing([*LISTED["things"], page], LISTED["pages"])) == lines, "it has its place in the notebook, and no second one beside it"
     other = {**PLAN, "conflict": "廖三嫌字丑", "must_avoid": [], "scenes": [SCENES[0], {**SCENES[1], "obstacle": "廖三嫌字丑"}]}
     assert "画叉那页" not in thing_lines(other, listing)[0], "the plan no longer says so"
 
