@@ -167,6 +167,14 @@ def test_what_is_only_a_blemish_is_asked_for_once_more(change, fault):
         assert (kept[-1] == given[-1]) if key == "stands" else (kept == given)
 
 
+def test_one_may_stay_behind_and_a_crowd_with_reasons_may_not():
+    crowd = [{"who": who, "where": f"祭台前，为主持祭典没有退，{who}只湿了脚", "reach": IN_REACH} for who in ("孟川", "裴让之", "韩敬斋")]
+    kept = _settle({**COMES, "stands": crowd}, {**COMES, "stands": crowd})[0]["arrival"]["stands"]
+    assert {item["where"] for item in kept} == {"已经退到它够不着的地方"}
+    kept = _settle({**COMES, "stands": [COMES["stands"][0], *crowd[1:]]}, {**COMES, "stands": [COMES["stands"][0], *crowd[1:]]})[0]["arrival"]["stands"]
+    assert [item["where"] for item in kept] == [COMES["stands"][0]["where"]] * 3 and {item["reach"] for item in kept} == {SAFE}
+
+
 def test_what_he_is_still_kept_from_does_not_come_with_it():
     knows = _project(kept_from=[{"text": "钟四娘夜里把旧闸的闸板全都卸下来了", "until": 12}], learns_later=["钟四娘夜里把旧闸的闸板全都卸下来了"], learned_upto=10)
     given = {**COMES, "left": "钟四娘夜里把旧闸的闸板全都卸下来了，水从那里退"}

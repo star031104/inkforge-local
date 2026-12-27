@@ -71,8 +71,8 @@ ARRIVAL_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 不是“{BY_ITSELF}”，别的都留空。是，接着写：
 - results：给【这一场的结果】每一条写一个词，照编号的次序：“{BEFORE}”，它到跟前以前就已经办成了；“{WITH_IT}”，它到了才有，是它带来的；
 - when：它到跟前是什么时候，照计划里写的；
-- stands：它到的时候，【在场的人】一个一个在哪里。它到以前，人都退到它够不着的地方：where 写他退到了哪里，从那里看不看得见它，reach 写“{SAFE}”。真有非留下不可的，写他为什么留下、它来了他身上会怎样，reach 写“{IN_REACH}”；
-- does：我们跟着看的那个人，这时候做的那一件，是他自己挑的：看哪里，守什么，护什么。他心里一直放不下的那件事，落在这个动作里，不说破；
+- stands：它到的时候，【在场的人】一个一个在哪里。它到以前，人都退到它够不着的地方：where 写他退到了哪里，从那里看不看得见它，reach 写“{SAFE}”。真有非留下不可的，最多一个，写他为什么留下、它来了他身上会怎样，reach 写“{IN_REACH}”；
+- does：我们跟着看的那个人，这时候做的那一件，是他自己挑的：看哪里，守什么，护什么；他盯着、守着的那样东西这时候摆在哪里，也写明。他心里一直放不下的那件事，落在这个动作里，不说破；
 - far：头一个动静。它还远，先听见或者先看见的是什么，谁先觉出来；
 - near：它近了。场上哪一样先变了样，挑这一场里有的；
 - here：它到跟前的那一下。有多大，来得多快：拿场上最高最大的那一样去比，拿人的身量和脚步去比，不写数目；
@@ -138,6 +138,19 @@ def _places(given: Any, names: dict[str, str], known: str) -> list[dict[str, str
     return list(places.values())
 
 
+def _out_of_reach(places: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Whoever is still in its way goes where the others are, unless it is one man who stays behind.
+
+    Asked why six people stood at the altar with the flood 高过祭台, the model gave each of them a reason to stay, 为主持祭典, and
+    wrote that it would come no further than their feet.
+    """
+    near = [item for item in places if item["reach"] == IN_REACH]
+    if len(near) < 2:
+        return places
+    safe = next((item["where"] for item in places if item["reach"] == SAFE), "已经退到它够不着的地方")
+    return [{**item, "where": safe, "reach": SAFE} if item["reach"] == IN_REACH else item for item in places]
+
+
 def _blemishes(row: dict[str, Any]) -> list[str]:
     """What is asked for once more and then left as it is."""
     faults = []
@@ -149,7 +162,7 @@ def _blemishes(row: dict[str, Any]) -> list[str]:
     if likeness := _LIKENESS.search(coming):
         faults.append(f"“{coming[likeness.start():likeness.end() + 8]}”是个比方：这里只写事情本身，它多高、多快，拿场上的东西去量")
     if near := [item["who"] for item in row["stands"] if item["reach"] == IN_REACH]:
-        faults.append(f"{'、'.join(near)}还在它够得着的地方：没有非留下不可的缘故，就先退到它够不着的地方；真要留下，写明它来了他身上会怎样")
+        faults.append(f"{'、'.join(near)}还在它够得着的地方：先退到它够不着的地方，最多留下一个非留不可的，写明它来了他身上会怎样")
     for one, other in zip(STEPS, STEPS[1:]):
         if _in_common(row[other], _chinese_bigrams(row[one])) > SAME_AGAIN:
             faults.append(f"{other} 把 {one} 又写了一遍：从那里接着往下走")
@@ -217,7 +230,7 @@ async def settle_arrival(project: dict[str, Any], index: int, plan: dict[str, An
         blemishes = _blemishes(row) if not faults else []
         if not faults:
             held.clear()
-            held.update({**row, "results": kinds, "who": pov})
+            held.update({**row, "stands": _out_of_reach(row["stands"]), "results": kinds, "who": pov})
         if faults or blemishes and not asked_again:
             asked_again.append(1)
             raise ValueError("；".join([*faults, *blemishes][:5]))
