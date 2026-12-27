@@ -149,6 +149,25 @@ def test_a_speech_that_goes_on_after_the_edit_gets_only_its_beginning_back():
     assert mended.startswith(f"“辰时一刻鼓响，我在街上走。”他说，“漏在台根，香没点。{rest}\n") and not problems
 
 
+def test_what_came_from_the_middle_of_a_speech_does_not_go_back_as_a_whole_one():
+    said = "“下月照旧。五册，核两册。”廖三把界石上的六册拢到一处，“哪天补齐，哪天记。账房抄账的还躺着，我催得也慢。”"
+    draft = f"塘丁立在板两头，只准桶搁上去，手一伸进来就被闩头磕回去。\n\n{said}\n\n闸外滩上的桶一个接一个往板边递，没有人再开口。"
+    moved = "“五册，核两册。”廖三把闸板上的六册拢到一处，“哪天补齐，哪天记。”"
+    text, applied, problems = apply_edits(draft, [_edit("P2-S2", moved)])
+    assert said.replace("界石", "闸板") in text and applied and not problems
+    # A single sentence from inside a speech.
+    text, _applied, _problems = apply_edits(draft, [_edit("P2-S3", "“账房抄账的还病着，我催得也慢。”")])
+    assert "哪天记。账房抄账的还病着，我催得也慢。”\n" in text
+
+
+def test_a_speech_that_begins_again_before_it_has_ended_is_a_fault_the_program_finds():
+    broken = DRAFT.replace("“宋九。潮房书手，今夜来对鼓点。”", "“宋九。“潮房书手，今夜来对鼓点。”")
+    found = [item for item in local_quality_check(broken)["issues"] if "又开了一个前引号" in item["message"]]
+    assert found and "“宋九。“潮房书手" in found[0]["evidence"][0]["quote"]
+    quoted = DRAFT.replace("今夜来对鼓点。", "他说“不去”，我就没去。")
+    assert not [item for item in local_quality_check(quoted)["issues"] if "又开了" in item["message"]], "somebody's words inside a speech"
+
+
 def test_a_paragraph_that_closes_a_speech_before_it_opens_one_is_a_fault_the_program_finds():
     broken = DRAFT.replace("“宋九。潮房书手，今夜来对鼓点。”廖三把门推开，“你倒是来得早。”", "宋九。潮房书手，今夜来对鼓点。”廖三把门推开，“你倒是来得早。")
     found = [item for item in local_quality_check(broken)["issues"] if item["category"] == "标点未闭合"]

@@ -84,6 +84,11 @@ def closes_first(paragraph: str, opening: str, closing: str) -> bool:
     return opening in paragraph and -1 < paragraph.find(closing) < paragraph.find(opening)
 
 
+def opens_twice(paragraph: str, opening: str, closing: str) -> bool:
+    """“下月照旧。“五册，核两册。”: whether a speech begins once more before it has ended."""
+    return bool(re.search(f"{opening}[^{opening}{closing}]*[。！？!?…]{opening}", paragraph))
+
+
 def quote_style(text: Any) -> str:
     """``“`` or ``「``, whichever most speeches of ``text`` stand in; ``""`` when nobody speaks."""
     curved, square = str(text or "").count("“"), str(text or "").count("「")

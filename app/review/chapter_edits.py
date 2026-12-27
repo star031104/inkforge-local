@@ -27,7 +27,7 @@ from app.story.chapter_contract import unfinished_items
 from app.story.evidence import number_draft, split_draft_units
 from app.story.fact_slips import SLIPS
 from app.story.told_often import CIRCLING
-from app.writing.prose import PAIRS, SPEECH, _sanitize_generated_prose, closes_first, quote_style, same_quotes
+from app.writing.prose import PAIRS, SPEECH, _sanitize_generated_prose, closes_first, opens_twice, quote_style, same_quotes
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -255,9 +255,9 @@ def _repeats(text: str, neighbour: str) -> bool:
 
 
 def _uneven(text: str) -> bool:
-    """Whether a paragraph has half a pair of marks, or closes one before any is opened."""
+    """Whether a paragraph has half a pair of marks, closes one before any is opened, or begins a speech within a speech."""
     return any(
-        paragraph.count(opening) != paragraph.count(closing) or closes_first(paragraph, opening, closing)
+        paragraph.count(opening) != paragraph.count(closing) or closes_first(paragraph, opening, closing) or opens_twice(paragraph, opening, closing)
         for paragraph in text.split("\n") for opening, closing in PAIRS
     )
 
@@ -279,26 +279,36 @@ def _speech_kept(old: str, new: str, opening: str, closing: str) -> str:
     return f"{head}{opening}{said}{closing}{tail}"
 
 
-def _open_as_before(old: str, new: str) -> str:
-    """The new wording with a speech begun or ended where the old one had it.
+def _speaking_after(text: str, opening: str, closing: str, inside: bool) -> bool | None:
+    """Whether somebody is still speaking at the end of ``text``; ``None`` when a mark stands where it cannot."""
+    for sign in text:
+        if sign in (opening, closing):
+            if inside == (sign == opening):
+                return None
+            inside = sign == opening
+    return inside
+
+
+def _open_as_before(old: str, new: str, before: str = "") -> str:
+    """The new wording with a speech begun or ended where the old one had it; ``before`` is the paragraph up to there.
 
     崔爷爷，那晚你在台上。 was changed, and the speech went on in the next
     sentence; it came back with a quotation mark behind it, and a foot that had
-    been a pair of hands stayed one because of that.
+    been a pair of hands stayed one because of that.  五册，核两册。 came from
+    the middle of a speech and went back as a whole one, 下月照旧。“五册, with as
+    many marks opened as closed.
     """
-    opening, closing = next((pair for pair in SPEECH if pair[0] in old or pair[1] in old), SPEECH[0])
+    opening, closing = next((pair for text in (old, new) for pair in SPEECH if pair[0] in text or pair[1] in text), SPEECH[0])
     new = _speech_kept(old, new, opening, closing)
-    marks = [sign for sign in new if sign in (opening, closing)]
-    if old.startswith(opening) and marks[:1] == [closing]:
-        new = f"{opening}{new}"
-    if old.endswith(closing) and marks[-1:] == [opening]:
-        new = f"{new}{closing}"
-    more = [text.count(opening) - text.count(closing) for text in (old, new)]
-    if more[1] > more[0]:
-        return new[1:] if new.startswith(opening) and not old.startswith(opening) else f"{new}{closing}" if old.endswith(closing) and not new.endswith(closing) else new
-    if more[1] < more[0]:
-        return new[:-1] if new.endswith(closing) and not old.endswith(closing) else f"{opening}{new}" if old.startswith(opening) and not new.startswith(opening) else new
-    return new
+    inside = _speaking_after(before, opening, closing, False)
+    after = None if inside is None else _speaking_after(old, opening, closing, inside)
+    if after is None:
+        return new  # it was out of order before
+    heads = [new]
+    if old.startswith(opening) != new.startswith(opening):
+        heads.append(new[1:] if new.startswith(opening) else f"{opening}{new}")
+    ways = [*heads, *((way[:-1] if way.endswith(closing) else f"{way}{closing}") for way in heads if old.endswith(closing) != way.endswith(closing))]
+    return next((way for way in ways if _speaking_after(way, opening, closing, inside) == after), new)
 
 
 def _paragraphs_around(text: str, start: int, end: int) -> str:
@@ -365,7 +375,8 @@ def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]]
         if all(found.count("\n") > 1 for found in _BREAKS.findall(old)):
             # A new paragraph stands as far from its neighbours as the others do.
             row["text"] = _BREAKS.sub(gap, row["text"])
-        row["text"] = _without_echo(_open_as_before(old, same_quotes(row["text"], marks)), draft[:row["start"]], draft[row["end"]:])
+        spoken = _open_as_before(old, same_quotes(row["text"], marks), draft[draft.rfind("\n", 0, row["start"]) + 1:row["start"]])
+        row["text"] = _without_echo(spoken, draft[:row["start"]], draft[row["end"]:])
         if kept and kept[-1]["last"] + 1 == row["first"]:
             row["text"] = _without_echo(row["text"], kept[-1]["text"], "")
         echoed = next((
