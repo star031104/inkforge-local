@@ -8,6 +8,7 @@ import pytest
 from app.director import refinement
 from app.director.context import DirectorContext
 from app.review.chapter_edits import ChapterEdit
+from app.review.next_chapter import CATEGORY
 from app.storage.project_store import ProjectStore
 
 TEXT = "他把白灯挂上桅杆，潮还在涨。\n\n" + "\n\n".join(f"第{number}级台阶上有水，他扶着墙慢慢往下走。" for number in range(9))
@@ -18,8 +19,10 @@ WRONG = {
 }
 
 
-def _refine(tmp_path, *, score: int, later: str = "", corrected: str = RIGHT) -> tuple[dict, list[str], list[str]]:
-    """``(the book, what was said, the drafts that were read)`` after a refinement of the first of two chapters."""
+def _refine(
+    tmp_path, *, score: int, later: str = "", corrected: str = RIGHT, both: bool = False, reader=None,
+) -> tuple[dict, list[str], list[str]]:
+    """``(the book, what was said, the drafts that were read)`` after a refinement of the first of two chapters, or of both."""
     store = ProjectStore(tmp_path / "refine.db")
     project = store.create("测试书")
     project["chapters"] = [
@@ -28,7 +31,7 @@ def _refine(tmp_path, *, score: int, later: str = "", corrected: str = RIGHT) ->
     project["memory"]["plot_threads"] = [{"id": "t", "title": "半张图", "status": "open", "source_chapter_id": "c1", "last_advanced_chapter": 1}]
     project = store.save(project["id"], project, reason="seed")
     task = store.create_director_task(project["id"], {
-        "phase": "refinement", "task_type": "refinement", "refinement_targets": ["c1"], "refine_index": 0,
+        "phase": "refinement", "task_type": "refinement", "refinement_targets": ["c1", "c2"] if both else ["c1"], "refine_index": 0,
         "config": {"quality_threshold": 85, "max_revision_attempts": 1, "target_words": 300},
     })
     task = store.save_director_task(task["id"], {**task, "status": "running"})
@@ -53,9 +56,11 @@ def _refine(tmp_path, *, score: int, later: str = "", corrected: str = RIGHT) ->
     async def nothing(*_args, **_options):
         return []
 
-    async def silent(*_args, **_options):
+    async def silent(_settings, messages, **_options):
+        if reader is not None and "前一章改过以后，这一章还接不接得上" in messages[-1]["content"]:
+            return reader(messages[-1]["content"]), []
         said.append("线索核对")
-        return {"threads": []}, []
+        return {"threads": [], "issues": []}, []
 
     refinement.install(ctx := DirectorContext(
         store=store, chapter_audit=audit, chapter_memory=memory, run_structured_completion=silent,
@@ -101,3 +106,41 @@ def test_threads_of_a_book_that_is_still_being_written_are_left_alone(tmp_path, 
     (tmp_path / "whole").mkdir()
     _refine(tmp_path / "whole", score=92, later=RIGHT)
     assert asked == [2]
+
+
+NEXT = "他望见桅杆上的白灯还亮着，就没有过去。\n\n" + "\n\n".join(f"第{number}块石板上落着盐，他踩过去，脚底下响。" for number in range(9))
+
+
+def test_the_chapter_behind_is_read_for_what_it_still_says_the_old_way(tmp_path):
+    """The lamp is red now, and the next chapter has him see the white one."""
+    asked = []
+
+    def reader(task):
+        asked.append(task)
+        finding = {"severity": "high", "category": "", "message": "前一章挂的是红灯，这里还是白灯", "suggestion": "改成红灯",
+                   "evidence_ids": ["P1-S1"], "authority_evidence": "他把红灯挂上桅杆"}
+        return {"issues": [finding, {**finding, "authority_evidence": "他把绿灯挂上桅杆"}, {**finding, "evidence_ids": ["P99-S1"], "evidence": []}]}
+
+    book, said, _read = _refine(tmp_path, score=92, later=NEXT, reader=reader)
+    assert "现在写的是：他把红灯挂上桅杆，潮还在涨。" in asked[0] and "原来写的是：他把白灯挂上桅杆，潮还在涨。" in asked[0]
+    [kept] = [item for item in book["repair_queue"] if item["chapter_id"] == "c2"]
+    assert kept["message"] == "前一章挂的是红灯，这里还是白灯" and kept["severity"] == "medium" and kept["category"] == CATEGORY
+    assert book["chapters"][1]["content"] == NEXT, "it is named, not changed behind the author's back"
+    assert any("第 2 章有 1 处还照着第 1 章改以前的写法" in line for line in said)
+
+
+@pytest.mark.parametrize("options", [{"corrected": TEXT}, {"later": ""}, {"both": True}])
+def test_nobody_reads_on_when_there_is_nothing_to_look_for(tmp_path, options):
+    """No word was changed, no next chapter is written, or it is refined itself in a moment."""
+    def reader(_task):
+        raise AssertionError("not asked")
+
+    _refine(tmp_path, **{"score": 92, "later": NEXT, "reader": reader, **options})
+
+
+def test_a_reader_who_does_not_answer_costs_nothing(tmp_path):
+    def reader(_task):
+        raise ValueError("模型没有返回 JSON")
+
+    book, _said, _read = _refine(tmp_path, score=92, later=NEXT, reader=reader)
+    assert book["chapters"][0]["content"] == RIGHT and not [item for item in book["repair_queue"] if item["chapter_id"] == "c2"]

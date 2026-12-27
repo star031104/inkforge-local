@@ -33,6 +33,7 @@ from app.review.editorial_policy import (
     refinement_convergence,
 )
 from app.review.memory_settlement import _apply_director_memory
+from app.review.next_chapter import told_the_old_way
 from app.llm.errors import planning_exception_detail
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
@@ -100,6 +101,30 @@ def install(ctx: DirectorContext) -> None:
         contract = scan_contracts(project, chapter, draft, index + 1)
         merge_contract_violations(audit, contract, "严格满足硬契约，同时保留原有情节事实。")
         return {"draft": draft, "audit": audit, "contract": contract, "attempt": attempt}
+
+    async def _look_at_the_next(
+        task: dict[str, Any], project: dict[str, Any], index: int, before: str, still_to_read: list[str]
+    ) -> dict[str, Any]:
+        """Puts on the list of the next chapter what it still says the way the corrected one used to.
+
+        A chapter that is refined after this one anyway is read next to the new text then.
+        """
+        following = project["chapters"][index + 1] if index + 1 < len(project["chapters"]) else {}
+        content = str(following.get("content", "") or "").strip()
+        if len(content) < 100 or str(following.get("id", "")) in still_to_read:
+            return task
+        found = await told_the_old_way(
+            project.get("settings", {}), before, str(project["chapters"][index]["content"]), content,
+            number=index + 2, completion=run_structured_completion,
+        )
+        for issue in found:
+            enqueue_repair(project, following, issue, source="auto-refine")
+        return _save_director_task(
+            task,
+            f"第 {index + 2} 章有 {len(found)} 处还照着第 {index + 1} 章改以前的写法，已记进那一章的待修清单（"
+            + "；".join(str(issue.get("message", ""))[:60] for issue in found[:3]) + "）",
+            "warning",
+        ) if found else task
 
     async def _run_auto_refinement(
         task: dict[str, Any], project: dict[str, Any]
@@ -417,6 +442,8 @@ def install(ctx: DirectorContext) -> None:
                                 {"category": "记忆回灌", "severity": "medium", "message": memory_warnings[0]},
                                 source="auto-refine",
                             )
+                    if changed:
+                        task = await _look_at_the_next(task, project, chapter_index, original, targets[position + 1:])
                     _remove_quality_debt(task, chapter_id)
                     run_record = {
                         "status": "accepted", "last_run_at": utc_now(),
