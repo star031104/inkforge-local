@@ -24,6 +24,9 @@ function settingsModal() {
         <label class="span-two">语义检索模型（可选）<small class="field-hint">同一接口的 /embeddings 模型 ID，例如 bge-m3；留空只用关键词检索</small><input id="mEmbeddingModel" value="${escapeAttr(s.embedding_model||"")}" placeholder="留空则关闭" spellcheck="false"></label>
       </div>
     </section>
+    <section class="model-step"><div class="model-step-head"><span class="model-step-no">3</span><div><b>每章下多少功夫</b><small>选一档，“写作质量”里相关的开关一起调好；想单独改哪一项，到那里再改</small></div></div>
+      ${inkforgeEffort.html()}
+    </section>
   </div>
   <details class="settings-section"><summary>高级参数</summary><div class="form-grid compact-grid">
     <label>温度<input id="mTemp" type="number" min="0" max="2" step=".05" value="${s.temperature}"></label><label>Top P<input id="mTopP" type="number" min="0" max="1" step=".01" value="${s.top_p}"></label><label>Top K<input id="mTopK" type="number" min="0" max="200" value="${s.top_k??40}"></label><label>Min P<input id="mMinP" type="number" min="0" max="1" step=".01" value="${s.min_p??.05}"></label><label>重复惩罚<input id="mRepeat" type="number" min="1" max="2" step=".01" value="${s.repeat_penalty??1.08}"></label><label class="check-field"><input id="mThinking" type="checkbox" ${s.enable_thinking?"checked":""}> 启用模型思考</label><label>最大生成 tokens<input id="mMax" type="number" min="64" max="32768" value="${s.max_tokens}"></label><label>上下文预算 tokens<input id="mCtx" type="number" min="2048" max="1000000" value="${s.context_budget}"></label><label>每次检索记忆数<input id="mMemory" type="number" min="4" max="40" value="${s.memory_items??12}"></label><label>世界书预算 tokens<input id="mLoreBudget" type="number" min="500" max="30000" value="${s.lore_budget??4500}"></label><label>世界书递归层数<input id="mLoreSteps" type="number" min="0" max="5" value="${s.lore_recursion_steps??2}"></label>
@@ -58,9 +61,9 @@ function settingsModal() {
       <label class="toggle-row span-two"><input id="qTighten" type="checkbox" ${s.tighten!==false?"checked":""}><span>删去重复和说破<small>一章过审以后，请编辑删掉讲了两遍的、替读者说破的句子，只许删、不许添；不知道哪份是新稿的评委正反各比一次，两次都选短的才删，再读一遍接缝。自动写作和 AI 精修都会做，只在云端模型上做，审校预算选“轻量”时不做，每章约多花两美分</small></span></label>
       <label class="toggle-row span-two"><input id="qWeighChoice" type="checkbox" ${s.weigh_choice===true?"checked":""}><span>关键选择写出代价<small>一章过审以后，看读者在主角做关键选择前后看不看得见他舍不得什么；看不见就在前面补一两句，别的一个字不动，补完照样审，对不上前文就不要。整本书章章这样补，补出来的句子会像一个模子，所以平时关着，想给某一章加分量时再打开。自动写作和 AI 精修都会做，用云端模型时有效。</small></span></label>
       <label class="toggle-row span-two"><input id="qOldDays" type="checkbox" ${s.old_days!==false?"checked":""}><span>给主角备从前的小事<small>人物卡上说主角从前的话往往只有一两句，隔几章提一回，回回都是那一句。写第二章以前把那一两句拆成十来件具体的小事，写在他的人物卡上，往后隔几章想起不一样的一件，用完再备。你可以在人物卡里删改，也可以自己写。</small></span></label>
-      <label class="toggle-row span-two"><input id="qThinkChecks" type="checkbox" ${s.think_checks!==false?"checked":""}><span>核对时先想再答<small>DeepSeek 和智谱专用：核对谜底、全书规划、整卷路线、每章计划、正文审校、改稿和记忆时，先让模型思考再给结论，漏掉的错更少；每章约多花四美分、多等四五分钟。</small></span></label>
-      <label class="toggle-row span-two"><input id="qThinkPlans" type="checkbox" ${s.think_plans!==false?"checked":""}><span>规划时先想再写<small>DeepSeek 和智谱专用：写全书规划、分卷梗概、节拍表、逐章路线和每章计划时，先让模型把前因后果想一遍再下笔；每章约多花一美分、多等一分钟</small></span></label>
-      <label class="toggle-row span-two"><input id="qThinkProse" type="checkbox" ${s.think_prose!==false?"checked":""}><span>写正文时先想再写<small>DeepSeek 和智谱专用：每一场动笔前，先让模型把人在哪里、手里有什么、几时几刻、数目对不对理一遍；每章约多花不到一美分、多等一分钟</small></span></label>
+      <label class="toggle-row span-two"><input id="qThinkChecks" type="checkbox" ${s.think_checks!==false?"checked":""}><span>核对时先想再答<small>DeepSeek 和智谱专用：核对谜底、全书规划、整卷路线、每章计划、正文审校、改稿和记忆时，先让模型思考再给结论，漏掉的错更少。这是开销最大的一项，每章约多花二十美分、多等十来分钟</small></span></label>
+      <label class="toggle-row span-two"><input id="qThinkPlans" type="checkbox" ${s.think_plans!==false?"checked":""}><span>规划时先想再写<small>DeepSeek 和智谱专用：写全书规划、分卷梗概、节拍表、逐章路线和每章计划时，先让模型把前因后果想一遍再下笔；每章约多花三四美分、多等三五分钟</small></span></label>
+      <label class="toggle-row span-two"><input id="qThinkProse" type="checkbox" ${s.think_prose!==false?"checked":""}><span>写正文时先想再写<small>DeepSeek 和智谱专用：每一场动笔前，先让模型把人在哪里、手里有什么、几时几刻、数目对不对理一遍；每章约多花一美分、多等一分钟</small></span></label>
       <label class="toggle-row span-two"><input id="qLiteraryReview" type="checkbox" ${s.literary_review!==false?"checked":""}><span>文学评审<small>自动写作每章多一次调用，只看人物、张力、节奏和新鲜感；不影响通过，评语供下一章规划参考</small></span></label>
       <label class="toggle-row span-two"><input id="qStoryUpkeep" type="checkbox" ${s.story_upkeep!==false?"checked":""}><span>故事弧整理<small>约每 10 章把各章摘要各缩成一行、和原文核对，并合并、关闭旧伏笔；反复出场的配角到第三章时按正文补一张人物卡</small></span></label>
       <label class="toggle-row span-two"><input id="qSmallIssues" type="checkbox" ${s.small_issues!==false?"checked":""}><span>质量债清单<small>记下没有拦章的小问题；同类问题近十章出现三次，就提醒写手。不额外调用模型</small></span></label>
@@ -77,6 +80,7 @@ function settingsModal() {
   <details class="settings-section"><summary>联网检索</summary><div class="form-grid compact-grid"><label>检索服务<select id="mResearchProvider"><option value="bing_rss" ${s.research?.provider==="bing_rss"?"selected":""}>Bing RSS（免密钥）</option><option value="wikipedia" ${s.research?.provider==="wikipedia"?"selected":""}>Wikipedia</option><option value="searxng" ${s.research?.provider==="searxng"?"selected":""}>自建 SearXNG</option><option value="brave" ${s.research?.provider==="brave"?"selected":""}>Brave Search</option></select></label><label>SearXNG 地址<input id="mSearx" value="${escapeHtml(s.research?.searxng_url||"")}"></label><label class="span-two">Brave Search Key<input id="mBraveKey" type="password" value="" placeholder="${savedBraveKey?"已保存；输入新 Key 可替换":"未配置"}" autocomplete="new-password">${savedBraveKey?'<span class="key-clear"><input id="mClearBraveKey" type="checkbox">清除已保存 Key</span>':""}</label></div></details>
   <p class="credential-note">Key 会在本机加密保存，不会写入作品、历史版本、备份或导出文件；也可以通过环境变量 INKFORGE_API_KEY 提供。</p><div class="settings-actions"><button class="ghost" id="mClearAllKeys" type="button">清除所有已保存 Key</button><button class="model-save" id="mSave" type="button">保存设置</button></div>`;
   $("#modal").showModal();
+  inkforgeEffort.bind();
   let clearAllRequested=false;
   const MANUAL="__manual__";
   const keyCleared=()=>!!$("#mClearKey")?.checked||clearAllRequested;
@@ -151,6 +155,7 @@ function settingsModal() {
     Object.entries(presetInputs).forEach(([key,sel])=>{if(key in values)$(sel).value=String(values[key])});
     if("candidate_count" in values){const radio=document.querySelector(`input[name="qCandidates"][value="${+values.candidate_count}"]`);if(radio)radio.checked=true}
     if("enable_thinking" in values)$("#mThinking").checked=!!values.enable_thinking;
+    inkforgeEffort.show();
   };
   const fetchPreset=()=>api("/api/model/recommended-settings",{method:"POST",body:JSON.stringify({settings:presetForm(),previous_base_url:s.base_url||""})});
   const showPreset=preset=>{
