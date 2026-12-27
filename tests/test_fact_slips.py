@@ -61,6 +61,19 @@ def test_the_hours_between_all_the_times_of_a_finding_are_counted():
     assert clock_steps("子时、寅时、辰时、午时、申时、戌时都有人看着。") == [], "a list of all the watches of a day compares nothing"
 
 
+def test_the_distance_may_be_that_of_the_hour_measured_just_before():
+    """差十一刻 was right, and the program had it changed into 差六刻: the calendar's hour for another day stood in between."""
+    page = "他看了一眼，在窄纸上写：巳时两刻。历上那一行，十八日未时三刻，今日午时五刻，差{}。自身误差两刻。"
+    assert clock_slips(page.format("十一刻")) == [] and clock_slips(page.format("六刻")) == []
+    assert clock_slips(page.format("三刻"))[0]["fact"] == "未时三刻到午时五刻相差六刻", "it is that of no two of them"
+    project = _project()
+    alone = "历上那一行，十八日未时三刻，今日午时五刻，差十一刻。"
+    assert [item["category"] for item in check_fact_slips(project, 3, alone)] == ["时刻算错"]
+    project["chapters"][3]["plan"] = {"hard_facts": ["八月十六涨潮巳时两刻；官历写子时五刻、午时五刻，差十一刻"]}
+    assert check_fact_slips(project, 3, alone) == [], "it has been worked out for this chapter beforehand"
+    assert check_fact_slips(project, 3, alone.replace("十一刻", "三刻")), "and this has not"
+
+
 def test_a_wrong_distance_between_two_hours_is_named():
     found = clock_slips("他写的是“辰时末刻与未时三刻差一个时辰有余”。")
     assert [item["right"] for item in found] == ["约两个半时辰"]

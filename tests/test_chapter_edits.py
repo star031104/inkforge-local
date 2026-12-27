@@ -600,3 +600,42 @@ def test_quotation_marks_inside_a_sound_answer_are_left_alone():
     assert text == "他说: “灯不对。” , 又说: “换红的。”"
     assert parse_json_response('{“left”: [“一”,], “n”: 1}') == {"left": ["一"], "n": 1}
     assert parse_json_response('{"text": "第一段。\n第二段。"}') == {"text": "第一段。\n第二段。"}
+
+
+# --- what somebody cannot know ----------------------------------------------------
+
+SECRET = "他相信报出实数朝廷就会停掉修塘银子，死的人会更多"
+THOUGHT = """廖三没有说话，把账册合上了。
+
+宋九明白过来：约他对账，是要他交出那一页。对上了，廖三的修塘银子就断。
+
+他把手收回来。"""
+
+
+def _leak(**extra) -> dict:
+    return _finding(
+        "宋九心里写廖三的修塘银子会断，廖三从没有说过，宋九无来源", "P2-S2", category="视角与语气", checker="pov", authority_evidence=SECRET,
+        suggestion="改成不含银子的说法", **extra,
+    )
+
+
+def test_the_editor_is_not_told_to_go_by_a_secret():
+    """Under 以此为准 stood what the other one believes, and the editor wrote it down word for word."""
+    [row] = findings_to_mend(THOUGHT, _audit(_leak()))
+    assert row["beyond"]
+    shown = edit_messages("对账", THOUGHT, [row])[1]["content"]
+    assert f"正文里不写出来，也不换一种说法写出来，多半删掉那半句就行）：{SECRET}" in shown and "以此为准" not in shown
+    [other] = findings_to_mend(DRAFT, _audit(_finding("灯挂反了", "P1-S1")))
+    assert not other["beyond"] and "以此为准：涨潮挂红灯" in edit_messages("验灯", DRAFT, [other])[1]["content"]
+    knows = _finding("宋九第5章就知道灯不对，这里却说不知道", "P1-S1", authority_evidence="第5章：宋九看出灯不对")
+    assert not findings_to_mend(DRAFT, _audit(knows))[0]["beyond"], "that he does know it is what to go by"
+
+
+def test_a_secret_put_in_by_the_mending_is_taken_out_again():
+    better = "对上了，廖三就压不住旧账。"
+    copied = _edit("P2-S2", f"{better}{SECRET.replace('实数', '实数，')}。")
+    mended, asked = _mend(_audit(_leak()), {"edits": [copied]}, draft=THOUGHT)
+    assert len(asked) == 1 and mended.draft == THOUGHT.replace("对上了，廖三的修塘银子就断。", better)
+    only = _edit("P2-S2", f"廖三信的是：{SECRET[2:]}。")
+    mended, asked = _mend(_audit(_leak()), {"edits": [only]}, {"edits": [_edit("P2-S2", better)]}, draft=THOUGHT)
+    assert len(asked) == 2 and "第 1 条说的是他还不知道这件事，P2-S2 却把它写了出来" in asked[1][-1]["content"] and better in mended.draft

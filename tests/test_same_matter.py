@@ -6,7 +6,7 @@ from copy import deepcopy
 
 from app.planning.beats import later_events, reserved_notes
 from app.planning.doubts import program_doubts, route_rows
-from app.planning.plan_facts import check_plan_facts, held_back, plan_facts_events
+from app.planning.plan_facts import check_plan_facts, held_back, not_brought_out, plan_facts_events
 from app.planning.plan_review import PLAYED, improve_plan, review_plan
 from app.planning.same_matter import kept_for_later, left_out, played_before, shown_early, spent_early, told_twice
 from app.planning.scenes import PASSING, normalize_scenes
@@ -132,6 +132,24 @@ def test_the_plan_and_its_exchange_are_relieved_of_it_and_the_route_is_not():
     assert "推算草稿" not in "".join(left["scene_beats"]) and left["rounds"][0]["moves"][0] == {"who": "宋九", "does": "宋九亮出底册，压在石上", "with": "底册"}
     assert ("第 5 章写前核对：有一样东西是后面的章才拿出来的，已从关键选择、第2场选择里拿掉", "info") in plan_facts_events(left["review"], 5)
     assert held_back(plan, []) == plan and "held_back" not in (held_back(_plan(), kept).get("review") or {})
+
+
+def test_a_correction_does_not_take_it_out_of_his_sleeve_either():
+    """Chapter 15 put the sheet into his sleeve: so the check had him take it out, two days before the flood."""
+    volume = _volume()
+    volume["beats"][3] = {**volume["beats"][3], "event": f"{SHEET}。"}
+    kept, before = kept_for_later(_project(), volume, 5), _plan(scenes=normalize_scenes([{**WAITING, "by": "翻到底册里七月那页"}, COUNTING]))
+    fixes = [
+        {"code": "scene1.by", "label": "第1场凭什么知道", "before": "翻到底册里七月那页", "after": "从袖里摸出七月写的推算草稿", "fact": "推算草稿在他袖里"},
+        {"code": "scene2.outcome", "label": "第2场结果", "before": COUNTING["outcome"], "after": "掌柜只收下一册新抄", "fact": "另一册还没有抄完"},
+    ]
+    checked = {**before, "review": {"facts": fixes}}
+    checked["scenes"] = [{**before["scenes"][0], "by": fixes[0]["after"]}, {**before["scenes"][1], "outcome": fixes[1]["after"]}]
+    left = not_brought_out(before, checked, kept)
+    assert left["scenes"][0]["by"] == "翻到底册里七月那页" and "推算草稿" not in left["scene_beats"][0]
+    assert left["scenes"][1]["outcome"] == "掌柜只收下一册新抄" and left["review"] == {"facts": fixes[1:], "held_back": ["第1场凭什么知道"]}
+    assert not_brought_out(before, checked, []) is checked
+    assert shown_early(kept, checked["scenes"]), "the same where the plan itself has him know it from there"
 
 
 LAID_OUT = "宋九把五月初四量下的那页水痕摊在桌上"

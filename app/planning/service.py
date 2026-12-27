@@ -63,7 +63,7 @@ from app.planning.danger import danger_task
 from app.planning.answer_scene import with_answer_first
 from app.planning.opening import author_block
 from app.planning.learned import look_up
-from app.planning.plan_facts import check_plan_facts, held_back, names_in_full
+from app.planning.plan_facts import check_plan_facts, held_back, names_in_full, not_brought_out
 from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
 from app.planning.price import render_owed
@@ -396,10 +396,11 @@ def build_planning_handlers(
             kept = kept_for_later(project, volume or {}, index + 1)
             plan = held_back(names_in_full(project, plan), kept)
             if craft_setting(project, "plan_facts", body.config):
-                plan = names_in_full(project, await check_plan_facts(
+                checked = await check_plan_facts(
                     project, index, plan, structured_completion, later_events(volume or {}, index + 1),
                     [*spent_early(project, volume or {}, index + 1, plan["scenes"]), *shown_early(kept, plan["scenes"])],
-                ))
+                )
+                plan = names_in_full(project, not_brought_out(plan, checked, kept))
                 plan["told_by"] = still_told(plan)
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned

@@ -149,6 +149,12 @@ def kept_for_later(project: dict[str, Any], volume: dict[str, Any], number: int)
     return found
 
 
+def laid_out(text: Any, kept: list[Kept]) -> Kept | None:
+    """The thing of a later chapter that somebody brings out in this line."""
+    pieces = _pieces([text])
+    return next((thing for thing in kept if any(_same_thing(piece, thing) for piece in pieces)), None)
+
+
 def shown_early(kept: list[Kept], scenes: list[dict[str, Any]]) -> list[str]:
     """The scenes that lay on the table what is kept for a later chapter.
 
@@ -156,8 +162,7 @@ def shown_early(kept: list[Kept], scenes: list[dict[str, Any]]) -> list[str]:
     """
     found = []
     for place, scene in enumerate(scenes, start=1):
-        shown = _pieces(scene.get(key) for key in PLAYED_IN)
-        if early := next((thing for thing in kept if any(_same_thing(piece, thing) for piece in shown)), None):
+        if early := next((thing for key in (*PLAYED_IN, "by") if (thing := laid_out(scene.get(key), kept))), None):
             found.append(f"第{place}场已经拿了出来的，第{early.chapter}章才拿：“{early.how}”。本章路线自己写明要拿出来的照写，别的留在他身上，等那一章")
     return found
 

@@ -178,7 +178,12 @@ def _middle(gap: tuple[int, int]) -> int:
 
 
 def clock_slips(text: Any) -> list[dict[str, str]]:
-    """Sentences that state a wrong distance between two clock times they name."""
+    """Sentences that state a wrong distance between two clock times they name.
+
+    巳时两刻。历上那一行，十八日未时三刻，今日午时五刻，差十一刻: what he has just measured is that much earlier than today's
+    hour in the calendar, and the calendar's hour for another day stands between them.  So the distance may be that of any
+    two times of the sentence and the one before.
+    """
     sentences = [match[0].strip() for match in _SENTENCE.finditer(str(text or ""))]
     slips: list[dict[str, str]] = []
     for index, sentence in enumerate(sentences):
@@ -192,9 +197,12 @@ def clock_slips(text: Any) -> list[dict[str, str]]:
             times = _exact_times(before + sentence)
         if len(times) != 2:
             continue
-        gap = _gap(*times)
+        gap, near = _gap(*times), _exact_times(before + sentence)
         # Where the right one is said as well, the other is of something else.
-        if any(low - SLACK <= gap[1] and gap[0] <= high + SLACK for low, high in map(_length, _lengths(sentence))):
+        if any(
+            low - SLACK <= most and least <= high + SLACK for low, high in map(_length, _lengths(sentence))
+            for least, most in (gap, *(_gap(one, other) for place, one in enumerate(near) for other in near[place + 1:]))
+        ):
             continue
         right = _apart(*times, _middle(gap))
         slips.append({

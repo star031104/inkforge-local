@@ -27,7 +27,7 @@ from app.planning.hours import missed_hours
 from app.planning.opening import author_block
 from app.planning.scenes import scene_beat
 from app.planning.rolling_replan import route_is_locked
-from app.planning.same_matter import Kept, left_out
+from app.planning.same_matter import Kept, laid_out, left_out
 from app.story.authority_text import OWN_SECRETS, render_settled
 from app.story.cast import in_full, named_in
 from app.story.clock import clock_slips
@@ -188,6 +188,29 @@ def held_back(plan: dict[str, Any], kept: list[Kept]) -> dict[str, Any]:
     return {
         **rewritten(plan, {code: text for code, (_label, text) in lines.items()}),
         "review": {**review, "held_back": [*(review.get("held_back") or []), *(label for label, _text in lines.values())]},
+    }
+
+
+def not_brought_out(before: dict[str, Any], checked: dict[str, Any], kept: list[Kept]) -> dict[str, Any]:
+    """The checked plan, less the corrections that lay on the table what a later chapter is to bring out.
+
+    从私记翻出推算页 did not agree with chapter 15, where the sheet goes into his sleeve; so he took it out of there, two days
+    before the flood for which it had been kept.
+    """
+    review = checked.get("review") if isinstance(checked.get("review"), dict) else {}
+    said = {code: text for code, _label, text in plan_rows(before)}
+    early = [
+        item for item in review.get("facts") or []
+        if laid_out(item.get("after"), kept) and item.get("code") in said and not laid_out(said[item["code"]], kept)
+    ]
+    if not early:
+        return checked
+    return {
+        **rewritten(checked, {item["code"]: said[item["code"]] for item in early}),
+        "review": {
+            **review, "facts": [item for item in review["facts"] if item not in early],
+            "held_back": [*(review.get("held_back") or []), *(item["label"] for item in early)],
+        },
     }
 
 

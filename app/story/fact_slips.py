@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from app.story.asked_too_soon import asked_too_soon
-from app.story.clock import clock_shifts, clock_slips, shift_slips
+from app.story.clock import clock_shifts, clock_slips, clock_times, shift_slips
 from app.story.day_count import day_slips
 from app.story.gap_slips import gap_slips
 from app.story.matters import chapter_day
@@ -121,6 +121,15 @@ def _shift_slips(project: dict[str, Any], text: str) -> list[dict[str, str]]:
     return shift_slips(text, clock_shifts(author))[:3]
 
 
+def _as_worked_out(project: dict[str, Any], index: int, item: dict[str, str]) -> bool:
+    """Whether the chapter's own figures, worked out beforehand, have this distance with one of these times."""
+    chapters = project.get("chapters") or []
+    plan = chapters[index].get("plan") if 0 <= index < len(chapters) else {}
+    facts = plan.get("hard_facts") if isinstance(plan, dict) else []
+    times = {time.text for time, _start, _end in clock_times(item["quote"])}
+    return any(item["said"] in str(fact) and any(time in str(fact) for time in times) for fact in (facts if isinstance(facts, list) else []))
+
+
 def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[dict[str, Any]]:
     """The provable slips of ``draft`` as local findings, both sides quoted."""
     issues = [
@@ -141,7 +150,7 @@ def check_fact_slips(project: dict[str, Any], index: int, draft: str) -> list[di
             "evidence": [item["quote"]], "authority_evidence": item["fact"],
             "source": SLIPS,
         }
-        for item in clock_slips(draft)[:3]
+        for item in [slip for slip in clock_slips(draft) if not _as_worked_out(project, index, slip)][:3]
     ]
     issues += [
         {

@@ -55,6 +55,11 @@ _HAN = re.compile(r"[\u3400-\u9fff]+")
 _PLAIN = re.compile(r"[的了着过是在有不没也还就都又再这那他她它我你己]")
 # So many characters in one run are taken from a page and not found again by chance.
 COPIED = 7
+# 孟川无来源, 视角无从得知: the finding is that he cannot know it.
+_NO_WAY_TO_KNOW = re.compile(
+    r"(?:无|没有)(?:来源|渠道|途径)|无从(?:得?知|知[道晓]|得来)|知情边界|限知|越界|(?:不该|不应|不可能|不会|还不能|还不该)(?:已经)?(?:得?知|知[道晓])|未公开|是[^，。；]{1,8}的秘密"
+)
+_SENTENCES = re.compile(r"[^。！？!?\n]*[。！？!?]*[”」』]?\n*")
 
 _TEXT = {"type": "string"}
 _IDS = {"type": "array", "items": _TEXT}
@@ -176,6 +181,17 @@ def places_of(draft: str, units: list[tuple[str, int, str]], item: dict[str, Any
     return list(dict.fromkeys(found))[:8]
 
 
+def _beyond_him(item: dict[str, Any]) -> bool:
+    """Whether the finding is that somebody knows what he cannot know: what stands as its authority is the secret itself.
+
+    韩敬斋的修塘银子就断 was a thought the lead had no way to.  Under 以此为准 the editor was shown what 韩敬斋 believes, and
+    wrote it down word for word where the thought had been.
+    """
+    return bool(_NO_WAY_TO_KNOW.search("，".join(
+        str(item.get(key, "") or "") for key in ("message", "suggestion", "reason", "second_look_note")
+    )))
+
+
 def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
     """What the editor is asked to change, the heaviest first."""
     units = split_draft_units(draft)
@@ -184,7 +200,7 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
             "severity": "medium" if _circles(item) or _severity(item) not in _WEIGHT else _severity(item),
             "category": str(item.get("category") or "问题"), "message": str(item.get("message", "")).strip(),
             "suggestion": str(item.get("suggestion", "") or "").strip(),
-            "authority": str(item.get("authority_evidence", "") or "").strip(), "again": told_before(item),
+            "authority": str(item.get("authority_evidence", "") or "").strip(), "again": told_before(item), "beyond": _beyond_him(item),
             "confirmed": str(item.get("second_look_note", "") or "").strip(),
             "was": str(item.get("was", "") or ""), "was_wrong": str(item.get("was_wrong", "") or ""),
             "ids": places_of(draft, units, item),
@@ -205,7 +221,8 @@ def _describe(number: int, row: dict[str, Any]) -> str:
         f"   复判认定：{row['confirmed']}" if row.get("confirmed") else "",
         # Under 以此为准 the editor wrote the very sentence down that the reader was not to have twice.
         (f"   读者已经读过的原话（这一处要写得和它不一样，不把它的字句搬过来）：{row['authority'][:240]}" if row.get("again")
-         else f"   以此为准：{row['authority'][:240]}") if row["authority"] else "",
+         else f"   他还不知道的就是这一件（只给你看，好认得出是哪一处；正文里不写出来，也不换一种说法写出来，多半删掉那半句就行）：{row['authority'][:240]}"
+         if row.get("beyond") else f"   以此为准：{row['authority'][:240]}") if row["authority"] else "",
         f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
         f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
         f"   上一次照这一条改的没有用上，正文还是原来的：{row['short']}。这一次一步改到位，把这个避开" if row.get("short") else "",
@@ -527,12 +544,23 @@ def _to_the_point(
             continue
         old = draft[row["start"]:row["end"]]
         copied = next((
-            (number, run) for number in meant if findings[number - 1].get("again")
+            (number, run) for number in meant if (findings[number - 1].get("again") or findings[number - 1].get("beyond"))
             and len(run := _run_of(findings[number - 1]["authority"], row["text"])) >= COPIED
             and len(run) > len(_run_of(findings[number - 1]["authority"], old))
         ), None)
+        if copied and findings[copied[0] - 1].get("beyond"):
+            # The rest of it is what was asked for: 韩敬斋就压不住旧案。
+            secret = findings[copied[0] - 1]["authority"]
+            left = "".join(sentence for sentence in _SENTENCES.findall(row["text"]) if len(_run_of(secret, sentence)) < COPIED)
+            if left.strip():
+                usable.append({**raw, "n": meant, "text": left.rstrip("\n")})
+                continue
         if copied:
-            wrong.append(f"第 {copied[0]} 条说的是读者已经读过，{row['name']} 却把那一句里的“{copied[1][:24]}”搬了过来：换一种写法，或者删掉")
+            wrong.append(
+                f"第 {copied[0]} 条说的是他还不知道这件事，{row['name']} 却把它写了出来（“{copied[1][:24]}”）：这一件不写，删掉那半句"
+                if findings[copied[0] - 1].get("beyond") else
+                f"第 {copied[0]} 条说的是读者已经读过，{row['name']} 却把那一句里的“{copied[1][:24]}”搬了过来：换一种写法，或者删掉"
+            )
             continue
         usable.append({**raw, "n": meant})
     return usable, wrong, len(edits) - len(usable) - len(wrong)
