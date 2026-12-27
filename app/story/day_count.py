@@ -32,7 +32,7 @@ _LEFT = re.compile(r"还|只|仅|就")
 _NOW = re.compile(r"(?:今日|今天|今儿|今夜|今晚|这天|这日|眼下|如今|现在|已|已经|才|刚|刚刚)(?:便|就|也|都)?(?:是|到|到了|过)?[，,]?$")
 _SENTENCE = re.compile(r"[^。！？!?\n]+[。！？!?]?[”」』]?")
 SLACK = 2
-YESTERDAY = re.compile(r"昨[日天夜晚儿晨早午]|昨傍晚")
+YESTERDAY = re.compile(r"昨[日天夜晚儿晨早午]|昨傍晚|(?<![目眼跟面当从以之])前(?:[夜晚日]|天(?![色光边上])|儿个?)")
 
 
 def han_number(value: int) -> str:
@@ -133,18 +133,21 @@ def distance_label(gap: int) -> str:
     return f"还有 {gap} 天" if gap > 0 else f"{-gap} 天前"
 
 
-def day_names(today: Any, before: Any, chapter: str) -> str:
-    """Which day 昨夜 is when ``chapter``, the last one, was not the day before; empty when it was.
+def day_names(today: Any, before: Any, chapter: str, *, near: bool = False) -> str:
+    """Which day 昨夜 is when ``chapter``, the last one, was not the day before; empty when it was, unless ``near`` asks for that too.
 
     The table said 八月十二：2 天前, and the plan still let the guard ask who
     had been talking in the room 昨夜: the last chapter is always yesterday
     unless somebody says what it is.
     """
-    gap, yesterday = days_between(before, today) or 0, later_day(today, -1)
-    if gap < 2 or not yesterday:
-        return ""
-    yesterday = "上个月最后一天" if yesterday.endswith("三十") else yesterday
+    gap, yesterday = days_between(before, today), later_day(today, -1)
     last = f"上一章（{chapter}，{before}）"
+    if gap is None or gap < 0 or not yesterday:
+        return ""
+    if gap < 2:
+        said = f"“昨天”“昨夜”说的就是{last}那一天，不叫“前天”“前夜”。" if gap else f"和{last}是同一天，那一章的事不叫“昨天”“昨夜”。"
+        return said if near else ""
+    yesterday = "上个月最后一天" if yesterday.endswith("三十") else yesterday
     return f"“昨天”“昨夜”说的是{yesterday}；" + (
         f"{last}是前天，那天夜里叫“前夜”。" if gap == 2 else f"{last}已经过去 {gap} 天，那一章的事不说“昨天”“昨夜”。"
     )

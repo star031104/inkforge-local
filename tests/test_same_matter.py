@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 
 from app.planning.beats import later_events, reserved_notes
 from app.planning.doubts import program_doubts, route_rows
-from app.planning.plan_facts import check_plan_facts
+from app.planning.plan_facts import check_plan_facts, plan_facts_events
 from app.planning.plan_review import PLAYED, improve_plan, review_plan
-from app.planning.same_matter import played_before, spent_early, told_twice
+from app.planning.same_matter import played_before, shown_early, spent_early, told_twice
 from app.planning.scenes import PASSING, normalize_scenes
 from app.planning.validation import character_name_bigrams
 from tests.test_plan_facts_and_second_look import _plan, _project
@@ -48,6 +49,23 @@ def test_the_writer_is_told_the_part_he_might_spend():
     assert reserved_notes(project, volume, 5, stage) == [COUNTED]
 
 
+SHEET = "宋九从袖里抽出七月写的推算草稿，和陈书手的底册并排摊开"
+
+
+def test_of_the_next_chapter_the_nearest_sentence_counts():
+    """Of the flood itself, two hundred words, a fifth was on the stage: nothing was said of the one sheet that was."""
+    volume, project = _volume(), _project()
+    volume["beats"][3] = {**volume["beats"][3], "event": (
+        f"{SHEET}。知县叫人把门板卸下来垫在坡上，三十户人家连夜搬上粮仓后头的高地，锣敲到后半夜才停。"
+        "天亮时水退下去，桥墩歪了半边，掌柜坐在门槛上数剩下的瓦。"
+    )}
+    stage = "巡检问他凭什么。他从袖里抽出七月写的推算草稿，和底册并排放着。"
+    assert reserved_notes(project, volume, 6, stage) == [SHEET]
+    assert reserved_notes(project, volume, 5, stage) == [], "two chapters off the whole of it counts"
+    volume["beats"].append({"number": 10, "date": "", "event": "他从袖里抽出七月写的推算草稿，和底册并排放着，叫巡检看。", "covers": [], "duties": []})
+    assert reserved_notes(project, volume, 6, stage)[0] == SHEET, "the next chapter comes first, however near another is"
+
+
 # -- a scene that belongs to a later chapter ----------------------------------
 
 def test_a_scene_that_plays_a_later_event_is_named_with_both_sides():
@@ -57,6 +75,58 @@ def test_a_scene_that_plays_a_later_event_is_named_with_both_sides():
     assert spent_early(project, _volume(), 6, normalize_scenes([COUNTING])) == [], "it is this chapter's own event"
     assert spent_early(project, _volume(), 1, normalize_scenes([COUNTING])) == [], "five chapters off it is only a likeness"
     assert spent_early(project, {}, 5, normalize_scenes([COUNTING])) == []
+
+
+def test_a_paper_that_the_next_chapters_are_to_bring_out_is_named():
+    project, volume = _project(), _volume()
+    volume["beats"][3] = {**volume["beats"][3], "event": f"{SHEET}。"}
+    shows = {**WAITING, "choice": "宋九亮出底册和袖中的推算草稿，说水要早到"}
+    found = shown_early(project, volume, 5, normalize_scenes([COUNTING, shows]))
+    assert found == [
+        "第2场已经拿了出来的，第7章才拿：“宋九从袖里抽出七月写的推算草稿”。本章路线自己写明要拿出来的照写，别的留在他身上，等那一章"
+    ]
+    assert shown_early(project, volume, 7, normalize_scenes([shows])) == [], "it is this chapter's own"
+    assert shown_early(project, volume, 3, normalize_scenes([shows])) == [], "four chapters off it is only a likeness"
+    project["chapters"][4]["route"]["must_keep"] = ["宋九亮出推算草稿"]
+    assert shown_early(project, volume, 5, normalize_scenes([shows])) == [], "the route asks for it"
+    known = _project()
+    known["chapters"][1]["content"] += "他把推算草稿折好，塞回袖里。"
+    assert shown_early(known, volume, 5, normalize_scenes([shows])), "the reader knows of it, and nobody has been shown it"
+    known["chapters"][2]["content"] += "他拿出推算草稿，巡丁看过，还给了他。"
+    assert shown_early(known, volume, 5, normalize_scenes([shows])) == [], "it has been on the table before"
+
+
+LAID_OUT = "宋九把五月初四量下的那页水痕摊在桌上"
+
+
+def _corrected(project: dict, later: list[str], conflicts: list[dict]) -> dict:
+    async def completion(_settings, _messages, **_options):
+        return {"conflicts": conflicts}, []
+
+    scenes = normalize_scenes([{**WAITING, "choice": LAID_OUT, "outcome": "陈书手看过那页水痕，一句话也没有说"}, COUNTING])
+    return asyncio.run(check_plan_facts(project, 4, _plan(scenes=scenes, must_keep=[f"{LAID_OUT}，陈书手才开口"]), completion, later))
+
+
+def test_what_its_own_route_asks_for_is_not_given_up_for_a_later_chapter():
+    """The keeper speaks only because the page lies before him, and the chapter after next lays the whole record open."""
+    later = ["第8章（日期未定）：宋九把全部实测的本子交给知县，逐日对过。"]
+    fact = "宋九把全部实测的本子交给知县"
+    conflicts = [
+        {"code": "scene1.choice", "quote": "五月初四量下的那页水痕", "fact": fact, "rewrite": "宋九只说自己心里有数，纸没有拿出来"},
+        {"code": "scene1.outcome", "quote": "看过那页水痕", "fact": fact, "rewrite": "陈书手等他说下去，一句话也没有说"},
+        {"code": "keep1", "quote": "那页水痕摊在桌上", "fact": "陈书手没有见过这一页", "rewrite": "宋九说自己心里有数，陈书手才开口"},
+        {"code": "scene2.outcome", "quote": "收下两册新抄", "fact": "掌柜只认旧账，不认新抄", "rewrite": "掌柜把两册新抄推了回来，点出还缺三册，叫他补齐"},
+    ]
+    facts = [{"id": f"f{n}", "text": text, "valid_from_chapter": 2, "active": True} for n, text in enumerate(("陈书手没有见过这一页", "掌柜只认旧账，不认新抄"))]
+    asked_for = _project(facts=deepcopy(facts))
+    asked_for["chapters"][4]["route"]["must_keep"] = [f"{LAID_OUT}，陈书手才开口"]
+    plan = _corrected(asked_for, later, conflicts)
+    assert plan["scenes"][0]["choice"] == LAID_OUT and plan["scenes"][0]["outcome"].startswith("陈书手看过那页水痕"), "changed for the same reason"
+    assert plan["must_keep"] == [f"{LAID_OUT}，陈书手才开口"], "taken out of the other lines as well"
+    assert plan["scenes"][1]["outcome"].startswith("掌柜把两册新抄推了回来"), "what has nothing to do with it is corrected"
+    assert len(plan["review"]["facts_own"]) == 3 and any("让给后面的章" in line for line, _level in plan_facts_events(plan["review"], 5))
+    plan = _corrected(_project(facts=facts), later, conflicts)
+    assert plan["scenes"][0]["choice"].startswith("宋九只说自己心里有数") and plan["review"]["facts_own"] == [], "nobody asked for it there"
 
 
 def test_the_plan_check_hears_of_it_and_may_not_prove_it_with_the_plan_itself():

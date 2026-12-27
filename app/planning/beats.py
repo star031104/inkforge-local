@@ -713,22 +713,32 @@ def reserved_notes(
 
     The writer sees a card that says what is sewn into a coat, not that the
     find belongs to another chapter.  An event that answers a mystery is
-    named by its question only.
+    named by its question only.  The next chapter comes first, and is judged by
+    the sentence of it that is nearest: of the flood itself, two hundred words, a
+    fifth was on this chapter's stage, so nothing was said of the sheet he pulls
+    out of his sleeve there, and a plan had him show it two days before.
     """
     ignore, known = character_name_bigrams(project), known_words(project)
     own = _chinese_bigrams(str(volume_beat(volume, number).get("event", "")))
     stage = _chinese_bigrams(stage_text)
     answers = project.get("planning", {}).get("master", {}).get("mystery_answers", [])
+
+    def in_common(text: str) -> tuple[float, int]:
+        words = _chinese_bigrams(text) - ignore - own
+        return len(words & stage) / max(1, len(words)), len(words & stage)
+
     rows = []
     for item in volume.get("beats", []):
-        words = _chinese_bigrams(str(item.get("event", ""))) - ignore - own
-        shared = len(words & stage)
-        if int(item["number"]) <= number or shared < RESERVED_WORDS or shared < RESERVED_SHARE * len(words):
+        if int(item["number"]) <= number:
+            continue
+        event, next_one = str(item.get("event", "")), int(item["number"]) == number + 1
+        share, shared = max(in_common(event), in_common(_in_danger(event, stage - ignore - own)) if next_one else (0.0, 0))
+        if shared < RESERVED_WORDS or share < RESERVED_SHARE:
             continue
         answered = leaks([item["event"]], [{**answer, "reveal_chapter": 0} for answer in answers], known)
-        what = f"“{answered[0][0]['question']}”的答案" if answered else _in_danger(str(item["event"]), words & stage)
-        rows.append((-shared / len(words), int(item["number"]), what))
-    return [what for _share_of_words, _number, what in sorted(rows)[:limit]]
+        what = f"“{answered[0][0]['question']}”的答案" if answered else _in_danger(event, stage - ignore - own)
+        rows.append((not next_one, -share, int(item["number"]), what))
+    return [what for *_order, what in sorted(rows)[:limit]]
 
 
 def render_beats(volume: dict[str, Any], number: int) -> str:

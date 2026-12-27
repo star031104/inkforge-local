@@ -31,10 +31,12 @@ from app.story.authority_text import OWN_SECRETS, render_settled
 from app.story.cast import named_in
 from app.story.clock import clock_slips
 from app.story.core_facts import authors_words
-from app.story.day_count import YESTERDAY, correct_day_counts
+from app.story.day_count import YESTERDAY, correct_day_counts, day_names
+from app.story.evidence import verify_quote
 from app.story.chapter_contract import still_to_learn
 from app.story.fact_slips import slip_lines
 from app.story.matters import chapter_day, yesterday_line
+from app.story.scene_days import names_in_scenes
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -54,6 +56,8 @@ SCENE_FIELDS = (
 )
 # So many corrected lines without a person who stood in them take him out of the chapter.
 TAKEN_OUT = 3
+# So many characters in a row are what the route has asked for: 午时初刻私记.
+ROUTE_RUN, _HAN = 6, re.compile(r"[\u3400-\u9fff]+")
 MAX_FIGURES = 4
 _TEXT = {"type": "string"}
 PLAN_FACTS_SCHEMA = object_schema({
@@ -70,6 +74,7 @@ _KEPT_AWAY = re.compile(
 # 午时初刻那页, 七月初十那夜: something the plan names by its hour, its day or its number.  An hour alone is not looked
 # for: what the calendar says and what the water does are two of them, and both are right.
 _GOES_BY = re.compile(r"[今昨前当第]?[零一二两三四五六七八九十百千万半廿初月日年时刻更子丑寅卯辰巳午未申酉戌亥0-9]{2,}那一?[页行条张本册块天夜日回次笔格栏]")
+_SCENE_CODE = re.compile(r"scene(\d+)\.")
 _CERTAIN = re.compile(r"明白|断定|认定|料定|意识到|认出|看出|看破|识破|确认|坐实|想通|醒悟|知道")
 # These come from the chapter route, which the author may have locked.
 ROUTE_FIELDS = ("goal", "conflict", "turning_point", "ending_hook", "must_keep", "must_avoid")
@@ -115,6 +120,22 @@ def plan_rows(plan: dict[str, Any]) -> list[tuple[str, str, str]]:
             (f"{code}{number}", label, str(item).strip()) for number, item in enumerate(plan.get(key) or [], start=1)
         ]
     return [row for row in rows if row[2]]
+
+
+def yesterday_rows(project: dict[str, Any], index: int, plan: dict[str, Any], rows: list[tuple[str, str, str]]) -> str:
+    """The lines that say 昨夜, each kind under what it means there: a scene counts from its own day, the rest from the chapter's."""
+    said = [code for code, _label, text in rows if YESTERDAY.search(text)]
+    if index <= 0 or not said:
+        return ""
+    today, before, chapter = chapter_day(project, index), chapter_day(project, index - 1), f"第{index}章"
+    days = names_in_scenes(plan, today, before, chapter)
+    if not days:
+        called = yesterday_line(project, index, plan)
+        return f"{called}\n{''.join(f'[{code}]' for code in said)}" if called else ""
+    places = {code: 1 if code == "opening_beat" else _scene_of(code) for code in said}
+    parts = [(f"在{day}，", called, [code for code in said if places[code] in numbers]) for day, numbers, called in days]
+    parts.append((f"照{today}说，", day_names(today, before, chapter, near=True), [code for code in said if not places[code]]))
+    return "\n".join(f"{''.join(f'[{code}]' for code in codes)}：{where}{called}" for where, called, codes in parts if codes and called)
 
 
 def _set_row(plan: dict[str, Any], code: str, text: str) -> None:
@@ -194,7 +215,7 @@ def _without_cause(project: dict[str, Any], conflicts: list[dict[str, str]]) -> 
 
 
 def _scene_of(code: str) -> int:
-    found = re.match(r"scene(\d+)\.", code)
+    found = _SCENE_CODE.match(code)
     return int(found[1]) if found else 0
 
 
@@ -246,6 +267,27 @@ def settled_figures(result: Any, known: str) -> list[tuple[str, str]]:
             continue
         found.setdefault(f"{what}：{value}", how)
     return list(found.items())[:MAX_FIGURES]
+
+
+def _asked_here(project: dict[str, Any], index: int, conflicts: list[dict[str, str]], later: list[str]) -> list[dict[str, str]]:
+    """Corrections that take out what the route of this very chapter asks for, because a later one has something like it.
+
+    The keeper speaks up only when the page with the hour is laid before him; the chapter after next lays the whole
+    record before the prefect.  So the page was taken from the chapter that needs it, in five lines at once.
+    """
+    route = project["chapters"][index].get("route")
+    route = route if isinstance(route, dict) else {}
+    own = _runs("。".join([str(route.get(key, "") or "") for key in (*ROUTE_FIELDS[:4], "reader_learns")] + [str(line) for line in route.get("must_keep") or []]))
+    behind = "\n".join(later)
+    lost = [(_runs(item["before"]) - _runs(item["after"])) & own for item in conflicts]
+    stands = [place for place, item in enumerate(conflicts) if lost[place] and behind and verify_quote(behind, item["fact"])["verified"]]
+    # What was changed for the same reason in the other lines, or taken out of them as well, belongs to it.
+    reasons, gone = {conflicts[place]["fact"] for place in stands}, set().union(*(lost[place] for place in stands))
+    return [item for place, item in enumerate(conflicts) if item["fact"] in reasons or lost[place] & gone]
+
+
+def _runs(text: Any) -> set[str]:
+    return {run[place:place + ROUTE_RUN] for run in _HAN.findall(str(text or "")) for place in range(len(run) - ROUTE_RUN + 1)}
 
 
 def _renamed(plan: dict[str, Any], applied: list[dict[str, str]]) -> dict[str, tuple[str, dict[str, str]]]:
@@ -311,8 +353,8 @@ async def check_plan_facts(
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if hours:
         settled += "\n【钟点（程序照尺度表算的）】\n" + "\n".join(hours)
-    if (called := yesterday_line(project, index)) and (said := [code for code, _label, text in rows if YESTERDAY.search(text)]):
-        settled += f"\n【说“昨天、昨夜”的几行（逐行看说的是哪一天的事，是上一章的事就叫错了，改成对的叫法）】\n{called}\n" + "".join(f"[{code}]" for code in said)
+    if called := yesterday_rows(project, index, plan, rows):
+        settled += f"\n【说“昨天、昨夜、前夜”的几行（逐行看说的是哪一天的事；照程序算的日子叫错了的，改成对的叫法，叫对了的不动）】\n{called}"
     if later:
         settled += "\n【留给后面各章的事】\n" + "\n".join(later)
     # It repeats lines of the plan, which prove nothing against the plan.
@@ -337,6 +379,8 @@ async def check_plan_facts(
     conflicts += [item for item in _groundless(result, rows) if item["code"] not in taken]
     kept_silent = _untaught(lesson, settled, conflicts)
     conflicts = [item for item in conflicts if item not in kept_silent]
+    own = _asked_here(project, index, conflicts, later or [])
+    conflicts = [item for item in conflicts if item not in own]
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
     kept = [item for item in conflicts if route_stands(project, index, item["code"])]
@@ -352,6 +396,7 @@ async def check_plan_facts(
         **plan, "figures": [line for line, _how in figures],
         "review": {
             **review, "facts": [*counted, *applied], "facts_locked": kept, "facts_needed": sorted(needed),
+            "facts_own": [item["label"] for item in own],
             "figures": [f"{line}（{how}）" for line, how in figures],
         },
     }
@@ -384,6 +429,10 @@ def plan_facts_events(review: dict[str, Any], number: int) -> list[tuple[str, st
     if review.get("facts_needed"):
         events.append((
             f"第 {number} 章写前核对：有几处改法会让{'、'.join(review['facts_needed'])}从这一章里消失，前文没有写他来不了，已保留原计划", "info"
+        ))
+    if review.get("facts_own"):
+        events.append((
+            f"第 {number} 章写前核对：有几处改法会把本章路线自己要写的让给后面的章（{'、'.join(review['facts_own'][:4])}），已保留原计划", "info"
         ))
     if review.get("figures"):
         events.append((f"第 {number} 章写前核对：要新写的数目先算好了（{'；'.join(review['figures'][:3])}）", "info"))

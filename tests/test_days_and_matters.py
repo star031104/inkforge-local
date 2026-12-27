@@ -355,12 +355,12 @@ def test_whoever_checks_the_plan_is_shown_where_it_says_yesterday():
         }]}, []
 
     checked = asyncio.run(check_plan_facts(project, 1, plan, reader))
-    assert "【说“昨天、昨夜”的几行" in seen[0] and "\n[opening_beat][keep1]\n" in seen[0] + "\n"
+    assert "【说“昨天、昨夜、前夜”的几行" in seen[0] and "\n[opening_beat][keep1]\n" in seen[0] + "\n"
     assert checked["opening_beat"] == "塘丁拦在门口，问前夜屋里谁说话" and checked["must_keep"] == ["昨日廖三来取过册子"]
     assert "“昨天”“昨夜”说的是八月十三" in render_reckoning(project, 1, "")
     project["chapters"][0]["story_date"] = "定波七年八月十三"
     asyncio.run(check_plan_facts(project, 1, plan, reader))
-    assert "【说“昨天、昨夜”的几行" not in seen[1] and "说的是" not in render_reckoning(project, 1, "")
+    assert "【说“昨天、昨夜、前夜”的几行" not in seen[1] and "说的是" not in render_reckoning(project, 1, "")
 
 
 def test_the_reckoning_reaches_the_extractor_and_every_reader():

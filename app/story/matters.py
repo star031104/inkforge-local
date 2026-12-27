@@ -21,6 +21,7 @@ from app.story.clock import clock_orders
 from app.story.day_count import day_names, day_table, distance_label, read_number
 from app.story.memory import lexical_similarity, nearness
 from app.story.scales import scales_beside, scales_today
+from app.story.scene_days import names_in_scenes, scene_days, scenes_line
 from app.story.season import season_line
 from app.story.standing_errors import render_standing_errors
 
@@ -64,7 +65,8 @@ ASKED_LATELY, ASKED_AT_MOST = 2, 2
 # So many chapters after the last word about it, a small thing that was due has been settled for any reader; money has not.
 OWED_FOR = 3
 # Offered 办成了、宽限了，还是误了 to choose from, an editor took the one in the middle: 底下批的是“宽限一日”, which nobody in the book had granted.
-CAME_OF_IT = "办成了没有、因为什么，写明白；前文写过缘由的照前文说，不另编一个结果"
+# 缺一日具文不发: one day was missed, a scene later the paper was there all the same, and nobody lost a word about it.
+CAME_OF_IT = "办成了没有、因为什么，写明白；写没办成，约好的后果就跟着来，后面的场次不能照办成了写；前文写过缘由的照前文说，不另编一个结果"
 # What a chapter closed on, or began between two people when most of it was over, is what its reader turns the page for.
 LEFT_BEHIND = "上一章留下的事"
 AT_THE_END, LATE = 0.9, 0.6
@@ -458,9 +460,23 @@ def chapter_day(project: dict[str, Any], index: int) -> str:
     return ""
 
 
-def yesterday_line(project: dict[str, Any], index: int) -> str:
-    """What 昨天 and 昨夜 mean in chapter ``index + 1``; empty when the last chapter was yesterday or today."""
-    return day_names(chapter_day(project, index), chapter_day(project, index - 1), f"第{index}章") if index > 0 else ""
+def yesterday_line(project: dict[str, Any], index: int, plan: Any = None) -> str:
+    """What 昨天 and 昨夜 mean in chapter ``index + 1``, scene by scene when it runs over several days.
+
+    Empty when the last chapter was yesterday or today and all of this one is set on its own day.
+    """
+    if index <= 0:
+        return ""
+    today, before, chapter = chapter_day(project, index), chapter_day(project, index - 1), f"第{index}章"
+    chapters = project.get("chapters", [])
+    plan = plan if plan is not None else chapters[index].get("plan") if index < len(chapters) else None
+    if rows := names_in_scenes(plan, today, before, chapter):
+        return scenes_line(rows)
+    line, after = day_names(today, before, chapter), later_day(before, 1)
+    # Nothing is planned yet: nobody knows which scene will be put on one of the days between.
+    if line and after and not scene_days(plan, today):
+        line += f"要是有一场排在{after}，那一场里的“昨天”“昨夜”说的才是上一章那天。"
+    return line
 
 
 def render_reckoning(project: dict[str, Any], index: int, *texts: str) -> str:

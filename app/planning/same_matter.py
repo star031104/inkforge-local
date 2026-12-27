@@ -32,7 +32,9 @@ USUAL_IN, IN_VOLUME, IN_BOOK = 3, 3, 5
 MOST_DOUBTS, SHOWN = 4, 70
 PLAYED_IN = ("want", "obstacle", "choice", "outcome", "tells")
 PLANNED_IN = ("goal", "conflict", "turning_point", "ending_hook")
-_CLAUSE = re.compile(r"[^。；！？\n]+")
+_CLAUSE, _PART, _HAN = re.compile(r"[^。；！？\n]+"), re.compile(r"[^。；，！？\n]+"), re.compile(r"(?:(?![的了着和与])[\u3400-\u9fff])+")
+# A paper, a plate, a book is brought out there; and so many characters in a row are its name, or part of it.
+_BRINGS_OUT, RUN = re.compile(r"[亮摆拿掏取抽交呈抖摸]出|摊[开给在]|[递交亮]给|[拆打翻]开|呈[上案堂]|念[出给]"), 4
 
 
 class Played(NamedTuple):
@@ -89,6 +91,38 @@ def spent_early(project: dict[str, Any], volume: dict[str, Any], number: int, sc
         ), default=None)
         if best:
             found.append(f"第{place}场（结果是“{str(scene.get('outcome', ''))[:SHOWN]}”）和第{-best[1]}章要写的“{best[2]}”是同一件事")
+    return found
+
+
+def _runs(texts: Iterable[Any]) -> set[str]:
+    return {run[place:place + RUN] for text in texts for run in _HAN.findall(str(text or "")) for place in range(len(run) - RUN + 1)}
+
+
+def _brought_out(texts: Iterable[Any]) -> set[str]:
+    return _runs(part for text in texts for part in _PART.findall(str(text or "")) if _BRINGS_OUT.search(part))
+
+
+def shown_early(project: dict[str, Any], volume: dict[str, Any], number: int, scenes: list[dict[str, Any]]) -> list[str]:
+    """The scenes of chapter ``number`` that lay on the table what one of the next chapters is to bring out for the first time.
+
+    One paper is no scene: 亮出私记和袖中推算原本 took two days before the flood what the flood had been written for.  The
+    book has known of that sheet since chapter 15, where it stays in his hand; so what counts is whether anybody has
+    brought it out so far, or this one's own route names it.
+    """
+    events, chapters = _events(volume), project.get("chapters", [])
+    known = _runs([*map(_planned, chapters[number - 1:number]), events.get(number, "")]) | _brought_out([
+        *(chapter.get("content") for chapter in chapters[:number - 1]), *map(_planned, chapters[:number - 1]),
+        *(event for place, event in events.items() if place < number),
+    ])
+    found = []
+    for place, scene in enumerate(scenes, start=1):
+        shown = _brought_out(scene.get(key) for key in PLAYED_IN) - known
+        best = max((
+            (len(same), -later, part.strip()) for later in range(number + 1, number + 1 + NEAR) for part in _PART.findall(events.get(later, ""))
+            if _BRINGS_OUT.search(part) and (same := _runs([part]) & shown)
+        ), default=None)
+        if best:
+            found.append(f"第{place}场已经拿了出来的，第{-best[1]}章才拿：“{best[2]}”。本章路线自己写明要拿出来的照写，别的留在他身上，等那一章")
     return found
 
 

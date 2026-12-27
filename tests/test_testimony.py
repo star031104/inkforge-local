@@ -9,11 +9,12 @@ import pytest
 from app.planning.confided import (
     CONFIDED_SYSTEM, FIRST_TIME, HOLDS, NOT_OF_IT, ONCE_SYSTEM, WAS_NOT_SO, confided_note, course_of, in_the_way, own_part, settle_confidences,
 )
+from app.planning.price import main_scene
 from app.planning.scenes import normalize_scenes
-from app.planning.standoff import OUT_WITH_IT, STANDOFF_SYSTEM, settle_rounds
+from app.planning.standoff import OUT_WITH_IT, STANDOFF_SYSTEM, contested, settle_rounds
 from app.review.memory_settlement import _apply_director_memory
 from app.storage.schema.project import ensure_project_defaults
-from app.story.chapter_contract import render_contract
+from app.story.chapter_contract import plan_itself, render_contract
 from app.story.epistemics import claims_of
 
 SCENE = {
@@ -70,6 +71,83 @@ def test_who_holds_out_there_is_the_third():
     assert "against" not in first, "the one he tells it to holds out himself"
 
 
+@pytest.mark.parametrize("obstacle", [
+    "沈行首带人赶到，以他眼睛不好为由不认；老魏怕连累孙女，不敢开口", "老魏怕连累孙女，不敢开口，沈行首说他眼睛不好",
+])
+def test_the_one_it_is_said_against_is_in_the_way_though_he_is_afraid_himself(obstacle):
+    """崔自己怕连累豆子 made the witness hold out against himself, and the man he speaks against stood by."""
+    plan = {**PLAN, "scenes": normalize_scenes([PLAN["scenes"][0], {**SCENE, "obstacle": obstacle}])}
+    assert _settle(_project(), plan=plan)[0]["confided"][0]["against"] == "沈行首"
+    nobody = {**TOLD, "what": "那晚的缆绳是他自己没有系牢", "answer": "隔着两条船，看见它松开了"}
+    assert "against" not in _settle(_project(), nobody, plan=plan)[0]["confided"][0], "nobody is accused, and he is in his own way"
+
+
+LAID_OPEN = {"scene": 1, "who": "顾文清", "to": "沈行首", "quote": "顾文清把账本摊开", "kind": FIRST_TIME}
+OPENED = {**TOLD, "scene": 1, "what": "他这几个月一直自己记着账"}
+
+
+def _both(project: dict, plan: dict = PLAN, once: tuple = ()) -> tuple[dict, list[dict]]:
+    asked = []
+
+    async def completion(_settings, messages, *, validate=None, **_options):
+        asked.append(messages[1]["content"])
+        answer = {"scenes": [LAID_OPEN, SPOKEN], "told": [OPENED, TOLD]} if messages[0]["content"] == CONFIDED_SYSTEM else {"items": list(once)}
+        validate(answer)
+        return answer, []
+
+    return asyncio.run(settle_confidences(project, 4, deepcopy(plan), completion)), asked
+
+
+def test_what_he_tells_the_man_it_is_said_against_is_no_confidence():
+    plan, _asked = _both(_project())
+    assert [(row["scene"], row["who"]) for row in plan["confided"]] == [(2, "老魏")] and main_scene(plan["scenes"], plan) == 2
+
+
+def test_the_scene_of_the_witness_is_the_main_one_when_the_plan_says_so():
+    told = [{"scene": 1, "lead": True, "own": True}, {"scene": 2, "against": "沈行首"}]
+    assert main_scene(PLAN["scenes"], {**PLAN, "confided": told}) == 2
+    small = [PLAN["scenes"][0], {**PLAN["scenes"][1], "size": "普通"}]
+    assert main_scene(small, {**PLAN, "confided": told}) == 1, "the plan has given it no room"
+    assert main_scene(PLAN["scenes"], {**PLAN, "confided": told[:1]}) == 1
+
+
+def test_the_lead_owns_up_only_to_the_one_he_told_it():
+    """He had told the guard that he had been reading aloud; nobody makes him say to the magistrate that it was not so."""
+    plan = {**PLAN, "scenes": normalize_scenes([{**SCENE, "choice": "顾文清把账本摊开，说明这几个月的账都是他自己记的", "obstacle": "巡检嫌一本私账不能作数"}])}
+    spoken, told = {**LAID_OPEN, "to": "巡检", "quote": "说明这几个月的账都是他自己记的"}, {**OPENED, "answer": "逐日记的，每晚睡前记一笔"}
+    first, asked = _settle(_project((2, "顾文清对沈行首说：这几个月没有记过账"), (3, "顾文清对老魏说：夜里只是在念书")), told, spoken=spoken, plan=plan)
+    assert first["confided"][0]["lead"] and len(asked) == 1, "neither of them is the one he speaks to now"
+    plan, asked = _settle(_project((2, "顾文清对巡检说：这几个月没有记过账")), told, once=[{"n": 1, "verdict": WAS_NOT_SO}], spoken=spoken, plan=plan)
+    assert asked[1]["user"].endswith("1. 这几个月没有记过账") and plan["confided"][0]["once"]["words"] == "这几个月没有记过账"
+
+
+DEBATE = {"topic": "一个看门的话能不能作数", "opponent_strongest_arguments": ["夜里隔着两条船，看不清人", "衙门没有验过缆绳"], "opponent_counterattack": "他孙女在船行做活，欠着船行的情"}
+
+
+def test_a_debate_in_which_somebody_speaks_up_at_last_is_worked_out_move_by_move():
+    plan, _asked = _both(_project(), {**PLAN, "debate": DEBATE})
+    assert "debate" not in plan and plan["pleas"] == [*DEBATE["opponent_strongest_arguments"], DEBATE["opponent_counterattack"]]
+    assert contested(plan)[0] == 2 and "pleas" not in plan_itself(plan)
+    asked = []
+
+    async def completion(_settings, messages, **_options):
+        asked.append(messages[1]["content"])
+        raise RuntimeError("enough")
+
+    asyncio.run(settle_rounds(_project(), 4, plan, completion))
+    assert "【拦的人站得住的几条理由" in asked[0] and "- 衙门没有验过缆绳" in asked[0]
+
+
+def test_other_debates_stay_as_they_are():
+    news = {**SPOKEN, "kind": "报信回话"}
+    plan, asked = _settle(_project(), spoken=news, plan={**PLAN, "debate": DEBATE})
+    assert plan["debate"] == DEBATE and plan["confided"] == [] and "pleas" not in plan and len(asked) == 1
+    wanted = _project()
+    wanted["chapters"][4]["route"] = {"goal": "老魏开口", "debate": DEBATE}
+    plan, asked = _settle(wanted, plan={**PLAN, "debate": DEBATE})
+    assert plan["debate"] == DEBATE and plan["confided"] == [] and not asked, "the route wants a debate"
+
+
 def test_the_odd_moves_are_his_and_nobody_is_sent_away():
     row = _settle(_project(), TOLD | OWN)[0]["confided"][0]
     moves = course_of(row, SCENE["obstacle"], "顾文清", "顾文清、阿桃")
@@ -91,23 +169,24 @@ def test_the_moves_are_asked_for_with_his_name():
 
 
 def test_what_he_once_said_is_laid_beside_what_he_says_today():
-    project = _project((2, f"老魏对顾文清说：{BEFORE}"), (3, "老魏对阿桃说：灯油要省着点"), (3, "老魏对顾文清说：阶上滑，走慢些"))
-    items = [{"n": 1, "words": "", "verdict": NOT_OF_IT}, {"n": 2, "words": "没看清是谁解的缆绳", "verdict": WAS_NOT_SO}]
+    project = _project((2, f"老魏对顾文清说：{BEFORE}"), (3, "老魏对阿桃说：灯油要省着点"), (3, "老魏对顾文清说：阶上滑得很，走慢些"))
+    project["chapters"][1]["content"] = "他等船走远了才开口。“那晚码头上有两个人。”他把烟袋磕了磕，“缆绳是谁解的，我没看清。”"
+    items = [{"n": 1, "verdict": HOLDS}, {"n": 2, "verdict": WAS_NOT_SO}, {"n": 3, "verdict": NOT_OF_IT}]
     plan, asked = _settle(project, once=items)
     assert asked[1]["system"] == ONCE_SYSTEM and "阿桃" not in asked[1]["user"], "she is not there to remember it"
-    assert "2. 第 2 章对顾文清说：" in asked[1]["user"], "what is nearest to it comes last"
+    assert asked[1]["user"].endswith(
+        "第 2 章对顾文清说：\n1. 那晚码头上有两个人\n2. 没看清是谁解的缆绳\n第 3 章对顾文清说：\n3. 阶上滑得很"
+    ), "piece by piece: shown the whole sentence a model takes the half that was true"
     once = plan["confided"][0]["once"]
-    assert once == {"chapter": 2, "to": "顾文清", "words": "没看清是谁解的缆绳"}
+    assert once == {"chapter": 2, "to": "顾文清", "words": "没看清是谁解的缆绳", "spoken": "缆绳是谁解的，我没看清"}
     note = confided_note(plan, 2)
-    assert "老魏第2章对顾文清说的是“没看清是谁解的缆绳”" in note and "只有顾文清听过" in note and "不把人支开" in note
+    assert "老魏第2章对顾文清说的是“缆绳是谁解的，我没看清”" in note and "只有顾文清听过" in note and "不把人支开" in note
     assert any("自己认下来" in line for line in own_part(plan, ["老魏"])) and any("你记得，老魏第2章" in line for line in own_part(plan, ["顾文清"]))
     assert "和它对不上是有意的" in render_contract({"plan": plan})
 
 
-@pytest.mark.parametrize("items", [
-    [{"n": 1, "words": "没看清是谁解的缆绳", "verdict": HOLDS}], [{"n": 1, "words": "他亲口说看清了", "verdict": WAS_NOT_SO}], [{"n": 1, "words": "没", "verdict": WAS_NOT_SO}], [],
-])
-def test_only_his_own_words_count(items):
+@pytest.mark.parametrize("items", [[{"n": 1, "verdict": HOLDS}, {"n": 2, "verdict": NOT_OF_IT}], [{"n": 2, "verdict": WAS_NOT_SO}], []])
+def test_only_a_whole_answer_counts(items):
     assert "once" not in _settle(_project((2, f"老魏对顾文清说：{BEFORE}")), once=items)[0]["confided"][0]
 
 
@@ -118,7 +197,7 @@ def test_whoever_never_spoke_of_it_is_not_asked():
 
 def test_from_then_on_the_book_has_it_that_he_took_it_back():
     project = _project((2, f"老魏对顾文清说：{BEFORE}"))
-    project["chapters"][4]["plan"] = _settle(project, once=[{"n": 1, "words": "没看清", "verdict": WAS_NOT_SO}])[0]
+    project["chapters"][4]["plan"] = _settle(project, once=[{"n": 1, "verdict": HOLDS}, {"n": 2, "verdict": WAS_NOT_SO}])[0]
     project["chapters"][4]["content"] = "老魏站在石阶下，说是沈行首解的缆绳。"
     card = next(item for item in project["characters"] if item["name"] == "老魏")
     _apply_director_memory(project, project["chapters"][4], {"summary": "老魏开口。"})

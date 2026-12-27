@@ -68,7 +68,7 @@ from app.planning.read_through import read_routes
 from app.planning.price import render_owed
 from app.planning.reader_tasks import first_seen, first_told, known_before, recall_told_by, still_told
 from app.planning.route_validation import volume_beat
-from app.planning.same_matter import spent_early
+from app.planning.same_matter import shown_early, spent_early
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.confided import settle_confidences
 from app.planning.found_out import settle_findings
@@ -395,7 +395,7 @@ def build_planning_handlers(
             if craft_setting(project, "plan_facts", body.config):
                 plan = await check_plan_facts(
                     project, index, plan, structured_completion, later_events(volume or {}, index + 1),
-                    spent_early(project, volume or {}, index + 1, plan["scenes"]),
+                    [*spent_early(project, volume or {}, index + 1, plan["scenes"]), *shown_early(project, volume or {}, index + 1, plan["scenes"])],
                 )
                 plan["told_by"] = still_told(plan)
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)

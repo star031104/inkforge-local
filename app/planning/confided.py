@@ -50,7 +50,17 @@ tells it to but the third, so the odd moves are his and the course is another.
 And thirteen chapters before he had said to the lead that he did not see the
 face.  Told only 说过的话再提起时要一样, a writer has him say two things and does
 not notice; the reader does.  So what he once said is laid beside what he says
-today, and where both cannot be true he owns up to it.
+today, and where both cannot be true he owns up to it.  Shown the sentence whole
+and asked for the words that matter, the model picked 除了他还有两个人, which was
+true, three times of three; so the program cuts it up and every piece is judged
+by itself.  Only what he told the one he speaks to now counts where it is the
+lead himself: he was made to confess to his enemy that he had not been reading
+the register aloud, which nobody had asked, and which gave the salt woman away.
+
+The planner may write such a scene as a debate, with the arguments of both
+sides.  One plan of three for that chapter did, and nobody asked whether
+somebody speaks up there for the first time.  He does, so the exchange is worked
+out like any other, out of the same arguments.
 """
 from __future__ import annotations
 
@@ -69,6 +79,7 @@ from app.story.authority_text import render_settled
 from app.story.cast import card_names, names_of, person_meant
 from app.story.chapter_contract import render_contract
 from app.story.chapter_moves import move_kind
+from app.story.debate import has_debate, normalize_debate
 from app.story.epistemics import claims_made, gives_away, kept_past
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
@@ -94,7 +105,9 @@ LENGTHS = "lengths"
 AGAINST, IN_PUBLIC = "against", "public"
 # What he told somebody there before, and it was not so: 剩下那个没看清脸.
 ONCE, HOLDS, WAS_NOT_SO, NOT_OF_IT = "once", "对得上", "没有照实说", "没有说到"
-SAID_BEFORE, ONCE_WORDS = 8, 3
+# So many of his sentences, cut into so many pieces of at least so many characters; so much of a piece finds it on the page.
+SAID_BEFORE, PIECES, PIECE, AS_SPOKEN = 6, 16, 4, 0.5
+SPOKEN = "spoken"
 # So much of the quotation stands in the plan: 那一夜的门是我开的, for 是他开的.
 AS_PLANNED = 0.4
 # So much of what he asks stands in what he was stopping the other one with all along.
@@ -114,6 +127,7 @@ _INTO_A_BODY = re.compile(r"身[子体]里|[这那][副个具]?身[子体]|附[�
 _WANTS_PROOF = re.compile(r"凭什么[^，。；？]{0,6}[信听]|凭据|凭证|作证|拿什么[^，。；？]{0,4}[担保赔]|谁[来去]?担|担责")
 _BEFORE_ALL = re.compile(r"(?<![不别没能肯敢愿])(?:当众|当堂|在众人面前|当着[^，。；]{1,12}(?:的面|说|讲|认|指))")
 _PART = re.compile(r"[，。；：、,;:]+")
+_SPEECH, _SENTENCE = re.compile(r"“([^”]+)”"), re.compile(r"[^。！？；]+[。！？；]?")
 # Somebody opens his mouth there; whether it is news or a secret is for the model to say.
 _SPEAKS_UP = re.compile(
     r"说(?:出|破|穿|明|清|开|实话|真话)|坦白|交(?:底|代|心)|吐(?:露|出|实)|道(?:出|破)|认(?:下|了|错)|承认|告诉|透露|摊牌|亮明|"
@@ -130,7 +144,7 @@ CONFIDED_SCHEMA = object_schema({
     })},
 }, ["scenes", "told"])
 ONCE_SCHEMA = object_schema({"items": {"type": "array", "items": object_schema(
-    {"n": {"type": "integer"}, "words": _TEXT, "verdict": {"type": "string", "enum": [HOLDS, WAS_NOT_SO, NOT_OF_IT]}}, ["n", "words", "verdict"],
+    {"n": {"type": "integer"}, "verdict": {"type": "string", "enum": [HOLDS, WAS_NOT_SO, NOT_OF_IT]}}, ["n", "verdict"],
 )}}, ["items"])
 
 CONFIDED_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计划，正文还没有写。有的场里，有人把一直瞒着的一件事头一回当面说给了人听。这样的一下读者等了很久，最怕他说完了，听的人像没听见，接着谈别的。请你先认出来，再替听的人想好他怎么接。
@@ -157,14 +171,14 @@ CONFIDED_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 只输出严格 JSON：{{"scenes":[{{"scene":1,"who":"","to":"","quote":"","kind":"{NEWS}"}}],"told":[{{"scene":1,"what":"","takes":"","asks":"","answer":"","then":"","cue":"","then_asks":"","then_answer":"","back":"","after":""}}]}}"""
 
 
-def _speaking(plan: dict[str, Any]) -> list[int]:
-    """The numbers of the scenes in which somebody may speak up.
+def _speaking(plan: dict[str, Any], route: Any) -> list[int]:
+    """The numbers of the scenes in which somebody may speak up; none where the route wants a debate, which has its own order.
 
     That is every scene of a chapter that answers a question of the book, or is carried by people opening their hearts to
     each other.  Only those with a 说 or a 告诉 in them had been asked about, and the one the book had waited for
     twenty-three chapters said 认下自己不是宋九.
     """
-    if plan.get("debate"):
+    if isinstance(route, dict) and has_debate(route.get("debate")):
         return []
     answers = (
         plan.get("chapter_type") == "revelation" or move_kind(plan.get("means_kind")) == HEART_TO_HEART
@@ -258,58 +272,85 @@ def _her_way(row: dict[str, Any], user: str, table: str) -> dict[str, Any]:
     return better
 
 
-ONCE_SYSTEM = f"""长篇小说里的一个人，今天要把一件一直瞒着的事说出来。先看今天说的这件事，它是真的；再看他从前当面对人说过的几句话。一条一条答：
-- words：那一句里说到今天这件事的几个字，逐字抄；一个字也没有说到，留空；
-- verdict：那几个字和今天这件事不能都是真的，写“{WAS_NOT_SO}”；都能是真的，只是说得少，写“{HOLDS}”；没有说到，写“{NOT_OF_IT}”。
-只返回 JSON：{{"items":[{{"n":1,"words":"","verdict":"{NOT_OF_IT}"}}]}}"""
+ONCE_SYSTEM = f"""长篇小说里的一个人，今天要把一件一直瞒着的事说出来，今天说的这件事是真的。下面是他从前当面对人说过的话，程序一小截一小截编了号。一截一截答：今天这件事既然是真的，这一截还能不能是真的？
+- 不能：从前说没看见、没看清、不知道、没有这回事，今天却说得出来，或者从前说的是这样、今天说的是那样，写“{WAS_NOT_SO}”；
+- 能：说的是同一件事，只是从前说得少，写“{HOLDS}”；
+- 这一截说的是别的事，写“{NOT_OF_IT}”。
+每一截只看它自己，同一句里别的几截对不对，不管。
+只返回 JSON：{{"items":[{{"n":1,"verdict":"{NOT_OF_IT}"}}]}}"""
+
+
+def _as_spoken(project: dict[str, Any], number: int, piece: str) -> str:
+    """How he put it on the page: 剩下那个，我没看清脸, where the ledger has 剩下那个他没看清脸; empty when it is not found."""
+    chapters, words = project.get("chapters") or [], _chinese_bigrams(piece)
+    text = str(chapters[number - 1].get("content") or "") if 0 < number <= len(chapters) else ""
+    said = [line.strip() for speech in _SPEECH.findall(text) for line in _SENTENCE.findall(speech)]
+    best = max(said, key=lambda line: (len(words & _chinese_bigrams(line)), -len(line)), default="")
+    return best.rstrip("。，") if words and len(words & _chinese_bigrams(best)) >= AS_SPOKEN * len(words) else ""
 
 
 async def _said_otherwise(project: dict[str, Any], index: int, row: dict[str, Any], beat: str, pov: str, completion: Completion) -> dict[str, Any]:
-    """``{"chapter", "to", "words"}``: what he once told somebody who is there today, and it was not so."""
-    names = card_names(project)
+    """``{"chapter", "to", "words"}``: what he once told somebody who is there today, and it was not so; ``spoken`` as it stands on the page."""
+    names, today = card_names(project), f"{row['what']}；{row.get('then', '')}".rstrip("；")
     card = next((item for item in project.get("characters") or [] if names_of(item)[:1] == [row["who"]]), {})
+    near = _chinese_bigrams(today)
     said = []
     for number, _text, to, words in claims_made(project.get("memory") or {}, card, index + 1):
         heard = person_meant(names, to)
-        if heard in (row["to"], pov) or any(alias in beat for alias, name in names.items() if name == heard):
+        there = heard in (row["to"], pov) or any(alias in beat for alias, name in names.items() if name == heard)
+        if heard == row["to"] if row.get("lead") else there:
             said.append((number, heard, words))
-    said = sorted(said, key=lambda claim: len(_chinese_bigrams(claim[2]) & _chinese_bigrams(f"{row['what']}；{row.get('then', '')}")))[-SAID_BEFORE:]
-    if not said:
+    said = sorted(sorted(said, key=lambda claim: -len(_chinese_bigrams(claim[2]) & near))[:SAID_BEFORE])
+    pieces = [
+        (number, heard, part) for number, heard, words in said for part in (part.strip("“” ") for part in _PART.split(words)) if len(part) >= PIECE
+    ][:PIECES]
+    if not pieces:
         return {}
     held: list[dict[str, Any]] = []
 
     def validate(result: dict[str, Any]) -> None:
-        rows = {item.get("n"): item for item in result.get("items") or [] if isinstance(item, dict)}
-        if missing := [str(place) for place in range(1, len(said) + 1) if place not in rows]:
-            raise ValueError(f"第 {'、'.join(missing)} 条没有答")
-        held.clear()
-        for place, (number, heard, words) in enumerate(said, start=1):
-            part = _line(rows[place].get("words"))
-            if rows[place].get("verdict") != WAS_NOT_SO:
-                continue
-            if len(part) < ONCE_WORDS or not verify_quote(words, part)["verified"]:
-                raise ValueError(f"第 {place} 条的 words 要从那一句里逐字抄，至少 {ONCE_WORDS} 个字")
-            held.append({"chapter": number, "to": heard, "words": part})
+        verdicts = {item.get("n"): item.get("verdict") for item in result.get("items") or [] if isinstance(item, dict)}
+        if missing := [str(place) for place in range(1, len(pieces) + 1) if place not in verdicts]:
+            raise ValueError(f"第 {'、'.join(missing)} 截没有答")
+        held[:] = [
+            {"chapter": number, "to": heard, "words": part}
+            for place, (number, heard, part) in enumerate(pieces, start=1) if verdicts[place] == WAS_NOT_SO
+        ]
 
-    listed = "\n".join(f"{place}. 第 {number} 章对{heard}说：{words}" for place, (number, heard, words) in enumerate(said, start=1))
+    listed, before = [], None
+    for place, (number, heard, part) in enumerate(pieces, start=1):
+        if (number, heard) != before:
+            listed.append(f"第 {number} 章对{heard}说：")
+        listed.append(f"{place}. {part}")
+        before = (number, heard)
     try:
         await completion(
             project.get("settings", {}),
-            [{"role": "system", "content": ONCE_SYSTEM}, {"role": "user", "content": f"【今天说出来的】{row['who']}：{row['what']}\n【他从前说过的】\n{listed}"}],
+            [{"role": "system", "content": ONCE_SYSTEM}, {"role": "user", "content": f"【今天说出来的】{row['who']}：{today}\n【他从前说过的】\n{chr(10).join(listed)}"}],
             temperature=0.1, max_tokens=800, timeout_seconds=90, workload="planning", schema=ONCE_SCHEMA, validate=validate,
         )
     except Exception:  # noqa: BLE001 - then nobody is reminded of it
         return {}
-    return max(held, key=lambda item: item["chapter"], default={})
+    once = max(held, key=lambda item: (len(_chinese_bigrams(item["words"]) & near), item["chapter"]), default={})
+    spoken = _as_spoken(project, once["chapter"], once["words"]) if once else ""
+    return {**once, SPOKEN: spoken} if spoken else once
 
 
 def _third_there(row: dict[str, Any], obstacle: str, names: dict[str, str]) -> str:
-    """Somebody else who holds out there: he is the one who acts in the plan's obstacle, and neither of the two does.  韩敬斋以他左眼瞎为由不认."""
+    """Somebody else who holds out there.  韩敬斋以他左眼瞎为由不认.
+
+    The one it is said against, wherever the plan's obstacle has him act; or whoever acts in it when neither of the two does.
+    The keeper is afraid as well, and says so in half a sentence: that made him the one in the way, and the man he
+    speaks against stood by for ten moves.
+    """
     acting = [
         next((names[alias] for alias in sorted(names, key=len, reverse=True) if part.strip().casefold().startswith(alias)), "")
         for part in _PART.split(obstacle)
     ]
-    return "" if {row["who"], row["to"]} & {*acting} else next((name for name in acting if name), "")
+    said, two = f"{row['what']}；{row.get('then', '')}".casefold(), {row["who"], row["to"]}
+    spoken_of = {name for alias, name in names.items() if len(alias) > 1 and alias in said}
+    accused = next((name for name in acting if name and name in spoken_of - two), "")
+    return accused or ("" if two & {*acting} else next((name for name in acting if name), ""))
 
 
 async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion) -> dict[str, Any]:
@@ -319,9 +360,10 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     the scene the chapter is there for.  Where he has a
     second thing to say, ``then`` with ``cue``, what makes him say it, ``then_asks`` and ``then_answer``.  ``against`` is
     a third one who holds out there, ``public`` that everybody is to hear it, ``once`` what he had said of it before and
-    was not so.  Without a row the scene is written as planned.
+    was not so.  Without a row the scene is written as planned.  Where one of them carries the chapter the exchange is
+    worked out as well, in place of the planner's debate: ``pleas`` keeps the arguments of the other side for it.
     """
-    numbers = _speaking(plan)
+    numbers = _speaking(plan, project["chapters"][index].get("route"))
     if not numbers:
         return {**plan, "confided": []}
     scenes, names = normalize_scenes(plan.get("scenes")), card_names(project)
@@ -419,7 +461,19 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
             ONCE: await _said_otherwise(project, index, row, beat, pov, completion),
         }
         rows.append({**_her_way(row, user, table), **{key: value for key, value in more.items() if value}})
-    return {**plan, "confided": rows}
+    # What he tells the very man somebody speaks up against there is a move in the quarrel with him.
+    against = {row[AGAINST] for row in rows if row.get(AGAINST)}
+    plan = {**plan, "confided": [row for row in rows if row["to"] not in against]}
+    if not has_debate(plan.get("debate")) or not any(carries(row) for row in plan["confided"]):
+        return plan
+    debate = normalize_debate(plan["debate"])
+    pleas = [*debate["opponent_strongest_arguments"], debate["opponent_counterattack"]]
+    return {**{key: value for key, value in plan.items() if key != "debate"}, "pleas": [line for line in pleas if line]}
+
+
+def carries(row: dict[str, Any]) -> bool:
+    """Whether a chapter can be there for it: the lead speaks of himself, or somebody speaks up against a man who stands there."""
+    return bool(row.get("lead") and row.get("own", True) or row.get(AGAINST))
 
 
 def _his_own(who: str, what: str, names: dict[str, str]) -> bool:
@@ -466,14 +520,20 @@ def in_the_way(row: dict[str, Any], obstacle: str, pov: str) -> str:
     return to if held_by_hearer else who
 
 
+def _once_said(row: dict[str, Any]) -> str:
+    """What he said then, in the words of the page where they were found."""
+    once = row.get(ONCE)
+    return str(once.get(SPOKEN) or once.get("words") or "") if isinstance(once, dict) else ""
+
+
 def _owns_up(row: dict[str, Any]) -> str:
     """The keeper had said thirteen chapters before that he did not see the face."""
-    once = row.get(ONCE)
-    if not isinstance(once, dict) or not once.get("words"):
+    if not (said := _once_said(row)):
         return ""
-    who, heard = row["who"], once["to"]
+    who, once = row["who"], row[ONCE]
+    heard = once["to"]
     return (
-        f"{who}第{once['chapter']}章对{heard}说的是“{once['words']}”，那一回没有照实说，读者记得："
+        f"{who}第{once['chapter']}章对{heard}说的是“{said}”，那一回没有照实说，读者记得："
         + (f"{heard}这一问里就带出那半句" if heard == row["to"] else f"这句话只有{heard}听过，旁人不知道，不会拿来问他")
         + f"，{who}自己认下来，只用半句说那时候为什么"
     )
@@ -595,14 +655,13 @@ def own_part(plan: dict[str, Any], names: list[str]) -> list[str]:
             pressed = f"；答完先停住，等对方再逼一句（{row[CUE]}），你" if row.get(CUE) else "；然后你"
             second = f"{pressed}才说出第二件：{row['then']}；再追问，你答：{row['then_answer']}" if row.get("then") else ""
             second += f"；末了答上对方逼你的那一句：{row[BACK]}" if row.get(BACK) else ""
-            once = row.get(ONCE) or {}
-            second += f"；第{once['chapter']}章你对{once['to']}说的是“{once['words']}”，那回没有照实说，今天自己认下来" if once.get("words") else ""
+            if said := _once_said(row):
+                second += f"；第{row[ONCE]['chapter']}章你对{row[ONCE]['to']}说的是“{said}”，那回没有照实说，今天自己认下来"
             lines.append(f"把一直瞒着的事说给{row['to']}：{row['what']}，只说一两句；对方追问，你答：{row['answer']}{second}")
         elif any(name and name in str(row.get("to", "")) for name in names):
             pressed = f"；听他答完，你拿自己担着的事逼回去：{row[CUE]}" if row.get(CUE) else ""
             second = f"{pressed}；他这才说出第二件，你先前不知道：{row['then']}，你追问：{row['then_asks']}" if row.get("then") else ""
             lines.append(f"头一回听{row['who']}说：{row['what']}。你头一个念头：{row['takes']}；你追问：{row['asks']}{second}")
-        once = row.get(ONCE) or {}
-        if once.get("words") and any(name and name in str(once["to"]) for name in names):
-            lines.append(f"你记得，{row['who']}第{once['chapter']}章当面对你说的是“{once['words']}”，和今天说的对不上")
+        if (said := _once_said(row)) and any(name and name in str(row[ONCE]["to"]) for name in names):
+            lines.append(f"你记得，{row['who']}第{row[ONCE]['chapter']}章当面对你说的是“{said}”，和今天说的对不上")
     return lines

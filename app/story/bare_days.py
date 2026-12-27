@@ -25,7 +25,7 @@ from app.story.evidence import split_draft_units
 # 初十 is a day wherever it stands, but for 大年初一 and 初一更; a bare 十八 only in a row of days: 十六、十八.
 _BARE = re.compile(
     r"(?<![月年零〇一二三四五六七八九十百千第\d])初(?P<first>[一二三四五六七八九十])(?![刻时更点次回])"
-    r"|(?<=[、和与到至])(?P<listed>(?:二十|廿|十)[一二三四五六七八九]|二十|三十)(?=[、，。；日号那夜早晚在])"
+    r"|(?<=[、和与到至])(?P<listed>(?:二十|廿|十)[一二三四五六七八九]|二十|三十)(?=[、，。；日号那夜早晚清在])"
 )
 _UNITS = {word: value for value, word in enumerate("一二三四五六七八九十", start=1)}
 _MONTHS = "正 二 三 四 五 六 七 八 九 十 十一 十二".split()
@@ -57,6 +57,26 @@ def _next_named(said: _Said, day: int, word: str) -> _Said:
     month = said.month % 12 + 1
     year = said.year + 1 if said.year is not None and month == 1 else said.year
     return _Said(year, month, day, f"{_MONTHS[month - 1]}月")
+
+
+def days_named(line: Any) -> list[str]:
+    """Every day a short line names, each with its month: 八月初二入夜至初三午时 names two."""
+    text = str(line or "")
+    dates = [(first, last, date) for date, first, last in find_dates(text) if date.exact]
+    bare = [(match.start(), match.end(), match) for match in _BARE.finditer(text)]
+    said: _Said | None = None
+    days: list[str] = []
+    for first, last, what in sorted(dates + bare, key=lambda item: item[0]):
+        written = text[first:last].strip()
+        if isinstance(what, StoryDate):
+            said = _Said(what.year, what.month, what.day, written[:written.rfind("月") + 1])
+        elif said is None:
+            continue
+        else:
+            said = _next_named(said, _day_of(what), written)
+            written = f"{said.prefix}{written}"
+        days.append(written)
+    return list(dict.fromkeys(days))
 
 
 def days_of_another_month(text: Any, today: Any) -> list[dict[str, str]]:

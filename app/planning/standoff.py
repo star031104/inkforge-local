@@ -500,6 +500,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         f"【时长换算】说给{told_there['to']}听的，照这个说：{told_there[LENGTHS]}" if told_there.get(LENGTHS) else "",
         gaps_note(f"{listed}\n{contract}", table, day),
         f"【拦的人】{holder}：blocks 就写这个名字，单数的手都归他。别的在场的人做了什么，写进要过关的人那几手里" if holder else "",
+        "【拦的人站得住的几条理由（计划里想好的，挑用得上的，一手只用一条）】\n" + "\n".join(f"- {line}" for line in plan["pleas"]) if plan.get("pleas") else "",
         *(_picked_up(project, scenes, number) for number in numbers), *(found_line(plan, number) for number in numbers),
         "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
         f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",

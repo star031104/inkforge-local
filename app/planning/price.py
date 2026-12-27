@@ -94,14 +94,18 @@ def main_scene(scenes: list[dict[str, str]], plan: dict[str, Any]) -> int:
     """The number of the scene that gets most of the room; 0 when the plan says nothing about sizes.
 
     With two of them, or none, it is the one the chapter's choice and turn belong to.  What the lead has kept back about
-    himself and says there at last (confided.py) is what the chapter is there for, whatever size the plan gives it.
+    himself and says there at last (confided.py) is what the chapter is there for, whatever size the plan gives it; not where
+    somebody speaks up against a man who stands there, in the scene the plan has marked.  The lead laid his own record
+    before that man a scene earlier, and the witness the book had waited for was left without an exchange.
     """
     if not any(scene.get("size") for scene in scenes):
         return 0
-    told = [row for row in plan.get("confided") or [] if isinstance(row, dict) and row.get("lead") and row.get("own", True)]
-    if told_there := next((row["scene"] for row in told if row.get("scene") in range(1, len(scenes) + 1)), 0):
-        return told_there
     marked = [number for number, scene in enumerate(scenes, start=1) if MAIN in scene.get("size", "")]
+    told = [row for row in plan.get("confided") or [] if isinstance(row, dict) and row.get("scene") in range(1, len(scenes) + 1)]
+    if witness := next((row["scene"] for row in told if row.get("against") and row["scene"] in marked), 0):
+        return witness
+    if told_there := next((row["scene"] for row in told if row.get("lead") and row.get("own", True)), 0):
+        return told_there
     if len(marked) == 1:
         return marked[0]
     turn = _chinese_bigrams(f"{plan.get('key_choice', '')} {plan.get('turning_point', '')}")
