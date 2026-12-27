@@ -74,6 +74,14 @@ def close_quotes(text: str) -> str:
 
 # Outer pair and inner pair of the two ways to mark speech.
 _MARKS = {"“": "“”‘’", "「": "「」『』"}
+SPEECH = tuple((marks[0], marks[1]) for marks in _MARKS.values())
+# Everything that has to be closed once it has been opened.
+PAIRS = (*SPEECH, *((marks[2], marks[3]) for marks in _MARKS.values()), ("（", "）"))
+
+
+def closes_first(paragraph: str, opening: str, closing: str) -> bool:
+    """Whether a paragraph closes a pair before it opens one: as many of both, and the first speech has no beginning."""
+    return opening in paragraph and -1 < paragraph.find(closing) < paragraph.find(opening)
 
 
 def quote_style(text: Any) -> str:

@@ -27,7 +27,7 @@ from app.story.chapter_contract import unfinished_items
 from app.story.evidence import number_draft, split_draft_units
 from app.story.fact_slips import SLIPS
 from app.story.told_often import CIRCLING
-from app.writing.prose import _sanitize_generated_prose, quote_style, same_quotes
+from app.writing.prose import PAIRS, SPEECH, _sanitize_generated_prose, closes_first, quote_style, same_quotes
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -38,6 +38,8 @@ MAX_SHARE = 0.5
 ECHO = 12
 ECHO_WINDOW = 400
 CONTRACT_CHARS = 2400
+# As much of a speech as this has to be the same, or what came back for it is no speech any more.
+SAME_SPEECH = 0.5
 _WEIGHT = {"high": "重", "medium": "中", "low": "轻"}
 # What is missing is put in at one place; the others the model lists are no mistakes.
 UNWRITTEN = "还没写到位"
@@ -240,10 +242,28 @@ def _repeats(text: str, neighbour: str) -> bool:
 
 
 def _uneven(text: str) -> bool:
+    """Whether a paragraph has half a pair of marks, or closes one before any is opened."""
     return any(
-        paragraph.count(opening) != paragraph.count(closing)
-        for paragraph in text.split("\n") for opening, closing in (("“", "”"), ("‘", "’"), ("（", "）"))
+        paragraph.count(opening) != paragraph.count(closing) or closes_first(paragraph, opening, closing)
+        for paragraph in text.split("\n") for opening, closing in PAIRS
     )
+
+
+def _speech_kept(old: str, new: str, opening: str, closing: str) -> str:
+    """The new wording of a speech in its marks, when they were left out on both sides.
+
+    “石槛上头，闸柱脚。” was the answer to a question, 石槛下头，闸柱脚。 came
+    back for it, and nobody said it any more.  With as many marks opened as
+    closed there was nothing to notice.
+    """
+    if opening in new or closing in new or (old.count(opening), old.count(closing)) != (1, 1):
+        return new
+    head, _mark, rest = old.partition(opening)
+    speech, _mark, tail = rest.partition(closing)
+    said = new[len(head): len(new) - len(tail)]
+    if not new.startswith(head) or not new.endswith(tail) or SequenceMatcher(None, speech, said, autojunk=False).ratio() < SAME_SPEECH:
+        return new
+    return f"{head}{opening}{said}{closing}{tail}"
 
 
 def _open_as_before(old: str, new: str) -> str:
@@ -253,11 +273,18 @@ def _open_as_before(old: str, new: str) -> str:
     sentence; it came back with a quotation mark behind it, and a foot that had
     been a pair of hands stayed one because of that.
     """
-    more = [text.count("“") - text.count("”") for text in (old, new)]
+    opening, closing = next((pair for pair in SPEECH if pair[0] in old or pair[1] in old), SPEECH[0])
+    new = _speech_kept(old, new, opening, closing)
+    marks = [sign for sign in new if sign in (opening, closing)]
+    if old.startswith(opening) and marks[:1] == [closing]:
+        new = f"{opening}{new}"
+    if old.endswith(closing) and marks[-1:] == [opening]:
+        new = f"{new}{closing}"
+    more = [text.count(opening) - text.count(closing) for text in (old, new)]
     if more[1] > more[0]:
-        return new[1:] if new.startswith("“") and not old.startswith("“") else f"{new}”" if old.endswith("”") and not new.endswith("”") else new
+        return new[1:] if new.startswith(opening) and not old.startswith(opening) else f"{new}{closing}" if old.endswith(closing) and not new.endswith(closing) else new
     if more[1] < more[0]:
-        return new[:-1] if new.endswith("”") and not old.endswith("”") else f"“{new}" if old.startswith("“") and not new.startswith("“") else new
+        return new[:-1] if new.endswith(closing) and not old.endswith(closing) else f"{opening}{new}" if old.startswith(opening) and not new.startswith(opening) else new
     return new
 
 

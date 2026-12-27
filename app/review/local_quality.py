@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from difflib import SequenceMatcher
 from typing import Any
 
+from app.writing.prose import PAIRS, closes_first
 from app.writing.style_engine import style_stats
 from app.review.manuscript_quality import cross_chapter_reuse, jargon_hits
 from app.story.echoes import PLAYED_TWICE, played_twice
@@ -514,14 +515,25 @@ def local_quality_check(
             }
         )
 
-    quote_pairs = (("“", "”"), ("‘", "’"), ("（", "）"), ("【", "】"))
-    unbalanced = [left + right for left, right in quote_pairs if draft.count(left) != draft.count(right)]
+    unbalanced = [left + right for left, right in (*PAIRS, ("【", "】")) if draft.count(left) != draft.count(right)]
     if unbalanced:
         issues.append(
             {
                 "severity": "high",
                 "category": "标点未闭合",
                 "message": "检测到未闭合的引号或括号：" + "、".join(unbalanced),
+            }
+        )
+    # As many marks opened as closed, and the first speech of the paragraph has lost its beginning.
+    beheaded = [line.strip() for line in draft.split("\n") if any(closes_first(line, *pair) for pair in PAIRS)]
+    if beheaded:
+        issues.append(
+            {
+                "severity": "high",
+                "category": "标点未闭合",
+                "message": "这一段先出现后引号，再出现前引号：开头那句话少了前引号，读起来成了叙述",
+                "suggestion": "把前引号补在说出口的那句话前面，别的字不动。",
+                "evidence": [{"quote": line[:60]} for line in beheaded[:4]],
             }
         )
 

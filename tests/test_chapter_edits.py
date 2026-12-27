@@ -20,6 +20,7 @@ from app.review.chapter_edits import (
     needs_new_text,
 )
 from app.review.focused_critics import plan_verification, remember_run, run_focused_critics
+from app.review.local_quality import local_quality_check
 from app.review.page_reading import BY_THE_EDIT, PROOF, WAS_THERE
 from app.story.evidence import number_draft, split_draft_units
 from app.story.fact_slips import SLIPS
@@ -119,6 +120,41 @@ def test_quotation_marks_must_stay_even():
 def test_a_speech_begins_and_ends_where_it_did(place, text, stands):
     changed, rows, problems = apply_edits(DRAFT, [_edit(place, text)])
     assert stands in changed and problems == [] and len(rows) == (0 if changed == DRAFT else 1)
+
+
+@pytest.mark.parametrize("before,after,stands", [
+    # The answer to a question came back bare, and nobody on the page had said it.
+    ("“石槛上头，闸柱脚。”", "石槛下头，闸柱脚。", "“石槛下头，闸柱脚。”"),
+    # Two speeches and a gesture between them: the outer marks were gone, as many opened as closed.
+    ("“今日水到石槛，记一个。”她把细绳系回腰里，“一户对不上，你别再来。”",
+     "今日水到石槛下头，记一个。”她把细绳系回腰里，“一户对不上，你别再来。", "“今日水到石槛下头，记一个。”她把细绳系回腰里，“一户对不上，你别再来。”"),
+    ("她低声说：“开。”", "她低声说：开了。", "她低声说：“开了。”"),
+    ("「石檻上頭，閘柱腳。」", "石檻下頭，閘柱腳。", "「石檻下頭，閘柱腳。」"),
+    # What takes the place of a speech, and a word that only stood in marks, stay as they came.
+    ("“石槛上头，闸柱脚。”", "她没有答话。", "她没有答话。"),
+    ("他把“宇十七”三个字看了一遍。", "他把那三个字看了一遍。", "他把那三个字看了一遍。"),
+])
+def test_a_speech_whose_marks_were_left_out_is_still_a_speech(before, after, stands):
+    around = ("塘丁立在板两头，只准桶搁上去，手一伸进来就被闩头磕回去。水从底下那道缝顶上来。", "闸外滩上的桶一个接一个往板边递，没有人再开口。")
+    draft = f"{around[0]}\n\n{before}\n\n{around[1]}"
+    last = [unit_id for unit_id, _start, _sentence in split_draft_units(draft) if unit_id.startswith("P2-")][-1]
+    mended, applied, problems = apply_edits(draft, [_edit("P2-S1", after, last)])
+    assert mended == f"{around[0]}\n\n{stands}\n\n{around[1]}" and applied and not problems
+
+
+def test_a_speech_that_goes_on_after_the_edit_gets_only_its_beginning_back():
+    rest = "今日这一回，私记上空一行，谁来问都是这一句。”"
+    draft = f"“辰时鼓响，我在街上走。”他说，“漏在台根，香没点。{rest}\n\n她把绳头在指间捻了一圈，没有走。"
+    mended, _applied, problems = apply_edits(draft, [_edit("P1-S1", "辰时一刻鼓响，我在街上走。”他说，“漏在台根，香没点。")])
+    assert mended.startswith(f"“辰时一刻鼓响，我在街上走。”他说，“漏在台根，香没点。{rest}\n") and not problems
+
+
+def test_a_paragraph_that_closes_a_speech_before_it_opens_one_is_a_fault_the_program_finds():
+    broken = DRAFT.replace("“宋九。潮房书手，今夜来对鼓点。”廖三把门推开，“你倒是来得早。”", "宋九。潮房书手，今夜来对鼓点。”廖三把门推开，“你倒是来得早。")
+    found = [item for item in local_quality_check(broken)["issues"] if item["category"] == "标点未闭合"]
+    assert [item["severity"] for item in found] == ["high"] and "前引号" in found[0]["message"]
+    assert findings_to_mend(broken, _audit(local=found))[0]["ids"] == ["P3-S1"]
+    assert not [item for item in local_quality_check(DRAFT)["issues"] if item["category"] == "标点未闭合"]
 
 
 def test_an_edit_that_fell_out_of_the_second_answer_comes_back_from_the_first():
