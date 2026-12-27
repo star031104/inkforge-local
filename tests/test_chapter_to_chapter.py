@@ -7,7 +7,7 @@ from app.planning.author_facts import drop_conflicts
 from app.planning.reader_tasks import known_before, reader_tasks
 from app.planning.service import build_planning_handlers
 from app.review.chapter_edits import apply_edits
-from app.story.chapter_boundary import closing_note, counted_again, left_hanging, without_count
+from app.story.chapter_boundary import closing_note, counted_again, left_hanging, penned_again, without_count
 from app.story.chapter_contract import render_contract
 from app.story.fact_slips import check_fact_slips
 from app.story.matters import render_reckoning
@@ -131,6 +131,14 @@ def test_chapters_do_not_all_close_on_the_same_sums():
     # The day before, the count is the story.
     near = _closing("六月三十就在眼前。", "六月三十，躲不过去。", "六月三十到了。", days=("六月廿六", "六月廿七", "六月廿八", "六月廿九"))
     assert "六月三十" not in counted_again(near, 3)
+
+
+def test_chapters_do_not_all_close_on_somebody_s_pen():
+    project = _closing("塘丁在窄条上添了一行，抬起头。", "豆子吹了一声口哨。", "他左手蘸墨，歪歪地写。")
+    assert penned_again(project, 3) == [1, 3] and "第1、3章末了都有人动笔" in closing_note(project, 3)
+    assert penned_again(project, 2) == [] and closing_note(project, 2) == "", "once is no habit"
+    long_ago = _closing("他写下时辰。" + "门外的人散了。" * 20, "他写下时辰。", "豆子吹了一声口哨。")
+    assert penned_again(long_ago, 3) == [], "what counts is what the chapter stops on"
 
 
 def test_the_plan_takes_all_of_it_up():

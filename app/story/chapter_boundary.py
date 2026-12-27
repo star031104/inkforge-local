@@ -27,6 +27,9 @@ DAYS_LEFT = "还剩几天"
 # This close to the day the count belongs into the story.
 NEAR_DAYS = 6
 CLOSING_CHARS = 260
+# 塘丁在窄条上添了一行, 他左手蘸墨歪歪地写: four chapters running stopped on somebody's pen.
+_PEN = re.compile(r"笔|[蘸研磨]墨|写[下了着上进]|[记添画划抄誊][下了上进]|[记添画划]一[笔行道]")
+PEN_CHARS = 110
 
 
 def previous_ending_text(project: dict[str, Any], index: int) -> str:
@@ -155,12 +158,26 @@ def counted_again(project: dict[str, Any], index: int, back: int = 3) -> list[st
     return sorted({item for closing in closings for item in closing if sum(item in other for other in closings) >= 2})
 
 
+def penned_again(project: dict[str, Any], index: int, back: int = 3) -> list[int]:
+    """The chapters just before this one that stop while somebody writes something down: two of them at least, or none."""
+    numbers = [
+        number for number, chapter in list(enumerate(project.get("chapters", [])[:max(0, index)], start=1))[-back:]
+        if _PEN.search(str(chapter.get("content", "") or "").strip()[-PEN_CHARS:])
+    ]
+    return numbers if len(numbers) > 1 else []
+
+
 def closing_note(project: dict[str, Any], index: int) -> str:
-    """Another way to close when the last chapters all ended on the same sums."""
-    again = counted_again(project, index)
-    return (
-        f"前几章末尾都在盘账：{'、'.join(again)}。这一章结尾不再报这些，也不清点手里还剩什么；停在这一章新发生的事上。"
-    ) if again else ""
+    """Another way to close when the last chapters all ended on the same sums, or on somebody's pen."""
+    lines = []
+    if again := counted_again(project, index):
+        lines.append(f"前几章末尾都在盘账：{'、'.join(again)}。这一章结尾不再报这些，也不清点手里还剩什么；停在这一章新发生的事上。")
+    if penned := penned_again(project, index):
+        lines.append(
+            f"第{'、'.join(map(str, penned))}章末了都有人动笔，往纸上记一条、写一行。这一章结尾谁也不写字、不记账、不收纸；"
+            "停在一句话、一个动作，或者一样东西变了样子上。"
+        )
+    return "".join(lines)
 
 
 def without_count(ending: str, again: list[str]) -> str:
