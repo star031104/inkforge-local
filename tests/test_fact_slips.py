@@ -79,6 +79,17 @@ def test_a_wrong_distance_between_two_hours_is_named():
     assert clock_notes("辰时末刻封册", "八月十八未时三刻大潮") == ["辰时末刻比未时三刻早约两个半时辰"]
 
 
+def test_a_distance_from_a_time_that_is_not_on_the_page_is_no_slip():
+    """Reported at four, come at six, five quarters before the calendar: the book was told to put a right five back to two."""
+    for right in (
+        "我报酉时四刻前后，你六十二户撤滩，潮在酉时六刻漫过石槛，晚我报的两刻，比官历早五刻。",
+        "我报酉时四刻，潮在酉时六刻，比官历早五刻。", "他报的是酉时四刻。潮酉时六刻才到，比历上写的还早五刻。",
+    ):
+        assert clock_slips(right) == [], right
+    for wrong in ("官历写未时三刻，潮午时初刻就到，比官历早八刻。", "他报酉时四刻。潮在酉时六刻到，比他报的晚五刻。", "酉时四刻报的，酉时六刻才到，晚了五刻。"):
+        assert clock_slips(wrong), wrong
+
+
 def test_a_length_is_read_to_its_last_quarter():
     """早十一刻 was taken for 一刻, and the program told the plan that the book's own figure was wrong."""
     for right in (

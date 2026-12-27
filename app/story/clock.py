@@ -43,6 +43,8 @@ _COMPARED = re.compile(r"早|晚|迟|差|先|后|提前|推")
 _BOTH = re.compile(r"中间|之间|两者|两下|两个时[刻辰]|两处|前后|这一来一去")
 # 比昨日早了两刻 measures against a time that is not on the page.
 _OTHER_DAY = re.compile(r"比(?:昨|前|上|往|平日|平时|去年|头|早先|先前)[^，。；！？]{0,8}?(?:早|晚|迟|提|推)")
+# 比官历早五刻, and nobody has said what the calendar has.
+_THAN = re.compile(r"比(?P<what>[^，。；：！？比]{1,8}?)(?:还|又|要|都|更|整整|足足)?$")
 # 每日迟三刻，推两日: how much a day adds is not how far the two times are apart.
 _RATE = re.compile(
     r"(?:(?:每[日天夜晚]|逐[日夜]|日日|天天|夜夜|[日天夜]比一[日天夜])[^，。；！？]{0,8}"
@@ -80,15 +82,25 @@ def clock_times(text: Any) -> list[tuple[ClockTime, int, int]]:
     return found
 
 
-def _stated(sentence: str) -> list[re.Match[str]]:
-    """Lengths the sentence gives as a distance; the 三刻 of 未时三刻 is not one."""
+def _lengths(sentence: str) -> list[re.Match[str]]:
+    """Every length the sentence names; the 三刻 of 未时三刻 is not one."""
     taken = [(start, end) for _time, start, end in clock_times(sentence)]
+    return [match for match in _LENGTH.finditer(sentence) if all(match.end() <= start or match.start() >= end for start, end in taken)]
+
+
+def _stated(sentence: str) -> list[re.Match[str]]:
+    """Lengths the sentence gives as a distance."""
     return [
-        match for match in _LENGTH.finditer(sentence)
-        if all(match.end() <= start or match.start() >= end for start, end in taken)
-        and (_APART.search(sentence[:match.start()]) or re.match(r"(?:的|之)?差", sentence[match.end():]))
-        and not _RATE.search(sentence[:match.start()])
+        match for match in _lengths(sentence)
+        if (_APART.search(sentence[:match.start()]) or re.match(r"(?:的|之)?差", sentence[match.end():])) and not _RATE.search(sentence[:match.start()])
     ]
+
+
+def _from_elsewhere(match: re.Match[str], sentence: str, before: str) -> bool:
+    """Whether a length is measured from something whose time stands neither in the sentence nor in the one before."""
+    apart = _APART.search(sentence[:match.start()])
+    than = _THAN.search(sentence[:apart.start()]) if apart else None
+    return bool(than) and not clock_times(than["what"]) and than["what"].rstrip("的") not in before + sentence[:than.start()]
 
 
 def _exact_times(text: str) -> list[ClockTime]:
@@ -170,18 +182,19 @@ def clock_slips(text: Any) -> list[dict[str, str]]:
     sentences = [match[0].strip() for match in _SENTENCE.finditer(str(text or ""))]
     slips: list[dict[str, str]] = []
     for index, sentence in enumerate(sentences):
-        lengths = _stated(sentence)
+        before = sentences[index - 1] if index else ""
+        lengths = [match for match in _stated(sentence) if not _from_elsewhere(match, sentence, before)]
         if not lengths or _OTHER_DAY.search(sentence):
             continue
         times = _exact_times(sentence)
         if len(times) != 2 and index and (len(times) == 1 or (not times and _BOTH.search(sentence))):
             # The other time is often in the sentence before.
-            times = _exact_times(sentences[index - 1] + sentence)
+            times = _exact_times(before + sentence)
         if len(times) != 2:
             continue
         gap = _gap(*times)
-        stated = [_length(match) for match in lengths]
-        if any(low - SLACK <= gap[1] and gap[0] <= high + SLACK for low, high in stated):
+        # Where the right one is said as well, the other is of something else.
+        if any(low - SLACK <= gap[1] and gap[0] <= high + SLACK for low, high in map(_length, _lengths(sentence))):
             continue
         right = _apart(*times, _middle(gap))
         slips.append({
@@ -192,10 +205,7 @@ def clock_slips(text: Any) -> list[dict[str, str]]:
 
 def _said_twice(sentence: str) -> Iterator[dict[str, str]]:
     """One length given in quarters and in hours that do not come to the same: 差十一刻，一个半时辰."""
-    taken = [(start, end) for _time, start, end in clock_times(sentence)]
-    lengths = [
-        match for match in _LENGTH.finditer(sentence) if all(match.end() <= start or match.start() >= end for start, end in taken)
-    ]
+    lengths = _lengths(sentence)
     for first, second in zip(lengths, lengths[1:]):
         again, after = _AGAIN.fullmatch(sentence, first.end(), second.start()), _AFTER_IT.match(sentence, second.end())
         if first["unit"] == second["unit"] or not again or not after:
