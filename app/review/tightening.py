@@ -24,11 +24,16 @@ Three of the four stayed after that.  三千民夫和满城百姓都上塘 went 
 three times out of three: it had been said, and that is all a reader of one
 chapter can know.  What the whole book has to keep in mind is known to the
 program, so a cut that takes it off the page is none.
+
+What comes back in other words, or as three figures told side by side for the
+fourth time, the editor passed over: each place is short, and true.  The
+program counts, lays those places before him (``said_again``), and he says
+which of them stays.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import partial
@@ -39,6 +44,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.llm.together import all_answers
 from app.review.chapter_edits import _splice, apply_edits
+from app.review.said_again import said_again
 from app.story.anchors import _pairs
 from app.story.evidence import number_draft, split_draft_units
 
@@ -71,6 +77,10 @@ CHOICE_SCHEMA = object_schema({
 }, ["places"])
 
 CUT_SYSTEM = f"""你是长篇小说的责任编辑，手里只有一支删字的笔。这一章的事实已经有人核过，你不查错，不改写，不添东西，只把删掉以后更有劲的地方删掉。
+给了【程序数出来的】，先把那几条一条一条定下来，再从头读到尾找别的：
+- 同一个意思说了两回：留跟眼前这件事贴得最紧的那一处，另一处删掉，或者只留它自己才有的那半句；
+- 同一组数报了几回：全章至多留两处。头一回量出来、数出来、讲定的那一处写全；后来真有人拿它办事、跟它争的那一处，留用得着的数。中间只是再报一遍、再写一遍、心里再过一遍的，删到只剩动作，或者整句删；
+- 每一处都多说了一件新事的，才不动。
 从头读到尾，找这几种：
 1. 讲了两遍的。同一段旧事、同一个道理、同一道算式、同一样东西的样子，这一章前面已经讲过，后面又讲一遍。头一回留着，后一回删到只剩一个提头，或者整句删掉；头一回只是顺口一提，后一回才接着眼前的事、更有劲，就删头一回。
 2. 替读者说破的。动作和对话已经让人看明白了，旁白又解释一句这是什么意思、他图的是什么。
@@ -161,7 +171,7 @@ def _brief(title: str, contract: str, mind: Sequence[dict[str, Any]] = ()) -> st
 
 async def marked_cuts(
     title: str, draft: str, *, settings: dict[str, Any], completion: Completion, contract: str = "", least: int = 0,
-    mind: Sequence[dict[str, Any]] = (),
+    mind: Sequence[dict[str, Any]] = (), again: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """What the editor strikes out, as spans of the draft with what is left of them, in the order of the text."""
     outcome: list[list[dict[str, Any]]] = []
@@ -192,7 +202,10 @@ async def marked_cuts(
             settings,
             [
                 {"role": "system", "content": CUT_SYSTEM},
-                {"role": "user", "content": f"{_brief(title, contract, mind)}\n\n【正文（方括号里是编号，不属于正文）】\n{number_draft(draft)}"},
+                {"role": "user", "content": (
+                    f"{_brief(title, contract, mind)}\n\n【正文（方括号里是编号，不属于正文）】\n{number_draft(draft)}"
+                    + ("\n\n【程序数出来的】\n" + "\n".join(f"{number}. {line}" for number, line in enumerate(again, start=1)) if again else "")
+                )},
             ],
             temperature=0.3, max_tokens=2400, timeout_seconds=240, workload="critic", schema=CUTS_SCHEMA, validate=validate, think=CHECK,
         )
@@ -262,13 +275,16 @@ async def preferred(
 
 async def tighten(
     title: str, draft: str, *, settings: dict[str, Any], completion: Completion, contract: str = "", least: int = 0,
-    mind: Sequence[dict[str, Any]] = (),
+    mind: Sequence[dict[str, Any]] = (), names: Iterable[str] = (),
 ) -> Tighter:
     """The chapter without what it says twice, as far as a blind reader prefers it so; never shorter than ``least`` characters.
 
-    ``mind`` holds what the whole book has to remember, every item with its ``text`` and the ``words`` that show it.
+    ``mind`` holds what the whole book has to remember, every item with its ``text`` and the ``words`` that show it;
+    ``names`` are those of its people, which may look like figures.
     """
-    rows = await marked_cuts(title, draft, settings=settings, completion=completion, contract=contract, least=least, mind=mind)
+    rows = await marked_cuts(
+        title, draft, settings=settings, completion=completion, contract=contract, least=least, mind=mind, again=said_again(draft, names),
+    )
     if not rows:
         return Tighter(draft)
     wins, said = await preferred(title, draft, rows, settings=settings, completion=completion)

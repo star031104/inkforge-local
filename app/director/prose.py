@@ -48,6 +48,7 @@ from app.writing.prose import (
     without_seam,
 )
 from app.story.history import render_story_date
+from app.story.cast import cast_names
 from app.story.retrieval import render_memories, retrieve_memories
 from app.story.lead_names import keep_name
 from app.story.names_apart import keep_apart
@@ -981,7 +982,7 @@ def install(ctx: DirectorContext) -> None:
         try:
             return await tighten(
                 str(chapter.get("title", "")), draft, settings=settings, completion=run_structured_completion,
-                contract=render_contract(chapter), least=int(SHORTEST * target_chars), mind=kept_in_mind(project),
+                contract=render_contract(chapter), least=int(SHORTEST * target_chars), mind=kept_in_mind(project), names=cast_names(project),
             )
         except Exception as exc:  # noqa: BLE001 - the chapter passes without it
             if not recoverable_model_error(exc):

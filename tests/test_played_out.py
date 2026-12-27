@@ -4,19 +4,19 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 
-from app.director.final_fixes import _points
 from app.planning import prompts
 from app.planning.played_out import PLAYED_OUT_SYSTEM
 from app.planning.plan_review import improve_plan, review_plan
 from app.planning.reader_tasks import reader_note, recall_line, recall_told_by, still_told, unplaced
 from app.planning.rolling_replan import apply_replan_changes, rolling_replan
-from app.planning.same_matter import Played, played_in_routes
+from app.planning.same_matter import played_in_routes
 from app.planning.scenes import normalize_scenes
 from app.planning.whole_route import EVENT, line_name, shown
 from app.review.chapter_edits import EDIT_SYSTEM
-from app.review.local_quality import TOLD_AGAIN, local_quality_check, thought_twice
+from app.review.local_quality import TOLD_AGAIN, local_quality_check
 from app.review.page_reading import _KINDS
-from app.review.tightening import CUT_SYSTEM
+from app.review.said_again import recitals, said_again, thought_twice
+from app.review.tightening import CUT_SYSTEM, tighten
 from app.story.matters import render_reckoning, unsaid
 from tests.test_grounds_and_first_words import _dated, _matter
 from tests.test_plan_facts_and_second_look import _plan, _project
@@ -73,7 +73,7 @@ def test_what_came_of_a_day_is_not_asked_for_when_a_chapter_has_told_it():
 def test_the_program_lays_the_finished_scenes_beside_the_next_routes():
     project, volume = _done()
     found = played_in_routes(project, volume, 4, [6])
-    assert [(pair.chapter, pair.outcome) for pair in found] == [(6, COUNTING["outcome"])]
+    assert [(pair.chapter, pair.seen_in, pair.outcome) for pair in found] == [(6, 5, COUNTING["outcome"])]
     assert found[0].planned in f"{COUNTED}{NEXT}" and "练手的旧账" in found[0].said
     project["chapters"][4]["plan"]["scenes"] = normalize_scenes([WAITING])
     assert played_in_routes(project, volume, 4, [6]) == []
@@ -107,7 +107,7 @@ def test_what_was_played_goes_on_from_there_in_the_route_and_in_its_beat():
     assert route["goal"] == ROUTE["goal"], "钟四娘 has no part in this chapter"
     assert project["planning"]["volumes"][0]["beats"][2]["event"] == EVENTS[6], "the project handed in is left alone"
     assert shown(report["changes"]) == "第6章（事件、必须写到1）" and line_name(EVENT) == "事件"
-    assert report["changes"][0]["reason"].startswith("第5章已经演过：")
+    assert report["changes"][0]["reason"].startswith("第5章已经演过：") and "练手的旧账" in report["changes"][0]["reason"]
     assert len(seen) == 2 and STEP in seen[1][1]["content"], "whoever asks what no longer stands reads the new route"
 
 
@@ -121,6 +121,27 @@ def test_two_matters_with_the_same_things_in_them_stay_as_they_are():
     project["chapters"][4]["plan"]["scenes"] = normalize_scenes([WAITING])
     asyncio.run(rolling_replan(project, 4, {}, _answers(None, seen=seen)))
     assert len(seen) == 1 and seen[0][0]["content"] != PLAYED_OUT_SYSTEM, "nothing stands out, nobody is asked"
+
+
+def test_the_route_up_next_is_held_against_the_chapters_before_as_well():
+    """The chapter after the next was not asked about when chapter 5 was written; now it is the next one."""
+    project, volume = _done()
+    project["chapters"].insert(5, {**deepcopy(project["chapters"][5]), "id": "between", "title": "过河", "content": "他们在渡口等了一夜。", "plan": {"scenes": normalize_scenes([WAITING])}, "route": {}})
+    for beat in volume["beats"]:
+        beat["number"] += beat["number"] > 5
+    volume["beats"][2] |= {"date": "定波七年七月十三"}
+    volume["chapters"][0]["number"] = project["chapters"][6]["route"]["number"] = 7
+    seen: list = []
+    asyncio.run(rolling_replan(project, 5, {}, _answers(None, seen=seen)))
+    asked = seen[0][1]["content"]
+    assert seen[0][0]["content"] == PLAYED_OUT_SYSTEM and "第7章要写“" in asked and "第5章的一场里已经有了“" in asked
+    assert "补齐再来。”" in asked and "他们在渡口等了一夜。" in asked, "the page on which it was played is shown, wherever it is"
+    assert "（定波七年七月十三）\n[7.event]" in asked, "what was put off to that day has its outcome on it"
+
+
+def test_a_chapter_changed_in_two_steps_is_told_once():
+    changes = [{"chapter": 6, "fields": {EVENT: {}, "goal": {}}}, {"chapter": 6, "fields": {"goal": {}, "ending_hook": {}}}, {"chapter": 8, "fields": {"must_keep.1": {}}}]
+    assert shown(changes) == "第6章（事件、目标、章末）、第8章（必须写到1）"
 
 
 def test_a_change_of_an_event_is_made_only_over_the_words_it_was_made_for():
@@ -190,25 +211,54 @@ def test_the_review_keeps_what_the_planner_had_placed():
 THOUGHT = "他在海边测潮测了十四年，一天的数要一格一格排满才肯落笔。"
 AGAIN = "他从前在站上，一天的读数要一格一格排满，才肯在签上落笔。"
 BETWEEN = (
-    "院里有人走过，水桶磕在石沿上，响了一声。邬书手把钥匙推过来，铜齿碰着砚台。他把窗推开半扇，风从屋檐底下钻进来，纸角掀起又落下。"
-    "门外卖豆腐的喊了两声，没有人应。灶上的水开了，盖子顶得直跳，邬书手起身去端，回来时袖口湿了一截。"
+    "院里有人走过。水桶磕在石沿上。响了一声。邬书手推来钥匙。铜齿碰着砚台。他推开半扇窗。风从檐下钻进来。纸角掀起又落下。"
+    "门外有人卖豆腐。没有人应。灶上的水开了。盖子顶得直跳。邬书手起身去端。回来袖口湿了一截。隔壁在劈柴。一下。又一下。"
 )
+REPORTED = "\n".join([
+    f"低头把那一行落完：申时五刻，潮到。官历写酉时正刻。差七刻。\n{BETWEEN}",
+    f"“申时五刻潮到。官历写酉时正刻。差七刻。”他朝台上喊，“误差两刻。”\n{BETWEEN}",
+    f"“申时五刻，官历写酉时正刻，差七刻，误差两刻。”\n{BETWEEN}",
+    "纸上落下一行：申时五刻，差七刻。误差两刻。",
+])
 
 
-def test_a_thought_that_comes_back_in_other_words_is_named_once():
+def test_a_thought_that_comes_back_in_other_words_is_laid_side_by_side():
     draft = f"{THOUGHT}\n{BETWEEN}\n{AGAIN}这一页排不满。"
-    assert [(first["quote"], second["quote"]) for first, second in thought_twice(draft)] == [(THOUGHT, AGAIN)]
-    found = [item for item in local_quality_check(draft, target_words=200)["issues"] if item["category"] == TOLD_AGAIN]
-    said = [item for item in found if item["severity"] == "low"]
-    assert len(said) == 1 and THOUGHT in said[0]["message"] and AGAIN in said[0]["message"] and "贴得最紧" in said[0]["suggestion"]
-    assert [item["message"] for item in _points({"local_checks": {"issues": said}})] == [said[0]["message"]], "it is corrected like any other repetition"
+    assert [(first[1], second[1]) for first, second in thought_twice(draft)] == [(THOUGHT, AGAIN)]
+    assert said_again(draft) == [f"同一个意思说了两回：P1-S1“{THOUGHT}”；P3-S1“{AGAIN}”"]
+    assert not any(item["category"] == TOLD_AGAIN for item in local_quality_check(draft, target_words=200)["issues"]), "it is no mistake and costs nothing"
 
 
 def test_what_is_thought_and_then_said_is_no_repetition():
     assert thought_twice(f"{THOUGHT}\n{BETWEEN}\n“{AGAIN}”他说。") == []
+    assert thought_twice(f"{THOUGHT}\n{BETWEEN}\n“算了。{AGAIN}就这样。”他说。") == [], "the middle of a speech has no quotation mark of its own"
     assert thought_twice(f"{THOUGHT}{AGAIN}") == [], "two sentences side by side go on with one thing"
-    literal = local_quality_check(f"{THOUGHT}\n{BETWEEN}\n{THOUGHT}", target_words=200)["issues"]
-    assert [item["severity"] for item in literal if item["category"] == TOLD_AGAIN].count("low") == 0, "the same words twice are named as that"
+
+
+def test_three_figures_told_for_the_third_time_are_a_report():
+    found, = recitals(REPORTED)
+    assert set(found.figures) == {"申时五刻", "酉时正刻", "七刻", "两刻"} and len(found.places) == 4
+    line, = said_again(REPORTED)
+    assert line.startswith("同一组数（申时五刻、酉时正刻、七刻、两刻）报了 4 回：P1-S1“") and "P7-S1“纸上落下一行：申时五刻，差七刻。”" in line
+    assert recitals(REPORTED.split("“申时五刻，官历")[0]) == [], "told twice it may be needed"
+    owed = f"他还欠廖三四十贯，六月三十到期。\n{BETWEEN}\n"
+    assert recitals(owed * 4) == [], "a day is named each time, and one figure comes back on purpose"
+    named = f"廖三把册子合上，又看四娘，欠的是三十贯。\n{BETWEEN}\n"
+    assert recitals(named * 4, {"廖三", "四娘"}) == [] != recitals(named * 4), "a name is no figure"
+
+
+def test_the_editor_who_may_only_cut_gets_the_places():
+    seen = []
+
+    async def completion(_settings, messages, **_options):
+        seen.append(messages)
+        return {"cuts": []}, []
+
+    asyncio.run(tighten("第一章", REPORTED, settings={}, completion=completion))
+    asked = seen[0][1]["content"]
+    assert asked.index("【正文（方括号里是编号") < asked.index("【程序数出来的】\n1. 同一组数（申时五刻、酉时正刻、七刻、两刻）报了 4 回")
+    asyncio.run(tighten("第一章", BETWEEN, settings={}, completion=completion))
+    assert "【程序数出来的】" not in seen[1][1]["content"] and "全章至多留两处" in CUT_SYSTEM
 
 
 # -- what the prompts say ------------------------------------------------------
@@ -218,4 +268,3 @@ def test_the_new_rules_are_there_and_take_nothing_from_a_book():
     assert "就删头一回" in CUT_SYSTEM and "不塞进人物嘴里" in EDIT_SYSTEM.replace("更不塞", "不塞") and "放不下的那么多" in _KINDS
     for word in ("潮", "塘", "书手", "盐户", "宋九", "鼓", "账", "绳结", "知府", "调查", "证据", "证物"):
         assert word not in PLAYED_OUT_SYSTEM
-    assert Played(6, "a", "b", "c").chapter == 6

@@ -36,10 +36,11 @@ _CLAUSE = re.compile(r"[^。；！？\n]+")
 
 
 class Played(NamedTuple):
-    """A clause of what chapter ``chapter`` is planned to be, the line of a finished scene that has it already, and how that scene ended."""
+    """A clause of what chapter ``chapter`` is planned to be, the line of a scene of ``seen_in`` that has it already, and how that scene ended."""
 
     chapter: int
     planned: str
+    seen_in: int
     said: str
     outcome: str
 
@@ -107,7 +108,7 @@ def played_in_routes(project: dict[str, Any], volume: dict[str, Any], index: int
         if best:
             _share, clause, scene = best
             told = max((str(scene.get(key, "") or "") for key in PLAYED_IN), key=lambda text: len(_chinese_bigrams(text) & _chinese_bigrams(clause)))
-            found.append(Played(number, clause, told, str(scene.get("outcome", "") or "")))
+            found.append(Played(number, clause, index + 1, told, str(scene.get("outcome", "") or "")))
     return found
 
 

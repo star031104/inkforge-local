@@ -169,4 +169,7 @@ async def settle_whole_routes(
 
 def shown(changes: list[dict[str, Any]]) -> str:
     """第9章（目标、阻力、必须写到1）、第10章（章末）."""
-    return "、".join(f"第{item['chapter']}章（{'、'.join(line_name(key) for key in item['fields'])}）" for item in changes)
+    lines: dict[int, dict[str, None]] = {}
+    for item in changes:
+        lines.setdefault(item["chapter"], {}).update(dict.fromkeys(map(line_name, item["fields"])))
+    return "、".join(f"第{number}章（{'、'.join(names)}）" for number, names in lines.items())
