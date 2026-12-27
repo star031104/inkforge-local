@@ -109,6 +109,32 @@ def test_quotation_marks_must_stay_even():
     assert "“灯不对。”宋九说。" in text and "潮正往上涨。" in text
 
 
+@pytest.mark.parametrize(("place", "text", "stands"), [
+    # The speech goes on in the next sentence, or began in the one before.
+    ("P3-S1", "“宋九。”", "“宋九。潮房书手，今夜来对鼓点。”廖三"),
+    ("P3-S1", "“宋九兄弟。”", "“宋九兄弟。潮房书手，今夜来对鼓点。”廖三"),
+    ("P3-S2", "“潮房书手，今夜来点灯。”廖三把门推开，“你倒是来得早。”", "“宋九。潮房书手，今夜来点灯。”廖三把门推开"),
+    ("P3-S2", "潮房书手，今夜来点灯。”廖三把门推开，“你倒是来得早。", "点灯。”廖三把门推开，“你倒是来得早。”\n"),
+])
+def test_a_speech_begins_and_ends_where_it_did(place, text, stands):
+    changed, rows, problems = apply_edits(DRAFT, [_edit(place, text)])
+    assert stands in changed and problems == [] and len(rows) == (0 if changed == DRAFT else 1)
+
+
+def test_an_edit_that_fell_out_of_the_second_answer_comes_back_from_the_first():
+    audit = _audit(_finding("灯色反了", "P1-S1"), _finding("豆子数出声了", "P2-S1"), _finding("换灯写了两回", "P5-S1"))
+    first = {"places": [{"n": 1, "ids": ["P1-S1", "P5-S1"]}], "edits": [_edit("P1-S1", "宋九把红灯挂上桅杆。"), _edit("P2-S1", "豆子数出了声。", "", 2)], "left": []}
+    second = {"edits": [_edit("P1-S1", "宋九把红灯挂上桅杆。"), _edit("P5-S1", "他擦了擦灯罩。", "", 3), _edit("P9-S9", "豆子数出了声。", "", 2)], "left": []}
+    better, asked = _mend(audit, first, second)
+    assert len(asked) == 2 and "豆子数出了声。" in better.draft and "他擦了擦灯罩。" in better.draft and better.changed == 3
+    left = {**second, "left": [{"n": 2, "why": "数台阶本来就有声"}]}
+    better, _asked = _mend(audit, first, left)
+    assert "豆子数着台阶。" in better.draft, "he has thought better of it"
+    over = {"edits": [_edit("P1-S1", "宋九把红灯挂上桅杆。", "P2-S2"), _edit("P5-S1", "他擦了擦灯罩。", "", 3)], "left": []}
+    better, _asked = _mend(audit, first, over)
+    assert "豆子数出了声。" not in better.draft and "豆子数着台阶" not in better.draft, "the sentence is gone in the newer answer"
+
+
 def test_overlapping_unknown_and_oversized_edits_are_named():
     _text, applied, problems = apply_edits(DRAFT, [
         _edit("P1-S1", "宋九把红灯挂上桅杆。潮还在涨。", "P1-S2"), _edit("P1-S2", "潮在涨。"), _edit("P9-S1", "无。"), "坏",

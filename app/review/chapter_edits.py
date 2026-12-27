@@ -246,6 +246,21 @@ def _uneven(text: str) -> bool:
     )
 
 
+def _open_as_before(old: str, new: str) -> str:
+    """The new wording with a speech begun or ended where the old one had it.
+
+    崔爷爷，那晚你在台上。 was changed, and the speech went on in the next
+    sentence; it came back with a quotation mark behind it, and a foot that had
+    been a pair of hands stayed one because of that.
+    """
+    more = [text.count("“") - text.count("”") for text in (old, new)]
+    if more[1] > more[0]:
+        return new[1:] if new.startswith("“") and not old.startswith("“") else f"{new}”" if old.endswith("”") and not new.endswith("”") else new
+    if more[1] < more[0]:
+        return new[:-1] if new.endswith("”") and not old.endswith("”") else f"“{new}" if old.startswith("“") and not new.startswith("“") else new
+    return new
+
+
 def _paragraphs_around(text: str, start: int, end: int) -> str:
     first = text.rfind("\n", 0, start) + 1
     last = text.find("\n", end)
@@ -310,7 +325,7 @@ def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]]
         if all(found.count("\n") > 1 for found in _BREAKS.findall(old)):
             # A new paragraph stands as far from its neighbours as the others do.
             row["text"] = _BREAKS.sub(gap, row["text"])
-        row["text"] = _without_echo(same_quotes(row["text"], marks), draft[:row["start"]], draft[row["end"]:])
+        row["text"] = _without_echo(_open_as_before(old, same_quotes(row["text"], marks)), draft[:row["start"]], draft[row["end"]:])
         if kept and kept[-1]["last"] + 1 == row["first"]:
             row["text"] = _without_echo(row["text"], kept[-1]["text"], "")
         echoed = next((
@@ -374,15 +389,22 @@ async def edit_chapter(
     """The draft with its confirmed findings corrected; unchanged when that did not work.
 
     An answer with a broken edit is asked for once more; after that the sound
-    edits are used and the next audit says what is still wrong.
+    edits are used, those of the first answer that fell out of the second
+    included, and the next audit says what is still wrong.
     """
     findings = findings_to_mend(draft, audit)
     if not findings:
         return ChapterEdit(draft)
     outcome: list[ChapterEdit] = []
+    sound: list[dict[str, Any]] = []
     tries = 0
-    order = {unit_id: position for position, (unit_id, _start, _sentence) in enumerate(split_draft_units(draft))}
+    ids = [unit_id for unit_id, _start, _sentence in split_draft_units(draft)]
+    order = {unit_id: position for position, unit_id in enumerate(ids)}
     paragraph = {position: unit_id.partition("-")[0] for unit_id, position in order.items()}
+
+    def answered(applied: list[dict[str, Any]]) -> tuple[set[int], set[int]]:
+        """The findings these edits are for, and the sentences they change."""
+        return {number for row in applied for number in row["n"]}, {place for row in applied for place in range(row["first"], row["last"] + 1)}
 
     def beside(unit_id: str, number: int, applied: list[dict[str, Any]]) -> bool:
         """Whether the sentence next to it, in one paragraph, was changed for the same finding.
@@ -397,7 +419,7 @@ async def edit_chapter(
         ) if place >= 0 else False
 
     def validate(result: dict[str, Any]) -> None:
-        nonlocal tries
+        nonlocal tries, sound
         tries += 1
         if not isinstance(result.get("edits"), list):
             raise ValueError("字段 edits 必须是数组")
@@ -406,8 +428,12 @@ async def edit_chapter(
             item.get("n"): str(item.get("why", "") or "").strip()[:60]
             for item in (result.get("left") if isinstance(result.get("left"), list) else []) if isinstance(item, dict)
         }
-        done = {number for row in applied for number in row["n"]}
-        touched = {position for row in applied for position in range(row["first"], row["last"] + 1)}
+        done, touched = answered(applied)
+        lost = [row for row in sound if not {*row["n"]} & {*done, *reasons} and not touched & {*range(row["first"], row["last"] + 1)}]
+        if lost:
+            text, applied, problems = apply_edits(draft, [*result["edits"], *lost])
+            done, touched = answered(applied)
+        sound = [{"n": row["n"], "from": ids[row["first"]], "to": ids[row["last"]], "first": row["first"], "last": row["last"], "text": row["text"]} for row in applied]
         for number, row in enumerate(findings, start=1):
             if row["severity"] == "low" or number in reasons:
                 continue
