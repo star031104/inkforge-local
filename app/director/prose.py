@@ -21,6 +21,7 @@ from app.planning.price import main_note, price_note
 from app.planning.reader_tasks import reader_note, scene_lengths
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.confided import confided_note
+from app.planning.found_out import found_note
 from app.planning.standoff import rounds_note
 from app.story.anchors import sides_given
 from app.story.authority_text import people_named
@@ -143,6 +144,7 @@ def scene_instruction(
         price_note(scenes[number - 1]),
         rounds_note(plan or {}, number),
         confided_note(plan or {}, number),
+        found_note(plan or {}, number),
         reader,
     ]
     if number > 1:

@@ -32,7 +32,7 @@ TOLD = {
     "asks": "老梁叫什么、家里还有谁，有没有人替他记过", "answer": "没有人记，只有他自己记得", "after": "她不再叫他书手，把绳头递到他手边",
 }
 SPOKEN = {"scene": 2, "who": "宋九", "to": "钟四娘", "quote": "说出自己不是原来的宋九", "kind": FIRST_TIME}
-ROW = {"scene": 2, "who": "孟川", "to": "钟四娘", "lead": True, **{key: value for key, value in TOLD.items() if key != "scene"}}
+ROW = {"scene": 2, "who": "孟川", "to": "钟四娘", "lead": True, "own": True, **{key: value for key, value in TOLD.items() if key != "scene"}}
 TWO = {
     "what": "他不是原来的宋九", "asks": "原来那个宋九到哪里去了", "answer": "从台上摔下来的那一夜就没有醒，醒来的是他",
     "then": "六年前他报晚了，老梁没有回来", "cue": "一塘的人命压在她绳上，他一个外头来的替谁担惊受怕",
@@ -353,6 +353,19 @@ def test_the_scene_in_which_it_comes_out_is_the_one_to_work_out():
     plan = {**PLAN, "scenes": scenes}
     assert contested(plan)[0] == 1 and contested({**plan, "confided": [ROW]})[0] == 2
     assert contested({**plan, "confided": [{**ROW, "lead": False}]})[0] == 1, "what the boy has seen does not push the chapter aside"
+    assert contested({**plan, "confided": [{**ROW, "own": False}]})[0] == 1, "nor what the lead passes on of it"
+    old = {key: value for key, value in ROW.items() if key != "own"}
+    assert contested({**plan, "confided": [old]})[0] == 2, "a plan that was made before the question was asked"
+
+
+@pytest.mark.parametrize(("what", "own"), [
+    ("他不是原来的宋九，六年前报晚了", True), ("自己六年前报晚了，老梁没有回来", True), ("六年前报晚了二十分钟", True),
+    ("钟四娘夜里从后门进过签厅", False), ("塘丁昨夜睡着了，宋九替他守着", True),
+])
+def test_his_own_secret_is_one_thing_and_what_he_passes_on_another(what, own):
+    row = {**TOLD, "what": what, "answer": "是，没有别的"}
+    rows, _asked = _settled({"scenes": [SPOKEN], "told": [row]}, {"scenes": [SPOKEN], "told": [row]})
+    assert [found["own"] for found in rows] == [own]
 
 
 def test_the_writer_the_critics_and_both_of_them_know_of_it():

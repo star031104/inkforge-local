@@ -48,6 +48,7 @@ from app.llm.structured_output import CHECK, PLAN
 from app.llm.together import all_answers
 from app.planning.amounts import figures
 from app.planning.confided import LENGTHS, confided_in, course_of, in_the_way, others_there
+from app.planning.found_out import found_line
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat, staged_text
@@ -55,7 +56,7 @@ from app.story.authority_text import render_settled
 from app.story.cast import card_names, person_meant, named_in, names_of
 from app.story.chapter_contract import render_contract, unsaid_lines
 from app.story.clock import clock_times
-from app.story.epistemics import gives_away, lines_about, not_yet_known
+from app.story.epistemics import gives_away, kept_past, lines_about
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
 from app.story.lead_names import lead_of, seen_by
@@ -458,7 +459,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         steps, holder = course_of(told_there, there["obstacle"], pov, others_there(project, scenes, numbers[0], told_there)), in_the_way(told_there, there["obstacle"], pov)
         course, instead, numbers = OUT_WITH_IT, "", numbers[:1]
     today, contract = _lines_of_today(project, index, plan), render_contract(chapter)
-    unknown = {name: not_yet_known(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) for name in names_of(card)}
+    unknown = {name: kept_past(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) for name in names_of(card)}
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600),
         render_settled(project, listed, index),
@@ -467,7 +468,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         f"【时长换算】说给{told_there['to']}听的，照这个说：{told_there[LENGTHS]}" if told_there.get(LENGTHS) else "",
         gaps_note(f"{listed}\n{contract}", table, day),
         f"【拦的人】{holder}：blocks 就写这个名字，单数的手都归他。别的在场的人做了什么，写进要过关的人那几手里" if holder else "",
-        *(_picked_up(project, scenes, number) for number in numbers),
+        *(_picked_up(project, scenes, number) for number in numbers), *(found_line(plan, number) for number in numbers),
         "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
         f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
     ) if part)

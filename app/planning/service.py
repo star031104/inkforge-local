@@ -71,6 +71,7 @@ from app.planning.route_validation import volume_beat
 from app.planning.same_matter import spent_early
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.confided import settle_confidences
+from app.planning.found_out import settle_findings
 from app.planning.standoff import settle_rounds
 from app.planning.things import keep_apart
 from app.planning.unspoken import meeting_note, unspoken_lines
@@ -416,6 +417,7 @@ def build_planning_handlers(
             }
             if craft_setting(project, "standoffs", body.config):
                 plan = await settle_confidences(project, index, plan, structured_completion)
+                plan = await settle_findings(project, index, plan, structured_completion)
                 plan = await settle_rounds(project, index, plan, structured_completion)
             return plan
         except Exception as exc:

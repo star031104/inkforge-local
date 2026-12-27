@@ -93,13 +93,13 @@ def needed_later(project: dict[str, Any], index: int) -> str:
 def main_scene(scenes: list[dict[str, str]], plan: dict[str, Any]) -> int:
     """The number of the scene that gets most of the room; 0 when the plan says nothing about sizes.
 
-    With two of them, or none, it is the one the chapter's choice and turn belong to.  What the lead has kept back and
-    says there at last (confided.py) is what the chapter is there for, whatever size the plan gives it.
+    With two of them, or none, it is the one the chapter's choice and turn belong to.  What the lead has kept back about
+    himself and says there at last (confided.py) is what the chapter is there for, whatever size the plan gives it.
     """
     if not any(scene.get("size") for scene in scenes):
         return 0
-    told = plan.get("confided") if isinstance(plan.get("confided"), list) else []
-    if told_there := next((row["scene"] for row in told if isinstance(row, dict) and row.get("lead") and row.get("scene") in range(1, len(scenes) + 1)), 0):
+    told = [row for row in plan.get("confided") or [] if isinstance(row, dict) and row.get("lead") and row.get("own", True)]
+    if told_there := next((row["scene"] for row in told if row.get("scene") in range(1, len(scenes) + 1)), 0):
         return told_there
     marked = [number for number, scene in enumerate(scenes, start=1) if MAIN in scene.get("size", "")]
     if len(marked) == 1:

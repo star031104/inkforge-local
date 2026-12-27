@@ -90,6 +90,12 @@ def not_yet_known(character: dict[str, Any], chapter_number: int) -> list[str]:
     return [text for text in later if until.get(text, 0) >= chapter_number]
 
 
+def kept_past(character: dict[str, Any], chapter_number: int) -> list[str]:
+    """What is still kept from him when that chapter is over: of what it opens itself he may speak in it, once he has been told."""
+    until = {str(row.get("text", "")): int(row.get("until", 0) or 0) for row in character.get("kept_from") or [] if isinstance(row, dict)}
+    return [text for text in not_yet_known(character, chapter_number) if until.get(text, chapter_number + 1) > chapter_number]
+
+
 def gives_away(said: str, unknown: list[str]) -> str:
     """The thing he cannot know yet that somebody says as if he did, judged by its words.
 

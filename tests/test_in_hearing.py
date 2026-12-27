@@ -26,6 +26,7 @@ from app.review.in_hearing import (
     borne_out,
     given_away,
     kept_from,
+    last_seen,
     pairs_of,
     render_kept,
     render_pairs,
@@ -166,21 +167,42 @@ def test_of_the_earlier_lines_the_one_he_heard_is_held_against_it():
         assert f"的面说的是“{told}" in issue["message"], copied
 
 
-def _sure(code: str = "H1", where: str = "伙计坐在门槛上剥豆子。", there: str = HEARS, acts: str = UNNOTICED, quote: str = "") -> dict:
-    return {"id": code, "where": where, "there": there, "acts": acts, "quote": quote}
+SEEN = {"H1": {**PAIRS["H1"], "seen": ("P2-S1", "“陆先生，全本呢？”街坊隔着伙计的头顶问。")}}
+# The same page, with nothing beside the line that names him.
+APART = DRAFT.replace("街坊隔着伙计的头顶问", "街坊问")
+FAR = {"H1": {**PAIRS["H1"], "seen": ("P1-S1", "伙计坐在门槛上剥豆子。")}}
+
+
+def test_the_last_sentence_that_has_him_is_looked_up_for_the_reader():
+    """Asked for it, he copied 塘丁隔着值房看不见后檐, which is of the night after."""
+    assert last_seen(PAIRS["H1"], DRAFT) == SEEN["H1"]["seen"] and last_seen(PAIRS["H1"], APART) == FAR["H1"]["seen"], "not the one behind the line"
+    assert last_seen({**PAIRS["H1"], "who": "掌柜"}, DRAFT) == ("", ""), "he has not come in yet"
+    named = APART.replace("“包药的旧纸。”", "“包药的旧纸，伙计包的。”").replace("伙计坐在", "他坐在")
+    assert last_seen(PAIRS["H1"], named) == ("", ""), "who is spoken of need not be there"
+    aliased = APART.replace("伙计坐在", "小顺坐在")
+    project = {"characters": [*PEOPLE[:2], {"name": "伙计", "aliases": ["小顺"]}], "chapters": [_book("伙计不知怀里那叠纸是药方全本")[1]]}
+    block = render_kept(kept_from(project, project["chapters"][0], aliased))
+    assert block.startswith("K1 伙计（又叫小顺）不知道：怀里那叠纸是药方全本\n")
+    [row] = pairs_of(block).values()
+    assert row["who"] == "伙计" and last_seen(row, aliased) == ("P1-S1", "小顺坐在门槛上剥豆子。")
+    assert "  最近（P1-S1）：伙计坐在门槛上剥豆子。\n  后来（P2-S1）：" in render_pairs(FAR) and "最近" not in render_pairs(PAIRS)
+
+
+def _sure(code: str = "H1", left: str = "没有", there: str = HEARS, acts: str = UNNOTICED, quote: str = "") -> dict:
+    return {"id": code, "left": left, "there": there, "acts": acts, "quote": quote}
 
 
 @pytest.mark.parametrize(("row", "stands"), [
-    (_sure(), True), (_sure(where="街坊隔着伙计的头顶问"), True), (_sure(there=HEARS_NOT), False), (_sure(where="伙计把豆荚拢成一堆"), False),
-    (_sure(where="伙计在井边打水"), False), (_sure(acts=NOTICED, quote="伙计把豆荚拢成一堆"), False), (_sure(acts=NOTICED, quote="伙计坐在门槛上"), True),
+    (_sure(), True), (_sure(left="伙计坐在门槛上剥豆子。"), True), (_sure(there=HEARS_NOT), False), (_sure(left="陆安把那叠纸往回一收"), False),
+    (_sure(left="伙计把豆荚拢成一堆"), True), (_sure(acts=NOTICED, quote="伙计把豆荚拢成一堆"), False), (_sure(acts=NOTICED, quote="伙计坐在门槛上"), True),
     (_sure("H2"), False),
 ])
 def test_what_was_found_stands_when_he_was_there_and_let_it_pass(row, stands):
     """廖三 heard the figure read out, two paragraphs before he came down the dike."""
-    found = given_away({"heard": [_heard()]}, PAIRS, DRAFT)
-    left = borne_out({"sure": [row]}, found, DRAFT)
+    found = given_away({"heard": [_heard()]}, PAIRS, APART)
+    left = borne_out({"sure": [row]}, found, FAR, APART)
     assert bool(left) is stands
-    assert not left or (left[0]["second_look"] == "confirmed" and "就在跟前" in left[0]["second_look_note"])
+    assert not left or (left[0]["second_look"] == "confirmed" and left[0]["second_look_note"].endswith("就在跟前：伙计坐在门槛上剥豆子。"))
 
 
 def _audit(*replies, blocks=None, **options):
@@ -210,7 +232,7 @@ def _audit(*replies, blocks=None, **options):
 def test_the_audit_asks_and_counts_what_was_heard():
     result, _warnings, asked, _faults = _audit({"heard": [_heard()]}, {"sure": [_sure()]}, recheck=True)
     assert len(asked) == 2 and asked[0][0]["content"] == CHECKER_SYSTEM and asked[0][-1]["content"] == HEARD_TASK + render_pairs(PAIRS)
-    assert asked[1][:2] == asked[0][:2] and asked[1][-1]["content"] == SURE_TASK + render_pairs(PAIRS), "the page is the same, and paid for once"
+    assert asked[1][:2] == asked[0][:2] and asked[1][-1]["content"] == SURE_TASK + render_pairs(SEEN), "the page is the same, and paid for once"
     assert [item["checker"] for item in result["issues"]] == ["character"] and result["score"] == 92
     assert {"checker": "hearing", "status": "completed", "issues": 1} in result["checkers"]
 
@@ -218,6 +240,19 @@ def test_the_audit_asks_and_counts_what_was_heard():
 def test_what_is_not_borne_out_is_not_counted_and_nobody_else_is_asked():
     result, _warnings, asked, _faults = _audit({"heard": [_heard()]}, {"sure": [_sure(there=HEARS_NOT)]}, recheck=True)
     assert len(asked) == 2 and result["issues"] == [] and result["dismissed_issues"] == []
+
+
+def test_what_he_did_later_is_no_leaving_and_is_said_once():
+    astray = {"sure": [_sure(left="伙计把豆荚拢成一堆", there=HEARS_NOT)]}
+    result, _warnings, _asked, faults = _audit({"heard": [_heard()]}, astray, {"sure": [_sure()]})
+    assert faults and faults[0].startswith("H1 的 left 不在“最近”和“后来”之间") and len(result["issues"]) == 1
+    assert _audit({"heard": [_heard()]}, astray, astray)[0]["issues"] == [], "he still says that he was not there"
+
+
+def test_who_was_not_named_before_the_line_is_not_asked_about():
+    block = BLOCK.replace("伙计不知道", "掌柜不知道")
+    result, _warnings, asked, _faults = _audit({"heard": [_heard()]}, blocks={"route": "目标", "hearing": block})
+    assert len(asked) == 1 and result["issues"] == []
 
 
 def test_a_pair_that_was_passed_over_is_asked_for_again():

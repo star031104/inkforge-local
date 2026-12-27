@@ -60,7 +60,7 @@ from app.story.authority_text import render_settled
 from app.story.cast import card_names, names_of, person_meant
 from app.story.chapter_contract import render_contract
 from app.story.chapter_moves import move_kind
-from app.story.epistemics import gives_away, not_yet_known
+from app.story.epistemics import gives_away, kept_past
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
 from app.story.lead_names import lead_of, seen_by, taken_over
@@ -240,9 +240,10 @@ def _her_way(row: dict[str, Any], user: str, table: str) -> dict[str, Any]:
 
 
 async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion) -> dict[str, Any]:
-    """The plan with ``confided``: ``[{"scene", "who", "to", "lead", "what", "takes", "asks", "answer", "after"}]``.
+    """The plan with ``confided``: ``[{"scene", "who", "to", "lead", "own", "what", "takes", "asks", "answer", "after"}]``.
 
-    ``lead`` where it is the one we look on with who says it: that is the scene the chapter is there for.  Where he has a
+    ``lead`` where it is the one we look on with who says it, ``own`` where it is about himself: both together, that is
+    the scene the chapter is there for.  Where he has a
     second thing to say, ``then`` with ``cue``, what makes him say it, ``then_asks`` and ``then_answer``.  Without a row
     the scene is written as planned.
     """
@@ -268,7 +269,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     ) if part)
     held: list[dict[str, Any]] = []
     pov = seen_by(project, plan, names)
-    unknown = {names_of(card)[0]: not_yet_known(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) and names_of(card)}
+    unknown = {names_of(card)[0]: kept_past(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) and names_of(card)}
 
     def validate(result: dict[str, Any]) -> None:
         spoken = {row.get("scene"): row for row in result.get("scenes") or [] if isinstance(row, dict) and row.get("scene") in numbers}
@@ -309,7 +310,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
                         faults.append(f"第 {number} 场的 {key} 里，{who}说出了他自己还不知道的事（{not_told}）：没有人告诉过他。他知道多少说多少，问到这里就说不知道")
                         if key != "what":
                             lines[key] = f"{who}照实说，这个他也不知道，没有人告诉过他"
-                rows.append(row := {"scene": number, "who": who, "to": to, "lead": who == pov, **lines})
+                rows.append(row := {"scene": number, "who": who, "to": to, "lead": who == pov, "own": _his_own(who, lines["what"], names), **lines})
                 faults += [
                     f"第 {number} 场的 {key}“{lines[key][:24]}”是他先前就拿来拦人的话，等于没有听见；换成他对刚听见的这件事的一问"
                     for key in ("asks", "then_asks") if key in lines and _asked_before(lines[key], scene, f"{lines['what']}；{lines.get('then', '')}")
@@ -336,6 +337,16 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     except Exception:  # noqa: BLE001 - what holds of the answer is better than nothing, and nothing is the plan as it was
         pass
     return {**plan, "confided": [{**_her_way(row, user, table), **({LENGTHS: lengths} if lengths else {})} for row in held]}
+
+
+def _his_own(who: str, what: str, names: dict[str, str]) -> bool:
+    """Whether it is about himself.
+
+    What the errand boy had seen at night, passed on by the lead, took the room of the main scene and its exchange: the
+    inspector he tells it to stood in his way there, and the name on the slip was given one line.
+    """
+    said = {name for alias, name in names.items() if len(alias) > 1 and alias in what}
+    return "自己" in what or who in said or not said
 
 
 def confided_in(plan: dict[str, Any], number: int) -> dict[str, Any]:

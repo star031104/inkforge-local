@@ -9,7 +9,7 @@ from app.planning.learned import AT_ONCE, KNOWS, LEARNED_SYSTEM, NOT_YET, READIN
 from app.planning.standoff import settle_rounds
 from app.storage.schema.project import default_project, ensure_project_defaults
 from app.story.authority_text import brief_card, character_card
-from app.story.epistemics import NOT_YET_KNOWN, gives_away, lines_about, not_yet_known, render_epistemic_context
+from app.story.epistemics import NOT_YET_KNOWN, gives_away, kept_past, lines_about, not_yet_known, render_epistemic_context
 from app.story.series import build_sequel
 from tests.test_confided import PLAN, SPOKEN, TOLD, _project as _telling, _settled
 from tests.test_round3_runtime_director import store  # noqa: F401
@@ -196,6 +196,21 @@ def test_no_move_of_a_quarrel_gives_it_away():
     plan = asyncio.run(settle_rounds(_knowing(_quarrel(plan=_plan())), 0, _plan(), completion))
     assert "孟川说出了他自己还不知道的事（原来的宋九是被人推下望楼的）" in asked[0]["fault"]
     assert plan["rounds"][0]["moves"][1]["does"] == MOVES[1]["does"]
+
+
+def test_the_chapter_that_opens_it_may_speak_of_it():
+    """He is told in the twenty-sixth: what he says of it there afterwards is no slip."""
+    project = _knowing(_quarrel(plan=_plan()))
+    lead = project["characters"][0]
+    assert kept_past(lead, 1) == not_yet_known(lead, 1) == lead["learns_later"], "nobody has said when"
+    lead["kept_from"] = [{"text": lead["learns_later"][0], "until": 2}]
+    assert kept_past(lead, 1) == lead["learns_later"]
+    lead["kept_from"][0]["until"] = 1
+    assert kept_past(lead, 1) == [] and not_yet_known(lead, 1) == lead["learns_later"], "when it begins he does not know"
+    told = {**deepcopy(SETTLED), **_with(2, does="说原来的宋九是被人推下望楼的，牌从他身上来")}
+    completion, asked = _answering({"scenes": [told]})
+    plan = asyncio.run(settle_rounds(project, 0, _plan(), completion))
+    assert not asked[0].get("fault") and "推下望楼" in plan["rounds"][0]["moves"][1]["does"]
 
 
 def test_a_sequel_begins_with_what_he_had_learned():
