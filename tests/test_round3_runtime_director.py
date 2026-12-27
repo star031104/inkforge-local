@@ -13,6 +13,7 @@ import app.director.service as director_runtime
 from app.storage.project_store import ProjectStore
 from app.planning import rolling_replan as replan_module
 from app.planning.whole_route import WHOLE_ROUTE_SCHEMA
+from app.review.chapter_edits import ChapterEdit
 from tests.test_workflow_integration import _planned_project
 
 BODY = "\n\n".join(
@@ -204,3 +205,54 @@ def test_rolling_replan_conflict_replays_only_untouched_fields(monkeypatch, stor
     assert sorted(item["origin_chapter"] for item in ledger) == [1, 2, 3]
     assert "hook_debts" in task
     assert task["last_critic_risk"]["budget_used"] == "merged"
+
+
+@pytest.mark.parametrize("mended, passes", [(3, True), (1, False)])
+def test_a_new_chapter_goes_on_from_its_best_draft(monkeypatch, store, mended, passes):
+    """Its revisions were used up, one of three faults was left, and it went into the book with all it had got wrong last."""
+    faults = {"白灯": "红灯", "九级": "七级", "左脚": "右脚"}
+    project = _planned_project(store)
+    project["settings"].update(
+        candidate_count=1, rolling_replan=False, dialogue_rehearsal="off", antislop_enabled=False, literary_review=False, tighten=False,
+    )
+    project = store.save(project["id"], project, reason="settings")
+    left = [*faults][:mended]
+
+    def draft():
+        return "她把白灯挂上去。\n\n台阶有九级。\n\n她的左脚伤着。\n\n" + BODY + "\n\n她推门走进雨里。"
+
+    async def audit(body):
+        lines = body.draft.split("\n\n")
+        found = [
+            {"severity": "medium", "category": "设定", "message": f"{word}写错了", "suggestion": "", "checker": "world", "issue_id": word,
+             "evidence_verified": True, "evidence": [{"id": f"P{number}-S1", "quote": word}], "authority_evidence": f"前面写明了是{right}"}
+            for word, right in faults.items() for number, line in enumerate(lines, start=1) if word in line
+        ]
+        return {"score": 100 - 12 * len(found), "verdict": "pass" if len(found) < 2 else "revise", "requires_review": False, "issues": found,
+                "revision_brief": "", "local_checks": {"issues": []}, "hook_status": [], "audit_mode": "full"}
+
+    async def mend(_title, text, *_args, **_options):
+        word = left.pop(0) if left else ""
+        return ChapterEdit(text.replace(word, faults[word]), 1) if word else ChapterEdit(text)
+
+    async def structured(settings, messages, **kwargs):
+        return {}, []
+
+    _install_fakes(monkeypatch, draft, structured)
+    monkeypatch.setattr(container, "chapter_audit", audit)
+    monkeypatch.setattr("app.director.prose.edit_chapter", mend)
+    with TestClient(main.app) as client:
+        response = client.post(
+            f"/api/director/projects/{project['id']}/write-planned",
+            json={"quality_threshold": 85, "max_revision_attempts": 0, "continue_on_quality_debt": True},
+        )
+    task_id = response.json()["task"]["id"]
+    asyncio.run(container._run_auto_director(task_id))
+
+    task, [chapter, *_] = store.get_director_task(task_id), store.get(project["id"])["chapters"]
+    said = [event.get("message", "") for event in task["events"]]
+    assert [word for word in faults if word in chapter["content"]] == [*faults][mended:]
+    assert any(
+        ("64 分改到 100 分，过审了" if passes else "64 分改到 76 分，还没有过线，改好的几处都留下") in line for line in said
+    ), said
+    assert chapter["authority_state"] == ("locked" if passes else "reviewed")
