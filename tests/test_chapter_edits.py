@@ -188,6 +188,24 @@ def test_a_place_the_model_saw_but_did_not_change_is_asked_for_again():
     assert edit_event(mended) == "对照全章改了 2 处，其余文字没有动"
 
 
+@pytest.mark.parametrize("text, asked_again", [
+    ("宋九把清页抄好，压在案角。", True), ("午时，宋九把清页抄好，压在案角。", False),
+    ("宋九把清页抄好，午时已过。", False), ("", False),
+])
+def test_the_hour_a_scene_begins_on_is_put_right_and_not_cut(text, asked_again):
+    """巳时前 clashed with another place and was cut: from one paragraph to the next the chapter was in another house."""
+    draft = DRAFT + "\n\n巳时前，宋九把清页抄好，压在案角。他等人来收。"
+    finding = _finding("时辰对不上", "P6-S1")
+    mended, asked = _mend(_audit(finding), *[{"places": [], "edits": [_edit("P6-S1", text)]}] * (1 + asked_again), draft=draft)
+    assert len(asked) == 1 + asked_again and mended.changed == 1, "said twice, the answer is used as it is"
+    if asked_again:
+        assert "P6-S1 开头的“巳时”是告诉读者换到了什么时候的" in asked[1][-1]["content"]
+    # In the middle of a paragraph an hour is one word among others.
+    mended, asked = _mend(_audit(_finding("时辰对不上", "P1-S2")), {"places": [], "edits": [_edit("P1-S2", "潮在涨。")]},
+                          draft=DRAFT.replace("潮还在涨", "午时潮还在涨"))
+    assert len(asked) == 1 and mended.changed == 1
+
+
 def test_the_sentence_next_to_a_mended_one_need_not_change_too():
     """五根竹片并着。五根都在。: the second one said where the other four were, and a second answer was asked for."""
     twice = DRAFT.replace("他摘下白灯", "白灯还亮着。他摘下白灯", 1)

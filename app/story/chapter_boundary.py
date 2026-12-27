@@ -93,6 +93,12 @@ def first_lines(project: dict[str, Any], index: int, back: int = 3, chars: int =
     return rows
 
 
+def opens_on(line: str) -> str:
+    """The first words of a line when they say what day or hour it is, 巳时前 or 六月初五清早; otherwise ``""``."""
+    said = _CALENDAR.match(line.strip())
+    return said[0] if said else ""
+
+
 def opening_note(project: dict[str, Any], index: int) -> str:
     """How the last chapters opened, and another way to begin when the last one, or two of them, read out the day first.
 
@@ -102,7 +108,7 @@ def opening_note(project: dict[str, Any], index: int) -> str:
     if len(lines) < 2:
         return ""
     listed = "；".join(f"第{number}章「{line}」" for number, line in lines)
-    dated = [number for number, line in lines if _CALENDAR.match(line)]
+    dated = [number for number, line in lines if opens_on(line)]
     if len(dated) < 2 and dated != [lines[-1][0]]:
         return f"前几章的开头：{listed}。这一章换一种开法。"
     return (

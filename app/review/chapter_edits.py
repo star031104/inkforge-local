@@ -22,6 +22,7 @@ from app.llm.errors import recoverable_model_error
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.review.page_reading import PROOF
+from app.story.chapter_boundary import opens_on
 from app.story.chapter_contract import unfinished_items
 from app.story.evidence import number_draft, split_draft_units
 from app.story.fact_slips import SLIPS
@@ -45,6 +46,7 @@ _MARKER = re.compile(r"[\[【]?P\d+\s*-\s*S\d+[\]】]?", re.IGNORECASE)
 _SPACE = re.compile(r"\s+")
 _BREAKS = re.compile(r"[ \t　]*\n(?:[ \t　]*\n)*")
 _WORDS = re.compile(r"\W+")
+_CLAUSES = re.compile(r"[，。；！？\n]+")
 
 _TEXT = {"type": "string"}
 _IDS = {"type": "array", "items": _TEXT}
@@ -65,7 +67,7 @@ EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的
 4. 给了“以此为准”的，正文和它不合的说法一律照它改正，写得像本来就是这样，不解释，不补来历。
 5. 同一个错出在几处，要说明白的那句话只在头一处说一次，别处只把数目、名字、说法换对；几处写上同一句解释，读者会觉得是补丁。
 6. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。要补人物明白、断定一件事的，写出他当场看见、摸到、听见的是哪一样，读者看得出他怎样想到这里；凭的东西不够，就写他起了疑心，不写成断定。要补一个人是谁、做什么的，借旁人叫他的一声、他手里的家什、认得他的人看他的一眼带出来，不让他自己站出来报姓名、报来历。
-7. 这一章要做到的事不能改没；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
+7. 这一章要做到的事不能改没；换到另一场，开头交代的时辰、地方也不能改没，写错了就换成对的；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
 8. 标着“轻”的问题，如果改起来要牵动好几处，就不改。
 每处改动写成 edits 里的一条。from 和 to 是要换掉的第一句和最后一句的编号，只换一句就写同一个编号；text 是换上去的完整文字。
 - text 只写换掉的这几句。前后没有换的句子已经在正文里，不要再写一遍。
@@ -331,6 +333,16 @@ def apply_edits(draft: str, edits: list[Any]) -> tuple[str, list[dict[str, Any]]
     return re.sub(rf"[ \t　]*\n(?:[ \t　]*\n){{{len(gap)},}}", gap, text).strip(), rows, problems
 
 
+def _lost_hour(draft: str, row: dict[str, Any]) -> str:
+    """The hour a scene began on, when the words put in do not say one any more.
+
+    巳时前 did not agree with another place and was cut, so the chapter went
+    from the tower to the office without a word.
+    """
+    began = opens_on(draft[row["start"]:row["end"]]) if row["name"].partition("～")[0].endswith("-S1") else ""
+    return began if row["text"].strip() and not any(map(opens_on, _CLAUSES.split(row["text"]))) else ""
+
+
 def _listed_places(result: dict[str, Any], number: int) -> list[str]:
     """Where the model itself saw finding ``number``."""
     places = result.get("places")
@@ -399,6 +411,10 @@ async def edit_chapter(
                 problems.append(f"第 {number} 条问题既没有改动，也没有写进 left")
             elif missed:
                 problems.append(f"第 {number} 条问题在 {'、'.join(missed[:4])} 也有，这几处没有改")
+        problems += [
+            f"{row['name']} 开头的“{when}”是告诉读者换到了什么时候的，写错了就换成对的时辰，不能删掉"
+            for row in applied if (when := _lost_hour(draft, row))
+        ]
         if applied:
             outcome.append(ChapterEdit(text, len(applied), [
                 f"{findings[number - 1]['message'][:40]}：{why}" for number, why in reasons.items()
