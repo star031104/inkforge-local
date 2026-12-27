@@ -79,11 +79,14 @@ def test_how_it_is_taken_is_settled_with_the_words_of_the_plan():
     assert _settled(plan=quiet) == ([], []), "and nobody is asked where nobody says anything"
 
 
-def test_in_a_chapter_that_answers_something_it_takes_no_more_than_that_he_says_it():
-    plain = {**PLAN, "scenes": normalize_scenes([_scene("孟川说这些年报潮的是他自己", outcome="钟四娘坐下来听完")])}
+def test_in_a_chapter_that_answers_something_every_scene_is_asked_about():
+    held_out = _scene("孟川抽出那一页按在案上，指给她看", outcome="钟四娘坐下来听完")
+    plain = {**PLAN, "scenes": normalize_scenes([_scene("孟川说这些年报潮的是他自己", outcome="钟四娘坐下来听完"), held_out])}
     assert _settled(plan=plain)[1] == [], "somebody says something in every chapter"
     for answers in ({"chapter_type": "revelation"}, {"means_kind": "谈心交底"}, {"thread_actions": ["谁在报潮：payoff 他自己说了"]}):
-        assert "【要答的】第 1 场" in _settled(plan={**plain, **answers})[1][0]["user"]
+        assert "【要答的】第 1、2 场" in _settled(plan={**plain, **answers})[1][0]["user"], "whatever words the plan has for it"
+    heard = {**PLAN, "scenes": normalize_scenes([{**held_out, "by": "钟四娘听他亲口承认"}])}
+    assert "【要答的】第 1 场" in _settled(plan=heard)[1][0]["user"], "where she knows it from says it as well"
 
 
 @pytest.mark.parametrize("change", [

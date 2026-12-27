@@ -90,7 +90,6 @@ _HOW_LONG = re.compile(r"多久|多长|多少工夫|多大工夫|几刻|是多�
 _ON_WHAT_GROUNDS = re.compile(r"凭什么|拿什么|凭哪|为什么|为何|怎么信|叫我信|要我信")
 _WANTS_PROOF = re.compile(r"凭什么[^，。；？]{0,6}[信听]|凭据|凭证|作证|拿什么[^，。；？]{0,4}[担保赔]|谁[来去]?担|担责")
 # Somebody opens his mouth there; whether it is news or a secret is for the model to say.
-_SAYS = re.compile(r"[说讲答]|告诉|开口")
 _SPEAKS_UP = re.compile(
     r"说(?:出|破|穿|明|清|开|实话|真话)|坦白|交(?:底|代|心)|吐(?:露|出|实)|道(?:出|破)|认(?:下|了|错)|承认|告诉|透露|摊牌|亮明|"
     r"讲(?:给|出|明)|招(?:认|供|了)|托出|松口|开口|不再(?:瞒|隐瞒)|实情|底细|身份"
@@ -131,10 +130,11 @@ CONFIDED_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 
 
 def _speaking(plan: dict[str, Any]) -> list[int]:
-    """The numbers of the scenes in which somebody speaks up, going by the words of the plan.
+    """The numbers of the scenes in which somebody may speak up.
 
-    她说这些信是她自己写的: in a chapter that answers a question of the book, or is carried by people opening
-    their hearts to each other, it takes no more than that he says something.
+    That is every scene of a chapter that answers a question of the book, or is carried by people opening their hearts to
+    each other.  Only those with a 说 or a 告诉 in them had been asked about, and the one the book had waited for
+    twenty-three chapters said 认下自己不是宋九.
     """
     if plan.get("debate"):
         return []
@@ -142,10 +142,9 @@ def _speaking(plan: dict[str, Any]) -> list[int]:
         plan.get("chapter_type") == "revelation" or move_kind(plan.get("means_kind")) == HEART_TO_HEART
         or any("payoff" in str(action) for action in plan.get("thread_actions") or [])
     )
-    said = _SAYS if answers else _SPEAKS_UP
     return [
         number for number, scene in enumerate(normalize_scenes(plan.get("scenes")), start=1)
-        if said.search("；".join(scene[key] for key in ("choice", "outcome", "tells")))
+        if answers or _SPEAKS_UP.search("；".join(scene[key] for key in ("choice", "outcome", "by", "tells")))
     ]
 
 

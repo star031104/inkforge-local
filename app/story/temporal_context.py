@@ -1,10 +1,12 @@
 """Read-only, chapter-relative projections. Never persist a context projection."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 import hashlib
 from typing import Any
 
+from app.story.as_it_stood import RELATIONS, THREADS, last_said, relation_then, thread_then
 from app.story.cast import card_name, card_names
 from app.story.evidence import verify_quote
 from app.story.memory_integrity import derive_story_so_far, memory_key, memory_outdated, words_hash
@@ -21,6 +23,29 @@ def _stands(text: str, quote: Any) -> bool:
         quote = next((item for item in quote if str(item or "").strip()), "")
     key = memory_key(quote)
     return not key or key in memory_key(text) or bool(verify_quote(text, quote, aside=True).get("verified"))
+
+
+def _as_it_stood(
+    front: list[tuple[int, dict[str, Any]]], numbers: dict[str, int], number: int, edited: dict[str, str]
+) -> Callable[[str, dict[str, Any]], dict[str, Any] | None]:
+    """How a row that a later chapter has written on looked before chapter ``number``; ``None`` where it was not there yet."""
+    def stands(chapter: dict[str, Any], update: dict[str, Any]) -> bool:
+        own = str(chapter.get("id", ""))
+        return own not in edited or _stands(edited[own], update.get("evidence"))
+
+    threads, relations = (last_said(front, kind, stands) for kind in (THREADS, RELATIONS))
+    places = {place for place, _chapter in front}
+
+    def then(key: str, row: dict[str, Any]) -> dict[str, Any] | None:
+        said = (threads if key == "plot_threads" else relations).get(str(row.get("id", "")))
+        if key != "plot_threads":
+            return relation_then(row, said)
+        # Asked in a chapter that is gone, it is gone with it; from the author it was there before the first.
+        own = str(row.get("chapter_id") or "")
+        opened = numbers.get(own, number) if own else int(row.get("created_chapter_number", 0) or 0)
+        return thread_then(row, opened, said) if not opened or opened in places else None
+
+    return then
 
 
 def chapter_context(project: dict[str, Any], index: int) -> dict[str, Any]:
@@ -53,17 +78,18 @@ def chapter_context(project: dict[str, Any], index: int) -> dict[str, Any]:
         return not ((start and start > number) or (end and end < index) or item.get("stale"))
 
     memory = view.setdefault("memory", {})
+    history = [c for i, c in enumerate(chapters[:index]) if not stale_from or i + 1 < stale_from]
+    earlier = _as_it_stood([(numbers[str(c.get("id", ""))], c) for c in history], numbers, number, edited)
     for key in ("facts", "relationships", "timeline", "plot_threads", "continuity_notes", "description_ledger", "item_events", "injury_events", "matters", "minor_people"):
-        memory[key] = [
-            x for x in memory.get(key, [])
-            if isinstance(x, dict) and available(x) and (key in GROWN_OVER_CHAPTERS or quoted(x))
+        rows = [x for x in memory.get(key, []) if isinstance(x, dict)]
+        memory[key] = [x for x in rows if available(x) and quoted(x)] if key not in GROWN_OVER_CHAPTERS else [
+            then for x in rows if (then := x if available(x) else earlier(key, x))
         ]
     for fact in memory["facts"]:
         if not fact.get("active", True) and int(fact.get("valid_until_chapter", 0) or 0) >= max(1, index):
             fact["active"] = True
             # The superseding event has not happened at the beginning of this chapter.
             fact["valid_until_chapter"] = 0
-    history = [c for i, c in enumerate(chapters[:index]) if not stale_from or i + 1 < stale_from]
     memory["story_so_far"] = derive_story_so_far({
         # Digests of ranges beyond this point fail their source check and are ignored.
         "chapters": history, "planning": project.get("planning", {}),

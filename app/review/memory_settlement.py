@@ -8,6 +8,7 @@ from typing import Any
 
 from app.core.clock import utc_now
 from app.review.editorial_workflow import incomplete_memory_stages, sync_memory_repair
+from app.story.as_it_stood import RELATIONS, THREADS, update_of
 from app.story.cast import card_name, card_names, cast_names, names_of, use_card_names
 from app.story.epistemics import claim_heard_by
 from app.story.evidence import verify_quote
@@ -410,6 +411,7 @@ def _apply_director_memory(
             fact_map[key] = added
     threads = memory.setdefault("plot_threads", [])
     new_threads_left = new_thread_allowance(len(open_threads(threads)))
+    thread_updates: list[dict[str, Any]] = []
     for item in result.get("plot_threads", []):
         if not isinstance(item, dict) or not item.get("title"):
             continue
@@ -451,8 +453,13 @@ def _apply_director_memory(
             ),
             None,
         ) or find_same_thread(threads, item)
+        if old and old.get("merged_into"):
+            old = next((x for x in threads if x.get("id") == old["merged_into"]), old)
         if old:
             if _memory_int(old.get("last_advanced_chapter", 0)) > number:
+                # The row has the words of a later chapter by now; this one keeps its own.
+                holders = _string_list(item.get("knowledge_holders"), 24)
+                thread_updates.append(update_of(THREADS, old, {**item, "status": status, "knowledge_holders": holders, "evidence": evidence}))
                 continue
             if status == "closed" and (due := planned_reveal(project, old)) > number:
                 # Half of an answer reads like all of it; a closed question would be planned for no more.
@@ -491,6 +498,7 @@ def _apply_director_memory(
             )
             if status == "closed":
                 old["closed_chapter_number"] = number
+            thread_updates.append(update_of(THREADS, old))
         else:
             # Beyond the allowance a thread is still recorded, but as background.
             tier = thread_tier(item) if new_threads_left > 0 else "minor"
@@ -521,6 +529,7 @@ def _apply_director_memory(
                     "evidence_verified": evidence_verified,
                 }
             )
+            thread_updates.append(update_of(THREADS, threads[-1]))
     timeline = memory.setdefault("timeline", [])
     event_keys = {f"{item.get('time')}|{item.get('event')}" for item in timeline if isinstance(item, dict)}
     for item in result.get("timeline", []):
@@ -568,6 +577,7 @@ def _apply_director_memory(
         for item in project.get("characters", [])
         if str(item.get("name", "")).strip()
     }
+    relation_updates: list[dict[str, Any]] = []
     for item in result.get("relationship_updates", []):
         if not isinstance(item, dict):
             continue
@@ -588,8 +598,6 @@ def _apply_director_memory(
             continue
         key = _relationship_key(left, right)
         relation = relationship_map.get(key)
-        if relation and _memory_int(relation.get("last_chapter_number", 0)) > number:
-            continue
         payload = {
             "left": left,
             "right": right,
@@ -603,12 +611,16 @@ def _apply_director_memory(
             "evidence": evidence,
             "evidence_verified": evidence_verified,
         }
+        if relation and _memory_int(relation.get("last_chapter_number", 0)) > number:
+            relation_updates.append(update_of(RELATIONS, relation, payload))
+            continue
         if relation:
             relation.update(payload)
         else:
             relation = {"id": str(uuid.uuid4()), **payload}
             relationships.append(relation)
             relationship_map[key] = relation
+        relation_updates.append(update_of(RELATIONS, relation))
     notes = memory.setdefault("continuity_notes", [])
     note_keys = {_memory_key(item.get("text")) for item in notes if isinstance(item, dict)}
     for value in result.get("continuity_notes", []) if not historical_replay else []:
@@ -714,6 +726,8 @@ def _apply_director_memory(
             for item in relationships
             if isinstance(item, dict) and item.get("source_chapter_id") == chapter.get("id")
         ],
+        THREADS: thread_updates,
+        RELATIONS: relation_updates,
         "knowledge_ids": projected_knowledge_ids,
         "warnings": list(warnings),
         **({"memory_check": deepcopy(result["memory_check"])} if any((result.get("memory_check") or {}).values()) else {}),
@@ -847,6 +861,8 @@ def _store_review_facts(
 _STAGE_SETTLEMENT_KEYS = {
     "core": ("summary", "goal_achieved", "irreversible_changes", "open_questions", "closing_state", "moves"),
     "characters": ("character_updates",),
+    "threads": (THREADS,),
+    "relations": (RELATIONS,),
 }
 
 

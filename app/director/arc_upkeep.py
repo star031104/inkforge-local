@@ -10,6 +10,7 @@ from app.director.recurring_people import add_recurring_person
 from app.review.manuscript_quality import memory_integrity_issues
 from app.review.thread_repair import repair_plot_threads, summarize_thread_repair
 from app.story.memory_integrity import derive_story_so_far
+from app.story.same_question import fold_same_questions
 from app.story.story_digest import arc_ranges, next_digest
 from app.story.thread_ledger import merge_duplicate_threads
 
@@ -17,6 +18,30 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 # An old book may lack several digests; the rest follow after later chapters.
 MAX_DIGESTS_PER_CALL = 3
+
+
+def _follow_names(project: dict[str, Any], merged: list[tuple[str, str]]) -> None:
+    """Lead what is planned for a question that went to the one that stayed."""
+    routes = [route for volume in (project.get("planning") or {}).get("volumes") or [] for route in volume.get("chapters") or []]
+    unwritten = [chapter for chapter in project.get("chapters", []) if not str(chapter.get("content") or "").strip()]
+    for plan in (*routes, *(chapter.get(key) for chapter in unwritten for key in ("plan", "route"))):
+        if not isinstance(plan, dict) or not isinstance(plan.get("thread_actions"), list):
+            continue
+        for gone, kept in merged:
+            plan["thread_actions"] = [action.replace(gone, kept) if gone and isinstance(action, str) else action for action in plan["thread_actions"]]
+
+
+async def one_row_each(project: dict[str, Any], completion: Completion) -> tuple[str, str] | None:
+    """A question that is kept twice becomes one, in place; a ``(level, message)`` when there was any."""
+    merged = merge_duplicate_threads(project.get("memory", {}).get("plot_threads", []))
+    try:
+        merged += await fold_same_questions(project, completion)
+    except Exception:  # noqa: BLE001 - a question kept twice is a nuisance, not a fault
+        pass
+    if not merged:
+        return None
+    _follow_names(project, merged)
+    return "info", "合并重复伏笔：" + "；".join(f"“{old}”并入“{kept}”" for old, kept in merged[:8]) + ("……" if len(merged) > 8 else "")
 
 
 async def run_arc_upkeep(
@@ -47,9 +72,8 @@ async def run_arc_upkeep(
     working["memory"]["story_so_far"] = derive_story_so_far(working)
     if index + 1 not in {end for _start, end in arc_ranges(working)}:
         return working, notes
-    merged = merge_duplicate_threads(working.get("memory", {}).get("plot_threads", []))
-    if merged:
-        notes.append(("info", "合并重复伏笔：" + "；".join(f"“{old}”并入“{kept}”" for old, kept in merged[:5])))
+    if note := await one_row_each(working, completion):
+        notes.append(note)
     issues = memory_integrity_issues(working)
     try:
         working, report = await repair_plot_threads(working, issues, completion)

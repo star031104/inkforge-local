@@ -37,6 +37,7 @@ from app.review.literary_review import review_chapter
 from app.review.next_chapter import CATEGORY as OLD_WAY, told_the_old_way
 from app.review.repair_list import KEPT_NOTES, Carried, asked_for, carry_out, kept_until_the_end, list_event, tick_off
 from app.llm.errors import planning_exception_detail, recoverable_model_error
+from app.director.arc_upkeep import one_row_each
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
 from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event, weighed_draft, weighed_event
@@ -646,6 +647,13 @@ def install(ctx: DirectorContext) -> None:
                 task = store.save_director_task(task["id"], task)
 
         project = store.get(task["project_id"])
+        if craft_setting(project, "story_upkeep", config):
+            # Chapters that were read again may have asked an old question under a new name.
+            before, note = deepcopy(project), await one_row_each(project, run_structured_completion)
+            if project != before:
+                project = store.save(project["id"], project, reason="auto-refine-one-row-each")
+            if note:
+                _save_director_task(task, note[1], note[0])
         final_health = manuscript_health_report(project)
         # In the middle of a book, a thread nobody has taken up for a while is only waiting for its chapter.
         finished = all(len(str(item.get("content", "")).strip()) >= 100 for item in project.get("chapters", []))

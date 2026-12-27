@@ -21,7 +21,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -42,7 +42,7 @@ from app.story.matters import chapter_day, render_matters, unchanged
 from app.story.memory import normalize_thread_status
 from app.story.minor_people import render_minor_people
 from app.story.standing_errors import error_line, standing_errors
-from app.story.thread_ledger import new_thread_allowance
+from app.story.thread_ledger import new_thread_allowance, open_threads
 from app.llm.errors import planning_exception_detail, recoverable_model_error
 
 MEMORY_STAGE_SYSTEM_PROMPT = """你是长篇小说的状态观察员。只根据“本章正文”输出本章造成的增量，不得推测未来，不得把修辞、计划或人物猜测当成客观事实。
@@ -455,14 +455,22 @@ async def extract_staged_memory(
     return merged
 
 
-def thread_state_block(active_threads: list[dict[str, Any]]) -> str:
-    """Open threads for the extractor, with how many new ones this chapter may add."""
+def thread_state_block(active_threads: list[dict[str, Any]], later: Sequence[dict[str, Any]] = ()) -> str:
+    """Open threads for the extractor, with how many new ones this chapter may add.
+
+    ``later`` are the ones that this chapter, read once before, or a chapter behind it has opened: only what they ask,
+    or a chapter in the middle of a written book asks it under another name.
+    """
     keys = ("id", "title", "tier", "status", "latest", "expected_payoff", "payoff_condition", "stakeholders")
     compact = [{key: item[key] for key in keys if item.get(key)} for item in active_threads[-50:]]
+    known = [{"id": item.get("id", ""), "title": item.get("title", "")} for item in later[-50:]]
+    unanswered = len(active_threads) + len(open_threads(list(later)))
     return (
         "【章前开放线索（更新时必须复用 id，不得换名复制）】\n"
         + bounded_excerpt(json.dumps(compact, ensure_ascii=False), 9000)
-        + f"\n当前有 {len(active_threads)} 条未回收线索，本章最多新增 {new_thread_allowance(len(active_threads))} 条。"
+        + ("\n【后面的章已经记着的线索】这一章写在那些章前面。本章正文里露出来的要是同一件事，就填那一条的 id，不要换个名字另开一条：\n"
+           + bounded_excerpt(json.dumps(known, ensure_ascii=False), 5000) if known else "")
+        + f"\n当前有 {unanswered} 条未回收线索，本章最多新增 {new_thread_allowance(unanswered)} 条。"
     )
 
 
@@ -482,6 +490,13 @@ def build_stage_inputs(
     active_threads = [
         item for item in memory.get("plot_threads", [])
         if isinstance(item, dict) and normalize_thread_status(item.get("status")) != "closed"
+    ]
+    places = {str(item.get("id", "")): place for place, item in enumerate(project.get("chapters", []))}
+    later_threads = [
+        item for item in project.get("memory", {}).get("plot_threads", [])
+        if isinstance(item, dict) and places.get(str(item.get("chapter_id") or ""), -1) >= chapter_index and not item.get("merged_into")
+        # What nobody but an earlier text of this chapter has asked goes with that text.
+        and places.get(str(item.get("last_chapter_id") or ""), -1) > chapter_index
     ]
     people = who_is_who(project)
     one_name = "写人名一律用括号前的名字，正文里用的是别的叫法也一样。\n" if "（也叫" in people else ""
@@ -511,7 +526,7 @@ def build_stage_inputs(
         ) + "【章前权威事实（更新事实时保留来源，替换时填写 supersedes_id）】\n" + bounded_excerpt(
             json.dumps(memory.get("facts", [])[-80:], ensure_ascii=False), 7000
         ),
-        "plot_threads": thread_state_block(active_threads),
+        "plot_threads": thread_state_block(active_threads, later_threads),
         "relationships": "【章前动态关系】\n" + bounded_excerpt(
             json.dumps(memory.get("relationships", [])[-50:], ensure_ascii=False), 5000
         ),

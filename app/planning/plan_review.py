@@ -26,6 +26,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.planning.conflicts import bare_line
 from app.planning.face_to_face import still_to_hand_over
+from app.planning.long_stay import long_stay, one_visit, stay_message, when_and_where
 from app.planning.model import find_planning_for_chapter
 from app.planning.price import ASIDE, LEDGER, needed_later, price_findings, steps_aside
 from app.planning.reader_tasks import FEWEST_QUOTED, THERE, unplaced
@@ -61,7 +62,7 @@ KEEPS_LESSON = 0.6
 # Something is told where somebody wants, does or finds out something, not where the scene is or who begins it.
 TOLD_IN = {"want", "obstacle", "choice", "outcome", "tells"}
 UNTOLD, TWICE, WORN, GROUNDLESS, PLAYED, OPEN, UNSTAGED = "读者不明白", "讲了两遍", "手段重复", "没有来由", "重演", "没有下文", "没有落到场上"
-NOT_GIVEN = "当面没有交"
+NOT_GIVEN, ALL_DAY = "当面没有交", "一待大半天"
 # Lines that may stay empty: not every scene costs somebody something, teaches the reader something or finds something out.
 MAY_BE_EMPTY = {"by", "cost", "tells"}
 # Somebody measures, counts, recognises; what comes of it has to come to him from something.
@@ -105,11 +106,12 @@ REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计�
 说“没有来由”的，补那一场的 by：写一样他在那个地方看得见、听得见、摸得着的东西，它一变他就知道；或者写谁当场告诉他。只写“量过”“算过”“一看便知”不算。结果里有几时几刻的，两样都写：凭什么知道那件事来了，身边哪一样东西报得出是几刻；报不出，就把结果里的时刻改成他说得出的早晚。
 说“没有下文”的，看讲定的那个情况在后面哪一场里来了：在那一场的 outcome 里接上半句，写谁照着做了，或者谁、为了什么放过了。要到这一章以后才会来的，不用改。
 说“当面没有交”的，在两个人都在的那一场的 choice 或者 outcome 里接上半句：东西当场交到他手里，他收在哪里；要是这一回给不成，或者他不肯拿，写当场是什么拦着，改到哪一天、由谁送去。
+说“一待大半天”的，一个人进来、说话、离开本来是一口气的事：照那一条里写的，只改他进来的那一场的 when。
 说“没有落到场上”的，挑时候、地方合得上的一场，把这件事写进它的 choice 或者 outcome：谁在那里亲手做了什么，于是得到了什么。要量、要数、要查出来的，写他量、数、翻看的那一下，不只写一个得数；原来那一行的内容留着。已经有一场换一种说法做了这件事的，不用改。
 说“重演”的，读者刚在前面读过：这一场改成从那时的结果往下走一步，多知道一样、换了条件、换了人、这一回成了或者断了；没有下一步可走，就把它的 size 写成“过场”，outcome 缩成半句，只说它如今怎么样，把“重头戏”给别的场。只是用着同样的东西、办的是另一件事，不用改。
 要求换手段时，目标和结果照旧，换的是人物用什么办法得到它：把翻册子、核对换成当面开口、亲手去做、去现场试、求人、冒险、救人；一章里至少一半的场次离开纸面和账目。
 场次太多的，把能并的并进别的场：要紧的内容写进留下来的那一场，并掉的场次编号写进 drop，实在装不下的写进 may_defer。伏笔太多的，在 thread_actions 里照抄留下的两条。
-改过的每一场仍然要有人想要一样东西、有人挡着、有人选择、有新的结果；相邻两场的选择和结果不能一样；关键选择要让人物放弃或承担一样具体的东西。starts 写这一场谁先动手，写名字；cost 写他为这个结果付出了什么、被谁拿住了什么；size 写“重头戏”“普通”或“过场”，重头戏一章只有一场。每一场的日子不改。
+改过的每一场仍然要有人想要一样东西、有人挡着、有人选择、有新的结果；相邻两场的选择和结果不能一样；关键选择要让人物放弃或承担一样具体的东西。starts 写这一场谁先动手，写名字；cost 写他为这个结果付出了什么、被谁拿住了什么；size 写“重头戏”“普通”或“过场”，重头戏一章只有一场。每一场的日子不改；列出了 when 的那一场才能改时候。
 只使用计划里已经出现的人物、地点和物品。每一行不超过60字，tells 可以到90字。
 means_kind 只在要求换手段时写，从这些里选一个：""" + "、".join(MOVE_KINDS) + """。
 scenes 只在计划里一场戏也没有的时候写：两场以上，每场写清什么时候、在哪里、人物想要什么、什么挡住了他、他怎样选择、因此发生了什么。别的时候留空。
@@ -235,6 +237,8 @@ def review_plan(
         add(OPEN, left)
     if waiting := still_to_hand_over(project, index, scenes):
         add(NOT_GIVEN, waiting)
+    if visit := long_stay(project, scenes):
+        add(ALL_DAY, stay_message(scenes, *visit))
     if scenes and (nowhere := _unstaged(plan, scenes)):
         add(UNSTAGED, nowhere)
     for number, chapter, result in played_before(project, index, scenes):
@@ -250,11 +254,12 @@ def review_plan(
     return findings
 
 
-def _shown(plan: dict[str, Any], scenes: list[dict[str, str]]) -> str:
-    """The staging line by line, each under the code an answer names it by."""
+def _shown(plan: dict[str, Any], scenes: list[dict[str, str]], timed: int = 0) -> str:
+    """The staging line by line, each under the code an answer names it by; ``timed`` is the scene whose hour may change."""
     lines = []
     for number, scene in enumerate(scenes, start=1):
         lines.append(f"第{number}场（{scene['when'] or '时候没有写'}）")
+        lines += [f"[{number}.when] 时候：{scene['when']}"] if number == timed else []
         lines += [f"[{number}.{key}] {label}：{scene[key] or EMPTY}" for key, label in SCENE_LINES]
     lines += [f"[{key}] {label}：{str(plan.get(key, '') or '').strip() or EMPTY}" for key, label in CHAPTER_LINES]
     lines += [f"处理的伏笔：{item}" for item in plan.get("thread_actions") or []]
@@ -286,6 +291,9 @@ def _edits(
         **{f"{number}.{key}": (f"第{number}场{label}", scene[key]) for number, scene in enumerate(scenes, start=1) for key, label in SCENE_LINES},
         **{key: (label, str(plan.get(key, "") or "").strip()) for key, label in CHAPTER_LINES},
     }
+    _who, first, last = long_stay(project, scenes) or ("", 0, 0)
+    if first:
+        lines[f"{first}.when"] = (f"第{first}场时候", scenes[first - 1]["when"])
     said = "\n".join([_fixed(plan), _shown(plan, scenes), *(item["message"] for item in findings)])
     here, taken = _people(project, said), []
     for item in changes if isinstance(changes, list) else []:
@@ -302,13 +310,15 @@ def _edits(
                 text = f"{before.rstrip('。；')}；{text}" if text else before
         if text == before or len(text) > LONGEST_LINE or _people(project, text) - here:
             continue
+        if key == "when" and not one_visit(scenes, first, last, text):
+            continue
         if not text and key not in MAY_BE_EMPTY or text and len(text) < FEWEST_CHARS or key == "size" and text not in SIZES:
             continue
         task = finding.get("task", "") if text and key in TOLD_IN else ""
         stands = finding.get("kind") == ASIDE and key == "choice" and not steps_aside(text)
         taken.append({
             "code": code, "label": label, "before": before, "after": text, **({"problem": number} if finding else {}),
-            **({"task": task} if task else {}), **({"stands": True} if stands else {}),
+            **({"task": task} if task else {}), **({"stands": True} if stands else {}), **({"until": last} if key == "when" else {}),
         })
     return taken
 
@@ -327,7 +337,10 @@ def _restaged(
     better, staged = {**plan}, deepcopy(scenes)
     for edit in edits:
         number, _dot, key = edit["code"].rpartition(".")
-        if number:
+        if key == "when":
+            staged = one_visit(staged, int(number), edit["until"], edit["after"]) or staged
+            better["time_location"] = when_and_where(staged, str(plan.get("time_location", "") or ""))
+        elif number:
             staged[int(number) - 1][key] = edit["after"]
         else:
             better[key] = edit["after"]
@@ -369,8 +382,9 @@ async def improve_plan(
         return {**plan, "review": {"revised": False, "findings": []}}
     scenes = normalize_scenes(plan.get("scenes"))
     needed = needed_later(project, index) if any(item["kind"] == LEDGER for item in findings) else ""
+    timed = (long_stay(project, scenes) or ("", 0))[1]
     user = (
-        f"【已定稿，不能改】\n{_fixed(plan)}\n\n【当前场景安排】\n{_shown(plan, scenes)}\n\n"
+        f"【已定稿，不能改】\n{_fixed(plan)}\n\n【当前场景安排】\n{_shown(plan, scenes, timed)}\n\n"
         + (f"【后面两章要办的事，那里还要用的东西不能在这一章丢掉】\n{needed}\n\n" if needed else "") +
         f"【篇幅】约 {target_words} 字，最多 {scene_capacity(target_words)} 场\n\n【要解决的问题】\n"
         + "\n".join(f"{number}. {item['kind']}：{item['message']}" for number, item in enumerate(findings, start=1))
