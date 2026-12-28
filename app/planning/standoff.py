@@ -37,6 +37,11 @@ incense burned down by half, the prefect had the gong struck; that the lead coul
 make his own reckoning come out even, the hardest thing there was to say against him,
 nobody said.  It has a course of its own now, in which the arguments fall one to a move.
 
+Six moves leave no room for whoever is neither the one we follow nor the one in his way, and
+sometimes the chapter turns on just him: 裴让之 lays the stub with the name on the gate post, and
+韩敬斋 takes back his word.  In the exchange nobody laid anything down, and he gave in to nothing.
+So that deed is looked up in the plan, and the fourth move is his.
+
 Where the same two have met in the scene before, the exchange goes on from what
 came of it: given all scenes and told to begin with what stands in the way, the
 model began with the question she had asked a page earlier, and he showed her
@@ -147,6 +152,11 @@ WHO_DECIDES = (
     "两边只用这里写着的理由。yields 写做主的人这才定下来：照计划里的“结果”，他亲眼看见、亲耳听见的哪一样让他这样定，不是被谁说服；"
     "结果是没有松口的，写他凭什么还挡得住"
 )
+# What a third one does and the chapter turns on is this move; so much of it stands there.
+TURN, TURNS = 4, 0.35
+TURN_CHARS = 60
+# 崔守拙听见他数到第四十一级 is somebody who is won over, not somebody who does it.
+_TAKES_IN = re.compile(r"(?:这才|才|又|当场|当众|低头|抬头|远远|也|自己)*(?:听|看|望|瞧|见|摸[到着出]|发现|明白|认出|断定|知道|想[到起])")
 # So many clauses make one thing that he does; with more of them it is two or three.
 ONE_THING, _PARTS = 3, re.compile(r"[^，；。：]+")
 # He destroys something, and what makes a man do that.
@@ -281,6 +291,33 @@ def course_for(project: dict[str, Any], index: int, scenes: list[dict[str, Any]]
     return min((name for name in COURSES if name != BY_ANOTHER or there > 2), key=lambda name: used.get(name, -1))
 
 
+def turned_by(project: dict[str, Any], plan: dict[str, Any], scenes: list[dict[str, str]], number: int) -> dict[str, str]:
+    """``{"who", "does"}`` when the chapter turns in this scene by what a third one does; empty when it is one of the two.
+
+    Whoever is only won over there, by what he sees and hears, does nothing that could be a move.
+    """
+    text = str(plan.get("turning_point", "") or "").strip()
+    parts, names = [part for part in re.split(r"[，；。！？]", text) if part], card_names(project)
+    whose = [(len(alias), alias, name) for alias, name in names.items() if parts and parts[0].casefold().startswith(alias)]
+    if not whose:
+        return {}
+    _length, alias, who = max(whose)
+    words, scene = pairs(text), scenes[number - 1]
+    here = max(range(1, len(scenes) + 1), key=lambda place: (len(words & pairs(staged_text(scenes[place - 1]))), place == number))
+    card = next((item for item in project.get("characters") or [] if isinstance(item, dict) and who in names_of(item)), {})
+    if (
+        here != number or not card or card is lead_of(project) or who == seen_by(project, plan, names) or _TAKES_IN.match(parts[0][len(alias):])
+        or not named_in(card, staged_text(scene)) or named_in(card, scene["obstacle"])
+    ):
+        return {}
+    does = parts[0][len(alias):]
+    for part in parts[1:]:
+        if len(does) + len(part) >= TURN_CHARS or person_meant(names, part[:4]) in set(names.values()) - {who}:
+            break
+        does = f"{does}，{part}"
+    return {"who": who, "does": does}
+
+
 def _picked_up(project: dict[str, Any], scenes: list[dict[str, str]], number: int) -> str:
     """Where the scene before left him with somebody who is in this one too; empty when he meets others in it.
 
@@ -376,6 +413,16 @@ def _not_argued(plan: dict[str, Any], row: dict[str, Any]) -> list[str]:
         for argument in (chapter_debate({"plan": plan}) or {}).get("opponent_strongest_arguments", [])
         if (parts := clauses(argument)) and not any(len(part & move) >= VOICED * len(part) for part in parts for move in his)
     ]
+
+
+def _not_turned(row: dict[str, Any], turn: dict[str, str], names: dict[str, str]) -> list[str]:
+    """What makes the chapter turn, and nobody's move."""
+    if not turn or _one_of(turn["who"], row["blocks"]):
+        return []
+    deed = f"{turn['who']}：{turn['does']}"
+    if any(person_meant(names, move["who"]) == turn["who"] and _share(f"{move['does']}，{move['with']}", turn["does"]) >= TURNS for move in row["moves"]):
+        return []
+    return [f"这一章靠“{deed}”翻过来，没有哪一手写它：第 {TURN} 手就该是它，who 写{turn['who']}"]
 
 
 def _slips_out(move: dict[str, str], item: dict[str, str], names: dict[str, str]) -> bool:
@@ -550,8 +597,11 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     instead = f"。这一场要是没有人拦在前面，就改排第 {numbers[1]} 场" if len(numbers) > 1 else ""
     names, course = card_names(project), course_for(project, index, [scenes[number - 1] for number in numbers])
     pov, table, day = seen_by(project, plan, names), render_scales(project), chapter_day(project, index)
-    steps, holder = COURSES[course], ""
-    argued = numbers == [argued_in(plan, scenes)]
+    argued, holder = numbers == [argued_in(plan, scenes)], ""
+    turn = turned_by(project, plan, scenes, numbers[0])
+    if turn:
+        course, instead, numbers = BY_ANOTHER, "", numbers[:1]
+    steps = COURSES[course]
     if argued:
         course, steps = IN_PUBLIC, IN_PUBLIC_COURSE
     told_there = {} if argued else confided_in(plan, numbers[0])
@@ -560,7 +610,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     if told_there:
         there = scenes[numbers[0] - 1]
         steps, holder = course_of(told_there, there["obstacle"], pov, others_there(project, scenes, numbers[0], told_there)), in_the_way(told_there, there["obstacle"], pov)
-        course, instead, numbers = OUT_WITH_IT, "", numbers[:1]
+        course, instead, numbers, turn = OUT_WITH_IT, "", numbers[:1], {}
     today, contract = _lines_of_today(project, index, plan), render_contract(chapter)
     unknown = {name: kept_past(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) for name in names_of(card)}
     user = "\n\n".join(part for part in (
@@ -575,6 +625,8 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         f"【这一场是当众争，两边的理由】\n{render_debate(chapter_debate(chapter))}\n{WHO_DECIDES}。" if argued else "",
         *(_picked_up(project, scenes, number) for number in numbers), *(found_line(plan, number) for number in numbers),
         "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
+        f"【转折】这一章翻过来，靠的是{turn['who']}：{turn['does']}。这一下单独占一手，就是第 {TURN} 手，who 写{turn['who']}，不由别人代做；"
+        "前面几手把局面逼到他非动不可，后面几手对着它来。" if turn else "",
         f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
     ) if part)
     settled: dict[int, dict[str, Any]] = {}
@@ -617,7 +669,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 row["moves"] = _his_alone(row["moves"], blocks)
             broken = _faults(row, user, names, pov, len(steps))
             slight = _blemishes(row, scenes, table, day, told_there, unknown, found_in(plan, number), names)
-            slight += _not_argued(plan, row) if argued else []
+            slight += [*(_not_argued(plan, row) if argued else []), *_not_turned(row, turn, names)]
             if broken or slight:
                 faults += [f"第 {number} 场：{fault}" for fault in (*broken, *slight)]
                 if not broken:

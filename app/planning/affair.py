@@ -11,6 +11,12 @@ coming one.  A judge who reads such answers one by one can only mend them.
 So one step thinks about nothing else: several complete explanations, held
 against each other, and one that carries every mystery the author has left.
 The bible copies it and only decides in which chapter it comes out.
+
+The whole book stands on that one answer, and no two are alike: of two that were
+asked for with the same words, one let two secrets out in the same scene, and
+had 众人认下 where the author had worked towards nothing else.  So two are thought
+out at once, the program counts what it has against each of them, and the better
+one is asked to do without what is left.
 """
 from __future__ import annotations
 
@@ -18,21 +24,30 @@ import json
 import re
 import uuid
 from collections.abc import Awaitable, Callable
+from itertools import combinations
 from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
+from app.llm.together import every_outcome, is_roomy
 from app.planning.answers import ANSWERS_SCHEMA, by_number, check_answers, fates_of, names_by_card, telltales
-from app.planning.limits import about, lifted, limits_text, told
+from app.planning.limits import Lifted, about, lifted, limits_text, told
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_AFFAIR_PROMPT
 from app.planning.sides import cast_lines, cleared_lines, cleared_people
+from app.story.clauses import pairs
 from app.story.memory import lexical_similarity
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 PAST_LENGTH = (60, 500)
 MOST_ANSWERS, SAME_QUESTION = 6, 0.5
+# So much of one 揭开 stands in another: it is one scene.  With less than so much that the author has not written, nobody learns anything.
+ONE_SCENE, NOTHING_NEW = 0.35, 0.65
+# What is taken back of the author's own weighs more than everything the program finds odd.
+TAKEN_BACK = 3
+_HOW = re.compile(r"怎么办|怎么过|如何|怎样|能不能|能否|会不会")
+_REFUSED = re.compile(r"不[认肯信服从准许]|不答应|不让|拦|喝[令止问]|驳|质问|追问|反对|发难|哗然|压下|不算")
 # The world entry that tells why people who see an error every day have never spoken of it.
 SILENCE, SILENCE_LENGTH = "为什么一向没有人说破", (20, 200)
 _TEXT, _LINES = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
@@ -68,6 +83,26 @@ def _rows(result: dict[str, Any]) -> list[tuple[str, str, str]]:
 
 def _lines(value: Any, most: int, size: int) -> list[str]:
     return [text[:size] for item in value if (text := str(item or "").strip())][:most] if isinstance(value, list) else []
+
+
+def doubts_about(project: dict[str, Any], asked: list[str], result: dict[str, Any], author: str) -> list[str]:
+    """What the program has against an explanation that holds, one line for each."""
+    rows, known, lines = by_number(result), pairs(author), []
+    reveals = {number: str(rows.get(number, {}).get("reveal", "") or "").strip() for number in range(1, len(asked) + 1)}
+    for one, other in combinations((number for number, text in reveals.items() if text), 2):
+        left, right = pairs(reveals[one]), pairs(reveals[other])
+        if len(left & right) >= ONE_SCENE * min(len(left), len(right)):
+            lines.append(
+                f"第 {one} 条和第 {other} 条在同一个场面里揭开（“{reveals[one][:40]}”“{reveals[other][:40]}”）："
+                "各给一个场面，隔一阵弄明白一件，后一件从前一件里生出来"
+            )
+    for number, question in enumerate(asked, start=1):
+        told = f"{rows.get(number, {}).get('truth', '')}。{reveals[number]}"
+        if len(pairs(told) - known) < NOTHING_NEW * len(pairs(told)):
+            lines.append(f"第 {number} 条差不多都是作者写过的话，读者没有多知道一件事：写出事情到底怎样、谁做了什么")
+        if _HOW.search(question) and about(project, question) and not _REFUSED.search(told):
+            lines.append(f"第 {number} 条里没有一个人不认，事情一下就成了：写明当场谁不肯认、凭什么认了下来，这个凭什么读者前面见过")
+    return lines
 
 
 async def design_affair(project: dict[str, Any], completion: Completion) -> tuple[dict[str, Any], list[str]]:
@@ -117,26 +152,41 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
             "【作者留下的谜团】\n" + "\n".join(_asked(project, number, item["question"]) for number, item in enumerate(asked, start=1)),
         ) if part)},
     ]
-    try:
-        result = await ask(messages)
-    except Exception as exc:  # noqa: BLE001 - the bible finds its own answers
-        return {"cleared": cleared}, [*notes, f"没有先把谜底单独想一遍，由故事圣经一起定：{str(exc)[:160]}"]
-    if taken_back := await lifted(project, _rows(result), completion):
+    named = [item["question"] for item in asked]
+
+    async def weighed(given: list[dict[str, str]]) -> tuple[int, dict[str, Any], list[Lifted], list[str]]:
+        made = await ask(given)
+        back, odd = await lifted(project, _rows(made), completion), doubts_about(project, named, made, seed)
+        return TAKEN_BACK * len(back) + len(odd), made, back, odd
+
+    drafts = [weighed(messages), weighed(messages)] if is_roomy(project.get("settings", {})) else [weighed(messages)]
+    outcomes = await every_outcome(*drafts)
+    held = [outcome for outcome in outcomes if not isinstance(outcome, Exception)]
+    if not held:
+        return {"cleared": cleared}, [*notes, f"没有先把谜底单独想一遍，由故事圣经一起定：{str(outcomes[0])[:160]}"]
+    best = min(held, key=lambda outcome: outcome[0])
+    first, result, taken_back, odd = best
+    if first:
         # He was given another medicine and could speak again: answers, signs and the choice at the end hang on that together.
         try:
-            other = await ask([
+            other = await weighed([
                 *messages, {"role": "assistant", "content": json.dumps(result, ensure_ascii=False)},
-                {"role": "user", "content": "这一套里，作者写死的事被拿掉了：\n" + "\n".join(f"- {line}" for line in told(taken_back[:6]))
-                 + "\n那件事还在，他还是做不到；换一个样子把这一关过去，先到作者原文里找他还能怎么做，还做得到的由他自己做。"
-                 "为老办法铺的东西，past、signs、choice、别的谜底里也一起去掉。"
-                 "别的照旧，整份重新写出来，格式不变。"},
+                {"role": "user", "content": "\n".join(part for part in (
+                    "这一套里，作者写死的事被拿掉了：\n" + "\n".join(f"- {line}" for line in told(taken_back[:6]))
+                    + "\n那件事还在，他还是做不到；换一个样子把这一关过去，先到作者原文里找他还能怎么做，还做得到的由他自己做。"
+                    "为老办法铺的东西，past、signs、choice、别的谜底里也一起去掉。" if taken_back else "",
+                    "这一套里还有几处不够好：\n" + "\n".join(f"- {line}" for line in odd[:6]) if odd else "",
+                    "别的照旧，整份重新写出来，格式不变。",
+                ) if part)},
             ])
-            still = await lifted(project, _rows(other), completion)
         except Exception:  # noqa: BLE001 - the first explanation stands, and the note says what is wrong with it
-            other, still = result, taken_back
-        if len(still) < len(taken_back):
-            result = other
-            notes.append(f"第一回想的谜底把作者写死的“{taken_back[0].limit}”拿掉了（“{taken_back[0].quote[:40]}”），已经换了一套")
+            other = best
+        if other[0] < first:
+            result = other[1]
+            if len(other[2]) < len(taken_back):
+                notes.append(f"第一回想的谜底把作者写死的“{taken_back[0].limit}”拿掉了（“{taken_back[0].quote[:40]}”），已经换了一套")
+            notes += [f"谜底改过一处：{line}" for line in odd if line not in other[3]][:3]
+        still = other[2] if other[0] < first else taken_back
         if still:
             notes.append(f"请留意：谜底里“{still[0].quote[:60]}”和作者写死的“{still[0].limit}”打架")
     rows = by_number(result)

@@ -45,6 +45,7 @@ from app.planning.prompts import (
     DIRECTOR_SEED_BRIEF_PROMPT,
     DIRECTOR_WORLD_PROMPT,
 )
+from app.planning.rule_breaks import known_to_few, told_to_all
 from app.planning.validation import (
     validate_asset_authority,
     validate_director_cast,
@@ -440,34 +441,43 @@ def create_opening_steps(structured_completion: Callable[..., Any]) -> OpeningSt
             + "\n请只补充1-4条开篇一定会用到、而上面没有写到的设定；确实没有缺的，可以只写1条。"
             if written else ""
         )
+        secret = "".join(f"\n- {rule.text}" for rule in known_to_few(written))
+        if secret:
+            settled += f"\n【其中只有这几个人知道的】{secret}\n补的条目写外面的人看得见、说得出的样子；这几件事的实情，不写成人人看得见的规矩。"
         context = f"""{brief_context(project, brief, config)}
 【主要人物】
 {json.dumps(compact_cast, ensure_ascii=False)}{settled}
 
 本次只返回开篇必须保持一致的世界书条目。"""
         minimum = 1 if written else 3
+        messages = [{"role": "system", "content": DIRECTOR_WORLD_PROMPT}, {"role": "user", "content": context}]
 
         def validate_world(payload: dict[str, Any]) -> None:
             validate_director_world(payload, minimum=minimum)
             validate_asset_authority(payload, project)
 
-        try:
-            result, warnings = await structured_completion(
-                project.get("settings", {}),
-                [
-                    {"role": "system", "content": DIRECTOR_WORLD_PROMPT},
-                    {"role": "user", "content": context},
-                ],
-                temperature=0.52,
-                max_tokens=1800,
-                timeout_seconds=240,
-                validate=validate_world,
-                token_ceiling=2600,
+        async def ask(given: list[dict[str, str]]) -> tuple[dict[str, Any], list[str]]:
+            return await structured_completion(
+                project.get("settings", {}), given, temperature=0.52, max_tokens=1800, timeout_seconds=240, validate=validate_world, token_ceiling=2600,
             )
+
+        try:
+            result, warnings = await ask(messages)
         except MODEL_REPLY_ERRORS as exc:
             if not written:
                 raise
             result, warnings = {"world_entries": []}, [f"世界书补充失败，先只用作者写定的设定：{str(exc)[:120]}"]
+        if told := await told_to_all(project, written, result["world_entries"], structured_completion):
+            listed = "\n".join(f"- {line}" for line in told[:6])
+            try:
+                result, more = await ask([
+                    *messages, {"role": "assistant", "content": json.dumps(result, ensure_ascii=False)},
+                    {"role": "user", "content": f"补的条目把只有几个人知道的事写成了人人看得见的：\n{listed}\n"
+                     "这几条重写：只写外面的人看得见、说得出的样子，那件事一个字也不提。别的条照旧，整份重新写出来，格式不变。"},
+                ])
+                warnings = [*warnings, *more, f"补的设定里有 {len(told)} 处把作者写明只有几个人知道的事摆到了明处，已经重写：{told[0][:90]}"]
+            except MODEL_REPLY_ERRORS:
+                warnings = [*warnings, f"请留意：补的设定把作者写明只有几个人知道的事摆到了明处：{told[0][:120]}"]
         return {"world_entries": merge_world_entries(written, result["world_entries"], str(config.get("seed", "")))}, list(warnings)
 
     return OpeningSteps(

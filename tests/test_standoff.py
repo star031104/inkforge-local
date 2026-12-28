@@ -14,7 +14,7 @@ from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
     BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, argued_in, contested, course_for, own_moves,
-    _his_alone, _without_cause, rounds_note, settle_rounds,
+    _his_alone, _without_cause, rounds_note, settle_rounds, turned_by,
 )
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import render_contract
@@ -359,6 +359,33 @@ ARGUED = [
     {"who": "孟川", "does": "说担不起就算在他一个人头上，把铺盖抖开给人看", "with": "铺盖"},
 ]
 BEFORE_ALL = {"scene": 1, "course": IN_PUBLIC, "blocks": "韩敬斋、邬书手", "unsaid": [], "moves": ARGUED, "yields": "裴让之亲眼看见缺口和簿上画的对得上，才肯留牌"}
+
+
+TURNED = [_scene("值房", "重头戏", "藏牌的事当众说破", outcome="裴让之翻开登记簿，韩敬斋改口先寄他处"), *SCENES[1:]]
+BY_HIM = "裴让之翻开登记簿，把那一行指给韩敬斋看，说这块牌已经入册；韩敬斋改口"
+
+
+@pytest.mark.parametrize(("turning", "found"), [
+    (BY_HIM, {"who": "裴让之", "does": "翻开登记簿，把那一行指给韩敬斋看，说这块牌已经入册"}),
+    ("裴让之看见登记簿上那一行，才断定这块牌已经入册", {}),  # he is won over, and does nothing
+    ("韩敬斋按住登记簿，改口先寄他处", {}),  # he stands in the way
+    ("孟川翻开登记簿，指出这块牌已经入册", {}),  # the one we follow
+    ("邬书手翻开登记簿，指出这块牌已经入册", {}),  # he is not there
+    ("", {}),
+])
+def test_what_a_third_one_does_and_the_chapter_turns_on_is_looked_up(turning, found):
+    plan = _plan(TURNED, turning_point=turning)
+    assert turned_by(_project(plan=plan), plan, plan["scenes"], 1) == found
+
+
+def test_the_fourth_move_is_his_by_whom_the_chapter_turns():
+    """裴让之 lays the stub on the post and 韩敬斋 gives in: nobody had laid it down in the six moves."""
+    without = [*MOVES[:3], {"who": "孟川", "does": "把铺盖一样一样叠回去，说牌不在这里", "with": "铺盖"}, *MOVES[4:]]
+    settled, asked = _settle(_plan(TURNED, turning_point=BY_HIM), {"scenes": [{**SETTLED, "moves": without}]}, {"scenes": [SETTLED]})
+    question = asked[0]["messages"][1]["content"]
+    assert "【转折】这一章翻过来，靠的是裴让之：翻开登记簿" in question and COURSES[BY_ANOTHER][3] in question
+    assert settled["rounds"][0]["course"] == BY_ANOTHER and settled["rounds"][0]["moves"][3]["who"] == "裴让之"
+    assert len([call for call in asked if not call.get("pairs") and not call.get("known")]) == 2  # the first answer went back
 
 
 def test_what_is_argued_before_somebody_who_decides_has_its_moves_as_well():

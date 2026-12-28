@@ -13,10 +13,15 @@ it here?  Asked whether anything contradicts the author, a small model says no.
 What he has lost is one deed, and the program names it: 出声说话.  亲手把新简式比到百官眼前 was taken for speech as well, and the
 line in which everybody sees with his own eyes how the emperor says it, the one the author wrote the book for, was struck out.
 Whatever has been found is therefore asked once more by itself: what does he do in these words, and is that the deed?
+
+A line that only says what is hoped for is not seen: eight had him read 用气声, and 使皇帝能练气声 was let pass both times.  The word
+for the way that was found is the plan's own, so the program looks where else it stands, and whoever writes the eight anew has
+the others before him (``_same_way``).
 """
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -26,6 +31,7 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, PLAN
 from app.planning.author_facts import deed_of, limit_words
 from app.story.cast import names_of
+from app.story.clauses import pairs
 from app.story.evidence import verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -36,6 +42,8 @@ _RULE = re.compile(rf"^(?P<who>[^：。，]{{1,16}})：(?P<text>[^\n]+?)。?{TO_
 # So many lines are looked at in one go, and so many are written anew.
 AT_ONCE, MOST = 40, 12
 ROUNDS = 2
+# So many lines more may hang on the way that was found, by a word that stands in so many of the places.
+ALSO, OFTEN = 8, 2
 LINE_CHARS = (6, 400)
 UNTOUCHED, STILL, LIFTED = "没写到", "还是那样", "变了"
 THE_DEED, ANOTHER = "是那一件", "是别的事"
@@ -158,7 +166,7 @@ async def _sure(project: dict[str, Any], limit: Limit, seen: list[Lifted], compl
     kept: list[Lifted] = []
     user = f"{_the_deed(project, limit)}\n\n【几处】\n" + "\n".join(
         f"{number}. “{item.quote}”（整行：{item.text}）" for number, item in enumerate(seen, start=1)
-    )
+    ) + f"\n\n只答{limit.who}自己在做什么；同一行里别人做的事，不写进 does。"
 
     def validate(result: dict[str, Any]) -> None:
         given = {item.get("n"): str(item.get("same", "")) for item in result.get("items") or [] if isinstance(item, dict)}
@@ -208,6 +216,15 @@ def told(found: Iterable[Lifted]) -> list[str]:
     return [f"“{item.quote}”：作者写死的是“{item.limit}”，照这样写他又做到了" for item in found]
 
 
+def _same_way(project: dict[str, Any], author: str, found: list[Lifted], rows: list[Row]) -> list[str]:
+    """The codes of other lines with the plan's own word for the way by which it was taken back."""
+    ours = pairs(author) | pairs(str(project.get("production_spec", "") or ""))
+    ours |= {pair for card in project.get("characters") or [] for name in names_of(card) for pair in pairs(name)}
+    said = Counter(pair for quote in {item.quote for item in found} for pair in pairs(quote) - ours)
+    way, done = {pair for pair, count in said.items() if count >= OFTEN}, {item.code for item in found}
+    return [code for code, _label, text in rows if code not in done and way & pairs(text)][:ALSO]
+
+
 async def keep_limits(
     project: dict[str, Any], author: str, rows: list[Row], completion: Completion
 ) -> tuple[list[dict[str, str]], list[str]]:
@@ -224,7 +241,8 @@ async def keep_limits(
         if not found:
             break
         wanted = list({item.code: item for item in found}.values())[:MOST]
-        proposal = await _mend(project, author, [(code, label, texts[code]) for code, label, _text in rows], wanted, completion)
+        now = [(code, label, texts[code]) for code, label, _text in rows]
+        proposal = await _mend(project, author, now, wanted, completion, _same_way(project, author, found, now))
         if not proposal["lines"]:
             break
         way = way or proposal["way"]
@@ -245,15 +263,17 @@ async def keep_limits(
 
 
 async def _mend(
-    project: dict[str, Any], author: str, rows: list[Row], wanted: list[Lifted], completion: Completion
+    project: dict[str, Any], author: str, rows: list[Row], wanted: list[Lifted], completion: Completion, also: list[str],
 ) -> dict[str, Any]:
-    """``{"way": …, "lines": {code: text}}``; no line when nobody answers."""
+    """``{"way": …, "lines": {code: text}}``; no line when nobody answers.  Those of ``also`` come back changed or as they are."""
     codes, given = {item.code: item.text for item in wanted}, {"way": "", "lines": {}}
+    may = {code: text for code, _label, text in rows if code in also}
     limits = "\n".join(f"- {limit}。" for limit in dict.fromkeys(item.limit for item in wanted))
     user = "\n\n".join((
         author, f"【作者写死的，{TO_THE_END}】\n{limits}",
         "【规划】\n" + "\n".join(f"[{code}] {text}" for code, _label, text in rows),
         "【要重写的几行，和里面把它拿掉的那几个字】\n" + "\n".join(f"[{item.code}] “{item.quote}”" for item in wanted),
+        *(["【别处也提到这个老办法的几行】靠它的一起改，写进 lines；不靠它的不用写\n" + "\n".join(f"[{code}] {text}" for code, text in may.items())] if may else []),
     ))
 
     def validate(result: dict[str, Any]) -> None:
@@ -261,17 +281,18 @@ async def _mend(
             str(item.get("code", "")).strip("[] "): re.sub(r"^\[[^\]]*\]\s*", "", str(item.get("text", "") or "").strip())
             for item in result.get("lines") or [] if isinstance(item, dict)
         }
-        usable = {code: text for code, text in lines.items() if code in codes and LINE_CHARS[0] <= len(text) <= max(LINE_CHARS[1], 2 * len(codes[code]))}
+        texts = may | codes
+        usable = {code: text for code, text in lines.items() if code in texts and LINE_CHARS[0] <= len(text) <= max(LINE_CHARS[1], 2 * len(texts[code]))}
         if missing := [code for code in codes if code not in usable]:
             raise ValueError(f"lines 里缺这几行，或者长短不合：{'、'.join(missing[:8])}")
-        if alike := [code for code, text in usable.items() if text == codes[code]]:
+        if alike := [code for code, text in usable.items() if text == codes.get(code)]:
             raise ValueError(f"这几行还是原样，没有改：{'、'.join(alike[:8])}")
         given.update({"way": str(result.get("way", "") or "").strip()[:80], "lines": usable})
 
     try:
         await completion(
             project.get("settings", {}), [{"role": "system", "content": MEND_SYSTEM}, {"role": "user", "content": user}],
-            temperature=0.4, max_tokens=600 + 260 * len(wanted), timeout_seconds=240, workload="planning", schema=MEND_SCHEMA, validate=validate, think=PLAN,
+            temperature=0.4, max_tokens=600 + 260 * (len(wanted) + len(may)), timeout_seconds=240, workload="planning", schema=MEND_SCHEMA, validate=validate, think=PLAN,
         )
     except Exception:  # noqa: BLE001 - then it stays as it is, and the note says so
         pass

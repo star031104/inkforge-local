@@ -235,6 +235,36 @@ def test_what_he_says_with_his_hands_is_no_speech():
     assert found([signs]) == ["1.goal.1", "1.goal.2"] and asked[-1].startswith("第 2 处没有答"), "without an answer what has been seen stands"
 
 
+def test_the_lines_that_hang_on_the_same_way_go_with_it():
+    """Two said he reads 用气声; that the medicine was to 让他能练气声 nobody had seen, and it stayed in the plan."""
+    rows = [
+        ("goal.1", "", CURED), ("goal.2", "", "太庙上皇帝用气声念完，百官都听见了"), ("goal.3", "", "林听和冯安换掉太后送来的养喉药，好叫他练出气声来"),
+        ("goal.4", "", "太后逐句看过祭文底稿，叫人重抄"), ("goal.5", "", "拾儿在浣衣局搓衣"),
+    ]
+    asked: list = []
+
+    async def completion(_settings, messages, *, schema, validate, **options):
+        system, user = (item["content"] for item in messages)
+        if system == LOOK_SYSTEM:
+            listed = user.split("【规划里的几行】\n")[1].splitlines()
+            validate({"rows": [{"n": number, "kept": LIFTED if quote else UNTOUCHED, "quote": quote} for number, line in enumerate(listed, start=1) for quote in [
+                next((words for words in ("用气声把祭文逐句念完", "用气声念完") if words in line), "")
+            ]]})
+        elif system == SURE_SYSTEM:
+            validate({"items": [{"n": number, "does": "念", "same": THE_DEED} for number in (1, 2)]})
+        else:
+            asked.append(user)
+            validate({"way": "他自己比", "lines": [
+                {"code": "goal.1", "text": SIGNS}, {"code": "goal.2", "text": "太庙上皇帝用手比完，百官都看见了"}, {"code": "goal.3", "text": "林听和他把新手势一个一个定下来"},
+            ]})
+        return {}, []
+
+    changes, _notes = asyncio.run(keep_limits(PROJECT, SEED, rows, completion))
+    also = asked[0].split("【别处也提到这个老办法的几行】")[1]
+    assert "[goal.3] 林听和冯安换掉" in also and "goal.4" not in also and "goal.5" not in also, "祭文 and 逐句 are not what he was to speak with"
+    assert [item["code"] for item in changes] == ["goal.1", "goal.2", "goal.3"]
+
+
 def test_the_volumes_are_too_and_what_stays_wrong_is_said():
     volume = {"number": 1, "chapter_start": 1, "chapter_end": 16, "goal": CURED, "synopsis": "林听学手势。", "turning_points": ["正月初一，学会二十式。"]}
     asked: list = []

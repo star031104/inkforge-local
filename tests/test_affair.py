@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
-from app.planning.affair import SILENCE, affair_text, design_affair, silence_entry, with_affair
-from app.planning.answers import settle_answers, told_by_another, two_doers
+import pytest
+
+from app.planning.affair import SILENCE, affair_text, design_affair, doubts_about, silence_entry, with_affair
+from app.planning.answers import check_answers, settle_answers, told_by_another, two_doers
 from app.planning.prompts import DIRECTOR_AFFAIR_PROMPT
 from app.planning.reveals import schedule_text
 
@@ -65,6 +68,98 @@ def test_the_old_affair_is_thought_out_before_the_bible():
     text = affair_text(affair)
     assert "照它写，不要另想一套" in text and f"书开始以前：{PAST}" in text and "真相揭开时逼主角选的：说出冯七" in text
     assert "最后怎么样（ending_state 照它写）：\n- 冯七在塘上认下开闸的事" in text and affair["fates"] == [GUILTY["fate"]], "said once for both answers"
+
+
+CLOUD = {"base_url": "https://api.example.test/v1", "api_key": "k", "model": "m"}
+
+
+def _with_reveals(*reveals: str) -> dict:
+    return {**DESIGNED, "answers": [{**item, "reveal": reveal} for item, reveal in zip(DESIGNED["answers"], reveals, strict=True)]}
+
+
+IN_ONE = _with_reveals("塘上点名那天，冯七拿出另外半块潮牌，当众认了", "塘上点名那天，冯七拿出另外半块潮牌，说出潮簿")
+
+
+def _designing(*designs: dict | None):
+    """A model that thinks out one after the other; ``None`` is an answer that nobody can use."""
+    asked, left = [], list(designs)
+
+    async def ask(_settings, messages, *, schema, validate, **_options):
+        if "past" not in schema["properties"]:
+            validate(SIDES)
+            return SIDES, []
+        asked.append(messages)
+        if (design := left.pop(0)) is None:
+            raise ValueError("回答读不出来")
+        validate(design)
+        return design, []
+    return ask, asked
+
+
+def test_two_are_thought_out_and_the_better_one_is_taken():
+    model, asked = _designing(IN_ONE, DESIGNED)
+    affair, _notes = asyncio.run(design_affair({**PROJECT, "settings": CLOUD}, model))
+    assert len(asked) == 2 and asked[0] == asked[1], "both at once, with the same words, and nothing is left to mend"
+    assert [item["reveal"] for item in affair["answers"]] == ["冯七拿出另外半块潮牌", "崔守拙记得那天的鼓点"]
+    model, asked = _designing(None, DESIGNED)
+    assert asyncio.run(design_affair({**PROJECT, "settings": CLOUD}, model))[0]["past"] == PAST, "one of them is enough"
+    model, asked = _designing(DESIGNED)
+    assert asyncio.run(design_affair({**PROJECT, "settings": {**CLOUD, "base_url": "http://127.0.0.1:11434/v1"}}, model))[0]["past"] == PAST
+    assert len(asked) == 1, "a model on this machine thinks for many minutes"
+
+
+def test_what_is_still_odd_about_it_is_asked_about_once():
+    model, asked = _designing(IN_ONE, IN_ONE, DESIGNED)
+    affair, notes = asyncio.run(design_affair({**PROJECT, "settings": CLOUD}, model))
+    again = asked[2]
+    assert json.loads(again[2]["content"]) == IN_ONE and "第 1 条和第 2 条在同一个场面里揭开" in again[3]["content"] and "整份重新写出来" in again[3]["content"]
+    assert affair["answers"][1]["reveal"] == "崔守拙记得那天的鼓点" and any(note.startswith("谜底改过一处：第 1 条和第 2 条") for note in notes)
+    for worse in (None, IN_ONE):
+        model, _asked = _designing(IN_ONE, IN_ONE, worse)
+        affair, notes = asyncio.run(design_affair({**PROJECT, "settings": CLOUD}, model))
+        assert affair["answers"][1]["reveal"] == IN_ONE["answers"][1]["reveal"] and not any("改过一处" in note for note in notes)
+
+
+MUTE = {
+    "production_spec": "半年前一场高热以后，他再也说不出话。正月十五，皇帝要在太庙当着百官亲口念祭文，念不出来，宗室就能请太后另立。",
+    "book_rules": "穆珩：他再也说不出话。到全书最后一页都是这样，哪一章都不写穆珩出声说话。",
+    "characters": [{"name": "林听", "aliases": ["阿蘅"], "importance": "main"}, {"name": "穆珩", "aliases": ["皇帝"]}, {"name": "拾儿"}],
+}
+
+
+@pytest.mark.parametrize(("truth", "reveal", "odd"), [
+    ("穆珩自己抬手比新简式，林听站到帘外译出，宗室不认，顾延之拿出她抄过的旧例压住", "祭文起首，他张口无声，抬手就比", []),
+    ("穆珩自己抬手比新简式，林听站到帘外译出，顾延之看见他自己比", "祭文起首，他张口无声，抬手就比，众人认下", ["没有一个人不认"]),
+    ("正月十五，皇帝要在太庙当着百官亲口念祭文，他念不出来", "宗室请太后另立，他说不出话", ["没有多知道一件事", "没有一个人不认"]),
+])
+def test_an_answer_tells_something_and_somebody_has_to_be_won_over(truth, reveal, odd):
+    found = doubts_about(MUTE, ["正月十五皇帝念不出祭文怎么办？"], {"answers": [{"number": 1, "truth": truth, "reveal": reveal}]}, MUTE["production_spec"])
+    assert len(found) == len(odd) and all(words in line for words, line in zip(odd, found, strict=True))
+
+
+def test_who_keeps_something_to_himself_has_done_no_harm():
+    """The emperor had hidden from everybody that he is mute: twice he was 做这件事的人, and the whole explanation was lost."""
+    cleared = {"穆珩": {"side": "同伴", "quote": "皇帝比手势，阿蘅说出来"}}
+
+    def checked(question: str, truth: str, *people: dict) -> dict:
+        answer = {"answers": [{"number": 1, "truth": truth, "reveal": "太庙上", "people": list(people)}]}
+        check_answers(MUTE, [{"question": question}], cleared)(answer)
+        return answer["answers"][0]
+
+    together = "穆珩抬手比新简式，林听站到帘外一句一句译出"
+    assert checked("皇帝念不出祭文怎么办？", together, {"name": "穆珩", "harm": True})["people"][0]["harm"] is False
+    with pytest.raises(ValueError, match="穆珩被写成了做这件事的人"):
+        checked("是谁烧了旧档？", together, {"name": "穆珩", "harm": True})
+    with pytest.raises(ValueError, match="穆珩被写成了做这件事的人"):
+        checked("旧档去了哪里？", "穆珩夜里进了档房，烧掉了那一册旧档", {"name": "穆珩", "harm": True})
+
+
+def test_a_name_in_passing_is_asked_about_once():
+    check = check_answers(MUTE, [{"question": "冯安知道什么？"}], {"穆珩": {"side": "同伴", "quote": "皇帝比手势"}})
+    answer = {"answers": [{"number": 1, "truth": "冯安知道太后命他锁殿，穆珩高热一夜后失声", "reveal": "他自己说", "people": []}]}
+    with pytest.raises(ValueError, match="没有写他在这件事里做了什么"):
+        check(answer)
+    check(answer)
 
 
 def test_the_bible_keeps_only_the_chapters_of_its_own_answers():

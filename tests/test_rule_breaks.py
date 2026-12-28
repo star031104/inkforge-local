@@ -5,9 +5,10 @@ import asyncio
 
 from app.planning.chapter_questions import question_chapters
 from app.planning.doubts import beat_rows, program_doubts, route_rows
+from app.planning.opening import create_opening_steps
 from app.planning.own_questions import out_of_nowhere
 from app.planning.read_through import Reading
-from app.planning.rule_breaks import BREAK_SYSTEM, MOST_BREAKS, TOLD_SYSTEM, rule_questions, rules_to_keep
+from app.planning.rule_breaks import BREAK_SYSTEM, MOST_BREAKS, SHOWN_SYSTEM, TOLD_SYSTEM, rule_questions, rules_to_keep, told_to_all
 
 ROD = "传话说错一个字叫“错诏”，挨板子；故意说错叫“矫诏”，斩。"
 FOUR = "知道他真的哑了的只有四个人：皇帝自己、太后、老太监冯安、阿蘅。"
@@ -86,6 +87,26 @@ def test_a_deed_the_rules_punish_asks_who_could_have_done_it_and_why_he_did_not(
     assert _questions({"错诏": [ADMITS]}, kept=frozenset({2})) == [], "it is written"
 
 
+def test_a_reason_for_letting_her_off_may_be_too_light():
+    """She owns up before the first minister that she has changed the emperor's word: 三人都不愿当场闹大 was taken for what it cost her."""
+    spared = ADMITS | {"spared": "三人都不愿当场闹大"}
+    question, = _questions({"错诏": [spared]})
+    assert "放过林听的缘故只有“三人都不愿当场闹大”" in question["ask"] and "够重的，settled 照抄" in question["why"]
+    assert _questions({"错诏": [spared | {"price": "认下前后不一"}]}) == [], "and it has cost her something"
+    assert len(_questions({"错诏": [spared | {"spared": "顾延之念她年幼"}]})) == 1 and "能照这一条办的人是谁" in _questions({"错诏": [spared | {"spared": "顾延之念她年幼"}]})[0]["ask"]
+    unanswered = {"n": 4, "deed": "收回玉佩", "who": "贺川", "seen": "顾延之"}
+    assert [question["code"] for question in _questions({"错诏": [spared, unanswered]})] == ["4.event", "2.event"], "first what nobody has answered for"
+
+
+def test_one_thing_that_comes_out_is_asked_about_once():
+    """What the old servant told the court was asked about for the four who know it, and for who the girl really is."""
+    other = TELLS | {"told": "那夜锁殿，皇帝烧哑，他瞒了半年"}
+    question, = _questions({"真的哑了": [TELLS], "她是谁": [other | {"who": "顾延之"}, {"n": 1, "told": "请穆珩重比", "who": "贺川"}]})
+    assert "作者写的是“知道他真的哑了的只有四个人" in question["ask"]
+    both = _questions({"真的哑了": [TELLS], "她是谁": [{"n": 4, "told": "收回玉佩", "who": "贺川、顾延之"}]})
+    assert [question["code"] for question in both] == ["3.event", "4.event"], "two things are two questions"
+
+
 def test_what_only_four_know_is_not_told_to_everybody():
     question, = _questions({"真的哑了": [TELLS]})
     assert question["code"] == "3.event" and "百官、顾延之都听见了、看见了" in question["ask"] and "太后都" not in question["ask"]
@@ -157,3 +178,49 @@ def test_tomorrow_is_no_day_that_is_still_today():
 def test_the_two_questions_name_nobody_from_a_book():
     for prompt in (BREAK_SYSTEM, TOLD_SYSTEM):
         assert not any(word in prompt for word in ("皇帝", "哑", "诏", "手语", "潮", "太后", "祭")) and "不替它想理由" in BREAK_SYSTEM
+
+
+OFFICE = "皇帝守孝期间临朝，传话女官立于帘边，听皇帝手势后向殿上诸臣出声转述，不得改字。"
+CURTAIN = "皇帝守孝期间临朝，传话女官立于帘边代说。殿上只闻女官之声，都当是守孝的旧礼。"
+SHOWN = {"n": 2, "told": "听皇帝手势后向殿上诸臣出声转述", "who": "殿上诸臣"}
+
+
+def _reader(rows: list[dict]):
+    async def completion(_settings, messages, *, validate, **_options):
+        assert messages[0]["content"] == SHOWN_SYSTEM and FOUR in messages[1]["content"]
+        count = len(messages[1]["content"].split("【补的设定】\n")[1].splitlines())
+        validate(answer := {"rows": [next((row for row in rows if row["n"] == number), {"n": number}) for number in range(1, count + 1)]})
+        return answer, []
+    return completion
+
+
+def test_what_only_four_know_is_no_office_of_the_court():
+    def told(*rows: dict, own: tuple[dict, ...] = (_entry(ROD), _entry(FOUR, "历史"))) -> list[str]:
+        return asyncio.run(told_to_all({"settings": CLOUD}, list(own), [{"content": CURTAIN}, {"content": OFFICE}], _reader(list(rows))))
+
+    assert len(told(SHOWN)) == 1 and "殿上诸臣" in told(SHOWN)[0] and FOUR[:20] in told(SHOWN)[0]
+    assert told() == []
+    assert told({**SHOWN, "who": "太后、冯安"}) == []  # they are among the four
+    assert told({**SHOWN, "told": "殿上诸臣都看见皇帝比手势"}) == []  # nobody wrote that
+    assert told(SHOWN, own=(_entry(ROD),)) == []  # nothing in this book is known to a few
+
+
+def test_an_entry_that_gives_it_away_is_written_once_more():
+    asked: list[list[dict]] = []
+
+    async def completion(settings, messages, *, validate=None, **options):
+        if messages[0]["content"] == SHOWN_SYSTEM:
+            return await _reader([{**SHOWN, "n": 1}])(settings, messages, validate=validate, **options)
+        asked.append(messages)
+        entry = {"title": "帘边传话", "category": "制度", "keys": ["帘边", "传话"], "content": OFFICE if len(asked) == 1 else CURTAIN, "canon": "hard"}
+        validate(answer := {"world_entries": [entry]})
+        return answer, []
+
+    facts = {"units": [{"id": 1, "text": ROD}, {"id": 2, "text": FOUR}], "rules": [
+        {"title": "错诏矫诏", "category": "制度", "keys": ["错诏"], "ids": [1]}, {"title": "谁知道", "category": "历史", "keys": ["哑"], "ids": [2]},
+    ]}
+    steps = create_opening_steps(completion)
+    made, notes = asyncio.run(steps.seed_world({"settings": CLOUD}, {"seed": ROD + FOUR}, {"title": "替声"}, [{"name": "冯安"}], facts))
+    assert f"【其中只有这几个人知道的】\n- {FOUR}" in asked[0][1]["content"] and ROD in asked[0][1]["content"]
+    assert len(asked) == 2 and "听皇帝手势后向殿上诸臣出声转述" in asked[1][-1]["content"]
+    assert made["world_entries"][-1]["content"] == CURTAIN and any("已经重写" in note for note in notes)

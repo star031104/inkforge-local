@@ -52,6 +52,10 @@ _DEEDS = {
     "约人": re.compile(r"约[^，,。；;]{1,8}[上到去来见]"), "签字": re.compile(r"签[字了下]"),
 }
 _DONE_BY = r"[^，,。；;]{0,16}?的(?:人)?就?是"
+# What is done to somebody.  That he kept a thing to himself is no such deed: everybody in a book does.
+_HARMS = re.compile(
+    r"推(?:[下落倒]|了下)|撕(?!心|破脸)|烧[掉毁了]|杀|[勒掐淹打逼]死|(?<![厉受要])害(?!怕|病|臊|羞|处)|下[了]?毒|灭[口证]|毁|嫁祸|栽赃|诬|陷|告[密发]|出卖|偷|调包|换掉|涂改|篡|伪造"
+)
 # 钟四娘与冯七合谋 accuses her; 钟四娘发现冯七与人合谋 does not.
 _PLOT = r"[^，,。；;]{0,12}?(?:合谋|同谋|串通|联手|指使|主使|授意)"
 _ONLOOKER = re.compile(r"发现|看见|撞见|知道|识破|揭|指认|怀疑|听|被|遭|逼")
@@ -269,11 +273,11 @@ def reasons_of(people: Any, truth: str, aliases: dict[str, list[str]]) -> dict[s
     return rows
 
 
-def _accused(row: dict[str, Any], cleared: dict[str, dict[str, str]], aliases: dict[str, list[str]]) -> list[str]:
-    """People the author clears whom this answer makes guilty, or names without saying what they did."""
+def _accused(row: dict[str, Any], cleared: dict[str, dict[str, str]], aliases: dict[str, list[str]]) -> tuple[list[str], list[str]]:
+    """``(made guilty, only named)``: the people the author clears, whom this answer accuses or names without saying what they did."""
     truth = str(row.get("truth", "") or "")
     judged = {str(item.get("name", "")).strip(): item for item in row.get("people", []) if isinstance(item, dict)}
-    found = []
+    found, unsaid = [], []
     for person in cleared:
         names = aliases.get(person, [person])
         entries = [item for name, item in judged.items() if any(own in name for own in names)]
@@ -281,8 +285,26 @@ def _accused(row: dict[str, Any], cleared: dict[str, dict[str, str]], aliases: d
         if any(item.get("harm") is True for item in entries) or any(not _ONLOOKER.search(plot) for plot in plots):
             found.append(f"{person}被写成了做这件事的人，可作者写的是“{cleared[person]['quote']}”，换成另一个人")
         elif not entries and any(name in truth for name in names):
-            found.append(f"truth 提到{person}，people 里没有写他在这件事里做了什么")
-    return found
+            unsaid.append(f"truth 提到{person}，people 里没有写他在这件事里做了什么")
+    return found, unsaid
+
+
+def _not_guilty(row: dict[str, Any], question: str, cleared: dict[str, dict[str, str]], aliases: dict[str, list[str]]) -> None:
+    """Take ``harm`` back from the author's own people where the answer lays nothing at their door.
+
+    皇帝念不出祭文怎么办 is answered by what the emperor and the girl do together.  He has hidden something from everybody, so the
+    model called him one of those who did harm, twice, and the whole explanation was sent back until nothing was left of it.
+    Where somebody is looked for, what stands in ``harm`` is the answer, and stays.
+    """
+    if _WHO.search(question) or any(pattern.search(question) for pattern in _DEEDS.values()):
+        return
+    truth, everybody = str(row.get("truth", "") or ""), [name for names in aliases.values() for name in names]
+    for item in row.get("people") or []:
+        names = next((aliases.get(person, [person]) for person in cleared if isinstance(item, dict) and any(
+            own in str(item.get("name", "")) for own in aliases.get(person, [person])
+        )), [])
+        if names and item.get("harm") is True and _doer(truth, _HARMS, everybody) not in names:
+            item["harm"] = False
 
 
 def names_by_card(project: dict[str, Any]) -> dict[str, list[str]]:
@@ -292,9 +314,10 @@ def names_by_card(project: dict[str, Any]) -> dict[str, list[str]]:
 def check_answers(
     project: dict[str, Any], answers: list[dict[str, Any]], cleared: dict[str, dict[str, str]]
 ) -> Callable[[dict[str, Any]], None]:
-    aliases = names_by_card(project)
+    aliases, asked = names_by_card(project), []
 
     def validate(result: dict[str, Any]) -> None:
+        """That somebody is only named is asked about once: 穆珩高热一夜后失声 in what the old servant knows is worth no explanation."""
         rows = by_number(result)
         for number, answer in enumerate(answers, start=1):
             truth = str(rows.get(number, {}).get("truth", "") or "").strip()
@@ -304,8 +327,11 @@ def check_answers(
                 raise ValueError(
                     f"第 {number} 条谜底里{'、'.join(doubts)}：真是这个人做的就写名字，不是就另写一个人的名字和身份"
                 )
-            if accused := _accused(rows[number], cleared, aliases):
-                raise ValueError(f"第 {number} 条谜底：{'；'.join(accused)}")
+            _not_guilty(rows[number], str(answer["question"]), cleared, aliases)
+            accused, unsaid = _accused(rows[number], cleared, aliases)
+            if accused or unsaid and not asked:
+                asked.extend(unsaid)
+                raise ValueError(f"第 {number} 条谜底：{'；'.join([*accused, *unsaid])}")
     return validate
 
 
