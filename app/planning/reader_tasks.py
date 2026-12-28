@@ -32,6 +32,7 @@ from app.story.chapter_contract import still_to_learn
 from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
 from app.story.his_reason import HALF_SAID, HIS_REASON, most_said, reason_words
+from app.story.last_meeting import LAST_MEETING, met
 from app.story.long_quiet import LONG_ASKED
 from app.story.matters import LEFT_BEHIND, chapter_day
 
@@ -94,6 +95,8 @@ class ReaderTask:
     reworded: bool = False
     # An old matter that is only to be closed: it has no business in the middle of a quarrel.
     aside: bool = False
+    # Something that happens and is not explained to anybody.
+    staged: bool = False
 
 
 def _longest_first(project: dict[str, Any]) -> list[str]:
@@ -212,6 +215,16 @@ def _his_reason(project: dict[str, Any], line: str) -> ReaderTask:
     return ReaderTask(line, told, near)
 
 
+def _owed(project: dict[str, Any], line: str, names: list[str]) -> ReaderTask:
+    """What the book owes the reader by now: each kind is known again in its own way."""
+    what, _colon, asked = line.partition("：")
+    if what.startswith(LAST_MEETING):
+        return ReaderTask(line, lambda text: met(line, text) >= 1, lambda beat: met(line, beat), staged=True)
+    if what.startswith(HIS_REASON):
+        return _his_reason(project, line)
+    return _aftermath(line, names) if what.startswith((LEFT_BEHIND, LONG_ASKED)) else _chore(line, what, asked)
+
+
 def _reworded(task: ReaderTask, quote: str, names: list[str]) -> ReaderTask:
     """A task the plan covers in words of its own: it belongs to the scene that has them, and is told once the page does."""
     words = _pairs(quote, names)
@@ -220,7 +233,8 @@ def _reworded(task: ReaderTask, quote: str, names: list[str]) -> ReaderTask:
         return len(words & _pairs(text, names)) / max(1, len(words))
 
     return ReaderTask(
-        task.text, lambda text: task.told(text) or share(text) >= TOLD, lambda beat: max(task.near(beat), share(beat)), reworded=True, aside=task.aside,
+        task.text, lambda text: task.told(text) or share(text) >= TOLD, lambda beat: max(task.near(beat), share(beat)),
+        reworded=True, aside=task.aside, staged=task.staged,
     )
 
 
@@ -345,12 +359,7 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
         name = str(line).removeprefix(FIRST_SEEN).partition("：")[0]
         if person := next((item for item in project.get("characters", []) or [] if name and item.get("name") == name), None):
             tasks.append(_introduction(str(line), person, "".join(scene["place"] for scene in normalize_scenes(plan.get("scenes")))))
-    for line in plan.get("owed") or []:
-        what, _colon, asked = str(line).partition("：")
-        tasks.append(
-            _his_reason(project, str(line)) if what.startswith(HIS_REASON)
-            else _aftermath(str(line), longest_first) if what.startswith((LEFT_BEHIND, LONG_ASKED)) else _chore(str(line), what, asked)
-        )
+    tasks += [_owed(project, str(line), longest_first) for line in plan.get("owed") or []]
     if anchor := _recalled(project, index, plan):
         tasks.append(_named(
             recall_line(anchor), shows_side(project, index, anchor["side"]) if anchor.get("side")
@@ -480,8 +489,11 @@ def reader_note(
     own = scenes[number - 1].get("tells", "")
     lesson = _learned(own, _longest_first(project))
     here = [own.rstrip("。；")] if lesson and not lesson.told(written) else []
-    here += [task.text for task, scene in zip(left, placed, strict=True) if scene == number and (task.reworded or task.near(own) < SPOKEN_OF)]
-    missed = [task.text for task, scene in zip(left, placed, strict=True) if scene < number]
+    if staged := [task.text for task, scene in zip(left, placed, strict=True) if task.staged and scene <= number]:
+        lines.append(f"这一场里还要写到：{'；'.join(staged)}。")
+    explained = [(task, scene) for task, scene in zip(left, placed, strict=True) if not task.staged]
+    here += [task.text for task, scene in explained if scene == number and (task.reworded or task.near(own) < SPOKEN_OF)]
+    missed = [task.text for task, scene in explained if scene < number]
     aside = [task.text.partition("：")[0].removeprefix(f"{LONG_ASKED}，").strip("“”") for task in left if task.aside and task.text in (*here, *missed)]
     if here:
         lines.append(f"这一场还要让读者弄明白：{'；'.join(here)}。")
