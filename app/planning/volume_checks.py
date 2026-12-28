@@ -11,6 +11,7 @@ stops here.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +34,9 @@ DETAIL_LISTS = ("turning_points", "subplots", "must_keep")
 # A list may lose the line that gives an answer away while this many stay.
 KEEP_AT_LEAST = {"turning_points": 3, "subplots": 1, "must_keep": 2}
 RECORD_SENTENCES = 1
+# Who has what against whom: a book in which every scene is got through that way had them thirteen times in one contract, another one twice.
+_HOLDS = re.compile(r"把柄|拿捏|钳制|要挟|反制|挟制|拿住[他她]|被[^，。；]{0,6}拿住|[握攥捏]着[^，。；]{0,6}(?:短处|旧事|秘密)")
+MOST_HOLDS = 3
 # A turning point brings an answer when it says this much of it, names aside: 0.16 and more where it did, 0.09 at most where not.
 ANSWER_TOLD = 0.12
 
@@ -89,6 +93,22 @@ def record_notes(texts: list[Any], what: str) -> list[str]:
     listed = "；".join(f"“{text[:50]}”" for text in found)
     return [
         f"{what}里有 {len(found)} 处靠簿册、记录、抄件成立：{listed}。最多留一处，其余改成人在现场做了收不回来的事，或者当场出了事"
+    ]
+
+
+def hold_notes(texts: Iterable[Any]) -> list[str]:
+    """Everybody has something against everybody: thirteen times 把柄, 反制 and 钳制 in the contract of one volume.
+
+    Asked what each side forces the other with, the model answers so for all of them, and from the contract it goes into every
+    chapter: whoever stands in the way gives way because he is afraid of being found out, and all of them are one man.
+    """
+    text = "；".join(json.dumps(item, ensure_ascii=False) if isinstance(item, (dict, list)) else str(item or "") for item in texts)
+    found = [match[0] for match in _HOLDS.finditer(text)]
+    if len(found) <= MOST_HOLDS:
+        return []
+    return [
+        f"{'、'.join(dict.fromkeys(found))}这类说法写了 {len(found)} 处：人人靠攥着别人的短处过关，一处新鲜，处处都是就分不出谁是谁了。"
+        "最多留一处，其余换成：那个人自己的缘故（他要什么，看不下去什么，信了谁，欠着谁的情），主角拿得出手的本事，或者当场赔出去的一样东西"
     ]
 
 

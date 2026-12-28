@@ -174,10 +174,27 @@ def test_what_he_does_when_it_has_passed_is_a_scene_after_it():
     alone = {**PLAN, "scenes": normalize_scenes([{**ORDER, "outcome": "知府喝令敲锣；民夫退尽，六十二户上高墩"}, FLOOD])}
     plan, [asked] = _settle({**COMES, "sorts": _sorts(WITH_IT, AFTER, AFTER)}, plan=alone)
     order, tide, confession = plan["scenes"]
-    assert plan["arrival"]["scene"] == 2 and order == alone["scenes"][0] and not asked["faults"]
+    assert plan["arrival"]["scene"] == 2 and not asked["faults"]
+    assert order == {**alone["scenes"][0], "tells": "知府因水痕才撤典"}, "大潮午时初刻到 is not told in the scene that ends before it"
     assert tide["outcome"] == "潮头午时初刻到，只冲走祭器" and tide["choice"].startswith("孟川不去看韩敬斋") and tide["by"] == "孟川看铜漏的浮箭正指午时初刻"
     assert (confession["when"], confession["cost"], confession["choice"], confession["starts"]) == ("潮头退后", "罪名落实", FLOOD["choice"], "孟川")
     assert confession["outcome"] == "知府见与所报相合，没应声，只叫两名差役站到他两边" and confession["by"] == "知府看见潮头与所报相合" and confession["tells"] == FLOOD["tells"]
+
+
+def test_old_days_and_what_is_in_his_way_are_not_in_the_air_with_the_flood():
+    """Chapter 27 had to tell of 八月十三 while it came, and the lead owned up to it before the flood and once more behind it."""
+    before = {**ORDER, "outcome": "知府喝令敲锣，不到一刻退尽", "cost": "孟川当众认私潮；监工记下逃差", "tells": "读者明白大潮午时初刻到与所报合；官历写着未时"}
+    comes = {
+        **FLOOD, "want": "孟川要确认潮头按午时初刻到，并当众把私潮认在自己身上，不拿功劳求免", "obstacle": "知府没应声，差役围在祭台边",
+        "choice": "孟川把左手按在湿沙上，当众认私潮，不求免", "tells": "塘上无人被卷；八月十三当众验牌没有办成，八月十四对上了签", "cost": "被两名差役看住",
+    }
+    sorts = _sorts(WITH_IT, AFTER, AFTER, WITH_IT, AFTER, WITH_IT, AFTER, WITH_IT, WITH_IT, WITH_IT, WITH_IT)
+    plan, [asked] = _settle({**COMES, "sorts": sorts}, plan={**PLAN, "scenes": normalize_scenes([before, comes])})
+    first, tide, confession = plan["scenes"]
+    assert "孟川要确认潮头按午时初刻到\n" in asked["user"] and "他要的：并当众把私潮认在自己身上，不拿功劳求免" in asked["user"], "two wishes, two lines"
+    assert first["cost"] == "监工记下逃差" and first["tells"] == "官历写着未时；八月十三当众验牌没有办成，八月十四对上了签"
+    assert (tide["want"], tide["obstacle"], tide["tells"]) == ("孟川要确认潮头按午时初刻到", "", "塘上无人被卷")
+    assert confession["want"] == "当众把私潮认在自己身上，不拿功劳求免" and confession["obstacle"] == comes["obstacle"] and confession["choice"] == comes["choice"]
 
 
 CLEARED = {
@@ -350,7 +367,7 @@ def test_a_second_try_that_is_worse_or_none_at_all_leaves_the_first():
 
 @pytest.mark.parametrize(("where", "place", "ground", "there"), [
     ("退到祭台台基上，铜漏摆在台基边；从那里看得见浮箭", "祭台台基上", "台基", True), ("祭台高处石阶，看得见塘脚", "祭台高处石阶", "石阶", True),
-    ("退到祭台左侧台基上", "祭台左侧台基上", "台基", False), ("被差役带着退到祭台后高坡，看得见石脚", "祭台后高坡", "高坡", False),
+    ("退到祭台左侧台基上", "祭台左侧台基上", "台基", True), ("退到祭台后石脚上，看得见坡道口", "祭台后石脚上", "石脚", True), ("被差役带着退到祭台后高坡，看得见石脚", "祭台后高坡", "高坡", False),
     ("退到祭台右后方的塘坡上", "祭台右后方的塘坡上", "塘坡", False), ("四条坡道口上，拦着不许逆行", "四条坡道口上", "坡道", True),
     ("退到四条坡道口以上的高坡", "四条坡道口以上的高坡", "高坡", False), ("随知府退到内高墩，看得见祭台前", "内高墩", "高墩", False), ("四条坡道外的塘上高处", "四条坡道外的塘上高处", "", False),
 ])

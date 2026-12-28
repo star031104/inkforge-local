@@ -20,6 +20,7 @@ from app.core.text import where_changed
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.comparisons import SENTENCES, with_sentences
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
+from app.planning.limits import keep_limits
 from app.planning.opening import author_block
 from app.planning.planned_days import day_doubts, exact_days, kept_day, planned_day, planned_event, undated
 from app.planning.prompts import DIRECTOR_VOLUMES_CHECK_PROMPT
@@ -289,7 +290,9 @@ async def agree_volumes(
     ) if part)
     changed: list[dict[str, str]] = []
     refused: dict[str, dict[str, str]] = {}
-    notes: list[str] = []
+    # What the author has fixed for good comes first: every line written anew for it is read along with the others.
+    for_good, notes = await keep_limits(project, settled, volume_rows(volumes), completion)
+    volumes = rewrite_volumes(volumes, for_good)
     spine, pairs = bible.get("main_plot"), character_name_bigrams(project)
     fresh_lines, due = [_said(text) for text in fresh], _due(bible, places, total)
     for start in range(0, len(volumes), AT_ONCE):

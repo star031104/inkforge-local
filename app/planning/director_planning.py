@@ -95,6 +95,7 @@ from app.planning.volume_agree import agree_volumes
 from app.planning.volume_checks import (
     CONTRACT_TEXTS,
     DETAIL_LISTS,
+    hold_notes,
     record_notes,
     revise_step,
     unanswered_notes,
@@ -402,7 +403,7 @@ def create_director_planning_service(
 
         result, notes = await revise_step(
             structured_completion, project.get("settings", {}), messages, result, "contract",
-            lambda contract: scope.notes(contract_texts(contract)) + owed_notes(
+            lambda contract: scope.notes(contract_texts(contract)) + hold_notes(contract_texts(contract)) + owed_notes(
                 project, bible, index, len(specs), [contract.get(key, "") for key in ("goal", "conflict", "ending_state")], where="goal、conflict、ending_state",
             ),
             validate=validate_with_mandate, max_tokens=1700, token_ceiling=2300,
@@ -547,7 +548,7 @@ def create_director_planning_service(
             sentences = re.split(r"[。；！？\n]", str(core.get("synopsis", "")))
             early = told_too_early(core.get("synopsis", ""), fixed[-1].get("date"), later, scope.names) if later else []
             owed = owed_notes(project, bible, index, len(specs), [core.get("synopsis", "")], where="synopsis ")
-            return scope.notes([core.get("synopsis", "")]) + record_notes(sentences, "synopsis ") + owed + ([
+            return scope.notes([core.get("synopsis", "")]) + record_notes(sentences, "synopsis ") + hold_notes([core.get("synopsis", "")]) + owed + ([
                 f"这些是{fixed[-1].get('date', '高潮')}以后才发生的事，写到了那一天前面：{'；'.join(f'“{text[:50]}”' for text in early)}。"
                 "前面只写到还没有结果的那一步"
             ] if early else [])
@@ -670,6 +671,7 @@ def create_director_planning_service(
             points = details.get("turning_points", [])
             return [
                 *scope.notes(detail_texts(details)), *record_notes(points, "turning_points "),
+                *hold_notes([*detail_texts(details), *(details.get("character_arcs") or [])]),
                 *undated_notes(points, contracts[index].get("time_span")),
                 *(f"{doubt}。是同一件事，就照主线的日子写" for doubt in day_doubts((
                     (f"{key} 第{place}条", str(text)) for key in ("turning_points", "must_keep") for place, text in enumerate(details.get(key) or [], start=1)

@@ -20,7 +20,17 @@ MAX_UNITS = 240
 MAX_PEOPLE = 16
 MAX_RULES = 14
 MAX_MYSTERIES = 8
-_NEVER_TOLD = re.compile(r"没有?[跟对向和][^，。；]{0,6}[说提讲]|谁[也都]没[告说提讲]|没有?告诉|从[没未]有?[跟对向和]?[^，。；]{0,6}[说提讲]")
+_NEVER_TOLD = re.compile(
+    r"没有?[跟对向和][^，。；]{0,6}[说提讲]|谁[也都]没[告说提讲]|没有?告诉|从[没未]有?[跟对向和]?[^，。；]{0,6}[说提讲]"
+    r"|只有[他她](?:自己)?(?:一个人)?(?:知道|晓得|清楚|明白)"
+)
+MAX_LIMITS = 6
+# 再也说不出话, 治不好, 回不去: nobody has to be asked whether the author means it for good.
+_NEVER_AGAIN = re.compile(r"再也[^，。；！？]{0,6}(?:不能|不了|不出|不到|不见|不着|不动|不起|无法|没法)|[治医]不好|好不了|回不去")
+# The clause that says what somebody has lost, out of a sentence that also gives his age and his office.
+_LACKS = re.compile(r"[不无](?:能|会|见|出|了|到|动|起|清|得|住|着|法|好|去)|没法|没有办法|再也|瞎|盲|聋|哑|瘸|跛|断|残|废|缺|坏")
+# 不许进宫 is a rule, people in the book may break it at a price; 背上的伤还没有结痂 will heal, and so will 至少两个月握不了笔.
+_NOT_FOR_GOOD = re.compile(r"不许|不准|不得|禁止|按律|犯法|有罪|还没|尚未|刚|暂时|眼下|至少|个月|[日天]前")
 MAX_DATES = 12
 _OPENS = re.compile(r"[^，。；、]{0,4}(?:开始|开篇|开场|起笔)")
 _THE_BOOK = re.compile(r"故事|全书|本书|小说|剧情|正文|开篇|开场|第一章|写到")
@@ -144,6 +154,43 @@ def _strings(value: Any, limit: int, size: int) -> list[str]:
     return list(dict.fromkeys(text for item in items if (text := _text(item, size))))[:limit]
 
 
+def _limits(raw: Any, units: list[dict[str, Any]], people: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``{who, cannot, ids}`` of what the author has fixed for good about somebody: 他再也说不出话.
+
+    The model names the sentence and in a few words what will never be again; where the sentence itself says 再也 it need not be
+    asked.  Whoever is meant has to be one of the people, and a rule of the land is no such thing.
+    """
+    by_id, limits = {item["id"]: item for item in units}, []
+
+    def best(numbers: list[int]) -> int:
+        """The one sentence that says it: 知道他哑了的只有四个人 will not be so on the last page."""
+        said = [number for number in numbers if _NEVER_AGAIN.search(by_id[number]["text"]) or not _NOT_FOR_GOOD.search(by_id[number]["text"])]
+        return max(said, key=lambda number: (bool(_NEVER_AGAIN.search(by_id[number]["text"])), bool(_LACKS.search(by_id[number]["text"]))), default=0)
+
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        name, cannot = _text(item.get("who"), 16), _text(item.get("cannot"), 14).strip("。，“”")
+        who = next((person["name"] for person in people if name and name in (person["name"], *person["aliases"])), "")
+        number = best(_ids(item.get("ids"), set(by_id)))
+        if who and number and not any(number in other["ids"] and who == other["who"] for other in limits):
+            limits.append({"who": who, "cannot": "" if len(cannot) < 2 or re.search(r"[不没无]|再也", cannot) else cannot, "ids": [number]})
+    named = {number for item in limits for number in item["ids"]}
+    for unit in units:
+        if unit["id"] in named or not _NEVER_AGAIN.search(unit["text"]):
+            continue
+        if who := next((person["name"] for person in people if unit["id"] in (*person["ids"], *person["hidden_ids"])), ""):
+            limits.append({"who": who, "cannot": "", "ids": [unit["id"]]})
+    return limits[:MAX_LIMITS]
+
+
+def limit_words(facts: dict[str, Any], limit: dict[str, Any]) -> str:
+    """The author's clauses that say it: 他再也说不出话 out of 半年前一场高热以后，他再也说不出话."""
+    text = "".join(fact_lines(facts, limit["ids"]))
+    clauses = [clause.strip("，。；！？ ") for clause in _CLAUSE.findall(text) if _LACKS.search(clause)]
+    return "，".join(clauses) or text.rstrip("。")
+
+
 def validate_author_facts(units: list[dict[str, Any]]):
     """Validator for the sorting step: usable lists with real sentence numbers."""
     known = {item["id"] for item in units}
@@ -154,7 +201,7 @@ def validate_author_facts(units: list[dict[str, Any]]):
             raise ValueError("people 和 rules 必须是数组")
         used = {
             number
-            for group in ("people", "rules", "mysteries", "dates")
+            for group in ("people", "rules", "limits", "mysteries", "dates")
             for item in (result.get(group) or [])
             if isinstance(item, dict)
             for key in ("ids", "hidden_ids")
@@ -269,7 +316,7 @@ def normalize_author_facts(raw: Any, units: list[dict[str, Any]]) -> dict[str, A
         dates.insert(0, opening)
 
     return {
-        "units": units, "people": people, "rules": rules[:MAX_RULES],
+        "units": units, "people": people, "rules": rules[:MAX_RULES], "limits": _limits(raw.get("limits"), units, people),
         "mysteries": mysteries[:MAX_MYSTERIES], "dates": dates[:MAX_DATES],
     }
 

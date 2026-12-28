@@ -14,6 +14,7 @@ The bible copies it and only decides in which chapter it comes out.
 """
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Awaitable, Callable
@@ -22,6 +23,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
 from app.planning.answers import ANSWERS_SCHEMA, by_number, check_answers, fates_of, names_by_card, telltales
+from app.planning.limits import about, lifted, limits_text, told
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_AFFAIR_PROMPT
 from app.planning.sides import cast_lines, cleared_lines, cleared_people
@@ -49,6 +51,21 @@ def questions(project: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(title for title in found if title))[:MOST_ANSWERS]
 
 
+def _asked(project: dict[str, Any], number: int, question: str) -> str:
+    """A question with what it may not be answered by: 皇帝如何亲口念祭文 already takes it that he can."""
+    limits = "；".join(str(limit) for limit in about(project, question))
+    return f"{number}. {question}" + (f"（作者写死的：{limits}。这一条到那一天还在，答案绕着它走）" if limits else "")
+
+
+def _rows(result: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """Everything the explanation says, line by line."""
+    answers = [
+        (f"answer{number}.{key}", key, str(row.get(key, "") or "").strip()) for number, row in sorted(by_number(result).items()) for key in ("truth", "reveal")
+    ]
+    rows = [("past", "past", str(result.get("past", "") or "")), *answers, ("choice", "choice", str(result.get("choice", "") or ""))]
+    return [*rows, *((f"sign{number}", "signs", line) for number, line in enumerate(_lines(result.get("signs"), 8, 80), start=1))]
+
+
 def _lines(value: Any, most: int, size: int) -> list[str]:
     return [text[:size] for item in value if (text := str(item or "").strip())][:most] if isinstance(value, list) else []
 
@@ -68,7 +85,9 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
         cleared = {}
         notes.append(f"没有分清人物各站在哪一边：{str(exc)[:120]}")
     seed = str(project.get("production_spec", "") or project.get("premise", "") or "")
-    signs = "\n".join(f"- “{sign}”" for sign in telltales(seed))
+    signs, limits = "\n".join(f"- “{sign}”" for sign in telltales(seed)), limits_text(project)
+    # The first step has read nothing but the author, and where he leaves no name it writes none: the way the book ends is his.
+    ending = str(project.get("narrative", {}).get("ending_direction", "") or "").strip()[:400] if limits else ""
     check = check_answers(project, asked, cleared)
 
     def validate(result: dict[str, Any]) -> None:
@@ -77,25 +96,48 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
             raise ValueError("past 要把旧事按先后写清楚，150-300字")
         check(result)
 
-    try:
+    async def ask(messages: list[dict[str, str]]) -> dict[str, Any]:
         result, _warnings = await completion(
-            project.get("settings", {}),
-            [
-                {"role": "system", "content": DIRECTOR_AFFAIR_PROMPT},
-                {"role": "user", "content": "\n\n".join(part for part in (
-                    author_block(project, seed, 12000, 4000),
-                    f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
-                    f"【人物表】\n{cast_lines(project)}",
-                    f"【作者写明清白的人】\n{cleared_lines(cleared)}" if cleared else "",
-                    f"【作者给的认人的记号】\n{signs}" if signs else "",
-                    "【作者留下的谜团】\n" + "\n".join(f"{number}. {item['question']}" for number, item in enumerate(asked, start=1)),
-                ) if part)},
-            ],
+            project.get("settings", {}), messages,
             temperature=0.5, max_tokens=1400 + 440 * len(asked), timeout_seconds=300, workload="planning",
             schema=AFFAIR_SCHEMA, validate=validate, think=PLAN,
         )
+        return result
+
+    messages = [
+        {"role": "system", "content": DIRECTOR_AFFAIR_PROMPT},
+        {"role": "user", "content": "\n\n".join(part for part in (
+            author_block(project, seed, 12000, 4000),
+            f"【作者规则】\n{project['book_rules']}" if project.get("book_rules") else "",
+            f"【人物表】\n{cast_lines(project)}",
+            f"【作者写明清白的人】\n{cleared_lines(cleared)}" if cleared else "",
+            f"【作者给的认人的记号】\n{signs}" if signs else "",
+            f"【作者写死的，到全书最后一页都算数】\n{limits}" if limits else "",
+            f"【先写好的结局（大方向照它；它没有写到的人和缘故由你定，和作者原文不合的照原文）】\n{ending}" if ending else "",
+            "【作者留下的谜团】\n" + "\n".join(_asked(project, number, item["question"]) for number, item in enumerate(asked, start=1)),
+        ) if part)},
+    ]
+    try:
+        result = await ask(messages)
     except Exception as exc:  # noqa: BLE001 - the bible finds its own answers
         return {"cleared": cleared}, [*notes, f"没有先把谜底单独想一遍，由故事圣经一起定：{str(exc)[:160]}"]
+    if taken_back := await lifted(project, _rows(result), completion):
+        # He was given another medicine and could speak again: answers, signs and the choice at the end hang on that together.
+        try:
+            other = await ask([
+                *messages, {"role": "assistant", "content": json.dumps(result, ensure_ascii=False)},
+                {"role": "user", "content": "这一套里，作者写死的事被拿掉了：\n" + "\n".join(f"- {line}" for line in told(taken_back[:6]))
+                 + "\n那件事还在，他还是做不到；换一个样子把这一关过去，先到作者原文里找他还能怎么做。为老办法铺的东西，past、signs、choice、别的谜底里也一起去掉。"
+                 "别的照旧，整份重新写出来，格式不变。"},
+            ])
+            still = await lifted(project, _rows(other), completion)
+        except Exception:  # noqa: BLE001 - the first explanation stands, and the note says what is wrong with it
+            other, still = result, taken_back
+        if len(still) < len(taken_back):
+            result = other
+            notes.append(f"第一回想的谜底把作者写死的“{taken_back[0].limit}”拿掉了（“{taken_back[0].quote[:40]}”），已经换了一套")
+        if still:
+            notes.append(f"请留意：谜底里“{still[0].quote[:60]}”和作者写死的“{still[0].limit}”打架")
     rows = by_number(result)
     # Two answers about one man each say what becomes of him; the fuller sentence stays.
     ends: dict[str, str] = {}

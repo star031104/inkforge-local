@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,6 +37,7 @@ from app.planning.author_facts import (
     validate_author_facts,
     worth_sorting,
 )
+from app.planning.limits import limit_rules
 from app.planning.prompts import (
     DIRECTOR_AUTHOR_FACTS_PROMPT,
     DIRECTOR_CAST_PROMPT,
@@ -76,6 +77,7 @@ AUTHOR_FACTS_SCHEMA = object_schema({
     "rules": {"type": "array", "items": object_schema(
         {"title": _TEXT, "category": _TEXT, "keys": _WORDS, "ids": _NUMBERS}, ["title", "ids"],
     )},
+    "limits": {"type": "array", "items": object_schema({"who": _TEXT, "cannot": _TEXT, "ids": _NUMBERS})},
     "mysteries": {"type": "array", "items": object_schema({"question": _TEXT, "ids": _NUMBERS})},
     "dates": {"type": "array", "items": object_schema({"date": _TEXT, "event": _TEXT, "ids": _NUMBERS})},
 })
@@ -177,12 +179,12 @@ def merge_world_entries(
     return merged
 
 
-def merge_book_rules(preferences: Any, model_rules: Any, limit: int = 2400) -> str:
-    """The author's requirements word for word, then model rules that add one."""
+def merge_book_rules(preferences: Any, model_rules: Any, limit: int = 2400, *, for_good: Iterable[str] = ()) -> str:
+    """The author's requirements word for word, then what he has fixed ``for_good``, then model rules that add one."""
     author = [
         re.sub(r"^\s*(?:[-*•·]|\d{1,3}[.、)）]|[（(]\d{1,3}[）)])\s*", "", line).strip()
         for line in str(preferences or "").splitlines()
-    ]
+    ] + list(for_good)
     rules: list[str] = []
     size = 0
     for line in author:
@@ -218,7 +220,7 @@ def with_author_words(option: dict[str, Any], facts: dict[str, Any], config: dic
         **option,
         "characters": cards[:MAX_CAST],
         "world_entries": merge_world_entries(rule_entries(facts), option.get("world_entries", []), known),
-        "book_rules": merge_book_rules(config.get("preferences", ""), option.get("book_rules", [])).splitlines(),
+        "book_rules": merge_book_rules(config.get("preferences", ""), option.get("book_rules", []), for_good=limit_rules(facts)).splitlines(),
         "production_spec": known,
         "fixed_dates": fixed_dates(facts),
         "plot_threads": mystery_threads(facts, lambda: str(uuid.uuid4())),

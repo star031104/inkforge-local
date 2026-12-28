@@ -14,6 +14,8 @@ from app.planning.validation import _chinese_bigrams
 MAX_WANTED = 4
 # How much of an author's clause a line must repeat to stand for it.
 COVERED = 0.5
+# A shorter sentence may well come twice.
+SAID_AGAIN = 6
 SENTENCES = re.compile(r"[^。！？；\n]+[。！？；]?")
 ENDS = "。！？；"
 _CLAUSE = re.compile(r"[^，。！？；：\n]+")
@@ -44,7 +46,26 @@ def with_sentences(text: Any, wanted: dict[int, str]) -> str:
             return found[0]
         return sentence if sentence[-1:] in ENDS or end not in ENDS else sentence + end
 
-    return SENTENCES.sub(one, str(text or ""))
+    return said_once(SENTENCES.sub(one, str(text or ""))) if wanted else str(text or "")
+
+
+def said_once(text: str) -> str:
+    """The text without a sentence that only says again what the one beside it says.
+
+    Two readings, one after the other, put 话到“那碗药”便停住，未说全 behind the same line: the first addition had become a line of
+    its own, and the second reader was shown the line before it.
+    """
+    kept: list[str] = []
+    for sentence in SENTENCES.findall(text):
+        core, before = sentence.strip().rstrip(ENDS), kept[-1].strip().rstrip(ENDS) if kept else ""
+        if len(core) >= SAID_AGAIN and core in before:
+            # The end of the later one stands: …；缘由本卷不揭。
+            kept[-1] = kept[-1].rstrip().rstrip(ENDS) + sentence.strip()[len(core):]
+            continue
+        if len(before) >= SAID_AGAIN and before in core:
+            kept.pop()
+        kept.append(sentence)
+    return "".join(kept) if len(kept) < len(SENTENCES.findall(text)) else text
 
 
 def same_way(direction: str) -> tuple[str, ...]:

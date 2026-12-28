@@ -22,6 +22,7 @@ from app.planning.answers import settle_answers, unnamed_people
 from app.planning.comparisons import SENTENCES, closing_words, stands_for, wanted_lines, with_sentences
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.danger import with_danger
+from app.planning.limits import keep_limits
 from app.planning.opening import author_block
 from app.planning.planned_days import kept_day, planned_day
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
@@ -259,6 +260,12 @@ async def agree_with_author(
     return bible, notes
 
 
+async def hold_to_limits(project: dict[str, Any], bible: dict[str, Any], completion: Completion) -> tuple[dict[str, Any], list[str]]:
+    """``(bible, notes)`` with the lines written anew in which somebody can do again what the author says he never will."""
+    changes, notes = await keep_limits(project, _author(project), project_rows(project, bible) + bible_rows(bible), completion)
+    return rewrite_bible(bible, changes, project), notes
+
+
 async def settle_bible(
     project: dict[str, Any], bible: dict[str, Any], completion: Completion, affair: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], list[str]]:
@@ -271,7 +278,7 @@ async def settle_bible(
     planning = project.get("planning", {})
     project = {**project, "planning": {**planning, "master": {**(planning.get("master") or {}), "core_facts": []}}}
     bible, notes = await settle_answers(project, bible, completion, affair)
-    for step in (settle_core_facts, agree_with_author):
+    for step in (hold_to_limits, settle_core_facts, agree_with_author):
         bible, found = await step(project, bible, completion)
         notes = [*notes, *found]
     return bible, notes

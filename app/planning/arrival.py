@@ -57,8 +57,10 @@ LOST, SHAKEN, UNHURT = "没命或者重伤", "湿了脏了吓一跳", "没事"
 HOLDS, CANNOT_BE = "说得通", "说不通"
 # Whether what he keeps his eyes on is with him, or still where it comes over it.
 WITH_HIM, LEFT_THERE, NO_SUCH_THING = "在他跟前", "还留在它底下", "没有这样东西"
-# 退到祭台后高坡 is away from 祭台, 祭台台基上 and 祭台高处石阶 are not.
-_AWAY = re.compile(r"(?:的?(?:左|右|正|斜|东|西|南|北)?(?:后|侧|旁|外|对面|背)(?:方|面|头|边)?|以[上外]|上方|往上|之上)的?(?=[\u3400-\u9fff]{2})")
+# 退到祭台后高坡 is away from 祭台, 祭台台基上 and 祭台高处石阶 are not, and nor is 祭台后石脚: that is the foot of it.
+_AWAY = re.compile(
+    r"(?:的?(?:左|右|正|斜|东|西|南|北)?(?:后|侧|旁|外|对面|背)(?:方|面|头|边)?|以[上外]|上方|往上|之上)的?(?!(?:石|台|墙)?(?:脚|基|阶|座|根|底))(?=[\u3400-\u9fff]{2})"
+)
 _GOT_THERE = re.compile(r"^(?:已经?|都|被[^，,]{0,8}[着]?|由[^，,]{0,8}[着]?|随[^，,]{0,4}|照[^，,]{0,4})*(?:退|撤|站|立|守|上|爬|带|躲)(?:在|到|上|回)*")
 _HERE = "上下里内外中边前后旁侧处头面口沿高低 "
 # 潮头冲走祭器后，他把左手按在湿沙上: what the deed itself says of when it is.
@@ -66,6 +68,10 @@ _ONCE_DONE = re.compile(r"([^，,；;。]{2,16}?)(?:以后|之后|过后|后)")
 # What a scene says of itself besides its results, and what the question calls it.
 SAYS = {"choice": "他做的", "want": "他要的", "obstacle": "拦着的", "cost": "代价", "by": "凭什么办成", "tells": "读者弄明白的"}
 _SENTENCE, _CLAUSE, _SEVERAL = re.compile(r"[；;。\n]"), re.compile(r"[，,]"), re.compile(r"[、，,；;和与及]")
+# 确认潮头按午时初刻到，并当众把私潮认在自己身上 are two things to want, one on each side of it.
+_ALSO, _AND = re.compile(r"[，,](?=(?:并且?|再|然后|接着|随后|最后|还要|又要)[^，,]{3})"), re.compile(r"^(?:并且?|再|然后|接着|随后|最后)")
+# So much of a clause in what he does afterwards is that deed told beforehand.
+TOLD_BEFOREHAND, SAME_WORDS = 0.5, 3
 # The measure of a plan's outcome, 只冲走祭器, taken for that of the thing; 那只铜炉 is one censer.
 _SMALL = re.compile(r"(?<![一二两三四五六七八九十几数每这那哪半])只[^有见听看剩能]|仅[^有见听看剩能]|不过(?!去|来)|没什么|并不|不[高大重急]|轻轻|微微")
 _WORN = re.compile(
@@ -147,7 +153,9 @@ def _in_common(line: str, words: set[str]) -> float:
 
 def _matters(scene: dict[str, str], results: list[str]) -> list[tuple[str, str]]:
     """What happens in a scene, one matter to a line: its results, what the lead does, and whatever else is said of it."""
-    more = [(key, part.strip()) for key in list(SAYS)[1:] for part in _SENTENCE.split(scene[key]) if part.strip()]
+    more = [
+        (key, part.strip()) for key in list(SAYS)[1:] for whole in _SENTENCE.split(scene[key]) for part in (_ALSO.split(whole) if key == "want" else [whole]) if part.strip()
+    ]
     return [*(("outcome", line) for line in results), ("choice", scene["choice"]), *more]
 
 
@@ -173,6 +181,39 @@ def _afterwards(kinds: dict[int, str], results: list[str], comes: int, deed: str
     if AFTER not in [kinds.get(place) for place in range(len(results))]:
         kinds.update({place: AFTER for place in range(comes + 1, len(results))})
     return kinds
+
+
+def _behind_it(kinds: dict[int, str], matters: list[tuple[str, str]], count: int, date: str) -> dict[int, str]:
+    """The kinds, with what is told of an earlier day before the coming, and what stands in his way where he does something.
+
+    With the flood in the air a chapter had to tell what had become of 八月十三 and 八月十四; and 差役围在祭台边 was in the way of a man on the slope,
+    who only has to speak up when the water has gone.
+    """
+    days, deed = parse_story_dates(date), kinds.get(count)
+    kinds = {**kinds}
+    for at, (key, text) in enumerate(matters[count + 1:], start=count + 1):
+        told = parse_story_dates(text) if key != "obstacle" else []
+        if days and told and all((gap := gap_days(day, days[0])) is not None and gap > 0 for day in told):
+            kinds[at] = BEFORE
+        elif key == "obstacle" and deed and deed != WITH_IT and kinds.get(at) == WITH_IT:
+            kinds[at] = deed
+    return kinds
+
+
+def _not_yet(scene: dict[str, str], deed: str, hours: list[str]) -> dict[str, str]:
+    """A scene before the coming without what is told only then, and what the lead does when it has passed: 当众认私潮 was the price
+    of the one and the deed of the other, and 大潮午时初刻到，与所报相合 stood in a scene that ends before it.
+    """
+    words = _chinese_bigrams("，".join(part for part in _CLAUSE.split(deed) if not _ONCE_DONE.search(part)))
+    come = [re.compile(rf"^[^报说推算写该会要]*{hour}(?:就|便|已经|果然|真)?[到来]") for hour in hours]
+
+    def early(part: str) -> bool:
+        return any(sign.search(part) for sign in come) or (
+            len(_chinese_bigrams(part) & words) >= SAME_WORDS and _in_common(part, words) >= TOLD_BEFOREHAND
+        )
+
+    kept = {key: "；".join(part.strip() for part in _SENTENCE.split(scene[key]) if part.strip() and not early(part)) for key in ("cost", "tells")}
+    return {**scene, **{key: text for key, text in kept.items() if text or key == "tells"}}
 
 
 def _moment(text: str, instead: str) -> str:
@@ -212,27 +253,37 @@ def _apart(scenes: list[dict[str, str]], place: int, matters: list[tuple[str, st
     when = _moment(row["when"], scene["when"])
     hours = [time.text for time, _start, _end in clock_times(when) if time.exact]
     says: dict[str, dict[str, list[str]]] = {kind: {key: [] for key in list(SAYS)[1:]} for kind in KINDS}
+    follows = place > 0 and _same_day(scenes[place - 1]["when"], scene["when"])
+    told: dict[str, list[str]] = {"by": [], "cost": [], "tells": []}
     for at, (key, text) in enumerate(matters[count + 1:], start=count + 1):
         kind = WITH_IT if key == "by" and any(hour in text for hour in hours) else kinds.get(at, rest)
-        says[kind if results[kind] else WITH_IT][key].append(text)
+        if kind == BEFORE and not results[BEFORE] and follows and key in told:
+            told[key].append(text)
+        else:
+            says[kind if results[kind] else deed if key == "obstacle" else WITH_IT][key].append(text)
     parts = {
         kind: {**scene, "choice": scene["choice"] if kind == deed else "；".join(results[kind]), "outcome": "；".join(results[kind])} | {key: "；".join(lines) for key, lines in says[kind].items()}
         for kind in KINDS if results[kind]
     }
     parts[WITH_IT] |= {"when": when, "starts": row["who"], "size": ORDINARY} | ({} if deed == WITH_IT else {"choice": f"{row['who']}{row['does']}"})
+    earlier = scenes[:place]
+    if any(told.values()):
+        earlier[-1] = _and_more(earlier[-1], told)
     if AFTER in parts:
-        parts[AFTER] |= {"when": _moment(row["over"], f"{when}以后"), "starts": "" if results[BEFORE] else scene["starts"]}
+        wants = _AND.sub("", parts[AFTER]["want"])
+        parts[AFTER] |= {"when": _moment(row["over"], f"{when}以后"), "starts": "" if results[BEFORE] else scene["starts"], "want": wants}
     if BEFORE in parts:
         ends = _UNTIL.search(scene["when"])
         until = scene["when"][:ends.start()] if ends and ends.start() and ends["end"].strip() in when else scene["when"]
         for hour in hours:
             until = re.sub(f"{hour}(?:前后|左右|以后)?", f"{hour}以前", until)
         parts[BEFORE]["when"] = until
-        if deed != BEFORE and place and _same_day(scenes[place - 1]["when"], scene["when"]):
-            ended = _and_more(scenes[place - 1], {"outcome": results[BEFORE], **{key: says[BEFORE][key] for key in ("by", "tells")}})
+        if deed != BEFORE and follows:
+            earlier[-1] = _and_more(earlier[-1], {"outcome": results[BEFORE], **{key: says[BEFORE][key] for key in ("by", "tells")}})
             del parts[BEFORE]
-            return [*scenes[:place - 1], ended, *parts.values(), *scenes[place + 1:]], place + 1
-    return [*scenes[:place], *parts.values(), *scenes[place + 1:]], place + 1 + list(parts).index(WITH_IT)
+    done = scene["choice"] if deed == AFTER else ""
+    earlier = [_not_yet(item, done, hours) if _same_day(item["when"], scene["when"]) else item for item in earlier]
+    return [*earlier, *parts.values(), *scenes[place + 1:]], len(earlier) + 1 + list(parts).index(WITH_IT)
 
 
 def _places(given: Any, names: dict[str, str], known: str) -> list[dict[str, str]]:
@@ -442,7 +493,7 @@ async def settle_arrival(project: dict[str, Any], index: int, plan: dict[str, An
         if given.get("kind") != BY_ITSELF:
             held.clear()
             return
-        kinds = _afterwards(_sorted(given.get("sorts"), len(matters)), results, comes, scene["choice"])
+        kinds = _behind_it(_afterwards(_sorted(given.get("sorts"), len(matters)), results, comes, scene["choice"]), matters, len(results), day["date"])
         row = {key: _line(given.get(key)) for key in ("when", "over", "reaches", "does", *STEPS)}
         row["does"] = re.sub(r"^[他她][，,]?", "", row["does"].removeprefix(pov))
         row["stands"] = _places(given.get("stands"), names, user)
