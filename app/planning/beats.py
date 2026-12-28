@@ -56,6 +56,7 @@ from app.planning.reveals import (
     with_reveals,
 )
 from app.planning.route_validation import volume_beat
+from app.planning.rule_breaks import rule_questions
 from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_lines, one_day_each, plan_finale
 from app.planning.turn_figures import follow_figures
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
@@ -655,7 +656,8 @@ async def plan_volume_beats(
     sheet, reading = sheet_reading(project, volume, done, duties, frozenset(settled))
     laid = [dict(item) for item in done]
     done, notes = await read_through(sheet, done, reading, completion)
-    done, answered = await question_chapters(sheet, done, reading, completion)
+    broken = await rule_questions(sheet, done, completion, reading.kept)
+    done, answered = await question_chapters(sheet, done, reading, completion, broken)
     done, cut = await cut_back(sheet, done, reading, completion)
     followed = follow_figures(project, volume, laid, done, duties)
     return closed_sheet(project, volume, done, duties), [*warnings, *notes, *answered, *cut, *followed]

@@ -31,6 +31,10 @@ day by day.  The calendar was one quarter late in May and eleven in August; the
 lead measured all summer, and in no line of thirty did he or anybody else see
 the distance grow.  To the reader, one quarter in the fourth chapter and five
 in the tenth are a slip of the author's.
+
+The eighth looks back from the day everything runs towards.  An emperor who cannot speak has to read a prayer himself, and when
+the princes will not have it read by another the chancellor turns up a clause in a book of rites.  No chapter had mentioned the
+book: what saves everybody in the last moment and was never heard of before has been put there by the author.
 """
 from __future__ import annotations
 
@@ -66,6 +70,14 @@ _GROWS = re.compile(
     r"一[天日]比一[天日]|(?<![天色])越来越|越[^，。；来]{1,6}越|日[渐益]|(?:逐日|天天|日日|每[天日])[^，。；]{0,3}?[多添加又]|[拉变加扩][大宽]"
 )
 _APART = re.compile(r"(?<!误)差(?![役事人遣官使])|早(?![晚上起饭间])|(?<![早夜今昨当每])晚(?![上饭间])")
+# 翻出《大朔礼典》, 取出先帝手谕: something written that is brought out and settles it.
+_BROUGHT_OUT = re.compile(
+    r"(?:翻|搬|找|拿|取|查|亮|请|捧|掏)出(?:了|来)?(?:一[份张条卷封道本页])?"
+    r"(?P<what>《[^《》]{2,24}》|[^，。；：“”《》]{1,14}?(?:条文|条例|旧例|旧礼|先例|手谕|遗诏|密诏|供词|口供|契书|律条|[律诏旨令契约典]))"
+)
+_TITLE = re.compile(r"[《》·•]+")
+# So much of what it is called stands in one line before: the reader has met it.
+MET = 0.6
 QUOTE, TORN, FORETOLD = 40, 110, 2
 # One quarter and two are nothing anybody would stumble over.
 CLEARLY = 2
@@ -283,6 +295,38 @@ def remnant(items: list[dict[str, Any]], before: list[str], after: list[str]) ->
     )
 
 
+def _met(what: str, lines: list[str]) -> bool:
+    """Whether one of the lines mentions it, by its whole name or by a part of its title."""
+    names = [part for part in _TITLE.split(what) if len(part) >= 2]
+    return any(
+        name in line or _shared(name, line) >= MET * (len(name) - 1) for name in names for line in lines
+    )
+
+
+def out_of_nowhere(items: list[dict[str, Any]], peak: int, before: list[str], author: str = "") -> Question | None:
+    """Something written that is brought out on the great day or behind it, and stands in no line in front of it.
+
+    ``before`` tells the chapters of the volumes ahead, ``author`` is his own text: what he has written there is known.
+    """
+    for row in items if peak else []:
+        if int(row["number"]) < peak:
+            continue
+        event = str(row.get("event", "") or "")
+        ahead = [*before, *(f"{_told(item)}。{item.get('scene', '')}" for item in items if int(item["number"]) < int(row["number"]))]
+        for match in _BROUGHT_OUT.finditer(event):
+            what = match["what"].strip()
+            if _met(what, [author, *ahead, event[:match.start()]]):
+                continue
+            return _about(
+                row, "nowhere",
+                f"第{row['number']}章翻出“{what}”，局面就此定了，前面却没有一章提过它。谁早就知道有这样东西，为什么一直没有说？"
+                "读者在前面哪一章先见过它，当时只当它是一样寻常东西？",
+                "到了要紧关头头一回冒出来的凭据，读者觉得是塞进来救场的。在前面现成的一章里添半句：谁手里翻着它，谁提了半句又停住，谁避开不答；不另开一场戏。"
+                "前面已经写到、只是换了叫法的，把叫法改成一样，settled 照抄那半句", here=False,
+            )
+    return None
+
+
 def _told(row: dict[str, Any]) -> str:
     return "。".join(str(row.get(key, "") or "") for key in ("event", "gain", "reader_learns"))
 
@@ -361,12 +405,14 @@ def own_questions(
 
     def asks(items: list[dict[str, Any]]) -> list[Question]:
         before, behind = around(items) if items else ([], [])
+        peak = finale.climax if finale else next((int(item["number"]) for item in items if item.get("climax")), 0)
         found = [
             taken_for(items, crossing(project)),
             awaited(items, finale) if finale else None, exposed(items, duties, people),
             left_out(items, last, lead, people) if last else None, aftermath(items, duties, people, reasons, last) if last else None,
             *foretold(items, day), remnant(items, [str(row.get("event", "") or "") for row in before], behind),
             growing(items, table, day, before),
+            out_of_nowhere(items, peak, [f"{_told(row)}。{row.get('scene', '')}" for row in before], str(project.get("production_spec", "") or "")),
         ]
         return [question for question in found if question]
 

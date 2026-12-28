@@ -11,7 +11,8 @@ listener as well: he plays each chapter through and asks what became of it,
 and a second call, in the author's place, writes the answer into the chapter
 where it happens.  Before he asks, he lists what was done on somebody's word
 and how each of these ended (``outcomes``); what has no end is asked by the
-program, along with what it asks of every volume (``own_questions``).
+program, along with what it asks of every volume (``own_questions``) and what
+a volume does against the rules of the book (``rule_breaks``).
 
 An answer that is lost on its way into the plan is worse than none, because
 the listener has been told that it was given.  So whatever could not be
@@ -21,7 +22,7 @@ the listener has gone.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from app.llm.json_schemas import object_schema
@@ -43,6 +44,7 @@ from app.planning.plan_questions import (
 )
 from app.planning.prompts import DIRECTOR_CHAPTER_ANSWERS_PROMPT, DIRECTOR_CHAPTER_QUESTIONS_PROMPT
 from app.planning.read_through import Reading, correct_lines, listed_rows, reading_context, with_line
+from app.planning.rule_breaks import MOST_BREAKS
 from app.story.core_facts import authors_words
 from app.story.evidence import verify_quote
 
@@ -52,7 +54,7 @@ QUESTIONS, ROUNDS = 8, 2
 # What could not be written in is asked for again, in the end without the listener.
 UNANSWERED = 6
 # Questions of the program on top of his.
-MORE = 7 + FORETOLD
+MORE = 8 + FORETOLD + MOST_BREAKS
 # How much of a question and its answer goes on to whoever cuts the lines back.
 ASKED, ANSWERED = 80, 100
 _QUESTION, _ANSWER = QUESTIONS_SCHEMA["properties"]["questions"]["items"], ANSWERS_SCHEMA["properties"]["answers"]["items"]
@@ -130,9 +132,12 @@ def _open_still(question: dict[str, str], answer: dict[str, Any], rows: list[Row
 
 
 async def question_chapters(
-    project: dict[str, Any], items: list[dict[str, Any]], reading: Reading, completion: Completion
+    project: dict[str, Any], items: list[dict[str, Any]], reading: Reading, completion: Completion, first: Iterable[dict[str, str]] = (),
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """``(items, notes)`` with the answers to a listener's questions in the lines of their chapters.  Never stops planning."""
+    """``(items, notes)`` with the answers to a listener's questions in the lines of their chapters.  Never stops planning.
+
+    ``first`` is what the program has found out about these chapters before anybody listens, and asks once.
+    """
     settings = project.get("settings", {})
     if is_local_endpoint(settings):
         return items, []  # the whole volume next to the author's text does not fit a small context
@@ -146,7 +151,7 @@ async def question_chapters(
     for hearing in range(ROUNDS + 1):
         rows = [row for row in reading.rows(items) if chapter_of(row[0]) not in reading.kept]
         own = [
-            item for item in (reading.asks(items) if reading.asks else [])
+            item for item in [*first, *(reading.asks(items) if reading.asks else [])]
             if item["key"] not in put and chapter_of(item["code"]) not in reading.kept
         ]
         put |= {item["key"] for item in own}

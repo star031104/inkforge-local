@@ -148,7 +148,7 @@ def test_a_sheet_is_cut_back_after_everybody_has_been_answered(monkeypatch):
     ]}), []
 
     def step(name):
-        async def run(_project, items, _reading, _completion):
+        async def run(_project, items, _reading, _completion, _first=()):
             steps.append(name)
             return items, [name]
         return run

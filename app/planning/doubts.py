@@ -16,7 +16,7 @@ from app.planning.custody import out_of_custody
 from app.planning.reveals import HALF_SEEN, known_words, seen_too_soon
 from app.planning.same_matter import told_twice
 from app.planning.validation import _chinese_bigrams
-from app.story.calendar import find_dates
+from app.story.calendar import find_dates, gap_days, parse_story_dates
 from app.story.cast import names_of
 from app.story.clock import clock_problems
 from app.story.day_count import day_slips
@@ -51,6 +51,8 @@ _HAPPENS = (".event", ".goal", ".conflict", ".turning_point", ".ending_hook")
 # 同日到赌坊领账页，又到旧闸帮抬民夫: a chapter has room for two such places at most.
 _ON_TO, PLACES = re.compile(r"(?:同日|同一天|当天|当日|又|再|接着|随后|然后|转身)(?:又|再)?(?:赶|跑|绕)?(?:到|去|回到|回)(?!来)[^，。；！？\n]{1,14}"), 2
 _HAN = re.compile(r"[\u3400-\u9fff]+")
+# 吩咐明日辰时带着这箱档去对档: what somebody is told at the end of a chapter to do on the next day.
+_TOMORROW = re.compile(r"(?:明[日天早晨晚](?!白|确)|次日|翌日|第二[天日]|隔[天日])(?:[子丑寅卯辰巳午未申酉戌亥]时|一早|清早|早上|上午|午后|下午|夜里|晚上)?")
 
 
 def beat_rows(beats: list[dict[str, Any]], turns: dict[str, str]) -> list[Row]:
@@ -238,6 +240,22 @@ def told_early(rows: Iterable[Row], secrets: Iterable[dict[str, Any]], project: 
     ]
 
 
+def _put_off(rows: Iterable[Row], dates: dict[int, str]) -> list[str]:
+    """A chapter that closes on 明日辰时, with the next one still on the same day."""
+    doubts = []
+    for code, _label, text in rows:
+        number = chapter_of(code)
+        if not code.endswith(".ending_hook") or not (said := _TOMORROW.search(text)):
+            continue
+        today, then = (next((day for day in reversed(parse_story_dates(dates.get(at, ""))) if day.exact), None) for at in (number, number + 1))
+        if today and then and gap_days(today, then) == 0:
+            doubts.append(
+                f"[{code}] 说的是“{said[0]}”，第{number + 1}章写的还是{dates[number + 1]}，和这一章同一天：“{said[0]}”换成当天的时候，"
+                f"要是下一章里也写了时候，两处对得上"
+            )
+    return doubts
+
+
 def program_doubts(
     rows: list[Row], dates: dict[int, str], fixed: list[tuple[str, str]], names: set[str], project: dict[str, Any] | None = None,
     past: Iterable[tuple[int, str, str]] = (),
@@ -258,6 +276,7 @@ def program_doubts(
         f"第{number}章：{date}是{item['season']}，这时候没有“{item['said']}”：换成这个时令会有的麻烦，写到它的章名和别的行一起改"
         for number, date, text in dated for item in season_slips(project or {}, text, date)[:1]
     ]
+    doubts += _put_off(rows, dates)
     doubts += countdown_doubts(dated, fixed) + unanswered([*past, *dated], people, min(chapters, default=0))
     doubts += unearned(chapters) + out_of_custody(chapters, people)
     doubts += _crowded(rows)

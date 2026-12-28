@@ -192,8 +192,9 @@ def test_a_volume_is_heard_after_it_has_been_read(monkeypatch):
         steps.append("read")
         return items, ["通读过了"]
 
-    async def heard(_project, items, reading, _completion):
+    async def heard(_project, items, reading, _completion, first):
         steps.append(("heard", reading.what, reading.secrets, reading.faults(items)))
+        assert first == [], "no rule of this book is broken"
         items[2]["event"] += "，小潮早了两刻"
         return items, ["听过了"]
 

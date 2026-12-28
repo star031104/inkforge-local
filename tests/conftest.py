@@ -70,7 +70,7 @@ def _no_reading_beside_the_steps(monkeypatch):
     async def no_questions(_project, bible, volumes):
         return bible, volumes, []
 
-    async def no_listener(_project, items, _reading, _completion):
+    async def no_listener(_project, items, _reading, _completion, _first=()):
         return items, []
 
     monkeypatch.setattr(container, "director_scales", no_table)

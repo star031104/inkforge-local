@@ -1,0 +1,200 @@
+"""What the rules of the book say to the deeds a plan has people do.
+
+An author wrote 故意说错叫“矫诏”，斩.  In the seventh chapter of the plan the lead says before the whole court that she has passed
+on another word than the emperor's, three people "do not want to make a scene", and from there on the rule frightens nobody.
+He also wrote 知道他真的哑了的只有四个人.  In the fourteenth chapter an old servant tells it to all officials and princes, and two
+chapters later the plan says that still only four know.
+
+Nobody who read the plan had anything against either.  They hold its lines against each other and against days, figures and
+names; asked whether it breaks a rule of the author's, a small model says no.  So each rule that punishes something, and each
+that says who alone knows of something, is laid beside the chapters by itself, with one question about every chapter: has
+somebody done it here, and who saw it?  Whether that has consequences in the plan the program finds out, from the words quoted
+for them.  What is missing is put to the author's place like everything else the program asks (``own_questions``): it is his to
+say whether she is punished, why not, or that nobody was there.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from app.llm.json_schemas import object_schema
+from app.llm.providers import is_local_endpoint
+from app.llm.structured_output import CHECK
+from app.story.cast import card_names, person_meant
+from app.story.clauses import pairs
+from app.story.day_count import read_number
+from app.story.evidence import verify_quote
+
+Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
+Question = dict[str, str]
+
+# So many rules are looked at for one volume, and so many questions come of them.
+MOST_RULES, MOST_BREAKS = 6, 3
+QUOTE = 40
+NOBODY = "没有人"
+_PUNISHED = re.compile(
+    r"斩|[杀砍]头|处[死决斩]|死罪|掉脑袋|杖|板子|刺配|流放|充军|下狱|坐牢|收监|[问论治定]罪|有罪|按律|革[职去差]|除名|开除|逐出|赶出|抄家|连坐|受罚|罚|戴枷|没收|反噬|折寿"
+)
+_ALONE = re.compile(
+    r"只有[^，。；]{1,16}(?:知道|晓得|清楚|懂|认得|见过)|(?:知道|晓得|懂|见过)[^，。；]{0,14}只有|没有(?:第[二三四五]个|别的?|旁)人(?:知道|晓得|懂)|最多(?:只)?(?:能|让|有|告诉)?[^，。；]{1,8}知道"
+)
+_AT_MOST = re.compile(r"最多(?:只)?(?:能|让|有|告诉)?(?P<count>\d+|[一二两三四五六七八九十]+)个?人?")
+# 三天前刚挨过二十板子 tells what has been, and what has been nobody can break.
+_PAST = "历史"
+_LISTED = re.compile(r"\s*[、，,；;/／和与及]\s*")
+_TEXT = {"type": "string"}
+BREAK_SCHEMA = object_schema({"rows": {"type": "array", "items": object_schema(
+    {"n": {"type": "integer"}, "deed": _TEXT, "who": _TEXT, "seen": _TEXT, "price": _TEXT}, ["n", "deed", "who", "seen", "price"],
+)}})
+TOLD_SCHEMA = object_schema({"rows": {"type": "array", "items": object_schema(
+    {"n": {"type": "integer"}, "told": _TEXT, "who": _TEXT}, ["n", "told", "who"],
+)}})
+
+BREAK_SYSTEM = f"""小说的作者给书里的世界立了一条规矩。下面是一卷的逐章安排，一条是一章，还没有动笔。你没有参加写，只管一章一章对着这条规矩看：有没有人犯了它？
+- deed：这一章里有人做了规矩要罚的那件事，或者亲口认了做过，把写它的几个字从这一章里逐字照抄；没有就留空，后面几样也留空；
+- who：是谁做的，写名字；
+- seen：当场看见、听见的人里，管得着他的是谁，写名字；管得着的一个也不在、谁也不知道，写“{NOBODY}”；
+- price：他因此怎么样了，或者管得着的人为什么放过他。哪一章写了，就从那一章里逐字照抄几个字；哪一章都没有写，留空。
+只认写出来的字，不替它想理由。从前受过的罚、嘴上拿规矩吓人、照着规矩办的事，都不是犯规矩。每一章都要答一条。
+只输出 JSON：{{"rows":[{{"n":1,"deed":"","who":"","seen":"","price":""}}]}}"""
+
+TOLD_SYSTEM = """小说的作者写明了，有一件事只有谁知道。下面是一卷的逐章安排，一条是一章，还没有动笔。你没有参加写，只管一章一章看：这一章里，又有人知道了那件事吗？
+- told：当着他的面说出来、做出来，让他看见，或者有人告诉了他，把写它的几个字从这一章里逐字照抄；没有就留空，后面也留空；
+- who：又知道了的是谁，在场听得见、看得见的都算，写名字或者身份，用顿号隔开。
+只是起疑、只猜到一半、只听见一句听不出底细的话，都不算知道。作者写明本来就知道的人不用写。只认写出来的字。每一章都要答一条。
+只输出 JSON：{"rows":[{"n":1,"told":"","who":""}]}"""
+
+
+@dataclass(frozen=True)
+class Rule:
+    """A sentence of the author's; ``alone`` when it says who alone knows of something."""
+
+    text: str
+    alone: bool = False
+
+
+def rules_to_keep(project: dict[str, Any]) -> list[Rule]:
+    """What the author has written that somebody could break, in his words: who alone knows of it, and what is punished."""
+    entries = [item for item in project.get("world_entries") or [] if isinstance(item, dict) and item.get("enabled", True)]
+    own = [item for item in entries if item.get("source") == "author"] or [item for item in entries if item.get("canon") == "hard"]
+    given = [(str(item.get("content", "") or "").strip(), str(item.get("category", "") or "")) for item in own]
+    found: list[Rule] = []
+    for text, category in [*given, *((line.strip(), "") for line in str(project.get("book_rules", "") or "").splitlines())]:
+        alone = bool(_ALONE.search(text))
+        if not text or not alone and (category == _PAST or not _PUNISHED.search(text)):
+            continue
+        # Two sentences of the author's are two rules; among the rules of the book a model has put some of them once more.
+        if any(rule.text == text[:200] for rule in found) or (text, category) not in given and any(_alike(text, other) for other, _kind in given):
+            continue
+        found.append(Rule(text[:200], alone))
+    return found[:MOST_RULES]
+
+
+def _alike(one: str, other: str) -> bool:
+    """Whether two sentences say the same in nearly the same words."""
+    left, right = pairs(one), pairs(other)
+    return bool(left and right) and len(left & right) >= 0.5 * min(len(left), len(right))
+
+
+def _chapters(items: list[dict[str, Any]]) -> list[tuple[int, str]]:
+    """What each chapter of a sheet tells, in one piece."""
+    return [
+        (int(item["number"]), text) for item in items
+        if (text := "。".join(part for key in ("event", "gain", "reader_learns") if (part := str(item.get(key, "") or "").strip().rstrip("。"))))
+    ]
+
+
+async def _asked(
+    project: dict[str, Any], rule: Rule, chapters: list[tuple[int, str]], completion: Completion
+) -> list[tuple[int, dict[str, str]]]:
+    """``(chapter, answer)`` where the words quoted for the deed stand in the chapter; none when nobody answers."""
+    key, system, schema = ("told", TOLD_SYSTEM, TOLD_SCHEMA) if rule.alone else ("deed", BREAK_SYSTEM, BREAK_SCHEMA)
+    listed = "\n".join(f"{place}. （第{number}章）{text}" for place, (number, text) in enumerate(chapters, start=1))
+    whole, found = "\n".join(text for _number, text in chapters), []
+
+    def validate(result: dict[str, Any]) -> None:
+        given = {item.get("n"): item for item in result.get("rows") or [] if isinstance(item, dict)}
+        if missing := [str(place) for place in range(1, len(chapters) + 1) if place not in given]:
+            raise ValueError(f"第 {'、'.join(missing[:12])} 条没有答")
+        found.clear()
+        for place, (number, text) in enumerate(chapters, start=1):
+            answer = {name: str(given[place].get(name, "") or "").strip() for name in (key, "who", "seen", "price")}
+            quote = verify_quote(text, answer[key])
+            if len(answer[key]) >= 3 and quote["verified"]:
+                paid = answer["price"] if len(answer["price"]) >= 3 and verify_quote(whole, answer["price"])["verified"] else ""
+                found.append((number, {**answer, "quote": quote["quote"], "price": paid}))
+
+    try:
+        await completion(
+            project.get("settings", {}),
+            [{"role": "system", "content": system}, {"role": "user", "content": f"【作者立的】{rule.text}\n\n【逐章安排】\n{listed}"}],
+            temperature=0.1, max_tokens=500 + 110 * len(chapters), timeout_seconds=180, workload="planning", schema=schema, validate=validate, think=CHECK,
+        )
+    except Exception:  # noqa: BLE001 - nobody looked: the plan is as good as it was
+        return []
+    return found
+
+
+def _outsiders(project: dict[str, Any], rule: Rule, who: str) -> list[str]:
+    """Those who have learned of it and are not among the ones the author names, by the name on their card where they have one."""
+    names = card_names(project)
+    inside = {name for alias, name in names.items() if alias in rule.text}
+    return [
+        name for written in _LISTED.split(who)
+        if written and NOBODY not in written and (name := person_meant(names, written)) not in inside and written not in rule.text
+    ]
+
+
+def _unpaid(rule: Rule, number: int, answer: dict[str, str]) -> Question:
+    who, seen = answer["who"] or "他", answer["seen"]
+    code = f"{number}.event"
+    return {
+        "key": f"rule {rule.text[:24]}", "code": code, "quote": answer["quote"][:QUOTE], "within": code,
+        "ask": f"第{number}章{who}“{answer['quote'][:QUOTE]}”，{seen or '在场的人'}当场看见了。作者立的规矩是“{rule.text[:90]}”。能照这一条办的人是谁，当场办了没有？"
+               "没有办，他是没有听出来，还是另有更要紧的，还是留着以后算？",
+        "why": "规矩写明了要罚，犯了的人却什么事也没有，读者往后就不怕它了。照规矩罚的，写罚成什么样，后面几章身上带着；没有罚的，写明是谁、为了什么按下来；"
+               "本来不该让人看见的，改成管得着的人不在场。写进这一章的“事件”，半句就够；已经写明白的，settled 照抄那半句",
+    }
+
+
+def _spread(rule: Rule, number: int, answer: dict[str, str], people: list[str]) -> Question:
+    code, who = f"{number}.event", "、".join(people[:4])
+    return {
+        "key": f"rule {rule.text[:24]}", "code": code, "quote": answer["quote"][:QUOTE], "within": code,
+        "ask": f"第{number}章“{answer['quote'][:QUOTE]}”，{who}都听见了、看见了。作者写的是“{rule.text[:90]}”。真要在这里让他们知道吗？知道了以后，他们当场怎么样，后面几章还有谁当作不知道？",
+        "why": "这种事一说破就收不回来。真要在这里说破，在场的人当场要有个样子，后面写着“仍不知道”“只有几个人知道”的行都跟着改；不该说破的，换成只有该听见的人在的地方，"
+               "或者只说到外人听不出来为止。写进这一章的“事件”；已经写明白的，settled 照抄那半句",
+    }
+
+
+async def rule_questions(
+    project: dict[str, Any], items: list[dict[str, Any]], completion: Completion, kept: frozenset[int] = frozenset(),
+) -> list[Question]:
+    """What a volume leaves open towards the rules of the book, ``MOST_BREAKS`` questions at most.  Never stops planning.
+
+    A chapter in ``kept`` is read like the others, and nothing is asked about it: it is written.
+    """
+    chapters, found = _chapters(items), []
+    if not chapters or is_local_endpoint(project.get("settings", {})):
+        return []
+    for rule in rules_to_keep(project):
+        if len(found) >= MOST_BREAKS:
+            break
+        answers = await _asked(project, rule, chapters, completion)
+        if not rule.alone:
+            open_still = [
+                (number, answer) for number, answer in answers
+                if number not in kept and answer["seen"] and NOBODY not in answer["seen"] and not answer["price"]
+            ]
+            found += [_unpaid(rule, number, answer) for number, answer in open_still[:1]]
+            continue
+        may, know = _AT_MOST.search(rule.text), []
+        for number, answer in answers:
+            new = [name for name in _outsiders(project, rule, answer["who"]) if name not in know]
+            know += new
+            if new and number not in kept and len(know) > (read_number(may["count"]) if may else 0):
+                found.append(_spread(rule, number, answer, new))
+                break
+    return found[:MOST_BREAKS]
