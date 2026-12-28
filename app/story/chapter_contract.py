@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.story.evidence import verify_quote
 from app.story.memory import normalize_thread_status
 from app.story.taken_out import KEPT, speaks_of
 
@@ -17,6 +18,14 @@ CORE_KEYS = ("goal", "conflict", "turning_point", "ending_hook")
 # What a task says beside itself when part of it was taken out of the chapter on request.
 LET_GO = "（里面有一处已经照要求删去，见“删去的”那几行：那一处没写到不算缺失，不要补）"
 STATUS_LABELS = {"done": "完成", "partial": "部分完成", "missing": "未完成"}
+# What is missing is named in the words of the task, near enough.
+LACKS = 0.8
+# What the chapter is there for.  When it is missing it is no matter of a sentence put in somewhere.
+STEP_BY_STEP = "一步一步写出来"
+WHAT_IT_IS_FOR = ("目标", "转折", STEP_BY_STEP)
+AT_LENGTH = "这是这一章的大事：缺的写成一小段，看得见谁在做、谁应了、谁没有应，不用一句话交代"
+# So many steps of what somebody goes on doing in the main scene are named in the contract.
+MOST_STEPS = 5
 # What the checks of a plan noted on it; a line they have corrected still stands there as it was.
 PLAN_NOTES = ("review", "warnings", "fallback", "reminders", "known_before", "told_by", "stands", "weighed", "pleas", "answer_scene")
 # Checked one by one: a fact among twenty lines of plan is easily read over.
@@ -137,6 +146,10 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
             f"读者从第 {row.get('since', '')} 章起就在等{row.get('date', '')}（{row.get('event', '')}），它来的那一下写成了一场：到跟前{row['here']}；"
             f"带走的，{row.get('takes', '')}；过去以后{row.get('left', '')}"
         ))
+    for row in plan.get("rounds") if isinstance(plan.get("rounds"), list) else []:
+        if (own := _dict(_dict(row).get("underway"))).get("steps"):
+            seen = "；".join(str(_dict(step).get("does", "")) for step in own["steps"][:MOST_STEPS])
+            task(STEP_BY_STEP, f"{own.get('who', '')}{own.get('deed', '')}，当着众人做了一阵子，读者看得见其中几步，没有一句话带过去（计划里的几步：{seen}）")
     task("转折", core["turning_point"])
     task("章末结果", core["ending_hook"])
     for action in _strings(plan.get("thread_actions"), 3):
@@ -216,14 +229,24 @@ def contract_report(chapter: dict[str, Any], statuses: Any) -> list[dict[str, An
         answer = answers.get(task["id"])
         status = str((answer or {}).get("status", "")).strip().lower()
         if status in STATUS_LABELS:
-            report.append({**task, "status": status, "quote": str((answer or {}).get("quote", ""))[:120]})
+            lacks = str((answer or {}).get("lacks", "") or "").strip(" “”。；") if status == "partial" else ""
+            report.append({
+                **task, "status": status, "quote": str((answer or {}).get("quote", ""))[:120],
+                **({"lacks": lacks} if lacks and verify_quote(task["text"], lacks, LACKS)["verified"] else {}),
+            })
     return report
 
 
 def unfinished_items(report: Any) -> list[str]:
-    """Revision instructions for contract items that are not done, but for what was taken out on purpose."""
+    """Revision instructions for contract items that are not done, but for what was taken out on purpose.
+
+    Told that the goal of the chapter was done in part, and that what is missing goes in with a sentence or two, somebody had a
+    hundred and eighteen names read out in one: so the line says what is missing, and that this is no matter of a sentence.
+    """
     return [
-        f"{item.get('kind', '')}“{item.get('text', '')}”{STATUS_LABELS[item['status']]}，请在正文里写出来"
+        f"{item.get('kind', '')}“{item.get('text', '')}”{STATUS_LABELS[item['status']]}，"
+        + (f"缺的是“{item['lacks']}”，" if item.get("lacks") else "") + "请在正文里写出来"
+        + (f"。{AT_LENGTH}" if item.get("kind") in WHAT_IT_IS_FOR else "")
         for item in (report if isinstance(report, list) else [])
         if isinstance(item, dict) and item.get("status") in {"partial", "missing"} and not item.get("let_go")
     ]

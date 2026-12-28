@@ -7,7 +7,7 @@ import pytest
 
 from app.director.prose import HANDS_NOTE, scene_instruction
 from app.planning.plan_facts import check_plan_facts
-from app.planning.plan_review import GROUNDLESS, OPEN, UNSTAGED, improve_plan, review_plan
+from app.planning.plan_review import GROUNDLESS, OPEN, OUT_OF_SIGHT, UNSTAGED, improve_plan, review_plan
 from app.planning.scenes import normalize_scenes, scene_beat
 from tests.test_plan_facts_and_second_look import _plan, _project
 
@@ -69,6 +69,20 @@ def test_what_the_chapter_does_for_a_thread_is_done_in_a_scene():
     assert found("水来得早不早？", "谁撕了那三页？：payoff") == [], "nothing is said of what is to be done"
     plan = _plan(scenes=[], thread_actions=["谁撕了那三页？：advance + 掌柜问起旧箱子的下落，他说早已上了锁"])
     assert UNSTAGED not in {item["kind"] for item in review_plan(_project(), 4, plan, 3000)}, "a plan without scenes has another fault first"
+
+
+def test_the_chapter_closes_on_something_he_can_still_see():
+    """印留在闸桩石上，没人收, and by then he stood in front of the yamen on the other side of the town."""
+    def found(place: str, ending: str) -> list[str]:
+        plan = _plan(scenes=normalize_scenes([TIDE, {**CAME, "place": place}]), ending_hook=ending)
+        return [item["message"] for item in review_plan(_project(), 4, plan, 3000) if item["kind"] == OUT_OF_SIGHT]
+
+    left_behind = "书童抱箱上马；旧箱子留在石墩上，没有人去搬"
+    (gone,) = found("渡口石墩边、县衙门前", left_behind)
+    assert gone.startswith("最后一场先在“渡口石墩边”，后来到了“县衙门前”，章末却停在“旧箱子留在石墩上，没有人去搬”") and "就停在“渡口石墩边”" in gone
+    assert found("渡口石墩边", left_behind) == [] and found("县衙门前、渡口石墩边", left_behind) == []
+    assert found("渡口石墩边、县衙门前", "他在县衙门前站住，箱子留在石墩上") == [], "the place he is in now is part of it"
+    assert found("渡口石墩边、县衙门前", "谁也没有说话") == [] and found("", left_behind) == []
 
 
 def test_the_missing_ground_is_put_into_its_own_line():

@@ -7,7 +7,7 @@ import pytest
 
 from app.planning.plan_facts import check_plan_facts
 from app.storage.schema.project import ensure_project_defaults
-from app.story.calendar import days_outside, exact_day, find_dates, later_day, leading_date, parse_story_dates
+from app.story.calendar import days_outside, exact_day, find_dates, later_day, leading_date, names_day, parse_story_dates
 from app.story.clock import clock_notes, clock_orders
 from app.story.day_count import correct_day_counts, day_names, day_slips, day_table, han_number, read_number
 from app.story.deadlines import countdown_doubts, deadlines_set
@@ -447,3 +447,10 @@ def test_a_callback_is_shown_next_to_the_closest_earlier_text():
     assert "上回在塘埂上，我问你八月十八大潮哪天来" in text and "第1章原文：" in text
     assert render_recalls(_project([_chapter(1)]), 0, draft) == ""
     assert parse_story_dates("八月十八")[0].exact
+
+
+def test_a_day_is_spoken_of_by_its_place_in_the_month():
+    thirteenth, sixth = parse_story_dates("八月十三")[0], parse_story_dates("七月廿六")[0]
+    assert all(names_day(text, thirteenth) for text in ("定波七年八月十三，验牌", "十三日验牌", "十三那天没验成", "十三夜里"))
+    assert not any(names_day(text, thirteenth) for text in ("九月十三日", "二十三日", "十三个人", "十三刻", "十四日验牌", ""))
+    assert names_day("廿六夜那卷纸", sixth) and names_day("二十六日清早", sixth) and names_day("初五交的", parse_story_dates("八月初五")[0])

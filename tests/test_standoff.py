@@ -13,7 +13,7 @@ from app.planning.price import LEDGER, main_note, only_written_down
 from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
-    BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, argued_in, contested, course_for, own_moves,
+    BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, TURNED_IN_PUBLIC, argued_in, contested, course_for, own_moves,
     _his_alone, _without_cause, rounds_note, settle_rounds, turned_by,
 )
 from app.storage.schema.project import ensure_project_defaults
@@ -400,6 +400,17 @@ def test_what_is_argued_before_somebody_who_decides_has_its_moves_as_well():
     assert f"第 1 手，{IN_PUBLIC_COURSE[0]}。" in user and user.endswith("【要排的】第 1 场，正好 6 手") and len(IN_PUBLIC_COURSE) == len(MOVES)
     note = rounds_note(settled, 1)
     assert f"到这里做主的人才定下来：{BEFORE_ALL['yields']}" in note and "才停手：" not in note
+
+
+def test_in_public_too_the_fourth_move_is_his_by_whom_the_chapter_turns():
+    plan = _plan(TURNED, turning_point=BY_HIM, debate=DEBATE)
+    his = [*ARGUED[:3], {"who": "裴让之", "does": "翻开登记簿，把待核那一行指给韩敬斋看", "with": "登记簿"}, *ARGUED[4:]]
+    settled, asked = _settle(plan, {"scenes": [BEFORE_ALL]}, {"scenes": [BEFORE_ALL | {"moves": his}]})
+    user = asked[0]["messages"][1]["content"]
+    assert f"第 4 手，{TURNED_IN_PUBLIC}。" in user and IN_PUBLIC_COURSE[3] not in user and "【转折】这一章翻过来，靠的是裴让之" in user
+    assert "没有哪一手写它：第 4 手就该是它，who 写裴让之" in asked[0]["fault"] and settled["rounds"][0]["moves"] == his
+    kept, _asked = _settle(plan, {"scenes": [BEFORE_ALL]}, {"scenes": [BEFORE_ALL]})
+    assert kept["rounds"] == [BEFORE_ALL], "asked for once more, it does not cost the scene its exchange"
 
 
 def test_what_the_one_who_decides_orders_is_no_part_of_the_last_move():

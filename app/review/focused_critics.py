@@ -142,12 +142,12 @@ CHECKER_SYSTEM = """你是长篇小说一致性审计组的成员。每次只负
 判定“矛盾”须同时满足三条：前文或设定明确说过（写进 authority_evidence）；本稿对同一人物/物件在同一时间点说法相反（用 evidence_ids 指出）；本稿没有交代变化的过渡叙述（transition 写“无”；若有，写出那句过渡并改报 low 或不报）。成长、揭秘、伤愈等有交代的变化不是矛盾。
 候选草稿每句前有编号，如 [P3-S2]。每个问题必须在 evidence_ids 里给出 1-3 个真实存在的句子编号（连续多句写 "P3-S2~P3-S4"）；evidence 只可选填不超过30字的逐字摘录。
 单一类别最多返回3个问题，多类别合并审计最多8个；message 不超过60字，suggestion 不超过40字。没有问题就返回空数组。
-多类别合并审计时每个问题须用 checker 字段写明类别代号。若最后一条消息列出了带编号的章末钩子，用 hook_status 逐条给出 paid/advanced/ignored；没有钩子就省略。若最后一条消息的章节合同列出 C1、C2 等任务，用 contract_status 逐项回答 done/partial/missing，done 和 partial 要给出能证明的句子编号；没有合同就省略。
+多类别合并审计时每个问题须用 checker 字段写明类别代号。若最后一条消息列出了带编号的章末钩子，用 hook_status 逐条给出 paid/advanced/ignored；没有钩子就省略。若最后一条消息的章节合同列出 C1、C2 等任务，用 contract_status 逐项回答 done/partial/missing，done 和 partial 要给出能证明的句子编号，partial 再用 lacks 写出缺的是哪一件；没有合同就省略。
 合同里列出 F1、F2 等不能写错的事实时，先用 fact_status 逐条核对：在正文里找到写到它的句子，把正文的说法（数目、日期、名字、东西在谁手里、放在哪）抄进 draft_says，再和这一条比。
 有一处说得不一样，正文又没有写出它是怎样变的，就是 broken，并给出句子编号；对得上，或者正文写出了变化的经过，是 kept；正文没有写到是 absent。broken 的不必在 issues 里再报一遍。
 “正文提到的往事”列出 R1、R2 等句子时，用 recall_status 逐条核对：正文说那时是谁、在哪、怎么做的、对谁说的、多少，抄进 draft_says；下面那几句前文原文里，同一件事是谁、在哪、怎么做的，抄进 source_says；然后比这两句。
 有一样不同（换了人、换了动作、先后颠倒、数目或日子不对）就是 different；样样对得上是 same；那几句原文说的不是这件事是 unclear。前文已经写定，合同里照样写错了也算 different。different 的不必在 issues 里再报一遍。
-只输出 JSON：{"fact_status":[{"id":"F1","draft_says":"正文的说法，不超过20字","status":"kept/broken/absent","evidence_ids":["P3-S2"]}],"recall_status":[{"id":"R1","draft_says":"正文说谁做了什么，不超过20字","source_says":"前文里谁做了什么，不超过20字","status":"same/different/unclear"}],"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","transition":"无/过渡句","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}],"contract_status":[{"id":"C1","status":"done/partial/missing","evidence_ids":["P3-S2"]}]}"""
+只输出 JSON：{"fact_status":[{"id":"F1","draft_says":"正文的说法，不超过20字","status":"kept/broken/absent","evidence_ids":["P3-S2"]}],"recall_status":[{"id":"R1","draft_says":"正文说谁做了什么，不超过20字","source_says":"前文里谁做了什么，不超过20字","status":"same/different/unclear"}],"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","transition":"无/过渡句","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}],"contract_status":[{"id":"C1","status":"done/partial/missing","lacks":"partial 才写：没有写到的那一件","evidence_ids":["P3-S2"]}]}"""
 
 BLOCK_LABELS = {
     "grounds": "不能写反的底",
@@ -203,6 +203,7 @@ _CONTRACT_STATUS = {
         {
             "id": {"type": "string"},
             "status": {"type": "string", "enum": ["done", "partial", "missing"]},
+            "lacks": {"type": "string"},
             "evidence_ids": {"type": "array", "items": {"type": "string"}},
         },
         ["id", "status"],
@@ -374,7 +375,7 @@ LISTS_TASK = """【本轮为合并审计之一：只答清单】
 下面资料里编了号的条目，回到正文里找到写到它的那一句，一条一条回答；没有列出的种类就省略：
 - F 开头的是不能写错的事实，用 fact_status；
 - R 开头的是正文提到的往事，用 recall_status；
-- C 开头的是章节任务，用 contract_status；
+- C 开头的是章节任务，用 contract_status；任务里写了好几件事的一件一件对，判 partial 的，用 lacks 照任务的原话抄下没有写到的那一件。“目标”“转折”“一步一步写出来”里的事，正文只用一句话交代了结果、看不见谁怎样做的，也算没有写到；
 - H 开头的是上章钩子，用 hook_status。
 别的毛病另有人找。issues 只写一种：合同里的目标或转折在正文里完全没有发生，报 high，checker 写 timeline，authority_evidence 抄写合同原句，evidence_ids 指向正文中最接近的句子。
 
@@ -705,7 +706,7 @@ VERIFY_TASK = """【本轮为修订复核，不是重新审计】
 - partially：有改善但仍有残留，evidence_ids 写出残留所在句编号；
 - unresolved：问题仍然存在，evidence_ids 写出新稿中的证据句编号。
 写着“复判认定”的，只看它认定的那一处改好了没有；问题和建议里说的别处是头一个人猜的，没有照着改不算残留。
-编号以 C 开头的是章节任务，上一轮没有写到位，或者写它的句子这一回动过：resolved 表示现在正文里写到了，partially 表示只写到一部分，unresolved 表示没有写；evidence_ids 写出能证明的句编号。
+编号以 C 开头的是章节任务，上一轮没有写到位，或者写它的句子这一回动过：resolved 表示现在正文里写到了，partially 表示只写到一部分（说明了缺的是哪一件，正文还是只用一句话交代结果、看不见谁怎样做的，也算），unresolved 表示没有写；evidence_ids 写出能证明的句编号。
 只判断列出的问题，不得提出新问题，不得因措辞偏好改判；每个编号都必须给出一条结果。
 本轮输出格式改为：{"results":[{"id":"I1","status":"resolved/partially/unresolved","evidence_ids":["P3-S2"],"note":"不超过30字"}]}"""
 
@@ -779,10 +780,11 @@ def _tasks_now(
     for item in run.get("contract_status", []):
         verdict = verdicts.get(item["id"]) if item["id"] in asked else None
         said = str((verdict or {}).get("status", "")).lower()
+        status = "missing" if said == "unresolved" and item["status"] == "done" else _TASK_VERDICTS.get(said, item["status"])
         states.append({
-            "id": item["id"],
-            "status": "missing" if said == "unresolved" and item["status"] == "done" else _TASK_VERDICTS.get(said, item["status"]),
+            "id": item["id"], "status": status,
             "evidence_ids": (verdict or {}).get("evidence_ids") or _follow_ids(item.get("evidence_ids"), run["draft"], draft),
+            **({"lacks": item["lacks"]} if item.get("lacks") and status == "partial" else {}),
         })
     return states
 
@@ -791,7 +793,8 @@ def verification_messages(
     prior: list[dict[str, Any]], numbered_draft: str, tasks: list[dict[str, Any]] | None = None
 ) -> list[dict[str, str]]:
     lines = [
-        f"[{item['id']}]（章节任务，上一轮判为{_TASK_WAS.get(item['status'], '只写了一部分')}）{item['text']}" for item in tasks or []
+        f"[{item['id']}]（章节任务，上一轮判为{_TASK_WAS.get(item['status'], '只写了一部分')}{'，缺的是“' + item['lacks'] + '”' if item.get('lacks') else ''}）{item['text']}"
+        for item in tasks or []
     ]
     for issue in prior:
         quotes = "｜".join(issue.get("quotes", [])) or "（无）"
@@ -1008,6 +1011,7 @@ def _contract_status(result: dict[str, Any]) -> list[dict[str, Any]]:
             "id": str(item.get("id", "")).strip(),
             "status": str(item.get("status", "")).strip().lower(),
             "evidence_ids": item.get("evidence_ids") if isinstance(item.get("evidence_ids"), list) else [],
+            **({"lacks": lacks} if (lacks := str(item.get("lacks", "") or "").strip()[:80]) else {}),
         }
         for item in raw
         if isinstance(item, dict) and str(item.get("id", "")).strip()

@@ -63,7 +63,7 @@ KEEPS_LESSON = 0.6
 # Something is told where somebody wants, does or finds out something, not where the scene is or who begins it.
 TOLD_IN = {"want", "obstacle", "choice", "outcome", "tells"}
 UNTOLD, TWICE, WORN, GROUNDLESS, PLAYED, OPEN, UNSTAGED = "读者不明白", "讲了两遍", "手段重复", "没有来由", "重演", "没有下文", "没有落到场上"
-NOT_GIVEN, ALL_DAY, BESIDE = "当面没有交", "一待大半天", "谜底说破在小场里"
+NOT_GIVEN, ALL_DAY, BESIDE, OUT_OF_SIGHT = "当面没有交", "一待大半天", "谜底说破在小场里", "章末看不见"
 # Lines that may stay empty: not every scene costs somebody something, teaches the reader something or finds something out.
 MAY_BE_EMPTY = {"by", "cost", "tells"}
 # Somebody measures, counts, recognises; what comes of it has to come to him from something.
@@ -81,6 +81,8 @@ TAKEN_UP = 2
 
 # 官历潮时与鼓点为何差十一刻？：advance + 八月初十实测差十刻，记进册子: what the chapter does for a thread stands behind the word.
 _FOR_A_THREAD = re.compile(r"[：:]\s*(?:plant|advance|payoff|埋下|推进|回收)\s*[+＋—–\-：:]*\s*(?P<deed>\S.*)$", re.IGNORECASE)
+# 旧闸口闸桩边、府衙堂前: one after the other.
+_AND_THEN = re.compile(r"[、，,；;/／|]|再到|转到|后到|然后到|→|—+|－")
 # With less of its words anywhere in the scenes it is in none of them.
 STAGED_SHARE, FEWEST_DEED = 0.4, 6
 _TEXT, _NUMBER = {"type": "string"}, {"type": "integer"}
@@ -198,6 +200,26 @@ def _unstaged(plan: dict[str, Any], scenes: list[dict[str, str]]) -> str:
     return ""
 
 
+def _out_of_sight(plan: dict[str, Any], scenes: list[dict[str, str]]) -> str:
+    """The picture the chapter is to close on stands at a place he has left by then.
+
+    印留在闸桩石上，没人收 was to be the end, and the last scene had him led off to the yamen.  The writer had him look back and see
+    the seal across half the town; the critic took that out, for nobody can; and the chapter ended on a look at nothing.
+    """
+    places = [part.strip() for part in _AND_THEN.split(scenes[-1]["place"]) if len(part.strip()) > 1] if scenes else []
+    if len(places) < 2:
+        return ""
+    left, there = (_chinese_bigrams("。".join(part)) for part in (places[:-1], places[-1:]))
+    picture = re.split(r"[；。]", str(plan.get("ending_hook", "") or "").rstrip("。；"))[-1].strip()
+    seen = _chinese_bigrams(picture)
+    if not seen & (left - there) or seen & (there - left):
+        return ""
+    return (
+        f"最后一场先在“{'、'.join(places[:-1])}”，后来到了“{places[-1]}”，章末却停在“{picture[:60]}”：那是前面那个地方，他走开以后看不见了。"
+        f"这一场就停在“{places[-2]}”，“{places[-1]}”那边的事写成他看着谁动身去办，或者挪到前面先写"
+    )
+
+
 def review_plan(
     project: dict[str, Any], index: int, plan: dict[str, Any], target_words: int
 ) -> list[dict[str, str]]:
@@ -245,6 +267,8 @@ def review_plan(
         add(ALL_DAY, stay_message(scenes, *visit))
     if scenes and (nowhere := _unstaged(plan, scenes)):
         add(UNSTAGED, nowhere)
+    if gone := _out_of_sight(plan, scenes):
+        add(OUT_OF_SIGHT, gone)
     if beside := told_beside(project, index, scenes):
         add(BESIDE, beside)
     for number, chapter, result in played_before(project, index, scenes):

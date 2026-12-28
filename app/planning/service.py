@@ -78,6 +78,7 @@ from app.planning.confided import settle_confidences
 from app.planning.found_out import settle_findings
 from app.planning.standoff import settle_rounds
 from app.planning.things import keep_apart
+from app.planning.underway import settle_underway
 from app.planning.unspoken import meeting_note, unspoken_lines
 from app.planning.written import standing, volume_text
 from app.planning.genre_profiles import (
@@ -430,7 +431,8 @@ def build_planning_handlers(
             if craft_setting(project, "standoffs", body.config):
                 plan = await settle_confidences(project, index, plan, structured_completion)
                 plan = await settle_findings(project, index, plan, structured_completion, lesson)
-                plan = held_back(await settle_rounds(project, index, plan, structured_completion), kept)
+                plan = await settle_rounds(project, index, plan, structured_completion)
+                plan = held_back(await settle_underway(project, index, plan, structured_completion), kept)
             return plan
         except Exception as exc:
             if recoverable_model_error(exc):

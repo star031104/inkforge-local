@@ -50,6 +50,9 @@ _ARGUED = re.compile(r"对手.{0,12}(?:论点|理由|反驳|软肋)|最强论点
 # Several facts cited in one line, what a quotation is wrapped in, and what says where it is from.
 _SEVERAL, _AROUND = re.compile(r"[；;｜|＋+\n]"), " “”‘’「」『』\"'。"
 _FROM = re.compile(r"^\s*(?:第\s*\d{1,3}\s*章|[A-Z]{1,2}\d{1,3})\s*[：:]\s*")
+# 中间只是未写收起，读完接得上: whoever withdraws it sees the gap himself and fills it in.  When two others have stumbled over it
+# as well, half a sentence is cheaper than a third reader who does.
+_LEFT_OUT = re.compile(r"(?:未|没有?|省[去略]?了?|略[去过]?了?|少)(?:写|交代|提到|说明)|省略|可补|补得上")
 LINE_CHARS = 320
 CONTRACT_CHARS = 4000
 RECKONING_CHARS = 2400
@@ -287,7 +290,8 @@ async def second_look(
     Findings without a verdict are kept.  A contradiction confirmed without
     any authority line that exists is kept for the author to check, one step
     lower.  A withdrawal is read by a third reader, who has only its reason to
-    judge: two of three decide.  Whoever confirms a finding says what of it holds
+    judge: two of three decide.  What several critics have stumbled over, and is
+    withdrawn as something merely left out, stays as a small thing to mend.  Whoever confirms a finding says what of it holds
     and how that is mended, and this takes the place of the first suggestion.
     """
     unsaid = left_unsaid(str(blocks.get("debate", "") or ""), draft)
@@ -347,6 +351,12 @@ async def second_look(
             kept.append(issue)
             continue
         check = _said(verdict)
+        if _rejects(verdict) and issue.get("also_found_by") and _LEFT_OUT.search(check):
+            kept.append({
+                **issue, "severity": "low", "original_severity": issue.get("severity", ""), "second_look": CONFIRMED,
+                "second_look_note": f"几处审校都读到这里接不上，复判的人也说是没有写出来：{check}。补半句，或者把后一处改成接着前一处写",
+            })
+            continue
         if _rejects(verdict):
             dismissed.append({
                 **{key: issue.get(key, "") for key in ("issue_id", "checker", "category", "severity", "message")},

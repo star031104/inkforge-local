@@ -19,12 +19,13 @@ from typing import Any
 from app.planning.awaited import awaited, falls_on
 from app.planning.comparisons import closing_words
 from app.planning.danger import danger_passage, greatest_danger, tells
+from app.planning.planned_days import undated
 from app.planning.price import main_scene, scene_weight
 from app.planning.scenes import normalize_scenes, scene_beat
-from app.planning.standoff import is_contested
+from app.planning.standoff import goes_on_meanwhile, is_contested
 from app.planning.validation import _chinese_bigrams
 from app.story.anchors import anchor_today, lead_past, reader_anchors, shows_side, side_given, speaks_of, touches
-from app.story.calendar import days_between, find_dates, parse_story_dates
+from app.story.calendar import days_between, find_dates, names_day, parse_story_dates
 from app.story.cast import card_names, cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
 from app.story.evidence import verify_quote
@@ -53,6 +54,8 @@ ROOM_PER_TASK, MOST_ROOM = 0.25, 2.2
 WAKING_ROOM = 1.5
 # A scene in which the two sides come back at each other needs room for every one of their moves.
 ROUNDS_ROOM = 1.5
+# What somebody goes on doing all the while, step by step, comes on top of that, and of what the chapter was measured for.
+MEANWHILE_ROOM, WITH_THE_STEPS = 0.5, 1.1
 # And so does the day the reader has been waiting for, next to the talk that comes before it.
 AWAITED_ROOM = 1.5
 # Its scene is one more than the chapter was measured for, and what the chapter tells of the days before is only the way there.
@@ -60,6 +63,9 @@ WITH_THE_DAY, ON_THE_WAY = 1.2, 0.6
 FEWEST_CHARS = 320
 # The first word about a day has explained it when it names whose day it is and this share of what happens on it.
 EXPLAINED = 0.3
+# So many of its characters beside the day it fell on make a sentence one about that errand.
+ERRAND = 2
+_NUMERALS = "零〇一二两三四五六七八九十百千万"
 # 昨夜又量了一道, 第三夜, 断了一夜: a word about the days nobody saw.
 _BETWEEN = re.compile(r"[昨前][天日夜晚]|[这那][几两三][天日夜晚]|第[一二三四五六七八九十百零\d]+[天日夜晚]|[夜天日]{2}|连着|照旧|照样|断了|落下")
 _BRACKETS = re.compile(r"（[^（）]*）|\([^()]*\)")
@@ -84,6 +90,8 @@ class ReaderTask:
     near: Callable[[str], float]
     # The plan says it in other words: its scene is shown both.
     reworded: bool = False
+    # An old matter that is only to be closed: it has no business in the middle of a quarrel.
+    aside: bool = False
 
 
 def _longest_first(project: dict[str, Any]) -> list[str]:
@@ -159,13 +167,21 @@ def _named(text: str, there: Callable[[str], bool]) -> ReaderTask:
 
 
 def _chore(line: str, what: str, asked: str) -> ReaderTask:
-    """Work or a deadline the days since the last chapter have passed over."""
-    words = _chinese_bigrams(what)
+    """Work or a deadline the days since the last chapter have passed over.
+
+    十三日验牌，没验成 is all there is to say of 八月十三当众验宇十七牌定去留, and has one pair of characters in common with it: the
+    first scene told it, and the second, where the plate was only mentioned, was asked for it again.  So the day counts, with a
+    word of what was to be done on it.
+    """
+    words, day = _chinese_bigrams(what), next((date for date in parse_story_dates(what) if date.exact), None)
+    errand = set(_LITTLE.sub("", undated(what))) - set(_NUMERALS)
 
     def near(text: str) -> float:
+        if day and any(len(errand & set(sentence)) >= ERRAND and names_day(sentence, day) for sentence in re.split(r"[。！？；\n]", text)):
+            return 1.0
         return len(words & _chinese_bigrams(text)) / max(1, len(words))
 
-    return ReaderTask(line, lambda text: near(text) >= TOLD and bool(_BETWEEN.search(text) or "已经过了" in asked), near)
+    return ReaderTask(line, lambda text: near(text) >= TOLD and bool(_BETWEEN.search(text) or "已经过了" in asked), near, aside=True)
 
 
 def _aftermath(line: str, names: list[str]) -> ReaderTask:
@@ -178,7 +194,7 @@ def _aftermath(line: str, names: list[str]) -> ReaderTask:
     def near(text: str) -> float:
         return min(1.0, SPOKEN_OF * len(words & _chinese_bigrams(text)) / enough)
 
-    return ReaderTask(line, lambda text: near(text) >= SPOKEN_OF, near)
+    return ReaderTask(line, lambda text: near(text) >= SPOKEN_OF, near, aside=line.startswith(LONG_ASKED))
 
 
 def _his_reason(project: dict[str, Any], line: str) -> ReaderTask:
@@ -202,7 +218,7 @@ def _reworded(task: ReaderTask, quote: str, names: list[str]) -> ReaderTask:
         return len(words & _pairs(text, names)) / max(1, len(words))
 
     return ReaderTask(
-        task.text, lambda text: task.told(text) or share(text) >= TOLD, lambda beat: max(task.near(beat), share(beat)), reworded=True,
+        task.text, lambda text: task.told(text) or share(text) >= TOLD, lambda beat: max(task.near(beat), share(beat)), reworded=True, aside=task.aside,
     )
 
 
@@ -416,9 +432,11 @@ def scene_lengths(
     weights = [
         min(MOST_ROOM, max(
             scene_weight(scene, number, main), ROUNDS_ROOM if is_contested(plan, number) else 0, AWAITED_ROOM if day.get("scene") == number else 0,
-        ) + ROOM_PER_TASK * placed.count(number))
+        ) + ROOM_PER_TASK * placed.count(number)) + (MEANWHILE_ROOM if goes_on_meanwhile(plan, number) else 0)
         for number, scene in enumerate(scenes, start=1)
     ]
+    if any(goes_on_meanwhile(plan, number) for number in range(1, len(scenes) + 1)):
+        target = round(target * WITH_THE_STEPS)
     if that_day:
         target = round(target * WITH_THE_DAY)
         weights = [
@@ -458,9 +476,10 @@ def reader_note(
     placed = [_scene_of(task, scenes) for task in left]
     own = scenes[number - 1].get("tells", "")
     lesson = _learned(own, _longest_first(project))
-    here = [own] if lesson and not lesson.told(written) else []
+    here = [own.rstrip("。；")] if lesson and not lesson.told(written) else []
     here += [task.text for task, scene in zip(left, placed, strict=True) if scene == number and (task.reworded or task.near(own) < SPOKEN_OF)]
     missed = [task.text for task, scene in zip(left, placed, strict=True) if scene < number]
+    aside = [task.text.partition("：")[0].removeprefix(f"{LONG_ASKED}，").strip("“”") for task in left if task.aside and task.text in (*here, *missed)]
     if here:
         lines.append(f"这一场还要让读者弄明白：{'；'.join(here)}。")
     if missed:
@@ -468,6 +487,12 @@ def reader_note(
             "这是最后一场，要在这里讲清楚；前面已经写明白的不再说。" if number == len(scenes) else
             "这一场里正好碰得上就讲清楚；要等后面的场才查出来、才发生的，这里不提。"
         ))
+    # 韩敬斋 lays his finger on his own name, says what became of a roll of paper twelve chapters ago, and then owns up to the dead.
+    if aside and is_contested(chapter["plan"], number):
+        lines.append(
+            f"{'、'.join(f'“{line}”' for line in aside)}是旁枝：放在两边争起来以前，或者事情已经定下来以后，一两句带过；"
+            "不夹在一手一手压下去的当中，更不放在谁松口的前一句。"
+        )
     if here or missed:
         lines.append(
             "讲清楚靠他的一个念头、一句话或一个动作，不停下来讲解。他自己没有门路知道的，让知道的人当场说出口，"

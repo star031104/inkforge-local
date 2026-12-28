@@ -6,10 +6,11 @@ import asyncio
 from app.director.prose import scene_instruction
 from app.planning.plan_facts import plan_rows
 from app.planning.plan_review import improve_plan, review_plan
-from app.planning.reader_tasks import FEWEST_CHARS, reader_note, scene_lengths, unplaced
+from app.planning.reader_tasks import FEWEST_CHARS, reader_note, reader_tasks, scene_lengths, unplaced
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.story.cast import on_stage
 from app.story.chapter_contract import plan_itself
+from app.story.long_quiet import LONG_ASKED
 from app.writing.chapter_session import stable_prefixes
 from tests.test_plan_facts_and_second_look import _plan, _project
 from tests.test_told_and_brought_back import TOLD, _tide
@@ -230,3 +231,28 @@ def test_critics_and_memory_read_the_plan_and_not_the_notes_on_it():
     project["planning"]["volumes"] = [{"number": 1}]
     assert "开头几章先站稳脚跟" not in stable_prefixes(project, chapter)["project_prefix"]
     assert project["narrative"]["current_arc"], "the author's own field is left alone"
+
+
+KEY = "八月十三当众验旧钥匙定去留"
+OVERDUE = f"{KEY}：八月十三已经过了，那天的结果还没有交代：办成了没有、因为什么，写明白"
+QUIET_LINE = f"{LONG_ASKED}，“老吴收走的空册子后来怎样了？”：第1章问起，隔了9章没有再提。老吴这一章在场，借他要说的话带出答案"
+SAID = "老吴拦在门口：“十三日验过一回，锁孔对不上，没验成。你先收着。”"
+
+
+def test_an_errand_is_known_by_its_day_and_a_word_of_it():
+    """The first scene said how it went, in other words; the second, where the key was only mentioned, was asked for it again."""
+    told = [SCENES[0] | {"tells": "八月十三没验成，钥匙先由他收着"}, SCENES[1] | {"obstacle": "老吴当众说旧钥匙只证明有人收过"}, SCENES[2]]
+    project, chapter = _chapter(lesson="", scenes=told, owed=[OVERDUE])
+    (task,) = reader_tasks(project, 3, chapter)
+    assert task.aside and task.near(scene_beat(normalize_scenes(told)[0])) == 1.0 > task.near(scene_beat(normalize_scenes(told)[1]))
+    assert task.told(SAID) and not task.told("老吴拦在门口：“旧钥匙只证明有人收过。”") and not task.told("十三日那天下了一场雨。")
+    assert KEY not in reader_note(project, 3, chapter, normalize_scenes(told), 2, SAID)
+
+
+def test_an_old_question_is_not_answered_in_the_middle_of_a_quarrel():
+    row = {"scene": 2, "course": "", "blocks": "老吴", "unsaid": [], "moves": [{"who": "老吴", "does": "翻他的手", "with": ""}], "yields": "天亮了"}
+    project, chapter = _chapter(lesson="", owed=[QUIET_LINE], rounds=[row])
+    scenes, aside = normalize_scenes(SCENES), "“老吴收走的空册子后来怎样了？”是旁枝：放在两边争起来以前，或者事情已经定下来以后"
+    assert aside in reader_note(project, 3, chapter, scenes, 2) and aside not in reader_note(project, 3, chapter, scenes, 3)
+    _project_, learns = _chapter(rounds=[row])
+    assert "是旁枝" not in reader_note(project, 3, learns, scenes, 2), "what the chapter is there to tell is no aside"

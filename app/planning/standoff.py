@@ -64,6 +64,7 @@ from app.planning.found_out import found_in, found_line
 from app.planning.opening import author_block
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat, staged_text
+from app.planning.underway import own_steps, underway_note
 from app.story.authority_text import render_settled
 from app.story.cast import card_names, in_full, person_meant, named_in, names_of
 from app.story.chapter_contract import render_contract, unsaid_lines
@@ -144,11 +145,13 @@ IN_PUBLIC_COURSE = (
     "拦的人换一条，专打他自己也说不圆的那一处（“主角软肋”）",
     "他当众认下这一处说不圆，不往回找补；转过来指一样眼下摆在那里、在场的人自己看得见听得见的东西，让他们自己去看",
     "拦的人说出真正怕的：照他说的办了，后果落在谁头上，谁来担。这一手最有道理，也最难接",
-    "他不保证自己对，拿自己去担，丢掉的就是计划里“代价”写的那一样。这一手只写他，做主的人怎么定，写进 yields",
+    "他先接住上一手问的那件事，答不圆的就认答不圆，不拿别的话岔开；不保证自己对，拿自己去担，丢掉的就是计划里“代价”写的那一样。这一手只写他，做主的人怎么定，写进 yields",
 )
+# Where a third one brings what everybody can see, it is his move and not a part of what the lead says.
+TURNED_IN_PUBLIC = "在场的另一个人替他把计划里的“转折”做出来，自己要担干系的：在场的人自己看得见听得见，他不替它添话"
 WHO_DECIDES = (
     "拦的人可以不止一个：blocks 把他们都写上，用顿号隔开，单数的手由他们分着来，一手一个人。做主的人就是“场合与裁决者”里定下来的那一个，"
-    "没有另外的人裁决，就是拦的人里说话算数的那个。每一条“对手最强论点”都要有一手把它说出来，照那个人自己的立场说足，别的手不重复它；"
+    "没有另外的人裁决，就是拦的人里说话算数的那个。讲道理的手归管着这件事的人，听差跑腿的只动手、传话，不替上头讲道理。每一条“对手最强论点”都要有一手把它说出来，照那个人自己的立场说足，别的手不重复它；"
     "两边只用这里写着的理由。yields 写做主的人这才定下来：照计划里的“结果”，他亲眼看见、亲耳听见的哪一样让他这样定，不是被谁说服；"
     "结果是没有松口的，写他凭什么还挡得住"
 )
@@ -603,7 +606,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         course, instead, numbers = BY_ANOTHER, "", numbers[:1]
     steps = COURSES[course]
     if argued:
-        course, steps = IN_PUBLIC, IN_PUBLIC_COURSE
+        course, steps = IN_PUBLIC, IN_PUBLIC_COURSE if not turn else (*IN_PUBLIC_COURSE[:TURN - 1], TURNED_IN_PUBLIC, *IN_PUBLIC_COURSE[TURN:])
     told_there = {} if argued else confided_in(plan, numbers[0])
     if told_there and passed_on(told_there):
         told_there = {}  # what the errand boy saw at night, passed on by the lead, is no confession: whoever is in the way there stays there
@@ -733,6 +736,11 @@ def is_contested(plan: dict[str, Any], number: int) -> bool:
     return bool(_round_of(plan, number))
 
 
+def goes_on_meanwhile(plan: dict[str, Any], number: int) -> bool:
+    """Whether somebody has something of his own to get done in that scene all the while."""
+    return bool(_round_of(plan, number).get("underway"))
+
+
 def rounds_note(plan: dict[str, Any], number: int) -> str:
     """For the writer of one scene: the exchange in its order, as something to be written and not to be copied."""
     row = _round_of(plan, number)
@@ -747,6 +755,7 @@ def rounds_note(plan: dict[str, Any], number: int) -> str:
         "这一场两边这样一手一手压下去，照这个先后写，后一手要让人觉得比前一手难过：\n"
         f"{moves}\n到这里{'做主的人才定下来' if in_public else row['blocks'] + '才停手'}：{row['yields']}\n"
         + ("让他定下来的那样东西，先写众人看见、听见，再写他开口；他一开口要是紧跟着末一手，看着就像是被那句话说动的。\n" if in_public else "")
+        + underway_note(row)
         + "这里写的是意思，话和动作由你来写，不照抄。别写成一人一句排着队来：有的一手只是一个动作，有的话说到一半停住，当中留一处谁也没有接话。"
         "他被顶回去了，从他接下来说什么、转去问谁、少说了半句里看出来。停手的那一刻要有他自己的半句话或者一个动作，让读者看得出是为了上面写的缘故，旁白不替他说破。"
         + (
@@ -757,8 +766,11 @@ def rounds_note(plan: dict[str, Any], number: int) -> str:
 
 
 def own_moves(plan: dict[str, Any], names: list[str]) -> list[str]:
-    """What one person does in the exchange of the chapter, for his rehearsal."""
+    """What one person does in the exchange of the chapter, or all the while the others are at it, for his rehearsal."""
     return [
-        str(move["does"]) for row in plan.get("rounds") or [] if isinstance(row, dict)
-        for move in row.get("moves") or [] if any(name and name in str(move.get("who", "")) for name in names)
+        does for row in plan.get("rounds") or [] if isinstance(row, dict)
+        for does in (
+            *(str(move["does"]) for move in row.get("moves") or [] if any(name and name in str(move.get("who", "")) for name in names)),
+            *own_steps(row, names),
+        )
     ]

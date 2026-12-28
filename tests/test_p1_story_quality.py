@@ -16,7 +16,7 @@ from app.review.literary_review import literary_advice, review_chapter
 from app.review.memory_settlement import _apply_director_memory
 from app.storage.project_store import ProjectStore
 from app.storage.schema.project import ensure_project_defaults
-from app.story.chapter_contract import build_contract, contract_report, render_contract, unfinished_items
+from app.story.chapter_contract import AT_LENGTH, build_contract, contract_report, render_contract, unfinished_items
 from app.story.chapter_moves import overused_means, render_recent_moves
 from app.story.evidence import resolve_status_quotes
 from app.story.focus import active_guidance, chinese_number, opening_focus
@@ -104,6 +104,18 @@ def test_unfinished_contract_items_become_revision_instructions():
     report = contract_report(chapter, statuses)
     assert [item["id"] for item in report] == ["C1", "C2"]
     assert len(unfinished_items(report)) == 1 and "证人留下" in unfinished_items(report)[0]
+
+
+def test_what_is_missing_of_a_task_is_named_and_the_goal_is_no_matter_of_a_sentence():
+    """钟四娘把一百一十八个结念到闸桩 was done in part, and one sentence was put in: 一结一结往下念，念到第一百一十八结."""
+    chapter = {"plan": {"goal": "他把四十二户的欠数念完，县令当众销账", "ending_hook": "证人留下，灯还亮着"}}
+    statuses = [{"id": "C1", "status": "partial", "lacks": "把四十二户的欠数念完。"}, {"id": "C2", "status": "partial", "lacks": "他骑马走了"}]
+    report = contract_report(chapter, resolve_status_quotes("县令当众销账。", statuses))
+    assert report[0]["lacks"] == "把四十二户的欠数念完" and "lacks" not in report[1], "it has to be a part of the task"
+    goal, ending = unfinished_items(report)
+    assert "部分完成，缺的是“把四十二户的欠数念完”，请在正文里写出来。" in goal and goal.endswith(AT_LENGTH)
+    assert ending.endswith("部分完成，请在正文里写出来")
+    assert "lacks" not in contract_report(chapter, [{"id": "C1", "status": "done", "lacks": "把四十二户的欠数念完", "quote": "念完"}])[0]
 
 
 # -- plan review ------------------------------------------------------------

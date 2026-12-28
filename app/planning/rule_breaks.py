@@ -47,6 +47,8 @@ _ALONE = re.compile(
     r"只有[^，。；]{1,16}(?:知道|晓得|清楚|懂|认得|见过)|(?:知道|晓得|懂|见过)[^，。；]{0,14}只有|没有(?:第[二三四五]个|别的?|旁)人(?:知道|晓得|懂)|最多(?:只)?(?:能|让|有|告诉)?[^，。；]{1,8}知道"
 )
 _AT_MOST = re.compile(r"最多(?:只)?(?:能|让|有|告诉)?(?P<count>\d+|[一二两三四五六七八九十]+)个?人?")
+# 叫“错诏”, 叫“矫诏”: two names, and what is done to somebody depends on which it is.
+_NAMED = re.compile(r"“([^”]{1,6})”")
 # 三天前刚挨过二十板子 tells what has been, and what has been nobody can break.
 _PAST = "历史"
 _LISTED = re.compile(r"\s*[、，,；;/／和与及]\s*")
@@ -167,10 +169,19 @@ def _outsiders(project: dict[str, Any], rule: Rule, who: str) -> list[str]:
     ]
 
 
-def _unpaid(rule: Rule, number: int, answer: dict[str, str]) -> Question:
+def _called(rule: Rule, text: str) -> str:
+    """挪这一字就是错诏, a plan said of a word that was changed on purpose; by the author that is 矫诏, and she dies for it."""
+    names = list(dict.fromkeys(_NAMED.findall(rule.text)))
+    used = [name for name in names if name in text]
+    if len(names) < 2 or len(used) != 1:
+        return ""
+    return f"这一章把它叫“{used[0]}”，照作者的话，它到底算{'还是'.join(f'“{name}”' for name in names)}？"
+
+
+def _unpaid(rule: Rule, number: int, answer: dict[str, str], text: str) -> Question:
     who, seen, spared = answer["who"] or "他", answer["seen"], answer["spared"]
     code = f"{number}.event"
-    done = f"第{number}章{who}“{answer['quote'][:QUOTE]}”，{seen or '在场的人'}当场看见了。作者立的规矩是“{rule.text[:90]}”。"
+    done = f"第{number}章{who}“{answer['quote'][:QUOTE]}”，{seen or '在场的人'}当场看见了。作者立的规矩是“{rule.text[:90]}”。{_called(rule, text)}"
     if spared:
         return {
             "key": f"rule {rule.text[:24]}", "code": code, "quote": answer["quote"][:QUOTE], "within": code,
@@ -228,7 +239,7 @@ async def rule_questions(
     for rule, answers in zip(rules, looked, strict=True):
         if not rule.alone:
             broken += [
-                (bool(answer["spared"]), _unpaid(rule, number, answer)) for number, answer in answers
+                (bool(answer["spared"]), _unpaid(rule, number, answer, dict(chapters)[number])) for number, answer in answers
                 if number not in kept and answer["seen"] and NOBODY not in answer["seen"] and not answer["price"]
             ][:OF_ONE_RULE]
             continue

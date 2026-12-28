@@ -172,6 +172,17 @@ _FIRST_TEN = re.compile(r"(?<=月)初(?=十[一二三四五六七八九](?:[日�
 _FIGURE_DAY = re.compile(r"(?<=[正冬腊一二三四五六七八九十]月)([1-9]|[12]\d|30)(?=[日号以，。、；：（）\s]|[子丑寅卯辰巳午未申酉戌亥][时初正]|$)")
 
 
+def names_day(text: Any, day: StoryDate) -> bool:
+    """Whether ``text`` speaks of that day, by its date or only by its place in the month: 十三日验牌 for 八月十三."""
+    if any(date.exact and (date.month, date.day) == (day.month, day.day) for date, _start, _end in find_dates(text)):
+        return True
+    word = _DAY_WORDS[day.day - 1] if 1 <= day.day <= len(_DAY_WORDS) else ""
+    after = "" if word.startswith("初") else "(?=[日号那这早晚夜])"
+    return bool(word) and any(
+        re.search(f"(?<![月一二三四五六七八九十廿]){way}{after}", str(text or "")) for way in {word, word.replace("廿", "二十")}
+    )
+
+
 def proper_days(text: str) -> str:
     """五月初十二 and 五月12 as everybody writes it: 五月十二."""
     return _FIGURE_DAY.sub(lambda match: _DAY_WORDS[int(match.group()) - 1], _FIRST_TEN.sub("", text))

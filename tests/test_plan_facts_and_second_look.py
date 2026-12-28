@@ -425,6 +425,18 @@ def test_second_look_dismisses_kept_and_unanswered_findings():
     assert calls[0][0]["_critic_budget"] == "second_look"
 
 
+def test_a_gap_that_several_have_stumbled_over_is_mended_even_when_it_is_no_contradiction():
+    """He wrote on the sheet on the stone, and two lines later took it out of his sleeve: 中间只是未写收起，读完接得上."""
+    left_out = {"verdict": "reject", "check": "中间只是未写收起，读完接得上"}
+    two = _issue(1, severity="medium", also_found_by=["和前两章接不接"])
+    outcome, _calls = _look([two, _issue(2, severity="medium"), _issue(3, also_found_by=["校读"])], [
+        {"id": "I1", **left_out}, {"id": "I2", **left_out}, {"id": "I3", "verdict": "reject", "check": "说的是另一把钥匙"},
+    ])
+    (kept,) = outcome["kept"]
+    assert kept["issue_id"] == "I1" and (kept["severity"], kept["original_severity"]) == ("low", "medium") and "补半句" in kept["second_look_note"]
+    assert [item["issue_id"] for item in outcome["dismissed"]] == ["I2", "I3"]
+
+
 def test_contradiction_confirmed_without_any_source_is_left_to_the_author():
     nowhere = {"id": "I1", "verdict": "keep", "authority": "知府昨日已经罢官"}
     outcome, _calls = _look([_issue(1, authority_evidence="钥匙上月就交给了知府的师爷")], [nowhere])

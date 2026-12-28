@@ -177,7 +177,10 @@ def held_back(plan: dict[str, Any], kept: list[Kept]) -> dict[str, Any]:
         code: (label, text) for code, label, before in plan_rows(plan) if not route_field(code) and (text := left_out(before, kept)) != before
     }
     rounds = [
-        {**row, "moves": [{**move, **{key: left_out(move.get(key), kept) for key in ("does", "with")}} for move in row.get("moves") or []]}
+        {**row, "moves": [{**move, **{key: left_out(move.get(key), kept) for key in ("does", "with")}} for move in row.get("moves") or []], **(
+            {"underway": {**own, "steps": [{**step, **{key: left_out(step.get(key), kept) for key in ("does", "back")}} for step in own["steps"]]}}
+            if isinstance(own := row.get("underway"), dict) and own.get("steps") else {}
+        )}
         for row in plan.get("rounds") or [] if isinstance(row, dict)
     ]
     if rounds:

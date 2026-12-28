@@ -98,6 +98,15 @@ def test_a_reason_for_letting_her_off_may_be_too_light():
     assert [question["code"] for question in _questions({"错诏": [spared, unanswered]})] == ["4.event", "2.event"], "first what nobody has answered for"
 
 
+def test_a_deed_is_called_by_the_name_the_author_has_for_it():
+    """挪这一字就是错诏, the plan says of a word changed on purpose: twenty strokes for what the author has people die for."""
+    sheet = [SHEET[0], _beat(2, "林听在帘边把“驳”改说成“留”，挪这一字就是错诏，太后看在眼里"), *SHEET[2:]]
+    changed = {"n": 2, "deed": "把“驳”改说成“留”", "who": "林听", "seen": "周太后"}
+    question, = _questions({"错诏": [changed]}, sheet)
+    assert "这一章把它叫“错诏”，照作者的话，它到底算“错诏”还是“矫诏”？" in question["ask"]
+    assert "到底算" not in _questions({"错诏": [ADMITS]})[0]["ask"], "nobody has called it anything"
+
+
 def test_one_thing_that_comes_out_is_asked_about_once():
     """What the old servant told the court was asked about for the four who know it, and for who the girl really is."""
     other = TELLS | {"told": "那夜锁殿，皇帝烧哑，他瞒了半年"}
