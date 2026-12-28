@@ -18,6 +18,8 @@ Keys (settings):
     critic_budget           str   – "auto" (1 merged checker where it can reason first, else risk-gated),
                                     "full" (5 checkers) or "light" (1 merged)
     critic_risk_threshold   int   – auto mode: risk score at/above which all 5 checkers run (default 40)
+    thorough_chapters       str   – "all", or "key": outside the key chapters critic_budget is then "light" and
+                                    think_checks is off, whatever they say (default "all")
     hook_ledger             bool  – track planned ending hooks and hook debts (default True)
     hook_window             int   – chapters a hook may wait before it becomes a debt (default 2)
     experience_bank         bool  – inject cross-book audit lessons into writing (default True)
@@ -67,6 +69,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.effort import plain_chapter
+
 CRAFT_DEFAULTS: dict[str, Any] = {
     "antislop_enabled": True,
     "antislop_max_rewrites": 6,
@@ -79,6 +83,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "rolling_replan_window": 3,
     "critic_budget": "auto",
     "critic_risk_threshold": 40,
+    "thorough_chapters": "all",
     "hook_ledger": True,
     "hook_window": 2,
     "experience_bank": True,
@@ -139,6 +144,8 @@ def craft_setting(
         return number
     if key == "candidate_scope":
         return "all" if str(value).strip().lower() == "all" else "key"
+    if key == "thorough_chapters":
+        return "key" if str(value).strip().lower() == "key" else "all"
     if key == "dialogue_rehearsal":
         text = str(value or "").strip().lower()
         return text if text in {"auto", "always", "off"} else "auto"
@@ -147,6 +154,8 @@ def craft_setting(
         text = str(value).strip().lower()
         return {"true": "always"}.get(text, text if text in {"always", "off"} else "auto")
     if key == "critic_budget":
+        if plain_chapter() and not (config and config.get(key)):
+            return "light"
         text = str(value or "").strip().lower()
         return text if text in {"auto", "full", "light"} else "auto"
     if key == "critic_mode":

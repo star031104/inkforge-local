@@ -23,6 +23,7 @@ from fastapi import HTTPException
 from app.api.routers.editorial import create_editorial_routes
 from app.api.routers.planning import create_planning_routes
 from app.core.config import APP_VERSION, settings as app_settings
+from app.core.effort import bind_effort
 from app.director.service import DirectorDependencies, create_director_runtime
 from app.io.github_backup import GitHubBackupService
 from app.llm import telemetry as model_telemetry
@@ -40,6 +41,7 @@ from app.storage.project_store import ProjectStore
 from app.storage.semantic_index import reciprocal_rank_fusion
 from app.storage.schema.project import ensure_project_defaults
 from app.story.memory_integrity import get_memory_commit
+from app.writing.candidate_selection import read_plainly
 from app.writing.chapter_session import add_turn, new_session, prepare_messages
 from app.writing.context_builder import build_retrieval_query
 
@@ -103,6 +105,7 @@ def find_chapter(project: dict[str, Any], chapter_id: str) -> tuple[int, dict[st
         if chapter.get("id") == chapter_id:
             # Model calls that follow are accounted to this project/chapter.
             model_telemetry.bind_scope(project.get("id"), chapter_id)
+            bind_effort(read_plainly(project, chapter, index))
             return index, chapter
     raise HTTPException(404, "章节不存在")
 

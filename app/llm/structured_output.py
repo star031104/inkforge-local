@@ -19,6 +19,7 @@ from app.llm.budget import ContextBudgetError, fit_output_tokens
 from app.llm.completion import ModelOutputTruncatedError
 from app.llm import telemetry as model_telemetry
 from app.llm.providers import PayloadOptions, context_window, resolve_capabilities, settings_for_workload
+from app.core.effort import plain_chapter
 from app.core.schema_validation import Validator, require_fields, require_schema
 
 __all__ = [
@@ -122,8 +123,10 @@ def parse_json_response(raw: str) -> dict[str, Any]:
 
 
 def reasons_first(settings: dict[str, Any], purpose: str) -> bool:
-    """Whether a call may reason first: the author lets it, and the provider has a switch for it."""
-    return bool(purpose) and settings.get(purpose, True) is not False and resolve_capabilities(settings).thinking_object
+    """Whether a call may reason first: the author lets it, in this chapter too, and the provider has a switch for it."""
+    if not purpose or settings.get(purpose, True) is False or (purpose == CHECK and plain_chapter()):
+        return False
+    return resolve_capabilities(settings).thinking_object
 
 
 def with_space_to_think(settings: dict[str, Any], wanted: int) -> dict[str, Any]:

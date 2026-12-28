@@ -6,6 +6,7 @@ from typing import Any
 
 from app.writing.requests import ChapterActionRequest
 from app.core.clock import utc_now
+from app.core.effort import chapter_effort
 from app.writing.prose import _prose_looks_truncated, _trim_incomplete_prose_tail
 from app.review.editorial_workflow import enqueue_repair, lock_chapter, stable_hash
 from app.story.memory_extraction import local_memory_result
@@ -27,6 +28,7 @@ from app.review.editorial_policy import (
     _refinement_candidate_rank,
     _systemic_quality_issues,
 )
+from app.writing.candidate_selection import read_plainly
 from app.writing.craft_settings import craft_setting
 from app.review.memory_settlement import _apply_director_memory
 from app.review.volume_review import run_volume_review, volume_ending_at
@@ -345,7 +347,7 @@ def install(ctx: DirectorContext) -> None:
                     finish_memory_rebuild(project, chapter)  # nothing to remember here: the ones behind it come next
                 continue
             known = bool(chapter.get("settlement"))
-            with usage_scope(task["project_id"], chapter.get("id", "")):
+            with usage_scope(task["project_id"], chapter.get("id", "")), chapter_effort(read_plainly(project, chapter, index)):
                 _save_director_task(task, _gap_note(chapter, index + 1))
                 if kind == "provisional":
                     chapter["authority_state"] = "reviewed"
@@ -457,7 +459,7 @@ def install(ctx: DirectorContext) -> None:
         chapters = project.get("chapters", [])
         for index in range(int(task.get("chapter_index", 0)), len(chapters)):
             chapter = project["chapters"][index]
-            with usage_scope(task["project_id"], chapter.get("id", "")):
+            with usage_scope(task["project_id"], chapter.get("id", "")), chapter_effort(read_plainly(project, chapter, index)):
                 task["current_chapter"] = index + 1
                 task = _save_director_task(task, f"第 {index + 1}/{len(chapters)} 章：正在细化《{chapter.get('title', '')}》")
                 if chapter.get("content", "").strip():
@@ -497,7 +499,8 @@ def install(ctx: DirectorContext) -> None:
                     task["chapter_index"] = index + 1
                     task = _save_director_task(task, "检测到已有正文，本章保持不变并跳过", "warning")
                     continue
-                project = await _open_volume(task, project, index)
+                with chapter_effort(False):
+                    project = await _open_volume(task, project, index)
                 chapter = project["chapters"][index]
                 if _begun(task, chapter):
                     _director_event(task, f"第 {index + 1} 章：正文是照存好的计划写的，计划不重排")
@@ -967,11 +970,13 @@ def install(ctx: DirectorContext) -> None:
                     ),
                     "success" if passed else "warning",
                 )
-                project = await _after_chapter(task, project, index)
-                if index + 1 < len(chapters):
-                    project = await _director_rolling_replan(task, project, index)
-                if craft_setting(project, "volume_review", config):
-                    project = await _director_volume_review(task, project, index)
+                # What is done for the book is done with care, whichever chapter it comes after.
+                with chapter_effort(False):
+                    project = await _after_chapter(task, project, index)
+                    if index + 1 < len(chapters):
+                        project = await _director_rolling_replan(task, project, index)
+                    if craft_setting(project, "volume_review", config):
+                        project = await _director_volume_review(task, project, index)
                 volume_ends = {
                     int(item.get("chapter_end", 0) or 0)
                     for item in project.get("planning", {}).get("volumes", [])

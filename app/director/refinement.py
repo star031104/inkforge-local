@@ -7,6 +7,7 @@ from typing import Any
 
 from app.writing.requests import ChapterActionRequest
 from app.core.clock import utc_now
+from app.core.effort import chapter_effort
 from app.writing.prose import (
     _dedupe_adjacent_sentence_blocks,
     _dedupe_exact_paragraphs,
@@ -260,7 +261,8 @@ def install(ctx: DirectorContext) -> None:
             if not project:
                 raise ValueError("精修作品已被删除")
             chapter_id = targets[position]
-            with usage_scope(task["project_id"], chapter_id):
+            # The chapter itself says how closely it is read, as soon as it is found.
+            with usage_scope(task["project_id"], chapter_id), chapter_effort(False):
                 chapter_index, chapter = find_chapter(project, chapter_id)
                 original = str(chapter.get("content", "")).strip()
                 task["current_chapter"] = chapter_index + 1

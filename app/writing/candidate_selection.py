@@ -69,6 +69,11 @@ def is_key_chapter(project: dict[str, Any], chapter: dict[str, Any], index: int)
     return any(marker in text for marker in KEY_MARKERS) or (total > 3 and index == total - 1)
 
 
+def read_plainly(project: dict[str, Any], chapter: dict[str, Any], index: int) -> bool:
+    """Whether this chapter is read once and without reasoning first: the author keeps the careful reading for the key ones."""
+    return craft_setting(project, "thorough_chapters") == "key" and not is_key_chapter(project, chapter, index)
+
+
 def candidate_count_for(
     project: dict[str, Any], chapter: dict[str, Any], index: int, config: dict[str, Any] | None = None
 ) -> int:
