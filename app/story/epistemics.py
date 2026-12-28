@@ -13,6 +13,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable
+from functools import cache, lru_cache
 from typing import Any
 
 from app.story.cast import names_of
@@ -152,6 +153,13 @@ def claim_heard_by(characters: list[Any] | None, text: str) -> list[str]:
     ]
 
 
+@lru_cache(maxsize=8192)
+def _speech(text: str) -> tuple[str, str, str] | None:
+    """``(who speaks, to whom, what)`` when a memory is somebody's words to another's face; asked again for everybody in the book."""
+    said = _SAID.search(text[:CLAIM_HEAD])
+    return (text[: said.start()], said["to"].strip(), text[said.end():].strip()) if said else None
+
+
 def claims_made(memory: dict[str, Any], character: dict[str, Any], before_number: int | None = None) -> list[tuple[int, str, str, str]]:
     """``(chapter, the memory, whom he told, what he said)`` for everything this person has told somebody to his face."""
     names, found = names_of(character), []
@@ -159,9 +167,9 @@ def claims_made(memory: dict[str, Any], character: dict[str, Any], before_number
         if not isinstance(fact, dict) or fact.get("active", True) is False:
             continue
         number, text = int(fact.get("valid_from_chapter") or 0), str(fact.get("text") or "").strip()
-        said = _SAID.search(text[:CLAIM_HEAD])
-        if said and any(name in text[: said.start()] for name in names) and (before_number is None or number < before_number):
-            found.append((number, text, said["to"].strip(), text[said.end():].strip()))
+        speech = _speech(text)
+        if speech and any(name in speech[0] for name in names) and (before_number is None or number < before_number):
+            found.append((number, text, *speech[1:]))
     return found
 
 
@@ -199,12 +207,13 @@ def take_back(memory: dict[str, Any], plan: Any, number: int) -> None:
 
 
 def knows_fact(
-    character: dict[str, Any], fact: dict[str, Any], known: list[str], pov_by_chapter: dict[str, str]
+    character: dict[str, Any], fact: dict[str, Any], known: list[str], pov_by_chapter: dict[str, str],
+    words: Callable[[str], set[str]] = terms,
 ) -> bool:
     """Whether ``character`` plainly knows ``fact`` although ``known_by`` forgot them.
 
     They act in it, were told it, lived through it as the viewpoint character,
-    or already know the same thing in other words.
+    or already know the same thing in other words.  ``words`` as in ``lexical_similarity``.
     """
     text = str(fact.get("text", "")).strip()
     names = names_of(character)
@@ -221,11 +230,15 @@ def knows_fact(
     source = str(fact.get("source_chapter_id") or fact.get("chapter_id") or "")
     if fact.get("reader_known", False) and pov_by_chapter.get(source, "") in names:
         return True
-    return any(lexical_similarity(text, item) >= 0.5 for item in known)
+    return any(lexical_similarity(text, item, words) >= 0.5 for item in known)
 
 
-def _worth(lines: list[str], names: list[str]) -> tuple[Callable[[str], set[str]], Callable[[set[str]], float]]:
-    """``(the words of a line without anybody's name, what a set of them is worth)``, by how few of ``lines`` have them."""
+def _worth(lines: list[str], names: list[str]) -> tuple[Callable[[str], set[str]], Callable[[str], float]]:
+    """``(the words of a line without anybody's name, what one of them is worth)``, by how few of ``lines`` have it.
+
+    The same lines are asked about for everybody in the chapter, so each is taken apart once.
+    """
+    @cache
     def words(text: str) -> set[str]:
         low = text.casefold()
         for name in names:
@@ -234,7 +247,33 @@ def _worth(lines: list[str], names: list[str]) -> tuple[Callable[[str], set[str]
         return {term for term in terms(re.sub("[“”‘’「」]", "", low)) if len(term) > 1}
 
     having = Counter(word for line in lines for word in words(line))
-    return words, lambda found: sum(math.log(1 + len(lines) / having.get(word, 1)) for word in found)
+    worth, rarest = {word: math.log(1 + len(lines) / count) for word, count in having.items()}, math.log(1 + len(lines))
+    return words, lambda word: worth.get(word, rarest)
+
+
+def _said_there(own: list[set[str]], worth: Callable[[str], float]) -> Callable[[set[str]], bool]:
+    """Whether one of these lines has enough of what is asked to be saying the same thing.
+
+    In a long book hundreds of memories are held against hundreds of lines for
+    everybody in the chapter.  So no line is gone through: it is looked up
+    which of them have a word, the rarest first, until one has enough.
+    """
+    having: dict[str, list[int]] = {}
+    for place, line in enumerate(own):
+        for word in line:
+            having.setdefault(word, []).append(place)
+
+    def said(asked: set[str]) -> bool:
+        weights = sorted(((worth(word), word) for word in asked), reverse=True)
+        enough, found = SAME_THING * sum(weight for weight, _word in weights), [0.0] * len(own)
+        for weight, word in weights:
+            for place in having.get(word, ()):
+                found[place] += weight
+                if found[place] >= enough:
+                    return True
+        return False
+
+    return said
 
 
 def kept_from_him(character: dict[str, Any], fact: dict[str, Any], pages: str) -> str:
@@ -405,6 +444,7 @@ def render_epistemic_context(
         [str(item.get("text", "")) for item in facts],
         sorted({name.casefold() for item in project.get("characters", []) for name in names_of(item)}, key=len, reverse=True),
     )
+    whole = cache(terms)
     # What everybody lives by is no secret from anybody.
     rules = [words(line) for line in f"{project.get('book_rules') or ''}\n{project.get('premise') or ''}".split("\n") if line.strip()]
     opened = _laid_open(facts, chapter_numbers, words, [names_of(item) for item in project.get("characters", []) if isinstance(item, dict)])
@@ -446,20 +486,17 @@ def render_epistemic_context(
             if str(item.get("visibility", "objective")) != "private" and any(alias in str(item.get("text", "")) for alias in names_of(character))
         ]
 
-        def has_it(item: dict[str, Any], own: list[set[str]] = [*his, *rules]) -> bool:
-            asked = words(str(item.get("text", "")))
-            return any(worth(asked & line) >= SAME_THING * worth(asked) for line in own) if asked else False
-
+        has_it = _said_there([*his, *rules], worth)
         for item in facts:
             if not (item.get("author_only", False) or str(item.get("visibility", "objective")) == "private"):
                 continue
             source, text = str(item.get("source_chapter_id") or item.get("chapter_id") or ""), str(item.get("text", "")).strip()
             label = kept_from_him(character, item, pages.get(source, ""))
             close, importance = near[id(item)], int(item.get("importance", 3) or 3)
-            if not label or not (close > 0 or importance >= 5) or knows_fact(character, item, confirmed + suspected, pov_by_chapter):
+            if not label or not (close > 0 or importance >= 5) or knows_fact(character, item, confirmed + suspected, pov_by_chapter, whole):
                 continue
             if item.get("author_only", False) or not (
-                has_it(item) or any(_was_there(character, pages.get(chapter, "")) for chapter in opened(item))
+                has_it(words(str(item.get("text", "")))) or any(_was_there(character, pages.get(chapter, "")) for chapter in opened(item))
             ):
                 hidden[label].setdefault(text, ((close, importance), []))[1].append(name)
         lines = [f"【{name}】"]

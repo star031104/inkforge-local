@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 THREAD_STATUSES = {"open", "progressing", "deferred", "ready", "closed"}
@@ -189,6 +189,7 @@ def select_thread_agenda(
     limit = max(1, min(limit, MAX_AGENDA_THREADS))
     required_ids = [str(item.get("id", "")) for item in required or []]
     ranked: list[tuple[float, dict[str, Any]]] = []
+    asked = terms(query)
     for raw in project.get("memory", {}).get("plot_threads", []):
         if not isinstance(raw, dict):
             continue
@@ -207,7 +208,7 @@ def select_thread_agenda(
                 "payoff",
             )
         ) + " " + " ".join(str(item) for item in raw.get("stakeholders", []))
-        related = relevance(query, text)
+        related = relevance(asked, text)
         tier = thread_tier(raw)
         entry = {**raw, "_lifecycle": lifecycle, "_relevance": related, "_tier": tier}
         if raw.get("expected_payoff"):
@@ -296,8 +297,9 @@ def terms(text: str) -> set[str]:
     return latin | chinese
 
 
-def relevance(query: str, text: str) -> float:
-    q = terms(query)
+def relevance(query: str | set[str], text: str) -> float:
+    """``query`` may come as its ``terms`` already, for whoever holds many texts against the same one."""
+    q = terms(query) if isinstance(query, str) else query
     if not q:
         return 0.0
     t = terms(text)
@@ -325,9 +327,11 @@ def nearness(query: str, lines: Sequence[str]) -> list[float]:
     return [sum(worth[word] for word in own & wanted) * 2 / (1 + len(own) / usual) for own in words]
 
 
-def lexical_similarity(left: str, right: str) -> float:
-    """Jaccard similarity used to keep near-duplicate memories from crowding context."""
-    left_terms, right_terms = terms(left), terms(right)
-    if not left_terms or not right_terms:
-        return 0.0
-    return len(left_terms & right_terms) / max(1, len(left_terms | right_terms))
+def lexical_similarity(left: str, right: str, words: Callable[[str], set[str]] = terms) -> float:
+    """Jaccard similarity used to keep near-duplicate memories from crowding context.
+
+    ``words`` stands in for ``terms`` where the same lines come up again and again: a cache of it.
+    """
+    left_terms, right_terms = words(left), words(right)
+    shared = len(left_terms & right_terms)
+    return shared / (len(left_terms) + len(right_terms) - shared) if shared else 0.0

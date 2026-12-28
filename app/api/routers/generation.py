@@ -93,7 +93,7 @@ def create_generation_router(
         session = get_or_create_session(prompt_project, active_chapter)
         session_checkpoint(session, f"{body.mode}-before-generation")
         project_id = str(prompt_project.get("id", ""))
-        if project_id and store.get(project_id):
+        if project_id and store.has(project_id):
             store.save_chapter_session(
                 project_id, str(active_chapter.get("id", "")), session
             )

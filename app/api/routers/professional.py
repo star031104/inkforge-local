@@ -56,7 +56,7 @@ def create_professional_router(store_provider: Callable[[], ProjectStore], compl
         store = store_provider()
         project = ensure_project_defaults(project)
         project_id = str(project.get("id", ""))
-        if not project_id or not store.get(project_id):
+        if not project_id or not store.has(project_id):
             raise HTTPException(404, "项目不存在")
         task = store.latest_director_task(project_id)
         if task and task.get("status") in {"queued", "running"} and task.get("task_type") != "incubation":

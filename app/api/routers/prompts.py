@@ -93,7 +93,7 @@ def create_prompt_router(
     async def prompt_snapshot(body: GenerateRequest) -> dict[str, Any]:
         store = store_provider()
         project = ensure_project_defaults(body.project)
-        if not store.get(str(project.get("id", ""))):
+        if not store.has(str(project.get("id", ""))):
             raise HTTPException(404, "只能为已保存的项目创建上下文快照")
         target_chars = _resolved_prose_target(project, body)
         prompt_project = deepcopy(project)

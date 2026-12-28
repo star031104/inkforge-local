@@ -35,7 +35,7 @@ from app.story.near_text import NEAR_TITLE, near_chapters, render_near
 from app.story.knowledge import render_knowledge_context
 from app.story.lore import activate_lore
 from app.review.manuscript_quality import prompt_repetition_guard
-from app.story.memory import relevance, render_thread_agenda, select_thread_agenda
+from app.story.memory import relevance, render_thread_agenda, select_thread_agenda, terms
 from app.story.retrieval import MemoryHit, render_memories, retrieve_memories
 from app.planning.narrative_policy import guidance as narrative_guidance
 from app.planning.model import render_planning_context
@@ -399,6 +399,7 @@ def _character_context(
     active_names = stage or named
     importance_scores = {"main": 8.0, "supporting": 3.0, "minor": 0.0}
     rendered: list[tuple[int, float, str]] = []
+    asked = terms(query)
     for index, char in enumerate(project.get("characters", [])):
         name = str(char.get("name", "")).strip()
         if not name or not char.get("active", True):
@@ -408,7 +409,7 @@ def _character_context(
         boost = importance_scores.get(str(char.get("importance", "supporting")), 2.0)
         if name in active_names:
             boost += 20.0
-        rendered.append((index, relevance(query, text) + boost, text[:4200]))
+        rendered.append((index, relevance(asked, text) + boost, text[:4200]))
     if not rendered:
         return ""
     # Always retain one protagonist as the behavioural anchor, then add only

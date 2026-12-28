@@ -202,7 +202,26 @@ def _weigh(candidates: list[_Candidate], query: str) -> dict[str, float]:
 
 
 def _alike(left: set[str], right: set[str]) -> float:
-    return len(left & right) / len(left | right) if left and right else 0.0
+    shared = len(left & right)
+    return shared / (len(left) + len(right) - shared) if shared else 0.0
+
+
+def _next(queue: list[_Candidate], chosen: list[_Candidate]) -> tuple[_Candidate, float]:
+    """The one that says most that has not been said, and how close it comes to one of the chosen.
+
+    Being like another only takes away from a score, so whoever scores less
+    than the best found so far need not be held against the chosen ones.
+    """
+    best: tuple[float, int, _Candidate, float] | None = None
+    for place, item in sorted(enumerate(queue), key=lambda row: -row[1].hit.score):
+        if best and item.hit.score < best[0]:
+            break
+        close = max((_alike(item.words, other.words) for other in chosen), default=0.0)
+        value = item.hit.score - REPEAT_COST * close
+        if best is None or (value, -place) > (best[0], -best[1]):
+            best = (value, place, item, close)
+    assert best is not None
+    return best[2], best[3]
 
 
 def _choose(candidates: list[_Candidate], limit: int) -> list[_Candidate]:
@@ -217,10 +236,9 @@ def _choose(candidates: list[_Candidate], limit: int) -> list[_Candidate]:
             queue = waiting.get(kind)
             if not queue or len(chosen) >= limit:
                 continue
-            closest = {id(item): max((_alike(item.words, other.words) for other in chosen), default=0.0) for item in queue}
-            item = max(queue, key=lambda entry: entry.hit.score - REPEAT_COST * closest[id(entry)])
+            item, close = _next(queue, chosen)
             queue.remove(item)
-            if closest[id(item)] > SAME or (kind == "passage" and pages[item.chapter] >= PAGES_PER_CHAPTER):
+            if close > SAME or (kind == "passage" and pages[item.chapter] >= PAGES_PER_CHAPTER):
                 continue
             pages[item.chapter] += kind == "passage"
             chosen.append(item)

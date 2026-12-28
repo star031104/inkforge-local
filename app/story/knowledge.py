@@ -4,9 +4,9 @@ import hashlib
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
-from app.story.memory import relevance
+from app.story.memory import relevance, terms
 
 
 ENTITY_KINDS = {"character", "world", "location", "faction", "item", "event", "setting"}
@@ -156,11 +156,19 @@ def _entity_index(project: dict[str, Any]) -> dict[str, str]:
     return index
 
 
+def name_book(project: dict[str, Any]) -> Callable[[Any], str]:
+    """``canonical_name`` for many names: who is called what is looked up in the project only once."""
+    index = _entity_index(project)
+
+    def called(name: Any) -> str:
+        cleaned = _clean(name)
+        return index.get(cleaned.casefold(), cleaned) if cleaned else ""
+
+    return called
+
+
 def canonical_name(project: dict[str, Any], name: str) -> str:
-    cleaned = _clean(name)
-    if not cleaned:
-        return ""
-    return _entity_index(project).get(cleaned.casefold(), cleaned)
+    return name_book(project)(name) if _clean(name) else ""
 
 
 def sync_authoritative_entities(project: dict[str, Any]) -> dict[str, Any]:
@@ -284,16 +292,17 @@ class KnowledgeHit:
 def relevant_facts(
     project: dict[str, Any], active_entities: Sequence[str], query: str, limit: int = 8
 ) -> list[dict[str, Any]]:
-    active = {canonical_name(project, item) for item in active_entities if _clean(item)}
+    called, asked = name_book(project), terms(query)
+    active = {called(item) for item in active_entities if _clean(item)}
     scored: list[tuple[float, dict[str, Any]]] = []
     for fact in project.get("knowledge", {}).get("facts", []):
         if not isinstance(fact, dict) or fact.get("status") != "confirmed":
             continue
-        subject = canonical_name(project, _clean(fact.get("subject")))
-        obj = canonical_name(project, _clean(fact.get("object")))
+        subject = called(fact.get("subject"))
+        obj = called(fact.get("object"))
         touches = subject in active or obj in active
         content = f"{subject} {_clean(fact.get('predicate'))} {obj}"
-        lexical = relevance(query, content)
+        lexical = relevance(asked, content)
         if active and not touches and lexical <= 0:
             continue
         score = (8 if touches else 0) + lexical + int(fact.get("importance", 3) or 3)
@@ -309,16 +318,17 @@ def relevant_facts(
 def relevant_relations(
     project: dict[str, Any], active_entities: Sequence[str], query: str, limit: int = 8
 ) -> list[dict[str, Any]]:
-    active = {canonical_name(project, item) for item in active_entities if _clean(item)}
+    called, asked = name_book(project), terms(query)
+    active = {called(item) for item in active_entities if _clean(item)}
     scored: list[tuple[float, dict[str, Any]]] = []
     for relation in project.get("knowledge", {}).get("relations", []):
         if not isinstance(relation, dict) or relation.get("status") != "confirmed":
             continue
-        source = canonical_name(project, _clean(relation.get("source")))
-        target = canonical_name(project, _clean(relation.get("target")))
+        source = called(relation.get("source"))
+        target = called(relation.get("target"))
         touches = source in active or target in active
         content = f"{source} {relation.get('dimension', '')} {target} {relation.get('detail', '')}"
-        lexical = relevance(query, content)
+        lexical = relevance(asked, content)
         if active and not touches and lexical <= 0:
             continue
         score = (9 if touches else 0) + lexical + abs(int(relation.get("level", 0) or 0)) * 0.35
@@ -329,8 +339,8 @@ def relevant_relations(
     for relation in project.get("memory", {}).get("relationships", []):
         if not isinstance(relation, dict) or relation.get("active", True) is False:
             continue
-        source = canonical_name(project, _clean(relation.get("left")))
-        target = canonical_name(project, _clean(relation.get("right")))
+        source = called(relation.get("left"))
+        target = called(relation.get("right"))
         if not source or not target:
             continue
         touches = source in active or target in active
@@ -340,7 +350,7 @@ def relevant_relations(
             if _clean(relation.get(key))
         )
         content = f"{source} {target} {detail}"
-        lexical = relevance(query, content)
+        lexical = relevance(asked, content)
         if active and not touches and lexical <= 0:
             continue
         scored.append(
@@ -394,7 +404,8 @@ def render_knowledge_context(
 ) -> tuple[str, list[str]]:
     ensure_knowledge_defaults(project)
     sync_authoritative_entities(project)
-    active = list(dict.fromkeys(canonical_name(project, item) for item in active_entities if _clean(item)))
+    called = name_book(project)
+    active = list(dict.fromkeys(called(item) for item in active_entities if _clean(item)))
     if not active:
         active = infer_active_entities(project, query)
     facts = relevant_facts(project, active, query, limit=8)
@@ -568,14 +579,15 @@ def upsert_current_fact(
     obj = canonical_name(project, _clean(payload.get("object")))
     if not (subject and predicate and obj):
         raise ValueError("subject、predicate、object 不能为空")
+    called = name_book(project)
     for existing in project["knowledge"]["facts"]:
         if not isinstance(existing, dict):
             continue
         if (
-            canonical_name(project, _clean(existing.get("subject"))) == subject
+            existing.get("status") == "confirmed"
             and _clean(existing.get("predicate")) == predicate
-            and existing.get("status") == "confirmed"
-            and canonical_name(project, _clean(existing.get("object"))) != obj
+            and called(existing.get("subject")) == subject
+            and called(existing.get("object")) != obj
         ):
             existing["status"] = "superseded"
             existing["superseded_by"] = _stable_id("fact", subject, predicate, obj)

@@ -322,22 +322,49 @@ def _planning_corpus(project: dict[str, Any] | None) -> str:
     return normalize_text("\n".join(parts))
 
 
-def _planning_ngrams(planning: str) -> set[str]:
-    grams: set[str] = set()
-    for run in _CJK_RUN_RE.findall(planning):
-        for size in range(3, min(LEARNED_MAX_LEN, len(run)) + 1):
-            for index in range(len(run) - size + 1):
-                grams.add(run[index : index + size])
-    return grams
+def _parts(phrase: str) -> list[str]:
+    """Every stretch of at least half of ``phrase``, and of no fewer than three characters."""
+    size = max(3, (len(phrase) + 1) // 2)
+    return [phrase[index : index + size] for index in range(len(phrase) - size + 1)]
 
 
-def _planning_overlap(phrase: str, planning: set[str]) -> int:
-    """Length of the longest substring (>=3 chars) of ``phrase`` found in the planning text."""
-    for size in range(len(phrase), 2, -1):
-        for index in range(len(phrase) - size + 1):
-            if phrase[index : index + size] in planning:
-                return size
-    return 0
+def _in_planning(phrases: Iterable[str], planning: str) -> set[str]:
+    """The phrases half of which stand in the planning text, read once whatever their number."""
+    wanted: dict[int, dict[str, list[str]]] = {}
+    for phrase in phrases:
+        for part in _parts(phrase):
+            wanted.setdefault(len(part), {}).setdefault(part, []).append(phrase)
+    found: set[str] = set()
+    for size, parts in wanted.items():
+        met = parts.keys() & {planning[index : index + size] for index in range(len(planning) - size + 1)}
+        found.update(phrase for part in met for phrase in parts[part])
+    return found
+
+
+def _repeated_runs(pages: list[list[str]], least_pages: int) -> dict[str, tuple[int, int]]:
+    """``phrase -> (how often, on how many pages)`` for whatever stands on enough of the pages.
+
+    A long phrase cannot come up more often than what it is made of: one is
+    counted only where both of its halves, a character shorter, were frequent.
+    """
+    found: dict[str, tuple[int, int]] = {}
+    frequent: set[str] = set()
+    for size in range(LEARNED_MIN_LEN, LEARNED_MAX_LEN + 1):
+        totals: Counter[str] = Counter()
+        documents: Counter[str] = Counter()
+        for runs in pages:
+            local = Counter(
+                run[index : index + size] for run in runs for index in range(len(run) - size + 1)
+                if size == LEARNED_MIN_LEN or (run[index : index + size - 1] in frequent and run[index + 1 : index + size] in frequent)
+            )
+            totals.update(local)
+            documents.update(local.keys())
+        kept = {phrase: (totals[phrase], count) for phrase, count in documents.items() if count >= least_pages and totals[phrase] >= 4}
+        if not kept:
+            break
+        found.update(kept)
+        frequent = set(kept)
+    return found
 
 
 _LEARNED_CACHE: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
@@ -395,12 +422,9 @@ def _learn_fatigue_phrases(
     if len(chapter_list) < LEARNED_MIN_CHAPTERS or corpus_chars < LEARNED_MIN_CORPUS_CHARS:
         return []
     protected = _protected_terms(project)
-    planning = _planning_ngrams(_planning_corpus(project))
-    documents: Counter[str] = Counter()
-    totals: Counter[str] = Counter()
+    pages: list[list[str]] = []
     seen_paragraphs: set[str] = set()
     for chapter in chapter_list:
-        local: Counter[str] = Counter()
         # Verbatim paragraphs copied across chapters are a duplication problem
         # (reported separately); learning from every copy would turn each of
         # their n-grams into a "fatigue phrase".
@@ -412,17 +436,11 @@ def _learn_fatigue_phrases(
                     continue
                 seen_paragraphs.add(key)
             kept.append(paragraph)
-        for run in _CJK_RUN_RE.findall("\n".join(kept)):
-            for size in range(LEARNED_MIN_LEN, min(LEARNED_MAX_LEN, len(run)) + 1):
-                for index in range(len(run) - size + 1):
-                    local[run[index : index + size]] += 1
-        totals.update(local)
-        documents.update(local.keys())
-    min_documents = max(3, len(chapter_list) // 8)
+        pages.append(_CJK_RUN_RE.findall("\n".join(kept)))
+    repeated = _repeated_runs(pages, max(3, len(chapter_list) // 8))
+    planned = _in_planning(repeated, _planning_corpus(project))
     candidates = []
-    for phrase, documents_count in documents.items():
-        if documents_count < min_documents or totals[phrase] < 4:
-            continue
+    for phrase, (total, documents_count) in repeated.items():
         stripped = phrase
         for term in protected:
             stripped = stripped.replace(term, "")
@@ -441,11 +459,11 @@ def _learn_fatigue_phrases(
         stripped = stripped.strip("".join(FATIGUE_EDGE_CHARS))
         if len(stripped) < 3 or any(phrase in term for term in protected):
             continue
-        if planning and _planning_overlap(phrase, planning) * 2 >= len(phrase):
+        if phrase in planned:
             continue
         if phrase[0] in FATIGUE_EDGE_CHARS or phrase[-1] in FATIGUE_EDGE_CHARS:
             continue
-        candidates.append((phrase, totals[phrase], documents_count))
+        candidates.append((phrase, total, documents_count))
     candidates.sort(key=lambda item: (-(item[1] * len(item[0])), -len(item[0]), item[0]))
     selected: list[dict[str, Any]] = []
     for phrase, count, documents_count in candidates:

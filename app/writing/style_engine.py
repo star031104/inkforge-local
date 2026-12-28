@@ -6,7 +6,7 @@ import statistics
 from dataclasses import dataclass
 from typing import Any
 
-from app.story.memory import relevance
+from app.story.memory import relevance, terms
 
 
 @dataclass
@@ -131,7 +131,7 @@ def select_exemplars(
     chunks = split_exemplars(sample)
     if not chunks:
         return []
-    current_stats = style_stats(current_text[-3000:] or query)
+    current_stats, asked = style_stats(current_text[-3000:] or query), terms(query)
     scored = []
     for index, chunk in enumerate(chunks):
         stats = style_stats(chunk)
@@ -139,7 +139,7 @@ def select_exemplars(
         length_match = math.exp(
             -abs(stats.sentence_length - current_stats.sentence_length) / 25
         )
-        lexical = min(5, relevance(query, chunk)) * 0.25
+        lexical = min(5, relevance(asked, chunk)) * 0.25
         scored.append((scene_match * 2 + length_match + lexical, -index, chunk))
     scored.sort(reverse=True)
     return [item[2] for item in scored[:limit]]

@@ -25,7 +25,7 @@ def create_chapter_session_router(
     ) -> dict[str, Any]:
         store = store_provider()
         project_id = str(project.get("id", ""))
-        if project_id and store.get(project_id):
+        if project_id and store.has(project_id):
             return store.save_chapter_session(project_id, chapter_id, session)
         return session
 

@@ -5,7 +5,7 @@ import re
 import uuid
 from typing import Any, Sequence
 
-from app.story.memory import relevance
+from app.story.memory import relevance, terms
 
 REFERENCE_KINDS = {"style", "canon", "background", "research"}
 
@@ -73,6 +73,7 @@ def relevant_reference_chunks(
     ensure_reference_defaults(project)
     allowed = set(kinds)
     scored: list[tuple[float, int, dict[str, Any]]] = []
+    asked = terms(query)
     for ref_index, ref in enumerate(project.get("references", [])):
         if (
             not isinstance(ref, dict)
@@ -81,7 +82,7 @@ def relevant_reference_chunks(
         ):
             continue
         for chunk_index, chunk in enumerate(split_reference(_clean(ref.get("text")))):
-            score = relevance(query, chunk)
+            score = relevance(asked, chunk)
             # Canon/reference documents are useful when the query mentions the work/name
             # even if lexical retrieval is otherwise sparse.
             if _clean(ref.get("name")) and _clean(ref.get("name")) in query:

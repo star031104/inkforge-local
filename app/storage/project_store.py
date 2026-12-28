@@ -65,7 +65,11 @@ class ProjectStore(
 
 
     def _for_storage(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return strip_project_secrets(deepcopy(payload))
+        """The project without its credentials.  They stand in the settings; the rest is not copied but shared."""
+        stored = dict(payload)
+        if "settings" in stored:
+            stored["settings"] = deepcopy(stored["settings"])
+        return strip_project_secrets(stored)
 
     def _with_secrets(
         self, project_id: str, payload: dict[str, Any]
@@ -102,6 +106,11 @@ class ProjectStore(
             return None
         payload = ensure_project_defaults(json.loads(row["payload"]))
         return self._with_secrets(project_id, payload)
+
+    def has(self, project_id: str) -> bool:
+        """Whether the project is there, without reading a long book to find out."""
+        with self._connect() as db:
+            return db.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is not None
 
     def create(self, title: str = "未命名故事") -> dict[str, Any]:
         project_id = str(uuid.uuid4())
@@ -173,14 +182,10 @@ class ProjectStore(
         existing_stored = self._for_storage(existing)
         clean_stored = self._for_storage(clean)
         with self.lock, self._connect() as db:
-            previous_compare = deepcopy(existing_stored)
-            clean_compare = deepcopy(clean_stored)
-            previous_compare.pop("updated_at", None)
-            clean_compare.pop("updated_at", None)
-            previous_json = json.dumps(
-                previous_compare, ensure_ascii=False, sort_keys=True
+            previous_json, new_json = (
+                json.dumps({key: value for key, value in stored.items() if key != "updated_at"}, ensure_ascii=False, sort_keys=True)
+                for stored in (existing_stored, clean_stored)
             )
-            new_json = json.dumps(clean_compare, ensure_ascii=False, sort_keys=True)
             if previous_json == new_json:
                 latest = db.execute("SELECT updated_at FROM projects WHERE id = ?", (project_id,)).fetchone()
                 expected = expected_updated_at if expected_updated_at is not None else existing["updated_at"]

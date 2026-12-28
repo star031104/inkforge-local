@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any, Sequence
 
-from app.story.knowledge import canonical_name, infer_active_entities
+from app.story.knowledge import infer_active_entities, name_book
 
 
 CANON_MODES = {"canon", "au", "cp", "custom"}
@@ -94,7 +94,8 @@ def active_canon_characters(
     ensure_fanfic_defaults(project)
     if not project.get("fanfic", {}).get("enabled", False):
         return []
-    names = {canonical_name(project, name) for name in active_names if _clean(name)}
+    called = name_book(project)
+    names = {called(name) for name in active_names if _clean(name)}
     if not names:
         names = set(infer_active_entities(project, query))
     result: list[dict[str, Any]] = []

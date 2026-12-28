@@ -116,7 +116,7 @@ def _get_or_create_chapter_session(
     project_id = str(project.get("id", ""))
     existing = (
         store.get_chapter_session(project_id, str(chapter.get("id", "")))
-        if project_id and store.get(project_id)
+        if project_id and store.has(project_id)
         else None
     )
     return new_session(project, chapter, existing)
@@ -132,7 +132,7 @@ def _record_chapter_session_turn(
     session = _get_or_create_chapter_session(project, chapter)
     add_turn(session, role, content, kind)
     project_id = str(project.get("id", ""))
-    if project_id and store.get(project_id):
+    if project_id and store.has(project_id):
         return store.save_chapter_session(project_id, str(chapter.get("id", "")), session)
     return session
 
@@ -141,7 +141,7 @@ def _require_locked_memory_source(
     project: dict[str, Any], chapter: dict[str, Any], commit_id: str = "",
     *, allow_provisional: bool = False,
 ) -> None:
-    managed = bool(str(project.get("id", "")) and store.get(str(project.get("id", ""))))
+    managed = bool(str(project.get("id", "")) and store.has(str(project.get("id", ""))))
     if not (managed or commit_id):
         return
     if (
@@ -163,7 +163,7 @@ def _persist_managed_project(
 ) -> tuple[dict[str, Any], bool]:
     """Persist when the project belongs to this store; keep unsaved API previews usable."""
     project_id = str(project.get("id", "")).strip()
-    if not project_id or store.get(project_id) is None:
+    if not project_id or not store.has(project_id):
         return ensure_project_defaults(project), False
     director_task = store.latest_director_task(project_id)
     if (
@@ -267,7 +267,7 @@ def _indexed_retrieval_hits(
     project: dict[str, Any], query: str, current_index: int, limit: int
 ) -> list[dict[str, Any]]:
     project_id = str(project.get("id", ""))
-    if not project_id or not store.get(project_id):
+    if not project_id or not store.has(project_id):
         return []
     lexical = store.search_project(
         project_id,
@@ -325,7 +325,7 @@ def _persist_context_snapshot(
     reason: str,
 ) -> dict[str, Any] | None:
     project_id = str(project.get("id", ""))
-    if not project_id or not store.get(project_id):
+    if not project_id or not store.has(project_id):
         return None
     safe_request = {
         key: request.get(key)
