@@ -13,7 +13,7 @@ from app.planning.price import LEDGER, main_note, only_written_down
 from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
-    BY_ANOTHER, COURSES, HEARD_SYSTEM, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, contested, course_for, own_moves,
+    BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, argued_in, contested, course_for, own_moves,
     _without_cause, rounds_note, settle_rounds,
 )
 from app.storage.schema.project import ensure_project_defaults
@@ -114,7 +114,7 @@ def test_the_main_scene_is_worked_out_and_another_only_when_nobody_stands_there(
     assert contested(_plan([SCENES[2], SCENES[1], SCENES[0]])) == [3, 2]
     four = [SCENES[1] | {"cost": ""}, SCENES[0], SCENES[1], SCENES[1] | {"obstacle": ""}]
     assert contested(_plan(four)) == [2, 3], "the one that costs something, and only where something is in the way"
-    assert contested(_plan(debate={"topic": "牌归谁管"})) == [], "a debate has its own order"
+    assert contested(_plan(debate={"topic": "牌归谁管"})) == [1, 2], "without a word of what the other side has to say it is a quarrel like any other"
     bare = [{key: value for key, value in scene.items() if key not in {"starts", "cost", "size"}} for scene in SCENES]
     assert contested(_plan(bare)) == [], "a plan from before these fields is the author's own"
 
@@ -171,7 +171,8 @@ def test_the_exchange_goes_on_from_where_the_same_two_were_left():
     user = asked[0]["messages"][1]["content"]
     assert "【第 2 场从哪里接起】第 1 场停在：韩敬斋不认，也不走。韩敬斋那一场里就在" in user
     alone = ASKED | {"obstacle": "天黑，看不清字", "outcome": "他摸到了夹层"}
-    for scenes in ([alone, SCENES[0]], [SCENES[0], ASKED]):
+    ordered = alone | {"obstacle": "塘丁照韩敬斋的吩咐坐在门槛上，记他出屋一步"}  # the order is his, he himself is at home
+    for scenes in ([alone, SCENES[0]], [ordered, SCENES[0]], [SCENES[0], ASKED]):
         _settled, asked = _settle(_plan(scenes), {"scenes": [SETTLED | {"scene": scenes.index(SCENES[0]) + 1}]})
         assert f"【第 {scenes.index(SCENES[0]) + 1} 场从哪里接起】" not in asked[0]["messages"][1]["content"]
 
@@ -340,6 +341,46 @@ def test_the_quarrels_of_a_book_do_not_all_take_the_same_course():
     assert "有名有姓" in calls[0]["fault"], "a clerk without a name runs no risk"
     assert "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(COURSES[first], start=1)) in asked[0]["messages"][1]["content"]
     assert plan["rounds"][0]["course"] == first and all(len(moves) == len(MOVES) for moves in COURSES.values())
+
+
+DEBATE = {
+    "topic": "半块旧牌收回塘务厅，还是留给巡使复核", "venue_and_judge": "值房门口，巡使裴让之定", "stakes": "牌一收走，三年的账再也对不上",
+    "opponent_strongest_arguments": [
+        "牌账三年没有销，牌是塘务厅的东西，按账就该收回", "孟川说不出牌从哪里得来，私藏公物", "祭典以前核不清，知府怪罪下来，满厅的人一起担",
+    ],
+    "protagonist_arguments": "登记簿上写着待核", "protagonist_weak_points": "牌的来路他说不圆", "opponent_counterattack": "待核不等于收存", "outcome_and_cost": "牌先寄他处",
+}
+ARGUED = [
+    {"who": "韩敬斋", "does": "说牌账三年没有销，东西是塘务厅的，叫塘丁收走", "with": "牌账"},
+    {"who": "孟川", "does": "请巡使先看登记簿上待核那一行", "with": "登记簿"},
+    {"who": "邬书手", "does": "说孟川说不出牌从哪里得来，这叫私藏公物", "with": "孟川答不上来路"},
+    {"who": "孟川", "does": "认下来路说不圆，叫众人自己看牌上的缺口", "with": "牌上的缺口"},
+    {"who": "韩敬斋", "does": "说祭典以前核不清，知府怪罪下来满厅的人一起担", "with": "知府的期限"},
+    {"who": "孟川", "does": "说担不起就算在他一个人头上，把铺盖抖开给人看", "with": "铺盖"},
+]
+BEFORE_ALL = {"scene": 1, "course": IN_PUBLIC, "blocks": "韩敬斋、邬书手", "unsaid": [], "moves": ARGUED, "yields": "裴让之亲眼看见缺口和簿上画的对得上，才肯留牌"}
+
+
+def test_what_is_argued_before_somebody_who_decides_has_its_moves_as_well():
+    plan = _plan(debate=DEBATE)
+    assert contested(plan) == [1] == [argued_in(plan, plan["scenes"])] and argued_in(_plan(), SCENES) == 0
+    talked = _plan([SCENES[1], SCENES[0] | {"obstacle": "韩敬斋说牌账三年没有销，按账就该收回，私藏公物，满厅的人一起担"}, SCENES[2]], debate=DEBATE)
+    assert contested(talked) == [2]
+    settled, asked = _settle(plan, {"scenes": [BEFORE_ALL]})
+    assert settled["rounds"] == [BEFORE_ALL], "two of them against him, one after the other"
+    user = asked[0]["messages"][1]["content"]
+    assert "【这一场是当众争，两边的理由】\n辩题：半块旧牌" in user and "对手最强论点3：祭典以前核不清" in user and "主角软肋：牌的来路他说不圆" in user
+    assert f"第 1 手，{IN_PUBLIC_COURSE[0]}。" in user and user.endswith("【要排的】第 1 场，正好 6 手") and len(IN_PUBLIC_COURSE) == len(MOVES)
+    note = rounds_note(settled, 1)
+    assert f"到这里做主的人才定下来：{BEFORE_ALL['yields']}" in note and "才停手：" not in note
+
+
+def test_the_hardest_thing_there_is_to_say_against_him_is_somebodys_move():
+    quiet = BEFORE_ALL | {"moves": [ARGUED[2] | {"does": "叫塘丁把门堵住，谁也不许出去", "with": "两名塘丁"} if number == 2 else move for number, move in enumerate(ARGUED)]}
+    settled, asked = _settle(_plan(debate=DEBATE), {"scenes": [quiet]}, {"scenes": [BEFORE_ALL]})
+    assert "对手最强论点“孟川说不出牌从哪里得来，私藏公物”没有哪一手说出来" in asked[0]["fault"] and settled["rounds"] == [BEFORE_ALL]
+    settled, _asked = _settle(_plan(debate=DEBATE), {"scenes": [quiet]}, {"scenes": []})
+    assert settled["rounds"] == [quiet], "an exchange with one argument short is better than none"
 
 
 def test_the_plan_is_written_as_it_is_when_nothing_holds():

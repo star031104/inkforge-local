@@ -141,9 +141,13 @@ def render_debate_for_audit(chapter: dict[str, Any]) -> str:
 
 
 def left_unsaid(debate: str, draft: str) -> list[str]:
-    """The opponent's strongest arguments, out of a rendered ``debate``, of which nobody in the draft says a word."""
-    said = set().union(*(pairs(speech) for match in _SPEECH.finditer(draft) for speech in match.groups() if speech))
+    """The opponent's strongest arguments, out of a rendered ``debate``, of which nobody in the draft says a word.
+
+    Whoever says it says it in one breath.  误差两刻未归零 was held to be said because the lead had told his guard 差两刻，照报 the
+    night before, and somebody else 归零: with all that is said in the chapter in one heap nearly everything has been said.
+    """
+    said = [pairs("".join(speech for match in _SPEECH.finditer(line) for speech in match.groups() if speech)) for line in draft.splitlines()]
     return [
         argument for argument in _ARGUMENT.findall(debate)
-        if (parts := clauses(argument)) and not any(len(part & said) >= VOICED * len(part) for part in parts)
+        if (parts := clauses(argument)) and not any(len(part & speech) >= VOICED * len(part) for part in parts for speech in said if speech)
     ]

@@ -150,6 +150,19 @@ def test_the_scene_before_keeps_the_exchange_and_the_new_one_the_weight_of_the_d
     assert order["weight"] == tide["weight"]
 
 
+def test_the_day_before_is_only_the_way_there_and_the_new_scene_does_not_live_off_the_others():
+    project = _project()
+    eve = {**ORDER, "when": "定波七年八月十七夜", "place": "潮房后檐", "size": "普通", "cost": ""}
+    plan, _asked = _settle(COMES, plan={**PLAN, "scenes": normalize_scenes([eve, *PLAN["scenes"]])}, project=project)
+    chapter = {**project["chapters"][10], "plan": plan}
+    before, talk, tide, confession = scene_lengths(project, 10, chapter, plan["scenes"], 3000)
+    assert 3590 <= before + talk + tide + confession <= 3610 and before < confession < tide < talk
+    ordinary = {**plan, "arrival": {}, "scenes": [scene for scene in plan["scenes"] if scene is not plan["scenes"][2]]}
+    project["chapters"][10]["story_date"] = "定波七年八月二十"
+    elsewhere = [{**scene, "when": scene["when"].replace("八月十八", "八月二十").replace("午时", "申时")} for scene in ordinary["scenes"]]
+    assert sum(scene_lengths(project, 10, {**chapter, "plan": {**ordinary, "scenes": elsewhere}}, elsewhere, 3000)) in range(2990, 3011), "any other chapter keeps its length"
+
+
 @pytest.mark.parametrize("kind", [BY_HANDS, NOT_HERE, ""])
 def test_what_people_bring_about_themselves_is_left_to_the_exchange(kind):
     plan, [asked] = _settle({**COMES, "kind": kind})

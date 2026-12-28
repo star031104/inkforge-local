@@ -30,6 +30,13 @@ because of that, the model may change its moves and not its list: the first time
 it found its way out of the complaint by keeping other secrets.  The outcome
 stays what the plan says.
 
+Where both sides say their best before somebody who has to decide, the planner lists
+the arguments, and for a long time that passed for an order: such a scene got no moves.
+So the day the whole book ran towards was won in a page.  韩敬斋 spoke of the silver, the
+incense burned down by half, the prefect had the gong struck; that the lead could not
+make his own reckoning come out even, the hardest thing there was to say against him,
+nobody said.  It has a course of its own now, in which the arguments fall one to a move.
+
 Where the same two have met in the scene before, the exchange goes on from what
 came of it: given all scenes and told to begin with what stands in the way, the
 model began with the question she had asked a page earlier, and he showed her
@@ -55,7 +62,9 @@ from app.planning.scenes import PASSING, normalize_scenes, scene_beat, staged_te
 from app.story.authority_text import render_settled
 from app.story.cast import card_names, in_full, person_meant, named_in, names_of
 from app.story.chapter_contract import render_contract, unsaid_lines
+from app.story.clauses import clauses, pairs
 from app.story.clock import clock_times
+from app.story.debate import VOICED, chapter_debate, render_debate
 from app.story.epistemics import gives_away, kept_past, lines_about
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
@@ -122,6 +131,21 @@ COURSES: dict[str, tuple[str, ...]] = {
         "他把事情揽回自己身上，丢掉计划里“代价”写的那一样，让这个人脱身",
     ),
 }
+# Both sides say their best before somebody who has to decide.  It takes no turns with the others: the scene is one, or it is none.
+IN_PUBLIC = "当众争"
+IN_PUBLIC_COURSE = (
+    "拦的人里先开口的那个，拿“对手最强论点”里官面上最硬的一条拦住他：照规矩就能办的，当场叫人动手",
+    "他不跟这一条争，把头一样凭据摆到做主的人眼前；做主的人没有松口",
+    "拦的人换一条，专打他自己也说不圆的那一处（“主角软肋”）",
+    "他当众认下这一处说不圆，不往回找补；转过来指一样眼下摆在那里、在场的人自己看得见听得见的东西，让他们自己去看",
+    "拦的人说出真正怕的：照他说的办了，后果落在谁头上，谁来担。这一手最有道理，也最难接",
+    "他不保证自己对，拿自己去担，丢掉的就是计划里“代价”写的那一样；做主的人照计划里的“结果”定下来，为的是他亲眼看见的那样东西，不是被谁说服",
+)
+WHO_DECIDES = (
+    "拦的人可以不止一个：blocks 把他们都写上，用顿号隔开，单数的手由他们分着来，一手一个人。做主的人就是“场合与裁决者”里定下来的那一个，"
+    "没有另外的人裁决，就是拦的人里说话算数的那个。每一条“对手最强论点”都要有一手把它说出来，照那个人自己的立场说足，别的手不重复它；"
+    "两边只用这里写着的理由。yields 写做主的人为什么到这一步才定下来"
+)
 # So many clauses make one thing that he does; with more of them it is two or three.
 ONE_THING, _PARTS = 3, re.compile(r"[^，；。：]+")
 # He destroys something, and what makes a man do that.
@@ -131,6 +155,7 @@ _WORDS = re.compile(r"\W+")
 # 他没有交, 还打算接着记: two things that somebody keeps back.
 _AND_ALSO = re.compile(r"[；;]|，(?=还|又|也|另|并|且)")
 _LISTED = re.compile(r"\s*[、，,/／|]\s*")
+_BY_ORDER = re.compile(r"(?:照着?|按着?|奉了?|遵|依|凭)[^，。；：、]{1,8}?(?:之命|的?(?:命|令|吩咐|话|意思|手令|差遣))")
 # 今早仍去点香, 还打算接着量: no line of an earlier chapter can have told anybody of it.
 _NOT_LONG_AGO = re.compile(r"今[早晨天日晚夜]|昨[天日晚夜]|明[早晨天日晚夜]|刚才|方才|仍|还[在要想打]|接着|打算")
 # 不亮半牌, 把另纸往袖底掖: the move is that he does not say it.
@@ -184,11 +209,22 @@ KNOWN_SYSTEM = f"""下面每一条是一个人瞒着另一个人的一件事，�
 只返回 JSON：{{"items":[{{"n":1,"from":"","verdict":"{NEW_TO_HIM}"}}]}}"""
 
 
+def argued_in(plan: dict[str, Any], scenes: list[dict[str, str]]) -> int:
+    """The scene in which the debate of the plan is held, or 0 without one."""
+    debate = chapter_debate({"plan": plan})
+    if not debate or not debate["opponent_strongest_arguments"]:
+        return 0
+    words, main = pairs(render_debate(debate)), main_scene(scenes, plan)
+    return max(range(1, len(scenes) + 1), key=lambda number: (len(words & pairs(staged_text(scenes[number - 1]))), number == main), default=0)
+
+
 def contested(plan: dict[str, Any]) -> list[int]:
     """The numbers of the scenes to work out: the main one first, and the one to take when nobody stands in the way there."""
     scenes = normalize_scenes(plan.get("scenes"))
-    if plan.get("debate") or not any(scene["size"] or scene["cost"] for scene in scenes):
-        return []  # a debate has its own order of arguments; a plan without these fields is from before them, or the author's
+    if not any(scene["size"] or scene["cost"] for scene in scenes):
+        return []  # a plan without these fields is from before them, or the author's
+    if number := argued_in(plan, scenes):
+        return [number]
     main = main_scene(scenes, plan)
     held = [
         number for number, scene in enumerate(scenes, start=1)
@@ -246,13 +282,15 @@ def course_for(project: dict[str, Any], index: int, scenes: list[dict[str, Any]]
 def _picked_up(project: dict[str, Any], scenes: list[dict[str, str]], number: int) -> str:
     """Where the scene before left him with somebody who is in this one too; empty when he meets others in it.
 
-    There is whoever stood in his way.  Her name in what he wants, or in what he is told of her, does not bring her in.
+    There is whoever stood in his way.  Her name in what he wants, or in what he is told of her, does not bring her in,
+    nor does 塘丁照韩敬斋令拦在门口 bring in the one who gave the order.
     """
     if number < 2:
         return ""
     before, now = scenes[number - 2 : number]
+    stood = _BY_ORDER.sub("", f"{before['place']}。{before['obstacle']}")
     cast = [item for item in project.get("characters", []) or [] if isinstance(item, dict) and names_of(item) and item is not lead_of(project)]
-    met = "、".join(names_of(item)[0] for item in cast if named_in(item, f"{before['place']}。{before['obstacle']}") and named_in(item, staged_text(now)))
+    met = "、".join(names_of(item)[0] for item in cast if named_in(item, stood) and named_in(item, staged_text(now)))
     return (
         f"【第 {number} 场从哪里接起】第 {number - 1} 场停在：{before['outcome'].rstrip('。')}。{met}那一场里就在，"
         "那里问过的、答过的、拿出来过的，读者刚看过，不再来一遍，头一手就从这里往下走"
@@ -311,6 +349,16 @@ def _one_by_one(row: dict[str, str]) -> list[dict[str, str]]:
     """A line that keeps two things back, as two lines."""
     parts = [part.strip(" ，、。") for part in _AND_ALSO.split(row["what"])]
     return [{**row, "what": part} for part in parts] if min(map(len, parts)) >= UNSAID_CHARS[0] else [row]
+
+
+def _not_argued(plan: dict[str, Any], row: dict[str, Any]) -> list[str]:
+    """What is strongest against him, and nobody's move."""
+    his = [pairs(f"{move['does']}，{move['with']}") for move in row["moves"] if _one_of(move["who"], row["blocks"])]
+    return [
+        f"对手最强论点“{argument[:60]}”没有哪一手说出来：换掉最弱的一手，让{row['blocks']}拿它来拦"
+        for argument in (chapter_debate({"plan": plan}) or {}).get("opponent_strongest_arguments", [])
+        if (parts := clauses(argument)) and not any(len(part & move) >= VOICED * len(part) for part in parts for move in his)
+    ]
 
 
 def _slips_out(move: dict[str, str], item: dict[str, str], names: dict[str, str]) -> bool:
@@ -486,7 +534,10 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     names, course = card_names(project), course_for(project, index, [scenes[number - 1] for number in numbers])
     pov, table, day = seen_by(project, plan, names), render_scales(project), chapter_day(project, index)
     steps, holder = COURSES[course], ""
-    told_there = confided_in(plan, numbers[0])
+    argued = numbers == [argued_in(plan, scenes)]
+    if argued:
+        course, steps = IN_PUBLIC, IN_PUBLIC_COURSE
+    told_there = {} if argued else confided_in(plan, numbers[0])
     if told_there and passed_on(told_there):
         told_there = {}  # what the errand boy saw at night, passed on by the lead, is no confession: whoever is in the way there stays there
     if told_there:
@@ -504,6 +555,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         gaps_note(f"{listed}\n{contract}", table, day),
         f"【拦的人】{holder}：blocks 就写这个名字，单数的手都归他。别的在场的人做了什么，写进要过关的人那几手里" if holder else "",
         "【拦的人站得住的几条理由（计划里想好的，挑用得上的，一手只用一条）】\n" + "\n".join(f"- {line}" for line in plan["pleas"]) if plan.get("pleas") else "",
+        f"【这一场是当众争，两边的理由】\n{render_debate(chapter_debate(chapter))}\n{WHO_DECIDES}。" if argued else "",
         *(_picked_up(project, scenes, number) for number in numbers), *(found_line(plan, number) for number in numbers),
         "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
         f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
@@ -546,6 +598,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
             }
             broken = _faults(row, user, names, pov, len(steps))
             slight = _blemishes(row, scenes, table, day, told_there, unknown, found_in(plan, number), names)
+            slight += _not_argued(plan, row) if argued else []
             if broken or slight:
                 faults += [f"第 {number} 场：{fault}" for fault in (*broken, *slight)]
                 if not broken:
@@ -621,7 +674,7 @@ def rounds_note(plan: dict[str, Any], number: int) -> str:
     unsaid = "\n".join(f"- {line}" for line in unsaid_lines(plan))
     return (
         "这一场两边这样一手一手压下去，照这个先后写，后一手要让人觉得比前一手难过：\n"
-        f"{moves}\n到这里{row['blocks']}才停手：{row['yields']}\n"
+        f"{moves}\n到这里{'做主的人才定下来' if row.get('course') == IN_PUBLIC else row['blocks'] + '才停手'}：{row['yields']}\n"
         "这里写的是意思，话和动作由你来写，不照抄。别写成一人一句排着队来：有的一手只是一个动作，有的话说到一半停住，当中留一处谁也没有接话。"
         "他被顶回去了，从他接下来说什么、转去问谁、少说了半句里看出来。停手的那一刻要有他自己的半句话或者一个动作，让读者看得出是为了上面写的缘故，旁白不替他说破。"
         + (

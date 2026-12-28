@@ -46,6 +46,7 @@ MIN_AUTHORITY = 6
 RELATED_LINES = 2
 # A finding with so much of an argument in it is about that argument.
 SAME_ARGUMENT = 0.4
+_ARGUED = re.compile(r"对手.{0,12}(?:论点|理由|反驳|软肋)|最强论点")
 # Several facts cited in one line, what a quotation is wrapped in, and what says where it is from.
 _SEVERAL, _AROUND = re.compile(r"[；;｜|＋+\n]"), " “”‘’「」『』\"'。"
 _FROM = re.compile(r"^\s*(?:第\s*\d{1,3}\s*章|[A-Z]{1,2}\d{1,3})\s*[：:]\s*")
@@ -125,6 +126,14 @@ APPEAL_TASK = """【本轮为撤回的复核，不是重新审计】
 - 问题说的本来就不是矛盾，或者是读者根本不会在意的小处。
 """ + _FIX + """每个编号都要有结果，不提新问题。
 本轮输出格式改为：{"results":[{"id":"I1","check":"算出来的数，或者那一句话在哪里，不超过60字","authority":"和正文打架的那一句，或者支持撤回的那一句","verdict":"keep/reject","fix":"不超过60字"}]}"""
+
+
+# What nobody says contradicts nothing.  An argument that was missing was reported in three audits of one chapter, and withdrawn
+# in all three: 未出现在对手台词里, 属详略, 不是事实矛盾.
+MISSING_ARGUMENT = (
+    "以上两边都一样：问题说的是对手的哪一条理由没有人说出口，就不看矛盾不矛盾。“交锋结构”里每一条最强论点都要有人当面说出来，“只是详略”不算理由。"
+    "正文里有人当面说了这条意思，authority 逐字抄他那一句，判 reject；翻遍了谁也没有说，判 keep，authority 抄这条论点，fix 写由谁在哪一句以后说出来。"
+)
 
 
 def _source(key: str, line: str) -> str:
@@ -216,6 +225,7 @@ def second_look_messages(
         {"role": "user", "content": f"【候选草稿（每句前为证据编号）】\n{numbered_draft}"},
         {"role": "user", "content": (
             f"{APPEAL_TASK if reasons else SECOND_LOOK_TASK}\n\n"
+            + (f"{MISSING_ARGUMENT}\n\n" if str(blocks.get("debate", "") or "").strip() else "")
             + (f"【章节合同（写手收到的是同一份）】\n{contract}\n\n" if contract else "")
             + (f"【日子与没办完的事（天数由程序按日期算好）】\n{reckoning}\n\n" if reckoning else "")
             + "【要复判的问题】\n"
@@ -240,7 +250,7 @@ def _known_to_be_unsaid(issue: dict[str, Any], unsaid: list[str]) -> None:
     Twice the critic had found that nobody holds his broken fingers and the two 刻 he is still out against him, and twice
     it was withdrawn: 属交锋详略，非事实矛盾, and then 断指见P6, where the narrator speaks of them.
     """
-    if issue.get("checker") != "debate":
+    if issue.get("checker") != "debate" and not _ARGUED.search(f"{issue.get('message', '')}{issue.get('authority_evidence', '')}"):
         return
     about = pairs(f"{issue.get('message', '')}。{issue.get('authority_evidence', '')}")
     argument = next((line for line in unsaid if len(pairs(line) & about) >= SAME_ARGUMENT * len(pairs(line))), "")

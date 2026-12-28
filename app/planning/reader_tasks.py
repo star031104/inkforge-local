@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from app.planning.awaited import awaited
+from app.planning.awaited import awaited, falls_on
 from app.planning.comparisons import closing_words
 from app.planning.danger import danger_passage, greatest_danger, tells
 from app.planning.price import main_scene, scene_weight
@@ -55,6 +55,8 @@ WAKING_ROOM = 1.5
 ROUNDS_ROOM = 1.5
 # And so does the day the reader has been waiting for, next to the talk that comes before it.
 AWAITED_ROOM = 1.5
+# Its scene is one more than the chapter was measured for, and what the chapter tells of the days before is only the way there.
+WITH_THE_DAY, ON_THE_WAY = 1.2, 0.6
 FEWEST_CHARS = 320
 # The first word about a day has explained it when it names whose day it is and this share of what happens on it.
 EXPLAINED = 0.3
@@ -402,16 +404,26 @@ def _wakes_as_another(index: int, chapter: dict[str, Any]) -> str:
 def scene_lengths(
     project: dict[str, Any], index: int, chapter: dict[str, Any], scenes: list[dict[str, str]], target: int,
 ) -> list[int]:
-    """The chapter's length shared out: most to its main scene, and more to one that has more to make clear."""
+    """The chapter's length shared out: most to its main scene, and more to one that has more to make clear.
+
+    Since the great tide has a scene of its own, the prefect had to be talked round in 971 characters: the day before took as
+    much, with a clerk who measured the pile and a boy who watched the incense.
+    """
     placed = [_scene_of(task, scenes) for task in reader_tasks(project, index, chapter)]
     plan = chapter["plan"] if isinstance(chapter.get("plan"), dict) else {}
     main, day = main_scene(scenes, plan), awaited(project, index, plan)
+    that_day = falls_on(project, index, scenes, day["date"]) if day.get("scene") else []
     weights = [
         min(MOST_ROOM, max(
             scene_weight(scene, number, main), ROUNDS_ROOM if is_contested(plan, number) else 0, AWAITED_ROOM if day.get("scene") == number else 0,
         ) + ROOM_PER_TASK * placed.count(number))
         for number, scene in enumerate(scenes, start=1)
     ]
+    if that_day:
+        target = round(target * WITH_THE_DAY)
+        weights = [
+            weight if number in that_day or number in (main, day["scene"]) else min(weight, ON_THE_WAY) for number, weight in enumerate(weights, start=1)
+        ]
     if scenes and _wakes_as_another(index, chapter):
         weights[0] = max(weights[0], WAKING_ROOM)
     return [max(FEWEST_CHARS, round(target * weight / sum(weights))) for weight in weights]

@@ -20,7 +20,7 @@ from app.planning.plan_facts import (
 from app.planning.plan_review import review_plan
 from app.review.editorial_policy import accepted_contradictions
 from app.review.focused_critics import carry_prior_issue, run_focused_critics, verification_messages, _last_runs, _memory_issue
-from app.review.second_look import CONFIRMED, second_look
+from app.review.second_look import CONFIRMED, MISSING_ARGUMENT, second_look
 from app.storage.schema.project import ensure_project_defaults
 from app.story.anchors import quiet_anchors, reminders, render_quiet_anchors
 from app.story.authority_text import render_events, render_settled
@@ -734,6 +734,30 @@ def test_an_argument_nobody_speaks_out_is_not_excused_by_what_the_narrator_says(
     outcome = _dispute(DISPUTE)
     kept = outcome["kept"][0]
     assert outcome["calls"] == 0 and not outcome["dismissed"] and kept["second_look"] == CONFIRMED and "没有一个人把这一条说出口" in kept["second_look_note"]
+
+
+def test_two_people_saying_half_of_it_each_have_not_said_it():
+    halves = "“差两刻，照报。”孟川说。\n\n“还没归零。”塘丁说。\n\n“实测的事，回头再说。”"
+    assert left_unsaid(DEBATE, halves)[-1].startswith("陈书手右手两指断了")
+    assert left_unsaid(DEBATE, halves + "\n\n“你实测的误差，”通判说，“还有两刻。”") == ["历书由京城颁下，地方只许照抄"], "in one breath, whatever he does between the words"
+
+
+def test_whoever_judges_a_missing_argument_is_not_asked_for_a_contradiction():
+    seen = []
+
+    async def completion(_settings, messages, **_options):
+        seen.append(messages[-1]["content"])
+        return {"results": [{"id": "I1", "verdict": "keep", "authority": "历书由京城颁下", "check": "没有人说"}]}, []
+
+    def look(blocks: dict) -> None:
+        asyncio.run(second_look({}, [_issue(1, message="他没有动手")], blocks, number_draft(DISPUTE), draft=DISPUTE, system="审校", completion=completion))
+
+    look({**BLOCKS, "debate": DEBATE})
+    look(BLOCKS)
+    assert MISSING_ARGUMENT in seen[0] and MISSING_ARGUMENT not in seen[1]
+    merged = _issue(1, checker="merged", message="对手未提误差两刻未归零、右手两指断了这一软肋", authority_evidence="对手最强论点2", evidence_ids=["P1-S1"])
+    kept = asyncio.run(second_look({}, [merged], {**BLOCKS, "debate": DEBATE}, number_draft(DISPUTE), draft=DISPUTE, system="审校", completion=completion))["kept"][0]
+    assert kept["second_look"] == CONFIRMED and len(seen) == 2, "whichever of the critics has found it"
 
 
 def test_an_argument_that_was_brought_up_is_judged_like_any_other():
