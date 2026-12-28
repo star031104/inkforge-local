@@ -7,10 +7,12 @@ import json
 import pytest
 
 from app.planning.affair import design_affair
-from app.planning.author_facts import author_units, normalize_author_facts
+from app.planning.author_facts import author_units, deed_of, normalize_author_facts
 from app.planning.comparisons import with_sentences
 from app.planning.core_facts import settle_bible
-from app.planning.limits import LIFTED, LOOK_SYSTEM, MEND_SYSTEM, STILL, UNTOUCHED, about, keep_limits, limit_rules, limits_of, limits_text
+from app.planning.limits import (
+    ANOTHER, LIFTED, LOOK_SYSTEM, MEND_SYSTEM, STILL, SURE_SYSTEM, THE_DEED, UNTOUCHED, about, keep_limits, lifted, limit_rules, limits_of, limits_text,
+)
 from app.planning.opening import merge_book_rules, with_author_words
 from app.planning.prompts import DIRECTOR_AFFAIR_PROMPT, DIRECTOR_ANSWERS_PROMPT, DIRECTOR_AUTHOR_FACTS_PROMPT, DIRECTOR_MASTER_BIBLE_PROMPT
 from app.planning.volume_agree import agree_volumes, volume_rows
@@ -42,6 +44,7 @@ SORTED = {
     "rules": [], "mysteries": [{"question": "正月十五皇帝如何亲口念祭文？", "ids": [_number("念祭文")]}], "dates": [],
 }
 RULE = "穆珩：他再也说不出话。到全书最后一页都是这样，哪一章都不写穆珩出声说话。"
+HERS = "拾儿：听不见。到全书最后一页都是这样，哪一章都不写拾儿听见声音。"
 
 
 def _facts(*limits: dict) -> dict:
@@ -51,10 +54,30 @@ def _facts(*limits: dict) -> dict:
 def test_what_is_so_for_good_is_picked_out_while_the_text_is_sorted():
     mute, deaf = {"who": "皇帝", "cannot": "出声说话", "ids": [_number("四个人"), _number("再也")]}, {"who": "拾儿", "cannot": "听见声音", "ids": [_number("听不见")]}
     facts = _facts(mute, deaf, {"who": "拾儿", "cannot": "进太庙", "ids": [_number("不许进")]}, {"who": "林听", "cannot": "", "ids": [_number("结痂")]}, {"who": "谁", "ids": [1]})
-    assert limit_rules(facts) == [RULE, "拾儿：听不见。到全书最后一页都是这样，哪一章都不写拾儿听见声音。"], "a rule of the land may be broken, a wound heals"
-    assert limit_rules(_facts()) == ["穆珩：他再也说不出话。到全书最后一页都是这样。"], "再也 needs nobody to say so"
-    assert limit_rules(_facts({**mute, "cannot": "说不出话"})) == ["穆珩：他再也说不出话。到全书最后一页都是这样。"], "what he cannot do is what he would have to do"
+    assert limit_rules(facts) == [RULE, HERS], "a rule of the land may be broken, a wound heals"
+    assert limit_rules(_facts()) == [RULE, HERS], "再也 needs nobody to say so, nor does 听不见 in the lines about somebody"
+    assert limit_rules(_facts({**mute, "cannot": "说不出话"})) == [RULE, HERS], "what he cannot do is what he would have to do"
     assert '"limits"' in DIRECTOR_AUTHOR_FACTS_PROMPT and limit_rules({}) == []
+
+
+def test_somebody_who_will_be_cured_or_only_plays_deaf_is_not_like_that_for_good():
+    def rules(line: str, more: str = "") -> list[str]:
+        units = author_units(f"【人物】\n石大山：猎户，四十岁。\n{line}\n{more}")
+        people = [{"name": line[:2], "ids": [item["id"] for item in units if item["text"].startswith(line[:2])]}, {"name": "石大山", "ids": [1]}]
+        return limit_rules(normalize_author_facts({"people": people, "rules": [], "mysteries": [], "dates": []}, units))
+
+    assert rules("崔七：六十四岁，左眼瞎，敲了四十年鼓。") == ["崔七：左眼瞎。到全书最后一页都是这样，哪一章都不写崔七用左眼看见东西。"]
+    for line in ("老李：装聋作哑混日子，谁问都不答。", "豆子：十一岁，一到天黑就看不见。", "小五：嗓子哑了三天，说话像拉锯。", "王婆：爱瞎说，十句里有九句当不得真。"):
+        assert rules(line) == [], line
+    assert rules("崔七：六十四岁，左眼瞎，敲了四十年鼓。", "全书写到第三年，她把他的眼睛治好了。") == []
+
+
+@pytest.mark.parametrize(("said", "deed"), [
+    ("他再也说不出话", "出声说话"), ("右耳听不见", "用右耳听见声音"), ("再也握不住笔", "握住笔"), ("右手断了两指，再也写不了字", "用右手写字"),
+    ("再也回不去", "回去"), ("再也不能上场", "上场"), ("左腿没了，上不了山", "上山"), ("这病治不好", ""), ("再也说不出口那句话", "说出口那句话"),
+])
+def test_what_he_has_lost_is_one_deed_and_the_program_names_it(said, deed):
+    assert deed_of(said) == deed
 
 
 def test_only_she_herself_knows_asks_whom_she_will_tell():
@@ -64,11 +87,12 @@ def test_only_she_herself_knows_asks_whom_she_will_tell():
 def test_it_stands_among_the_rules_of_the_book_and_is_read_from_there():
     facts = _facts({"who": "穆珩", "cannot": "出声说话", "ids": [_number("再也")]})
     option = with_author_words({"characters": [], "book_rules": ["穆珩哑了，再也说不出话，不写他出声"]}, facts, {"seed": SEED, "preferences": "1. 不要鬼神"})
-    assert option["book_rules"] == ["不要鬼神", RULE], "in the author's words, and not once more in the model's"
-    limit, = limits_of({"book_rules": "\n".join(option["book_rules"])})
+    assert option["book_rules"] == ["不要鬼神", RULE, HERS], "in the author's words, and not once more in the model's"
+    limit, _hers = limits_of({"book_rules": "\n".join(option["book_rules"])})
     assert (limit.who, limit.text, limit.cannot) == ("穆珩", "他再也说不出话", "出声说话")
     own, = limits_of({"book_rules": "石大山：左腿没了，上不了山。到全书最后一页都是这样，哪一章都不写他上山"})
     assert (own.who, own.text, own.cannot) == ("石大山", "左腿没了，上不了山", "上山"), "the author may put one there himself"
+    assert limits_of({"book_rules": "石大山：再也上不了山。到全书最后一页都是这样。"})[0].cannot == "上山", "and need not say what he would have to do"
     assert limits_of({"book_rules": "林听对外一直是阿蘅。"}) == [] == limits_of({}) and limits_text({}) == ""
     assert merge_book_rules("不要鬼神", ["手伤慢慢好"]).splitlines() == ["不要鬼神", "手伤慢慢好"]
 
@@ -118,10 +142,10 @@ def test_whoever_thinks_out_the_answers_is_told_and_asked_again_when_he_takes_it
     affair, notes = asyncio.run(design_affair(PROJECT, completion))
     assert affair["answers"][0]["truth"] == SIGNS and any("已经换了一套" in note and "他再也说不出话" in note for note in notes)
     user = asks[0][1]["content"]
-    assert "1. 正月十五皇帝如何亲口念祭文？（作者写死的：穆珩：他再也说不出话。这一条到那一天还在，答案绕着它走）" in user
+    assert "1. 正月十五皇帝如何亲口念祭文？（作者写死的：穆珩：他再也说不出话。到那一天还是这样；他还做得到的，由他自己做）" in user
     assert "【作者写死的，到全书最后一页都算数】\n- 穆珩：他再也说不出话。" in user and "百官头一次看见皇帝自己的话" in user, "and how the first step meant it to end"
     assert json.loads(asks[1][2]["content"]) == _affair(CURED) and "“用气声把祭文逐句念完”" in asks[1][3]["content"]
-    assert "照这一行写的，穆珩（行里也叫皇帝）出声说话了吗？" in looks[0] and len(looks) == 2
+    assert looks[0].startswith("【那一件】穆珩（行里也叫皇帝）自己出声说话。作者写的是“他再也说不出话”，到全书最后一页都是这样。") and len(looks) == 2
 
 
 @pytest.mark.parametrize("again", [None, CURED])
@@ -183,6 +207,34 @@ def test_the_plan_is_laid_beside_it_line_by_line_and_the_lines_that_take_it_back
     assert len(asked) == 3 and "太后搬去别宫" not in asked[2], "only what has been written anew is looked at once more"
 
 
+def test_what_he_says_with_his_hands_is_no_speech():
+    """The line in which everybody sees how he says it himself was struck out: whoever looks takes it for speech, asked once more he does not."""
+    rows = [("1.goal.1", "", "正月十五，穆珩亲手把新简式比到百官眼前"), ("1.goal.2", "", CURED), ("1.goal.3", "", "冯安退下，太后不说话")]
+    signs, breath = {"n": 1, "does": "用手比", "same": ANOTHER}, {"n": 2, "does": "用气声念", "same": THE_DEED}
+    asked: list = []
+
+    def found(sure: list[dict]) -> list[str]:
+        async def completion(_settings, messages, *, schema, validate, **options):
+            system, user = (item["content"] for item in messages)
+            if system == LOOK_SYSTEM:
+                validate({"rows": [{"n": 1, "kept": LIFTED, "quote": "亲手把新简式比到百官眼前"}, {"n": 2, "kept": LIFTED, "quote": "用气声把祭文逐句念完"}, {"n": 3, "kept": UNTOUCHED}]})
+                return {}, []
+            assert system == SURE_SYSTEM
+            asked.append(user)
+            try:
+                validate({"items": sure})
+            except ValueError as exc:
+                asked.append(str(exc))
+                raise
+            return {}, []
+
+        return [item.code for item in asyncio.run(lifted(PROJECT, rows, completion))]
+
+    assert found([signs, breath]) == ["1.goal.2"]
+    assert asked[0].startswith("【那一件】穆珩（行里也叫皇帝）自己出声说话。") and "1. “亲手把新简式比到百官眼前”（整行：正月十五，穆珩亲手" in asked[0]
+    assert found([signs]) == ["1.goal.1", "1.goal.2"] and asked[-1].startswith("第 2 处没有答"), "without an answer what has been seen stands"
+
+
 def test_the_volumes_are_too_and_what_stays_wrong_is_said():
     volume = {"number": 1, "chapter_start": 1, "chapter_end": 16, "goal": CURED, "synopsis": "林听学手势。", "turning_points": ["正月初一，学会二十式。"]}
     asked: list = []
@@ -208,5 +260,5 @@ def test_everybody_with_something_against_everybody_is_named():
 
 def test_the_prompts_say_what_an_answer_may_not_do():
     assert "作者写死的" in DIRECTOR_AFFAIR_PROMPT and "作者写死的" in DIRECTOR_ANSWERS_PROMPT and "到全书最后一页都是这样" in DIRECTOR_MASTER_BIBLE_PROMPT
-    for prompt in (LOOK_SYSTEM, MEND_SYSTEM, DIRECTOR_AFFAIR_PROMPT):
+    for prompt in (LOOK_SYSTEM, SURE_SYSTEM, MEND_SYSTEM, DIRECTOR_AFFAIR_PROMPT):
         assert not any(word in prompt for word in ("皇帝", "哑", "祭文", "气声", "手语", "药"))

@@ -54,7 +54,7 @@ def questions(project: dict[str, Any]) -> list[str]:
 def _asked(project: dict[str, Any], number: int, question: str) -> str:
     """A question with what it may not be answered by: 皇帝如何亲口念祭文 already takes it that he can."""
     limits = "；".join(str(limit) for limit in about(project, question))
-    return f"{number}. {question}" + (f"（作者写死的：{limits}。这一条到那一天还在，答案绕着它走）" if limits else "")
+    return f"{number}. {question}" + (f"（作者写死的：{limits}。到那一天还是这样；他还做得到的，由他自己做）" if limits else "")
 
 
 def _rows(result: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -127,7 +127,8 @@ async def design_affair(project: dict[str, Any], completion: Completion) -> tupl
             other = await ask([
                 *messages, {"role": "assistant", "content": json.dumps(result, ensure_ascii=False)},
                 {"role": "user", "content": "这一套里，作者写死的事被拿掉了：\n" + "\n".join(f"- {line}" for line in told(taken_back[:6]))
-                 + "\n那件事还在，他还是做不到；换一个样子把这一关过去，先到作者原文里找他还能怎么做。为老办法铺的东西，past、signs、choice、别的谜底里也一起去掉。"
+                 + "\n那件事还在，他还是做不到；换一个样子把这一关过去，先到作者原文里找他还能怎么做，还做得到的由他自己做。"
+                 "为老办法铺的东西，past、signs、choice、别的谜底里也一起去掉。"
                  "别的照旧，整份重新写出来，格式不变。"},
             ])
             still = await lifted(project, _rows(other), completion)

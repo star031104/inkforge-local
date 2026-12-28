@@ -9,6 +9,10 @@ So the sentence is picked out while the author's text is being sorted, and stand
 step has it before its eyes and the author can strike it out.  Whoever plans is told what an answer may not do.  And what has been
 planned is laid beside the sentence line by line, by somebody who did not write it, with one question the program puts: does he do
 it here?  Asked whether anything contradicts the author, a small model says no.
+
+What he has lost is one deed, and the program names it: 出声说话.  亲手把新简式比到百官眼前 was taken for speech as well, and the
+line in which everybody sees with his own eyes how the emperor says it, the one the author wrote the book for, was struck out.
+Whatever has been found is therefore asked once more by itself: what does he do in these words, and is that the deed?
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ from typing import Any
 from app.core.text import where_changed
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK, PLAN
-from app.planning.author_facts import limit_words
+from app.planning.author_facts import deed_of, limit_words
 from app.story.cast import names_of
 from app.story.evidence import verify_quote
 
@@ -34,27 +38,38 @@ AT_ONCE, MOST = 40, 12
 ROUNDS = 2
 LINE_CHARS = (6, 400)
 UNTOUCHED, STILL, LIFTED = "没写到", "还是那样", "变了"
+THE_DEED, ANOTHER = "是那一件", "是别的事"
 _TEXT = {"type": "string"}
 LOOK_SCHEMA = object_schema({"rows": {"type": "array", "items": object_schema(
     {"n": {"type": "integer"}, "kept": {"type": "string", "enum": [UNTOUCHED, STILL, LIFTED]}, "quote": _TEXT}, ["n", "kept"],
 )}})
+SURE_SCHEMA = object_schema({"items": {"type": "array", "items": object_schema(
+    {"n": {"type": "integer"}, "does": _TEXT, "same": {"type": "string", "enum": [THE_DEED, ANOTHER]}}, ["n", "does", "same"],
+)}})
 MEND_SCHEMA = object_schema({"way": _TEXT, "lines": {"type": "array", "items": object_schema({"code": _TEXT, "text": _TEXT})}})
 
-LOOK_SYSTEM = f"""小说的作者写死了一件事，到全书最后一页都是那样。另一个人照作者的设定写了规划，下面是规划里的几行。你没有参加写，只管逐行对着看：照这一行写的，那件事还是作者写的那样吗？
-只看写出来的字，不替它圆：换了个轻一点的说法，加了“只这一回”“只有这几句”，做到了就是做到了。
+LOOK_SYSTEM = f"""小说的作者写死了一件事：书里有一个人，有一件事他再也做不到了，到全书最后一页都是那样。另一个人照作者的设定写了规划，下面是规划里的几行。你没有参加写，只管逐行对着看：照这一行写的，那一件他自己又做到了吗？
+只认那一件。他换一样办法把意思说明白、把事情办成，别人替他做，他心里想要、别人说他要，都不算。
+只看写出来的字，也不替它圆：换了个轻一点的说法，加了“只这一回”“只有这几句”，做到了就是做到了。
 每一行选一个词写进 kept，照抄：
 - “{UNTOUCHED}”：这一行没有说到这个人的这件事；
 - “{STILL}”：说到了，他照旧做不到，事情是靠别的办法、别的人办成的；
-- “{LIFTED}”：照这一行写的，他又做到了，好了，好转了，本来就没有坏，或者有一样东西替他补上了。
+- “{LIFTED}”：照这一行写的，那一件他自己又做到了，好转了，本来就没有坏，或者有一样东西替他补上了。
 选“{LIFTED}”的，quote 从那一行里逐字照抄写他做到了的那几个字；别的留空。每一行都要答。
 只输出 JSON：{{"rows":[{{"n":1,"kept":"","quote":""}}]}}"""
+
+SURE_SYSTEM = f"""小说的作者写死了一件事：书里有一个人，有一件事他再也做不到了，到全书最后一页都是那样。有人看了规划，说下面几处写成了他又做到了。一处一处核，有的是看错了。
+- does：照这几个字写的，他自己在做什么，或者他身上怎么样了，照字面写，2 到 12 字。只是他想要、别人说他要、别人替他做，就照实这样写；
+- same：他做的正是那一件，或者写明他那一处好转了、本来就没有坏，写“{THE_DEED}”；他做的是别的事，是拿别的办法把意思说明白，写“{ANOTHER}”。
+只输出 JSON：{{"items":[{{"n":1,"does":"","same":""}}]}}"""
 
 MEND_SYSTEM = """你是长篇小说的规划编辑。作者写死了一件事，到全书最后一页都是那样；规划里有几行却把它拿掉了：他又做到了，好了，或者有一样东西替他补上了。那不是把作者出的难题答了，是把难题撤了。把这几行重写：
 1. 那件事还在，一点没有好转。要办成的事照样办成，只是不靠他去做他做不到的那一件。
 2. 换成什么办法，先到作者原文里找：作者写了他还能怎么做、主角会什么、书里谁学会了什么、作者最后想写的是什么。
-3. 这个办法别人未必肯认：谁当场不认，凭什么最后认下来，办成的人赔上什么，行里有地方就写出来。
-4. 几行说的是同一件事，改出来也是同一个办法。专为老办法铺的东西一起去掉，去掉以后说不通的半句也改掉；别的人、别的事、日子和数目一样不动。
-5. 每行写成能直接放回原处的整行，长短和原来差不多，不写编号，不解释为什么改。
+3. 他自己的那一份还在他手里：他还做得到的，由他自己当着众人做，众人看得见。不能让他站在一边，事情全由别人替他办了。
+4. 这个办法别人未必肯认：谁当场不认，凭什么最后认下来，办成的人赔上什么，行里有地方就写出来。
+5. 几行说的是同一件事，改出来也是同一个办法。专为老办法铺的东西一起去掉，去掉以后说不通的半句也改掉；别的人、别的事、日子和数目一样不动。
+6. 每行写成能直接放回原处的整行，长短和原来差不多，不写编号，不解释为什么改。
 way 先写一句：现在靠什么办成。先保证 JSON 完整闭合，不输出 Markdown 或解释：{"way":"","lines":[{"code":"照抄编号","text":""}]}"""
 
 
@@ -92,7 +107,10 @@ def limits_of(project: dict[str, Any]) -> list[Limit]:
     """What stands among the rules of the book as fixed for good; the author may have put it there himself."""
     found = (_RULE.match(line.strip()) for line in str(project.get("book_rules", "") or "").splitlines())
     return [
-        Limit(match["who"], match["text"].rstrip("。"), re.sub(rf"^(?:{re.escape(match['who'])}|[他她它])", "", match["cannot"] or ""))
+        Limit(
+            match["who"], match["text"].rstrip("。"),
+            re.sub(rf"^(?:{re.escape(match['who'])}|[他她它])", "", match["cannot"] or "") or deed_of(match["text"]),
+        )
         for match in found if match
     ]
 
@@ -117,17 +135,50 @@ async def lifted(project: dict[str, Any], rows: Iterable[Row], completion: Compl
     """The lines in which somebody can do again what the author says he never will; none when nobody answers."""
     listed, found = [row for row in rows if len(row[2]) >= LINE_CHARS[0]], []
     for limit in limits_of(project):
+        seen: list[Lifted] = []
         for start in range(0, len(listed), AT_ONCE):
-            found += await _look(project, limit, listed[start:start + AT_ONCE], completion)
+            seen += await _look(project, limit, listed[start:start + AT_ONCE], completion)
+        found += await _sure(project, limit, seen, completion)
     return found
 
 
-async def _look(project: dict[str, Any], limit: Limit, rows: list[Row], completion: Completion) -> list[Lifted]:
+def _the_deed(project: dict[str, Any], limit: Limit) -> str:
+    """The one thing that is asked after, with the names by which the lines call him."""
     names = _called(project, limit.who)[1:4]
     called = f"（行里也叫{'、'.join(names)}）" if names else ""
+    if limit.cannot:
+        return f"【那一件】{limit.who}{called}自己{limit.cannot}。作者写的是“{limit.text}”，{TO_THE_END}。"
+    return f"【作者写死的】{limit.who}{called}：{limit.text}。{TO_THE_END}。"
+
+
+async def _sure(project: dict[str, Any], limit: Limit, seen: list[Lifted], completion: Completion) -> list[Lifted]:
+    """Those in which it is that deed and no other; all of them when nobody answers."""
+    if not seen:
+        return []
+    kept: list[Lifted] = []
+    user = f"{_the_deed(project, limit)}\n\n【几处】\n" + "\n".join(
+        f"{number}. “{item.quote}”（整行：{item.text}）" for number, item in enumerate(seen, start=1)
+    )
+
+    def validate(result: dict[str, Any]) -> None:
+        given = {item.get("n"): str(item.get("same", "")) for item in result.get("items") or [] if isinstance(item, dict)}
+        if missing := [str(number) for number in range(1, len(seen) + 1) if not any(word in given.get(number, "") for word in (THE_DEED, ANOTHER))]:
+            raise ValueError(f"第 {'、'.join(missing[:12])} 处没有答，same 只写“{THE_DEED}”或“{ANOTHER}”")
+        kept[:] = [item for number, item in enumerate(seen, start=1) if THE_DEED in given[number]]
+
+    try:
+        await completion(
+            project.get("settings", {}), [{"role": "system", "content": SURE_SYSTEM}, {"role": "user", "content": user}],
+            temperature=0.1, max_tokens=300 + 60 * len(seen), timeout_seconds=150, workload="planning", schema=SURE_SCHEMA, validate=validate, think=CHECK,
+        )
+    except Exception:  # noqa: BLE001 - what has been seen stands
+        return seen
+    return kept
+
+
+async def _look(project: dict[str, Any], limit: Limit, rows: list[Row], completion: Completion) -> list[Lifted]:
     user = "\n\n".join((
-        f"【作者写死的】{limit}。{TO_THE_END}。",
-        f"【逐行看】照这一行写的，{limit.who}{called}{limit.cannot}了吗？" if limit.cannot else f"【逐行看】照这一行写的，{limit.who}{called}还是这样吗？",
+        _the_deed(project, limit),
         "【规划里的几行】\n" + "\n".join(f"{number}. {text}" for number, (_code, _label, text) in enumerate(rows, start=1)),
     ))
     found: list[Lifted] = []

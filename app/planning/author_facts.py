@@ -31,6 +31,21 @@ _NEVER_AGAIN = re.compile(r"再也[^，。；！？]{0,6}(?:不能|不了|不出
 _LACKS = re.compile(r"[不无](?:能|会|见|出|了|到|动|起|清|得|住|着|法|好|去)|没法|没有办法|再也|瞎|盲|聋|哑|瘸|跛|断|残|废|缺|坏")
 # 不许进宫 is a rule, people in the book may break it at a price; 背上的伤还没有结痂 will heal, and so will 至少两个月握不了笔.
 _NOT_FOR_GOOD = re.compile(r"不许|不准|不得|禁止|按律|犯法|有罪|还没|尚未|刚|暂时|眼下|至少|个月|[日天]前")
+# What he can do no more, said as somebody would see him do it.  Speech, hearing and sight are named outright: what a man says
+# with his hands is said as well, and it is not what he has lost.
+_SENSES = (
+    (re.compile(r"说不[出了](?!口)|[不没][能会]?说话|哑|失[声语]|发不出声|开不了口"), "出声说话"),
+    (re.compile(r"听不[见到清]|聋|失聪"), "听见声音"),
+    (re.compile(r"看不[见到清]|瞎|盲|失明"), "看见东西"),
+    (re.compile(r"瘫|[走站]不[了动起]|下不了床"), "自己走路"),
+)
+_ONE_SIDE = re.compile(r"([左右])(?:边|侧|面)?的?(?:那只|一只|只)?([眼耳手])")
+_NOT_ABLE = re.compile(r"([\u3400-\u9fff])不([了出到见着动起住得去清回上下来开成])([\u3400-\u9fff]{0,4})")
+_NO_MORE = re.compile(r"再也(?:不能|不会|不得|没法|无法|没有办法)([\u3400-\u9fff]{2,8})")
+# 听不见, 哑, 瞎: somebody who is like that on the first page is so on the last, unless the author says it will be better.
+_LASTING = re.compile(r"[听看]不见(?=[，。；、！？]|$)|(?<![沙嘶子音])哑(?![口然谜火])|(?<!欲)聋(?!作)|瞎(?![说猜忙编扯话])|失[明聪语]|瘫")
+_FEIGNED = re.compile(r"装(?:作|成|着)?(?:听不|看不|说不|聋|哑|瞎|瘫)|有时|一到|一[^，。]{1,4}就|夜|晚上|天黑|暗处")
+_GETS_BETTER = re.compile(r"治好|医好|复明|好转|痊愈|恢复|重新(?:听|看|说|站|走)|又能|慢慢(?:听|看|说|好)")
 MAX_DATES = 12
 _OPENS = re.compile(r"[^，。；、]{0,4}(?:开始|开篇|开场|起笔)")
 _THE_BOOK = re.compile(r"故事|全书|本书|小说|剧情|正文|开篇|开场|第一章|写到")
@@ -154,13 +169,32 @@ def _strings(value: Any, limit: int, size: int) -> list[str]:
     return list(dict.fromkeys(text for item in items if (text := _text(item, size))))[:limit]
 
 
+def deed_of(text: str) -> str:
+    """他再也说不出话 as what he would be seen doing if it were otherwise: 出声说话; empty when the words do not say."""
+    side = f"用{match[1]}{match[2]}" if (match := _ONE_SIDE.search(text)) else ""
+    if deed := next((deed for lost, deed in _SENSES if lost.search(text)), ""):
+        return side + deed
+    if match := _NO_MORE.search(text):
+        return side + match[1]
+    if match := _NOT_ABLE.search(text):
+        return side + match[1] + ("" if match[2] == "了" else match[2]) + match[3]
+    return ""
+
+
 def _limits(raw: Any, units: list[dict[str, Any]], people: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """``{who, cannot, ids}`` of what the author has fixed for good about somebody: 他再也说不出话.
 
-    The model names the sentence and in a few words what will never be again; where the sentence itself says 再也 it need not be
-    asked.  Whoever is meant has to be one of the people, and a rule of the land is no such thing.
+    The model names the sentence; where the sentence itself says 再也, or that somebody is deaf and will not be cured, it need not
+    be asked.  What he would have to do for it to be otherwise the program says: the model left that out, or wrote 再也说不出话
+    once more, and whoever read the plan took 让人看见他自己怎么说 for speech.
     """
     by_id, limits = {item["id"]: item for item in units}, []
+    whole = "".join(item["text"] for item in units)
+
+    def add(who: str, number: int, cannot: str = "") -> None:
+        text = by_id[number]["text"]
+        own = "，".join(clause for clause in _CLAUSE.findall(text) if _LACKS.search(clause)) or text
+        limits.append({"who": who, "cannot": deed_of(own) or ("" if len(cannot) < 2 or re.search(r"[不没无]|再也", cannot) else cannot), "ids": [number]})
 
     def best(numbers: list[int]) -> int:
         """The one sentence that says it: 知道他哑了的只有四个人 will not be so on the last page."""
@@ -174,14 +208,22 @@ def _limits(raw: Any, units: list[dict[str, Any]], people: list[dict[str, Any]])
         who = next((person["name"] for person in people if name and name in (person["name"], *person["aliases"])), "")
         number = best(_ids(item.get("ids"), set(by_id)))
         if who and number and not any(number in other["ids"] and who == other["who"] for other in limits):
-            limits.append({"who": who, "cannot": "" if len(cannot) < 2 or re.search(r"[不没无]|再也", cannot) else cannot, "ids": [number]})
+            add(who, number, cannot)
     named = {number for item in limits for number in item["ids"]}
     for unit in units:
-        if unit["id"] in named or not _NEVER_AGAIN.search(unit["text"]):
+        if unit["id"] in named:
             continue
-        if who := next((person["name"] for person in people if unit["id"] in (*person["ids"], *person["hidden_ids"])), ""):
-            limits.append({"who": who, "cannot": "", "ids": [unit["id"]]})
+        who = next((person["name"] for person in people if unit["id"] in (*person["ids"], *person["hidden_ids"])), "")
+        if who and _NEVER_AGAIN.search(unit["text"]):
+            add(who, unit["id"])
+        elif unit["owner"] and any(unit["owner"] in (person["name"], *person["aliases"]) for person in people if person["name"] == who) and _is_lasting(unit["text"], whole):
+            add(who, unit["id"])
     return limits[:MAX_LIMITS]
+
+
+def _is_lasting(text: str, whole: str) -> bool:
+    """Whether a sentence of somebody's own entry says that he is deaf, dumb, blind or lame, and nothing in the author's text that it will be better."""
+    return bool(_LASTING.search(text)) and not (_FEIGNED.search(text) or _NOT_FOR_GOOD.search(text) or _GETS_BETTER.search(whole))
 
 
 def limit_words(facts: dict[str, Any], limit: dict[str, Any]) -> str:

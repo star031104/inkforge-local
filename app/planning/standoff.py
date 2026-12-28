@@ -139,12 +139,13 @@ IN_PUBLIC_COURSE = (
     "拦的人换一条，专打他自己也说不圆的那一处（“主角软肋”）",
     "他当众认下这一处说不圆，不往回找补；转过来指一样眼下摆在那里、在场的人自己看得见听得见的东西，让他们自己去看",
     "拦的人说出真正怕的：照他说的办了，后果落在谁头上，谁来担。这一手最有道理，也最难接",
-    "他不保证自己对，拿自己去担，丢掉的就是计划里“代价”写的那一样；做主的人照计划里的“结果”定下来，为的是他亲眼看见的那样东西，不是被谁说服",
+    "他不保证自己对，拿自己去担，丢掉的就是计划里“代价”写的那一样。这一手只写他，做主的人怎么定，写进 yields",
 )
 WHO_DECIDES = (
     "拦的人可以不止一个：blocks 把他们都写上，用顿号隔开，单数的手由他们分着来，一手一个人。做主的人就是“场合与裁决者”里定下来的那一个，"
     "没有另外的人裁决，就是拦的人里说话算数的那个。每一条“对手最强论点”都要有一手把它说出来，照那个人自己的立场说足，别的手不重复它；"
-    "两边只用这里写着的理由。yields 写做主的人为什么到这一步才定下来"
+    "两边只用这里写着的理由。yields 写做主的人这才定下来：照计划里的“结果”，他亲眼看见、亲耳听见的哪一样让他这样定，不是被谁说服；"
+    "结果是没有松口的，写他凭什么还挡得住"
 )
 # So many clauses make one thing that he does; with more of them it is two or three.
 ONE_THING, _PARTS = 3, re.compile(r"[^，；。：]+")
@@ -155,6 +156,7 @@ _WORDS = re.compile(r"\W+")
 # 他没有交, 还打算接着记: two things that somebody keeps back.
 _AND_ALSO = re.compile(r"[；;]|，(?=还|又|也|另|并|且)")
 _LISTED = re.compile(r"\s*[、，,/／|]\s*")
+_CLAUSE_ENDS = re.compile(r"([，；。：])")
 _BY_ORDER = re.compile(r"(?:照着?|按着?|奉了?|遵|依|凭)[^，。；：、]{1,8}?(?:之命|的?(?:命|令|吩咐|话|意思|手令|差遣))")
 # 今早仍去点香, 还打算接着量: no line of an earlier chapter can have told anybody of it.
 _NOT_LONG_AGO = re.compile(r"今[早晨天日晚夜]|昨[天日晚夜]|明[早晨天日晚夜]|刚才|方才|仍|还[在要想打]|接着|打算")
@@ -349,6 +351,21 @@ def _one_by_one(row: dict[str, str]) -> list[dict[str, str]]:
     """A line that keeps two things back, as two lines."""
     parts = [part.strip(" ，、。") for part in _AND_ALSO.split(row["what"])]
     return [{**row, "what": part} for part in parts] if min(map(len, parts)) >= UNSAID_CHARS[0] else [row]
+
+
+def _his_alone(moves: list[dict[str, str]], blocks: str) -> list[dict[str, str]]:
+    """The last move of a debate without what somebody else decides on it.
+
+    当众认私潮，不求免；知府见水痕漫过石脚，合上官历喝令敲锣 reads as if the one were done because of the other, and what the
+    prefect has seen no longer has a moment of its own: why he decides stands in ``yields``, and what he orders in the scene.
+    """
+    if not moves:
+        return moves
+    others = [name for name in _LISTED.split(blocks) if name]
+    parts = _CLAUSE_ENDS.split(moves[-1]["does"])
+    end = next((place for place in range(2, len(parts), 2) if any(parts[place].startswith(name) for name in others)), 0)
+    his = "".join(parts[: end - 1]) if end else ""
+    return [*moves[:-1], {**moves[-1], "does": his}] if len(his) >= DOES_CHARS[0] else moves
 
 
 def _not_argued(plan: dict[str, Any], row: dict[str, Any]) -> list[str]:
@@ -596,6 +613,8 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 ],
                 "yields": in_full(project, yields),
             }
+            if argued:
+                row["moves"] = _his_alone(row["moves"], blocks)
             broken = _faults(row, user, names, pov, len(steps))
             slight = _blemishes(row, scenes, table, day, told_there, unknown, found_in(plan, number), names)
             slight += _not_argued(plan, row) if argued else []
@@ -671,11 +690,12 @@ def rounds_note(plan: dict[str, Any], number: int) -> str:
         f"{place}. {move['who']}：{move['does']}" + (f"（凭：{move['with']}）" if move.get("with") else "")
         for place, move in enumerate(row["moves"], start=1)
     )
-    unsaid = "\n".join(f"- {line}" for line in unsaid_lines(plan))
+    unsaid, in_public = "\n".join(f"- {line}" for line in unsaid_lines(plan)), row.get("course") == IN_PUBLIC
     return (
         "这一场两边这样一手一手压下去，照这个先后写，后一手要让人觉得比前一手难过：\n"
-        f"{moves}\n到这里{'做主的人才定下来' if row.get('course') == IN_PUBLIC else row['blocks'] + '才停手'}：{row['yields']}\n"
-        "这里写的是意思，话和动作由你来写，不照抄。别写成一人一句排着队来：有的一手只是一个动作，有的话说到一半停住，当中留一处谁也没有接话。"
+        f"{moves}\n到这里{'做主的人才定下来' if in_public else row['blocks'] + '才停手'}：{row['yields']}\n"
+        + ("让他定下来的那样东西，先写众人看见、听见，再写他开口；他一开口要是紧跟着末一手，看着就像是被那句话说动的。\n" if in_public else "")
+        + "这里写的是意思，话和动作由你来写，不照抄。别写成一人一句排着队来：有的一手只是一个动作，有的话说到一半停住，当中留一处谁也没有接话。"
         "他被顶回去了，从他接下来说什么、转去问谁、少说了半句里看出来。停手的那一刻要有他自己的半句话或者一个动作，让读者看得出是为了上面写的缘故，旁白不替他说破。"
         + (
             f"\n这一场里有话说不得：\n{unsaid}\n他心里可以清楚，嘴上不说，别人也不替他说出来；问到跟前了，写他换一句话、停一停，或者手上去做别的。"

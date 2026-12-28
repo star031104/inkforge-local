@@ -14,7 +14,7 @@ from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
     BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, argued_in, contested, course_for, own_moves,
-    _without_cause, rounds_note, settle_rounds,
+    _his_alone, _without_cause, rounds_note, settle_rounds,
 )
 from app.storage.schema.project import ensure_project_defaults
 from app.story.chapter_contract import render_contract
@@ -373,6 +373,17 @@ def test_what_is_argued_before_somebody_who_decides_has_its_moves_as_well():
     assert f"第 1 手，{IN_PUBLIC_COURSE[0]}。" in user and user.endswith("【要排的】第 1 场，正好 6 手") and len(IN_PUBLIC_COURSE) == len(MOVES)
     note = rounds_note(settled, 1)
     assert f"到这里做主的人才定下来：{BEFORE_ALL['yields']}" in note and "才停手：" not in note
+
+
+def test_what_the_one_who_decides_orders_is_no_part_of_the_last_move():
+    ends = "，铺盖抖开给人看；韩敬斋合上牌账，叫塘丁退下"
+    settled, asked = _settle(_plan(debate=DEBATE), {"scenes": [BEFORE_ALL | {"moves": [*ARGUED[:5], ARGUED[5] | {"does": "说担不起就算在他一个人头上" + ends}]}]})
+    moves = settled["rounds"][0]["moves"]
+    assert len(asked) == 1 and moves[5]["does"] == "说担不起就算在他一个人头上，铺盖抖开给人看" and moves[:5] == ARGUED[:5]
+    note = rounds_note(settled, 1)
+    assert "叫塘丁退下" not in note and "先写众人看见、听见，再写他开口" in note and "再写他开口" not in rounds_note(_plan(rounds=[SETTLED]), 1)
+    alone = _his_alone([{"who": "孟川", "does": "认下；韩敬斋合上牌账，叫塘丁退下", "with": ""}], "韩敬斋")
+    assert alone[0]["does"].endswith("叫塘丁退下"), "with nothing left of his own it stays as it is"
 
 
 def test_the_hardest_thing_there_is_to_say_against_him_is_somebodys_move():
