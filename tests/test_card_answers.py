@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from app.director import master
 from app.planning.answers import telltale_things, with_fates
-from app.planning.card_answers import card_rows, settle_card_answers
+from app.planning.card_answers import NOT_CHECKED, card_rows, settle_card_answers
 from app.planning.volume_agree import agree_volumes, volume_rows
 
 SPEC = "裴让之是司潮监派来的巡使，没人知道他是来查错的，还是来毁证据的。韩敬斋是塘务通判，清廉。宋九衣服夹层里有半块潮牌，另外半块在谁手里，就是谁约他上的望潮台。"
@@ -155,7 +155,11 @@ def test_a_missing_card_is_asked_for_once_more_and_nothing_stops_the_book():
         raise RuntimeError("524")
 
     changed, notes = asyncio.run(settle_card_answers(PROJECT, {"mystery_answers": ANSWERS}, broken))
-    assert changed == {} and "照原来的继续" in notes[0]
+    assert changed == {} and "照原来的继续" in notes[0] and notes[0].startswith(NOT_CHECKED)
+    # Something else about a card is put right on the way: that is no check, 已经和谜底对过：人物卡没有和谜底核对.
+    asleep = {**PROJECT, "characters": [{**PROJECT["characters"][0], "state": "一早醒来，后来才答应去守闸"}, *PROJECT["characters"][1:]]}
+    _changed, notes = asyncio.run(settle_card_answers(asleep, {"mystery_answers": ANSWERS}, broken))
+    assert notes and all("已经和谜底对过" not in note or NOT_CHECKED not in note for note in notes) and notes[-1].startswith(NOT_CHECKED)
     assert asyncio.run(settle_card_answers(PROJECT, {"mystery_answers": []}, broken)) == ({}, [])
 
 

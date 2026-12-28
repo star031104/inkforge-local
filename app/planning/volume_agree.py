@@ -16,6 +16,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
+from app.core.text import where_changed
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 from app.planning.comparisons import SENTENCES, with_sentences
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
@@ -345,7 +346,7 @@ async def agree_volumes(
             changed += found
     if changed:
         notes.insert(0, f"分卷规划有 {len(changed)} 处漏了底或自相矛盾，已改正：" + "；".join(
-            f"{item['label']}“{item['before'][:36]}”改成“{item['after'][:36]}”" for item in changed[:4]
+            f"{item['label']}{where_changed(item['before'], item['after'])}" for item in changed[:4]
         ))
     if refused:
         notes.append(f"分卷规划有 {len(refused)} 处通读想改、没有采用：" + "；".join(

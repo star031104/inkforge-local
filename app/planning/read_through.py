@@ -16,6 +16,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.text import where_changed
 from app.llm.errors import planning_exception_detail
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
@@ -384,7 +385,7 @@ async def read_through(
         notes.append(f"{reading.what}还有 {len(left)} 处读出来了、没有改成：" + "；".join(text[:110] for text in left[:3]))
     if changes:
         notes.insert(0, f"通读{reading.what}，改正 {len(changes)} 处前后打架或重复：" + "；".join(
-            f"{item['label']}“{item['before'][:36]}”改成“{item['after'][:36]}”" for item in changes[:4]
+            f"{item['label']}{where_changed(item['before'], item['after'])}" for item in changes[:4]
         ))
     return items, notes
 

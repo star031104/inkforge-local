@@ -43,6 +43,8 @@ FIELDS = {
 CARD_FIELDS = ("role", "description", "appearance", "personality", "voice", "goal", "knowledge", "hard_limits", "relationships", "secrets")
 NEEDED = ("role", "appearance", "voice", "secrets")
 KNOWS_LENGTH = SHOWS_LENGTH = (6, 60)
+# How a note begins that says the cards were not looked at; it was once told as a success, 已经和谜底对过：人物卡没有和谜底核对.
+NOT_CHECKED = "人物卡没有和谜底核对"
 ROUNDS = 2
 # A line about the same thing shares this much of its shorter side.
 SAME = 0.6
@@ -313,7 +315,7 @@ async def settle_card_answers(
                 schema=CARD_ANSWERS_SCHEMA, validate=validate, think=CHECK, think_tokens=LONG_READ_TOKENS,
             )
         except Exception as exc:  # noqa: BLE001 - the book can be planned on the first cards
-            notes.append(f"人物卡没有和谜底核对，照{'原来的' if turn == 1 else '改过一遍的'}继续：{str(exc)[:120]}")
+            notes.append(f"{NOT_CHECKED}，照{'原来的' if turn == 1 else '改过一遍的'}继续：{str(exc)[:120]}")
             break
         changes = [
             item for item in accepted_conflicts(result, rows, f"{settled}\n{lines}", author=authors_words(project))
@@ -339,4 +341,6 @@ async def settle_card_answers(
     if entries[count:] != world:
         rewritten = {id(old): entry for old, entry in zip(world, entries[count:])}
         changed["world_entries"] = [rewritten.get(id(item), item) for item in project.get("world_entries", []) or []]
-    return changed, ([f"人物卡和世界书已经和谜底对过：{'；'.join(notes[:6])}"] if changed and notes else notes)
+    failed = [note for note in notes if note.startswith(NOT_CHECKED)]
+    done = [note for note in notes if note not in failed]
+    return changed, [*([f"人物卡和世界书已经和谜底对过：{'；'.join(done[:6])}"] if changed and done else done), *failed]

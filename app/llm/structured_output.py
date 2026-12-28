@@ -231,7 +231,12 @@ async def structured_completion(
     requested_tokens = max_tokens
     max_tokens = fit_output_tokens(routed, messages, max_tokens)
     room = thinking_room(routed, messages, max_tokens, think, think_tokens)
-    if room:
+    # With nowhere else to reason a check does so in its answer: seven cards were never held against the answers of the book,
+    # because what was wrong with them did not go into the 2000 tokens it needs when it has thought first.
+    outright = fit_output_tokens(routed, messages, min(token_ceiling or 2 * max_tokens, 2 * max_tokens)) if think else max_tokens
+    if not room:
+        max_tokens = outright
+    else:
         options = replace(options or PayloadOptions(), think=True)
         routed = with_space_to_think(routed, think_tokens)
     schema_state = {"options": options}
@@ -287,6 +292,7 @@ async def structured_completion(
             room = 0
             schema_state["options"] = options and replace(options, think=False)
             warnings.append("思考太久没有写出答案，已改为直接回答")
+            max_tokens = outright
             raw = await ask(messages, temperature=temperature, max_tokens=max_tokens)
         given = result = parse_json_response(raw)
         if validate:
@@ -304,7 +310,7 @@ async def structured_completion(
         truncated = isinstance(first_error, ModelOutputTruncatedError)
         if truncated and room:
             # It reasoned up to the limit twice; the answer itself was never too long.
-            room, truncated = 0, False
+            room, truncated, max_tokens = 0, False, outright
             schema_state["options"] = options and replace(options, think=False)
         # A truncated answer needs real headroom, not +256 tokens: double the
         # allowance (bounded by the caller's ceiling and the context window).

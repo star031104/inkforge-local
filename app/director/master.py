@@ -6,6 +6,7 @@ from typing import Any
 from app.storage.schema.project import ensure_project_defaults
 from app.core.clock import utc_now
 from app.planning.affair import SILENCE, silence_entry
+from app.planning.card_answers import NOT_CHECKED
 from app.planning.validation import (
     _director_volume_specs,
     validate_director_volume_expansion,
@@ -93,7 +94,7 @@ def install(ctx: DirectorContext) -> None:
                 project = store.save(project["id"], {**project, **changed}, reason="director-card-answers")
             task["cards_agreed"] = True
             for note in card_notes:
-                _director_event(task, note, "success" if changed else "warning")
+                _director_event(task, note, "success" if changed and not note.startswith(NOT_CHECKED) else "warning")
             task = _save_director_task(task)
         project = await _director_settle_voices(task, project)
 

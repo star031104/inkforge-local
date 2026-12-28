@@ -44,6 +44,9 @@ _ALWAYS = re.compile(r"[“「‘][^”」’]*|口头(?:禅|话)|起头|(?:常|
 # Whoever wrote about the lead's way of talking has settled it.
 _TALKS = re.compile(r"说话|开口|话[多少短长]|寡言|健谈|口气|嘴[快碎硬]")
 _STAMMER = re.compile(r"(\w)[，、…—]+\1")
+# 文风干净，少用比喻 was among the author's wishes, and the lead was to talk in likenesses.
+_FEW_LIKENESSES = re.compile(r"(?:少|不|别|忌|避免|慎|克制)[^，。；;！？\n]{0,6}(?:比喻|比方|修辞)|(?:比喻|比方|修辞)[^，。；;！？\n]{0,4}(?:少|不|别|克制|节制)")
+_STYLE = re.compile(r"文风|文笔|语言|对话|对白|说话|口气|比喻|比方|修辞")
 MOMENTS = ("refuse", "order", "pressed")
 # What he calls the people he meets: so many of them, in so many characters.
 CALLS, CALL_CHARS = 4, 6
@@ -77,7 +80,10 @@ def _in_most(pattern: str | re.Pattern[str]) -> Callable[[list[str]], bool]:
     return lambda lines: sum(bool(re.search(pattern, line)) for line in lines) >= 2
 
 
-CURT = "惜字"
+CURT, LIKENS = "惜字", "打比方"
+# 顶嘴 was on the card of an emperor who had lost his voice: 开口先顶回对方一句.
+MUTE = "说不出话，自己从不出声。"
+_ALOUD = re.compile(r"(?<![不没未法再])(?:开口|出声)|嗓音|高声|低声|语速|语调")
 # The lead talks on every page: the shortest and the longest ways wear the reader out.
 WEARING = (CURT, "讲理", "话密")
 SHAPES = {
@@ -85,10 +91,14 @@ SHAPES = {
     "讲理": Shape("一句话有头有尾，先说缘故，再说要怎么办，把道理讲完才停，不怕长", _at_least(28), "三句平均要有 28 个字以上"),
     "话密": Shape("一句赶一句，说着说着岔到别的事上去，自己再绕回来", _at_least(36), "三句平均要有 36 个字以上"),
     "客气": Shape("先说两句不相干的，再把要办的事说成请人帮忙；不答应，也不直接说不行", _at_least(22), "三句平均要有 22 个字以上"),
-    "算账": Shape("先报数目、次序、期限，再说事，一条一条排着说", _in_most(_NUMBER), "至少两句里要先报数目"),
+    "算账": Shape("先报数目、次序、期限，再说事，一条一条排着说；只给天天跟数目、货物打交道的人", _in_most(_NUMBER), "至少两句里要先报数目"),
     "顶嘴": Shape("拿对方刚说的话顶回去，爱反问，答应的事也说得像在埋怨", _in_most("[？?]"), "至少两句是反问"),
     "搬规矩": Shape("开口就是规矩、成例、上头怎么说，拿别人的话压人，不承认是自己的意思", _at_least(18), "三句平均要有 18 个字以上"),
-    "打比方": Shape("拿自己手上的活计、身边的东西来比，不直接说", _at_least(18), "三句平均要有 18 个字以上"),
+    LIKENS: Shape("拿自己手上的活计、身边的东西来比，不直接说", _at_least(18), "三句平均要有 18 个字以上"),
+    "较真": Shape("别人说得含糊，就停下来问清楚；哪个字用错了，当场改过来，不许混过去", _at_least(14), "三句平均要有 14 个字以上"),
+    "打圆场": Shape("先顺着对方的话应下来，两头的难处都替人说到，再把自己的意思夹在中间递过去", _at_least(20), "三句平均要有 20 个字以上"),
+    "探口风": Shape("自己知道的先不说，拿闲话去套，一句一句把对方往他要的话上引", _at_least(14), "三句平均要有 14 个字以上"),
+    "说轻巧": Shape("越是要紧、难受的事越说得轻，拿自己打趣，把话岔过去", _at_least(12), "三句平均要有 12 个字以上"),
     "直肠子": Shape("想到什么说什么，高兴不高兴都在话里，说完才想起不该说", _at_least(12), "三句平均要有 12 个字以上"),
     # 你……你别催 is what became of 一句话分几截说: a man who keeps things to himself does not stammer.
     "留半句": Shape(
@@ -98,9 +108,14 @@ SHAPES = {
 }
 _TEXT = {"type": "string"}
 VOICES_SCHEMA = object_schema({"people": {"type": "array", "items": object_schema({
-    "name": _TEXT, "shape": _TEXT, "voice": _TEXT, "calls": {"type": "array", "items": object_schema({"who": _TEXT, "as": _TEXT})},
+    "name": _TEXT, "shape": _TEXT, "mute": {"type": "boolean"}, "voice": _TEXT, "calls": {"type": "array", "items": object_schema({"who": _TEXT, "as": _TEXT})},
     **dict.fromkeys(MOMENTS, _TEXT),
 })}})
+
+
+def offered(wishes: str) -> dict[str, Shape]:
+    """The ways of talking a book may have, by what its author wants of the prose."""
+    return {name: shape for name, shape in SHAPES.items() if name != LIKENS or not _FEW_LIKENESSES.search(wishes)}
 
 
 def _people(project: dict[str, Any]) -> list[dict[str, Any]]:
@@ -154,12 +169,15 @@ def _calls(raw: Any, own: str, names: Iterable[str]) -> str:
     return f"当面{'，'.join(known[:CALLS])}。" if known else ""
 
 
-def _taken(raw: Any, free: list[dict[str, Any]], text: str, names: Iterable[str], lead: str = "") -> tuple[dict[str, dict[str, Any]], list[str]]:
+def _taken(
+    raw: Any, free: list[dict[str, Any]], text: str, names: Iterable[str], lead: str = "", shapes: dict[str, Shape] | None = None,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """``({name: the new parts of his card}, what is wrong with the others)``.
 
     ``text`` is what the author wrote, ``names`` are all the people of the book, ``lead`` is the one whose way of
     talking the author has left open.
     """
+    shapes = shapes or SHAPES
     taken: dict[str, dict[str, Any]] = {}
     faults, used = [], {}
     given = {str(item.get("name", "")).strip(): item for item in raw if isinstance(item, dict)} if isinstance(raw, list) else {}
@@ -170,16 +188,17 @@ def _taken(raw: Any, free: list[dict[str, Any]], text: str, names: Iterable[str]
             continue
         shape, voice = str(item.get("shape", "")).strip(), str(item.get("voice", "") or "").strip()
         lines = [str(item.get(key, "") or "").strip().strip("“”\"") for key in MOMENTS]
-        if shape not in SHAPES:
+        mute = item.get("mute") is True
+        if shape not in shapes:
             faults.append(f"{name}的 shape 要从说话样子里照抄一个名称")
-        elif shape in used and len(free) <= len(SHAPES):
+        elif shape in used and len(free) <= len(shapes):
             faults.append(f"{used[shape]}和{name}都挑了“{shape}”，留一个，另一个换一种")
         elif name == lead and shape in WEARING:
             faults.append(f"{name}是主角，读者要听他说一整本书，不用“{shape}”，换一种")
         elif not all(lines):
             faults.append(f"{name}的 {'、'.join(MOMENTS)} 三句都要写")
-        elif not SHAPES[shape].fits(lines):
-            faults.append(f"{name}挑的是“{shape}”，三句话不像：{SHAPES[shape].wants}")
+        elif not shapes[shape].fits(lines):
+            faults.append(f"{name}挑的是“{shape}”，三句话不像：{shapes[shape].wants}")
         elif found := _borrowed(lines, text, names):
             faults.append(f"{name}的三句话里有书里的“{found}”，换成跟这本书不相干的小事")
         elif not VOICE_CHARS[0] <= len(voice) <= VOICE_CHARS[1]:
@@ -188,8 +207,14 @@ def _taken(raw: Any, free: list[dict[str, Any]], text: str, names: Iterable[str]
             faults.append(f"{name}的 voice 里“{curt[0]}”谁都用得上，写只有他才这样的")
         elif always := _ALWAYS.search(voice):
             faults.append(f"{name}的 voice 里写了固定的话或者称呼（{always[0].lstrip('“「‘')}），只写他怎么说，不写他说哪几个字")
+        elif mute and (aloud := _ALOUD.search(voice)):
+            faults.append(f"{name}说不出话，voice 里却写了“{aloud[0]}”：写他拿什么代替说话，怎么叫人明白")
         else:
-            taken[name] = {"voice": voice.rstrip("。") + "。" + _calls(item.get("calls"), name, names), "voice_shape": shape, "dialogue_examples": [f"“{line}”" for line in lines]}
+            shown = [f"（比划、写字的意思，不是他说出口的）{line}" if mute else f"“{line}”" for line in lines]
+            taken[name] = {
+                "voice": (MUTE if mute else "") + voice.rstrip("。") + "。" + ("" if mute else _calls(item.get("calls"), name, names)),
+                "voice_shape": shape, "dialogue_examples": shown,
+            }
         used.setdefault(shape, name)
     return taken, faults
 
@@ -197,7 +222,10 @@ def _taken(raw: Any, free: list[dict[str, Any]], text: str, names: Iterable[str]
 async def set_voices(project: dict[str, Any], free: list[str], completion: Completion) -> tuple[list[dict[str, Any]], list[str]]:
     """``(all cards, notes)`` with a way of talking of his own for everybody in ``free``; the others keep theirs.  Never stops planning."""
     cards, people = list(project.get("characters", []) or []), _people(project)
-    own = [card for card in people if card["name"] in free][:len(SHAPES)]
+    author = str(project.get("production_spec", "") or project.get("premise", "") or "")
+    rules = str(project.get("book_rules", "") or "")
+    shapes = offered(f"{author}\n{rules}")
+    own = [card for card in people if card["name"] in free][:len(shapes)]
     if len(own) < FEWEST:
         return cards, []
     rows = [
@@ -205,13 +233,13 @@ async def set_voices(project: dict[str, Any], free: list[str], completion: Compl
         for card in own
     ]
     kept = [f"- {card['name']}：{card['voice']}" for card in people if card not in own and card.get("voice")]
-    author = str(project.get("production_spec", "") or project.get("premise", "") or "")
+    style = [line.strip() for line in rules.splitlines() if _STYLE.search(line)]
     lead = str(own[0]["name"]) if own[0] is people[0] and _left_open(author, own[0]) else ""
     names = [name for card in people for name in names_of(card) if len(name) > 1]
     taken: dict[str, dict[str, Any]] = {}
 
     def validate(result: dict[str, Any]) -> None:
-        found, faults = _taken(result.get("people"), own, author, names, lead)
+        found, faults = _taken(result.get("people"), own, author, names, lead, shapes)
         taken.update(found)
         if faults:
             raise ValueError("；".join(faults[:8]))
@@ -221,10 +249,10 @@ async def set_voices(project: dict[str, Any], free: list[str], completion: Compl
             project.get("settings", {}),
             [
                 {"role": "system", "content": DIRECTOR_VOICES_PROMPT.format(
-                    shapes="\n".join(f"- {name}：{shape.way}" for name, shape in SHAPES.items()), wearing="".join(f"“{name}”" for name in WEARING), curt=CURT,
+                    shapes="\n".join(f"- {name}：{shape.way}" for name, shape in shapes.items()), wearing="".join(f"“{name}”" for name in WEARING), curt=CURT,
                 )},
                 {"role": "user", "content": "\n\n".join(part for part in (
-                    author_block(project, author, 6000, 2000),
+                    author_block(project, author, 6000, 2000), "【作者对文字的要求】\n" + "\n".join(style) if style else "",
                     "【要定说话方式的人，头一个是主角】\n" + "\n".join(rows),
                     "【这几个人的说话方式已经定了，别的人让开】\n" + "\n".join(kept) if kept else "",
                 ) if part)},

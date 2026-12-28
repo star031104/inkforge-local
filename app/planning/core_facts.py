@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from app.core.text import where_changed
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.planning.answers import settle_answers, unnamed_people
@@ -253,7 +254,7 @@ async def agree_with_author(
     if changes:
         notes.insert(0, (
             f"全书规划有 {len(changes)} 句和作者原文或谜底相反，已改正："
-            + "；".join(f"“{item['before'][:40]}”改成“{item['after'][:40]}”" for item in changes[:3])
+            + "；".join(where_changed(item["before"], item["after"], 40) for item in changes[:3])
         ))
     return bible, notes
 

@@ -21,6 +21,16 @@ def bounded_excerpt(value: Any, limit: int) -> str:
     )
 
 
+def where_changed(before: str, after: str, size: int = 36) -> str:
+    """“…”改成“…”, both from just before the first character in which they differ.
+
+    Two long lines cut off after the same words read the same, and told the author nothing of what had been put right.
+    """
+    first = next((place for place, (one, other) in enumerate(zip(before, after)) if one != other), min(len(before), len(after)))
+    start = max(0, first - 8) if max(len(before), len(after)) > size else 0
+    return "改成".join(f"“{'…' if start else ''}{text[start:start + size]}”" for text in (before, after))
+
+
 def relabel_ab(text: str, names: dict[str, str]) -> str:
     """Replace a judge's anonymous "A/B"(稿) labels with the real candidate names."""
     return re.sub(

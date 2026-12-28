@@ -244,7 +244,7 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     assert result == {"ok": 2} and [call[0] for call in calls] == [True, True] and calls[0] == calls[1]
     assert asked[0] == asked[1][:-1] and asked[1][-1]["content"] == structured_output.COME_TO_AN_ANSWER and "重想一次" in warnings[0]
     replies[:] = [ModelOutputTruncatedError("到上限"), ModelOutputTruncatedError("到上限"), '{"ok": 2}']
-    assert ask()[0] == {"ok": 2} and [call[0] for call in calls] == [True, True, False] and calls[2][1] < 2000
+    assert ask()[0] == {"ok": 2} and [call[0] for call in calls] == [True, True, False] and 2000 <= calls[2][1] < 1000 + structured_output.THINKING_TOKENS
     # A long reading fills the window to the last token: the reminder takes its own out of the room to reason in.
     narrow = {**ZHIPU, "context_budget": 20000}
     replies[:] = [ModelOutputTruncatedError("到上限"), '{"ok": 2}']
@@ -254,7 +254,7 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     for stalled in (httpx.ReadTimeout("停住了"), asyncio.TimeoutError()):
         replies[:] = [stalled, '{"ok": 6}']
         result, warnings = ask()
-        assert result == {"ok": 6} and calls == [(True, 1000 + structured_output.THINKING_TOKENS, structured_output.THINKING_SECONDS), (False, 1000, 60)]
+        assert result == {"ok": 6} and calls == [(True, 1000 + structured_output.THINKING_TOKENS, structured_output.THINKING_SECONDS), (False, 2000, 60)]
         assert "思考太久" in warnings[0]
         replies[:] = [stalled]
         with pytest.raises(type(stalled)):
@@ -265,7 +265,10 @@ def test_reasoning_gets_its_own_room_and_steps_back_when_it_fails(monkeypatch):
     assert result == {"ok": 3} and [call[0] for call in calls] == [True, False] and "先思考再输出 JSON" in warnings[0]
     for settings in ({**DEEPSEEK, "think_checks": False}, {**ZHIPU, "context_budget": 4000}, {**DEEPSEEK, "base_url": "http://127.0.0.1:8080/v1"}):
         replies[:] = ['{"ok": 4}']
-        assert ask(settings)[0] == {"ok": 4} and calls[0][0] is False and calls[0][1] == 1000 and calls[0][2] == 60
+        assert ask(settings)[0] == {"ok": 4} and calls[0][0] is False and calls[0][2] == 60
+        assert calls[0][1] == 2000, "and writes in its answer what it would have thought"
+    replies[:] = ['{"ok": 4}']
+    assert ask({**DEEPSEEK, "think_checks": False}, token_ceiling=1500)[0] and calls[0][1] == 1500
     # Plans have a switch of their own; what asks for nothing never reasons.
     for settings, purpose, thinks in (
         ({**DEEPSEEK, "think_checks": False}, structured_output.PLAN, True),

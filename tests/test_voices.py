@@ -7,7 +7,7 @@ from copy import deepcopy
 import pytest
 
 from app.planning import prompts
-from app.planning.voices import CURT, SHAPES, WEARING, curt_ones, free_voices, set_voices
+from app.planning.voices import CURT, LIKENS, MUTE, SHAPES, WEARING, curt_ones, free_voices, offered, set_voices
 from app.story.authority_text import character_card
 from app.writing import dialogue_rehearsal
 
@@ -184,3 +184,34 @@ def test_the_prompt_names_no_book_and_every_way_of_talking_can_be_checked():
     text = prompts.DIRECTOR_VOICES_PROMPT + "".join(shape.way + shape.wants for shape in SHAPES.values())
     assert not [word for word in ("潮", "塘", "书手", "盐户", "宋九", "鼓", "绳结", "知府") if word in text]
     assert all(not shape.fits(["", "", ""]) or name == CURT for name, shape in SHAPES.items())
+
+
+@pytest.mark.parametrize(("wish", "likens"), [
+    ("文风干净，少用比喻。对话要能分出是谁在说。", False), ("不要堆砌比喻和排比", False), ("避免华丽的修辞", False), ("比喻尽量少", False),
+    ("比喻要贴着人物的营生来", True), ("文风朴素、具体", True), ("", True),
+])
+def test_nobody_talks_in_likenesses_in_a_book_that_is_to_have_few(wish, likens):
+    """The lead of a book with 少用比喻 among its rules was to talk 打比方, and her card said 避用比喻 two lines above."""
+    assert (LIKENS in offered(wish)) is likens and len(offered(wish)) == len(SHAPES) - (not likens)
+    project = _project(book_rules=f"主角对外一直叫宋九\n{wish}")
+    _cards, _notes, asked, _refused = _run(project, EVERYBODY, _answer())
+    system, user = (message["content"] for message in asked[0][0])
+    assert (f"- {LIKENS}：" in system) is likens and (f"【作者对文字的要求】\n{wish}" in user) is bool(wish) and "主角对外一直叫宋九" not in user
+    chosen = _answer(裴让之=(LIKENS, *ANSWERS["裴让之"][1:]))
+    _cards, _notes, _asked, refused = _run(project, EVERYBODY, chosen, _answer())
+    assert bool(refused) is not likens and (likens or "裴让之的 shape 要从说话样子里照抄一个名称" in refused[0])
+
+
+def test_who_has_no_voice_is_not_given_one():
+    """An emperor who had lost his voice, the whole point of the book, was to 开口先顶回对方一句."""
+    lines = ("你当这是什么地方，也敢来求我？", "还站着做什么，门修了没有？", "问完了没有，手都比酸了，你看懂了几个？")
+    aloud = ("顶嘴", "平常开口先顶回对方一句，再反问，话硬，不把缘由说全；逼急了把两只手背到身后，谁也别想知道他要说什么。", *lines)
+    silent = ("顶嘴", "两只手比得快，先把对方的意思挡回去，再反过来问，不开口也看得出在发火；逼急了把手背到身后，谁也别想知道他要说什么。", *lines)
+    first, second = _answer(裴让之=aloud), _answer(裴让之=silent)
+    for answer in (first, second):
+        answer["people"][3] |= {"mute": True, "calls": [{"who": "宋九", "as": "九哥"}]}
+    cards, _notes, _asked, refused = _run(_project(), EVERYBODY, first, second)
+    assert "裴让之说不出话，voice 里却写了“开口”" in refused[0] and len(refused) == 1
+    card = cards["裴让之"]
+    assert card["voice"].startswith(MUTE) and "当面叫" not in card["voice"] and all(line.startswith("（比划、写字的意思，不是他说出口的）") for line in card["dialogue_examples"])
+    assert not cards["豆子"]["voice"].startswith(MUTE) and "说不出话" in character_card(card)
