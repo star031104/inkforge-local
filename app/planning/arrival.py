@@ -55,6 +55,14 @@ OUT_OF_REACH = "已经退到它够不着的地方"
 # What would have become of whoever had not left the ground that was cleared for it, and whether a thing can still be as it was.
 LOST, SHAKEN, UNHURT = "没命或者重伤", "湿了脏了吓一跳", "没事"
 HOLDS, CANNOT_BE = "说得通", "说不通"
+# Whether what he keeps his eyes on is with him, or still where it comes over it.
+WITH_HIM, LEFT_THERE, NO_SUCH_THING = "在他跟前", "还留在它底下", "没有这样东西"
+# 退到祭台后高坡 is away from 祭台, 祭台台基上 and 祭台高处石阶 are not.
+_AWAY = re.compile(r"(?:的?(?:左|右|正|斜|东|西|南|北)?(?:后|侧|旁|外|对面|背)(?:方|面|头|边)?|以[上外]|上方|往上|之上)的?(?=[\u3400-\u9fff]{2})")
+_GOT_THERE = re.compile(r"^(?:已经?|都|被[^，,]{0,8}[着]?|由[^，,]{0,8}[着]?|随[^，,]{0,4}|照[^，,]{0,4})*(?:退|撤|站|立|守|上|爬|带|躲)(?:在|到|上|回)*")
+_HERE = "上下里内外中边前后旁侧处头面口沿高低 "
+# 潮头冲走祭器后，他把左手按在湿沙上: what the deed itself says of when it is.
+_ONCE_DONE = re.compile(r"([^，,；;。]{2,16}?)(?:以后|之后|过后|后)")
 # What a scene says of itself besides its results, and what the question calls it.
 SAYS = {"choice": "他做的", "want": "他要的", "obstacle": "拦着的", "cost": "代价", "by": "凭什么办成", "tells": "读者弄明白的"}
 _SENTENCE, _CLAUSE, _SEVERAL = re.compile(r"[；;。\n]"), re.compile(r"[，,]"), re.compile(r"[、，,；;和与及]")
@@ -83,9 +91,9 @@ ARRIVAL_SCHEMA = object_schema({"arrival": object_schema({
 }, ["kind"])}, ["arrival"])
 REACH_SCHEMA = object_schema({
     "places": {"type": "array", "items": object_schema({"n": {"type": "integer"}, "reach": {"type": "string", "enum": [IN_REACH, SAFE]}}, ["n", "reach"])},
-    "stayed": {"type": "string", "enum": [LOST, SHAKEN, UNHURT]},
+    "stayed": {"type": "string", "enum": [LOST, SHAKEN, UNHURT]}, "watched": {"type": "string", "enum": [WITH_HIM, LEFT_THERE, NO_SUCH_THING]},
     "things": {"type": "array", "items": object_schema({"n": {"type": "integer"}, "after": {"type": "string", "enum": [HOLDS, CANNOT_BE]}}, ["n", "after"])},
-}, ["places", "stayed", "things"])
+}, ["places", "stayed", "watched", "things"])
 
 ARRIVAL_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计划，正文还没有写。【等了很久的那一下】，读者从很早的一章起就在等，这一章里它来了。计划里它往往只占结果里的半句，写的人照着半句写，三两行就过去，读者白等一场。先把它怎样来的排出来，写的人再照着写。
 先写 kind，它是怎样来的：
@@ -111,12 +119,19 @@ far 到 left 一项接一项往前走，每项 10 到 60 字，只写看得见�
 REACH_SYSTEM = f"""小说里有一件自己会来的事，它到跟前的几步已经写好。程序把另外几句摆在旁边，请你照着那几步写出来的字判断，不替它圆：
 - places：一处一处看，它来的时候，站在那里的人它够得着够不着。它没过、翻过、漫上、卷过的正是那一处，或者那一处的一头、一级、一角，写“{IN_REACH}”；隔得远，或者高过它到的地方，写“{SAFE}”；
 - stayed：【刚撤空的地方】要是还站着人，照这几步写的，他们会怎样：从“{LOST}”“{SHAKEN}”“{UNHURT}”里选一个。输入里没有【刚撤空的地方】，写“{LOST}”；
+- watched：【他这时候】写了他盯着、守着一样东西的，它来的时候那样东西在哪里：从“{WITH_HIM}”“{LEFT_THERE}”“{NO_SUCH_THING}”里选一个。摆在它没过的地方，他退开了还在远处盯着的，是“{LEFT_THERE}”；有人先搬到他跟前的，是“{WITH_HIM}”；
 - things：【它过去以后】一句一句看，它刚从那里过去，这一句还说得通吗：写“{HOLDS}”或者“{CANNOT_BE}”。输入里没有，留空。
-只输出严格 JSON：{{"places":[{{"n":1,"reach":""}}],"stayed":"","things":[{{"n":1,"after":""}}]}}"""
+只输出严格 JSON：{{"places":[{{"n":1,"reach":""}}],"stayed":"","watched":"","things":[{{"n":1,"after":""}}]}}"""
 
 
 def _line(value: Any) -> str:
     return str(value or "").strip().strip("“”").rstrip("。；; ")
+
+
+def _reach(value: Any) -> str:
+    """够得着 is 它够得着, whatever the list to choose from says."""
+    text = str(value or "")
+    return SAFE if "够不" in text else IN_REACH if "够得" in text else ""
 
 
 def results_of(outcome: str) -> list[str]:
@@ -143,6 +158,20 @@ def _sorted(given: Any, count: int) -> dict[int, str]:
         number, kind = (str(item.get("no", "")).strip(), _line(item.get("kind"))) if isinstance(item, dict) else ("", "")
         if number.isdigit() and 1 <= int(number) <= count and kind in KINDS:
             kinds[int(number) - 1] = kind
+    return kinds
+
+
+def _afterwards(kinds: dict[int, str], results: list[str], comes: int, deed: str) -> dict[int, str]:
+    """The kinds, with a deed that says itself that it is done when the thing has passed; what comes of it is then done with it.
+
+    潮头冲走祭器后，他把左手按在湿沙上，认了 was sorted to the coming, and the flood and what he owns up to had one scene again.
+    """
+    words = _chinese_bigrams(results[comes])
+    if not any(words & _chinese_bigrams(found) for found in _ONCE_DONE.findall(deed)):
+        return kinds
+    kinds = {**kinds, len(results): AFTER}
+    if AFTER not in [kinds.get(place) for place in range(len(results))]:
+        kinds.update({place: AFTER for place in range(comes + 1, len(results))})
     return kinds
 
 
@@ -215,7 +244,7 @@ def _places(given: Any, names: dict[str, str], known: str) -> list[dict[str, str
             continue
         for part in _SEVERAL.split(_line(item.get("who"))):
             if (who := person_meant(names, part.strip())) and (who in names.values() or who in known):
-                places.setdefault(who, {"who": who, "where": where, "reach": _line(item.get("reach"))})
+                places.setdefault(who, {"who": who, "where": where, "reach": _reach(item.get("reach")) or SAFE})
     return list(places.values())
 
 
@@ -252,9 +281,33 @@ def _just_emptied(scenes: list[dict[str, str]], numbers: list[int], coming: str)
     return "", 0, ""
 
 
+def _spot(where: str) -> str:
+    """The place itself: 退到祭台后高坡，看得见石脚 is 祭台后高坡."""
+    return _GOT_THERE.sub("", re.split(r"[，,；;。]", where)[0].strip()).strip()
+
+
+def _ground(spot: str) -> str:
+    """What he has under his feet, in two characters: 石阶 of 祭台高处石阶上; ``""`` where there are not so many."""
+    ground = _AWAY.split(spot)[-1].rstrip(_HERE)[-2:]
+    return ground if len(ground) == 2 else ""
+
+
+def _still_there(spot: str, emptied: str) -> bool:
+    """Whether that is a part of the place they have been sent away from."""
+    shared = max(
+        (spot[start:end] for start in range(len(spot)) for end in range(start + 2, len(spot) + 1) if spot[start:end] in emptied), key=len, default="",
+    )
+    return bool(shared) and not _AWAY.match(spot[spot.index(shared) + len(shared):])
+
+
 async def _looked_over(project: dict[str, Any], row: dict[str, Any], emptied: str, completion: Completion) -> dict[str, Any]:
-    """``{"reached": [where …], "stayed": …, "still": [clause …]}``: where it does get to after all, what would have become of
-    whoever had stayed, and which things are said to be as they were though it has been over them; ``{}`` when nobody answers."""
+    """``{"reached": [where …], "stayed": …, "watched": …, "still": [clause …]}``: where it does get to after all, what would have
+    become of whoever had stayed, where the thing is that he keeps his eyes on, and which things are said to be as they were though
+    it has been over them.  When nobody answers there is only what the program sees.
+
+    Of five people on the same steps the reader named two, and then four; so whoever has the same ground under his feet as one it
+    gets at goes with him, and so does whoever stands on a part of what has just been cleared: 祭台台基它上不去, one plan said.
+    """
     spots = list(dict.fromkeys(item["where"] for item in row["stands"] if item["reach"] == SAFE and item["where"] != OUT_OF_REACH))
     things = [part.strip() for part in re.split(r"[，,；;。]", row["left"]) if _AS_BEFORE.search(part)]
     steps = (("reaches", "它到哪里"), ("near", "近了"), ("here", "到跟前"), ("strikes", "头一个碰上的"), ("takes", "带走的"))
@@ -262,20 +315,26 @@ async def _looked_over(project: dict[str, Any], row: dict[str, Any], emptied: st
         "【它来的几步】\n" + "\n".join(f"{name}：{row[key]}" for key, name in steps if row.get(key)),
         "【人站的地方】\n" + "\n".join(f"{number}. {spot}" for number, spot in enumerate(spots, start=1)) if spots else "",
         f"【刚撤空的地方】{emptied}" if emptied else "",
+        f"【他这时候】{row['does']}",
         "【它过去以后】\n" + "\n".join(f"{number}. {thing}" for number, thing in enumerate(things, start=1)) if things else "",
     ) if part)
+    there = [spot for spot in spots if emptied and _still_there(_spot(spot), emptied)]
     seen: dict[str, Any] = {}
+
+    def looked(reached: list[str]) -> list[str]:
+        grounds = {_ground(_spot(spot)) for spot in reached} - {""}
+        return [spot for spot in spots if spot in reached or _ground(_spot(spot)) in grounds]
 
     def validate(result: dict[str, Any]) -> None:
         places, after = (
-            {item.get("n"): item.get(key) for item in result.get(name) or [] if isinstance(item, dict)} for name, key in (("places", "reach"), ("things", "after"))
+            {item.get("n"): str(item.get(key, "")) for item in result.get(name) or [] if isinstance(item, dict)} for name, key in (("places", "reach"), ("things", "after"))
         )
-        if missing := [str(number) for number in range(1, len(spots) + 1) if places.get(number) not in (SAFE, IN_REACH)]:
+        if missing := [str(number) for number in range(1, len(spots) + 1) if not _reach(places.get(number))]:
             raise ValueError(f"places 里第 {'、'.join(missing)} 处没有答")
         seen.update({
-            "reached": [spot for number, spot in enumerate(spots, start=1) if places[number] == IN_REACH],
+            "reached": looked([*there, *(spot for number, spot in enumerate(spots, start=1) if _reach(places[number]) == IN_REACH)]),
             "stayed": result.get("stayed") if emptied and result.get("stayed") in (SHAKEN, UNHURT) else LOST,
-            "still": [thing for number, thing in enumerate(things, start=1) if after.get(number) == CANNOT_BE],
+            "watched": result.get("watched"), "still": [thing for number, thing in enumerate(things, start=1) if CANNOT_BE in after.get(number, "")],
         })
 
     try:
@@ -283,20 +342,26 @@ async def _looked_over(project: dict[str, Any], row: dict[str, Any], emptied: st
             project.get("settings", {}), [{"role": "system", "content": REACH_SYSTEM}, {"role": "user", "content": user}],
             temperature=0.1, max_tokens=500, timeout_seconds=120, workload="planning", schema=REACH_SCHEMA, validate=validate, think=CHECK,
         )
-    except Exception:  # noqa: BLE001 - then it stands as it was written
-        return {}
+    except Exception:  # noqa: BLE001 - then it is as it was written, but for what needs no reader
+        return seen or {"reached": looked(there)}
     return seen
 
 
 def _overlooked(row: dict[str, Any], seen: dict[str, Any], results: str, emptied: str) -> list[str]:
     """What is wrong with the coming as somebody else reads it, in words for whoever wrote it."""
     faults = []
-    for spot in seen.get("reached") or []:
-        if there := [item["who"] for item in row["stands"] if item["where"] == spot and item["who"] not in results]:
-            faults.append(f"照这几步写的，它够得着“{spot}”，{'、'.join(there)}还在那里：换到它上不去的地方，离得远的或者高出去的；does 和 near 到 left 也照他们在那里写")
+    there = {spot: [item["who"] for item in row["stands"] if item["where"] == spot and item["who"] not in results] for spot in seen.get("reached") or []}
+    if spots := "；".join(f"“{spot}”（{'、'.join(who)}）" for spot, who in there.items() if who):
+        faults.append(f"照这几步写的，它还够得着这几处：{spots}。换到它上不去的地方，离得远的或者高出去的，刚撤空的那块地方哪一角都不算；does 和 near 到 left 也照他们在那里写")
     if seen.get("stayed", LOST) != LOST:
         faults.append(f"照这几步写的，没有撤走的人只是{seen['stayed']}，这一场就白撤了：{emptied}整个在它底下，高得过站着的人。reaches、here、strikes、takes 照这个写")
+    if seen.get("watched") == LEFT_THERE:
+        faults.append(f"{row['who']}盯着、守着的那样东西还留在它底下的地方，隔这么远也看不清：写明先前由谁搬到了他跟前，或者他改看、改守手边就有的一样。does 照这个写")
     return [*faults, *(f"left 里的“{thing}”说不通，它刚从那上面过去：写它成了什么样，或者先前由谁带走了" for thing in seen.get("still") or [])]
+
+
+def _left_wrong(seen: dict[str, Any]) -> int:
+    return len(seen.get("reached") or []) + len(seen.get("still") or []) + (seen.get("stayed", LOST) != LOST) + (seen.get("watched") == LEFT_THERE)
 
 
 def _mended(row: dict[str, Any], seen: dict[str, Any], results: str) -> dict[str, Any]:
@@ -307,7 +372,7 @@ def _mended(row: dict[str, Any], seen: dict[str, Any], results: str) -> dict[str
     does, still = row["does"], seen.get("still") or []
     if row["who"] in moved:
         # 左手按住摊在石阶上的私记: he is not on the steps any more.
-        spot = _CLAUSE.split(moved[row["who"]])[0].rstrip("上下里内外中边前后旁侧处头面 ")[-2:]
+        spot = _ground(_spot(moved[row["who"]]))
         does = _without(does, lambda clause: spot in clause)
         does = "望着它来的那一头" if spot in does else does
     return {**row, "stands": places, "does": does, "left": _without(row["left"], lambda clause: any(thing in clause for thing in still))}
@@ -377,9 +442,9 @@ async def settle_arrival(project: dict[str, Any], index: int, plan: dict[str, An
         if given.get("kind") != BY_ITSELF:
             held.clear()
             return
-        kinds = _sorted(given.get("sorts"), len(matters))
+        kinds = _afterwards(_sorted(given.get("sorts"), len(matters)), results, comes, scene["choice"])
         row = {key: _line(given.get(key)) for key in ("when", "over", "reaches", "does", *STEPS)}
-        row["does"] = row["does"].removeprefix(pov)
+        row["does"] = re.sub(r"^[他她][，,]?", "", row["does"].removeprefix(pov))
         row["stands"] = _places(given.get("stands"), names, user)
         faults = []
         if left_out := [str(place + 1) for place in range(len(results) + 1) if place not in kinds]:
@@ -433,7 +498,7 @@ async def settle_arrival(project: dict[str, Any], index: int, plan: dict[str, An
         ])
         if held and held != row:
             again = await _looked_over(project, held, emptied, completion)
-            if len(_overlooked(held, again, scene["outcome"], emptied)) <= len(faults):
+            if _left_wrong(again) <= _left_wrong(seen):
                 row, seen = {**held}, again
         row = _mended(row, seen, scene["outcome"])
     apart, comes_in = _apart(scenes, day["scene"] - 1, matters, row.pop("sorts"), row)

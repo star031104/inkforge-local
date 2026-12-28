@@ -16,6 +16,7 @@ from app.planning.arrival import (
     CANNOT_BE,
     HOLDS,
     IN_REACH,
+    LEFT_THERE,
     LOST,
     NOT_HERE,
     OUT_OF_REACH,
@@ -23,7 +24,11 @@ from app.planning.arrival import (
     SAFE,
     SHAKEN,
     STEPS,
+    WITH_HIM,
     WITH_IT,
+    _ground,
+    _spot,
+    _still_there,
     arrival_note,
     results_of,
     settle_arrival,
@@ -310,12 +315,12 @@ def test_somebody_else_reads_whether_it_gets_at_them_after_all():
     assert look["user"] == (
         "【它来的几步】\n它到哪里：石脚没了，石阶还露着\n近了：" + COMES["near"] + "\n到跟前：潮头高过石脚，漫上祭台前头的座子\n头一个碰上的：" + COMES["strikes"]
         + "\n带走的：座子上那只铜炉整个抬起来，翻过石阶卷进塘里\n\n【人站的地方】\n1. 祭台石阶上，看得见塘面\n2. 祭台侧石阶上，看得见塘面\n\n【刚撤空的地方】祭台前\n\n"
-        "【它过去以后】\n1. 铜漏还在原处"
+        "【他这时候】立在祭台石阶上，盯着铜漏的浮箭，左手按住摊在石阶上的私记\n\n【它过去以后】\n1. 铜漏还在原处"
     ), "a place is asked about once, however many stand there, and by nobody's name"
     assert look["think"] and look["workload"] == "planning" and len(looks) == 2 and "【它过去以后】" not in looks[1]["user"]
     before, told = second["more"]
     assert before["role"] == "assistant" and "漫上祭台前头的座子" in before["content"] and told["role"] == "user"
-    assert "它够得着“祭台石阶上，看得见塘面”，孟川、裴让之还在那里" in told["content"] and "“祭台侧石阶上，看得见塘面”，韩敬斋还在那里" in told["content"]
+    assert "它还够得着这几处：“祭台石阶上，看得见塘面”（孟川、裴让之）；“祭台侧石阶上，看得见塘面”（韩敬斋）。" in told["content"]
     assert f"没有撤走的人只是{SHAKEN}" in told["content"] and "祭台前整个在它底下" in told["content"] and "“铜漏还在原处”说不通" in told["content"]
 
 
@@ -338,7 +343,55 @@ def test_a_second_try_that_is_worse_or_none_at_all_leaves_the_first():
     row = _settle(ON_THE_STEPS, worse, seen=(good, REACHED))[0]["arrival"]
     assert row["far"] == COMES["far"] and "铜漏还在原处" in row["left"] and {item["where"] for item in row["stands"]} == {OUT_OF_REACH}
     assert _settle(ON_THE_STEPS, {**COMES, "kind": NOT_HERE}, seen=(good,))[0]["arrival"]["far"] == COMES["far"]
-    assert _settle(ON_THE_STEPS, seen=({"places": []},))[0]["arrival"]["stands"] == ON_THE_STEPS["stands"], "and nobody to look at it leaves it as written"
+    away = {**ON_THE_STEPS, "stands": [{**item, "where": f"坡顶第{number}块石头边"} for number, item in enumerate(ON_THE_STEPS["stands"], start=1)]}
+    plan, asked = _settle(away, seen=({"places": []},))
+    assert plan["arrival"]["stands"] == away["stands"] and len(asked) == 1, "and with nobody to look at it, it is as it was written"
+
+
+@pytest.mark.parametrize(("where", "place", "ground", "there"), [
+    ("退到祭台台基上，铜漏摆在台基边；从那里看得见浮箭", "祭台台基上", "台基", True), ("祭台高处石阶，看得见塘脚", "祭台高处石阶", "石阶", True),
+    ("退到祭台左侧台基上", "祭台左侧台基上", "台基", False), ("被差役带着退到祭台后高坡，看得见石脚", "祭台后高坡", "高坡", False),
+    ("退到祭台右后方的塘坡上", "祭台右后方的塘坡上", "塘坡", False), ("四条坡道口上，拦着不许逆行", "四条坡道口上", "坡道", True),
+    ("退到四条坡道口以上的高坡", "四条坡道口以上的高坡", "高坡", False), ("随知府退到内高墩，看得见祭台前", "内高墩", "高墩", False), ("四条坡道外的塘上高处", "四条坡道外的塘上高处", "", False),
+])
+def test_where_he_stands_and_whether_that_is_what_was_cleared(where, place, ground, there):
+    spot = _spot(where)
+    assert (spot, _ground(spot), _still_there(spot, "天字塘祭台前与四条坡道口")) == (place, ground, there)
+
+
+def test_whoever_has_the_same_ground_under_his_feet_goes_with_him():
+    """Of five people on the steps the reader names two; and 祭台台基 is a part of what has just been cleared, whatever he says."""
+    three = [{"who": who, "where": where, "reach": SAFE} for who, where in (("孟川", "坡脚石阶上"), ("裴让之", "孟川身后石阶"), ("韩敬斋", "坡顶的石栏边"))]
+    one = {**CLEAR, "places": [{"n": 1, "reach": "够得着"}, {"n": 2, "reach": "够不着"}, {"n": 3, "reach": "够不着"}]}
+    _plan, [_first, second] = _settle({**COMES, "stands": three}, COMES, seen=(one, CLEAR))
+    told = second["more"][1]["content"]
+    assert "“坡脚石阶上”（孟川）；“孟川身后石阶”（裴让之）。" in told and "坡顶的石栏边" not in told, "with or without 它 in the answer"
+    on_it = [{**item, "where": "祭台台基上，看得见塘面"} for item in three]
+    for seen in (CLEAR, {"places": []}):
+        assert "“祭台台基上，看得见塘面”（孟川、裴让之、韩敬斋）" in _settle({**COMES, "stands": on_it}, COMES, seen=(seen, CLEAR))[1][1]["more"][1]["content"]
+
+
+def test_what_he_keeps_his_eyes_on_is_with_him():
+    """From the slope behind the altar he read the arrow of a clepsydra the flood was over."""
+    _plan, [_first, second] = _settle(COMES, COMES, seen=({**CLEAR, "watched": LEFT_THERE}, CLEAR))
+    assert "孟川盯着、守着的那样东西还留在它底下的地方" in second["more"][1]["content"]
+    for where in (WITH_HIM, "没有这样东西", None):
+        assert len(_settle(COMES, seen=({**CLEAR, "watched": where},))[1]) == 1
+
+
+def test_a_deed_that_says_itself_when_it_is_done_is_done_then():
+    """潮头冲走祭器后，他把左手按在湿沙上 was sorted to the flood, and both had one scene again."""
+    alone = {**PLAN, "scenes": normalize_scenes([FLOOD])}
+    plan, [asked] = _settle({**COMES, "sorts": _sorts(WITH_IT, WITH_IT, WITH_IT)}, plan=alone)
+    tide, confession = plan["scenes"]
+    assert not asked["faults"] and tide["outcome"] == "潮头午时初刻到，只冲走祭器" and confession["choice"] == FLOOD["choice"] and confession["outcome"].startswith("知府见与所报相合")
+    for deed in ("锣响以后，他把左手按在湿沙上，认下私潮", "他把左手按在湿沙上，认下私潮"):
+        alone = {**PLAN, "scenes": normalize_scenes([{**FLOOD, "choice": deed}])}
+        assert len(_settle({**COMES, "sorts": _sorts(WITH_IT, WITH_IT, WITH_IT)}, plan=alone)[0]["scenes"]) == 1
+
+
+def test_he_is_not_named_twice():
+    assert _settle({**COMES, "does": "孟川他守着案上那只铜漏的浮箭"})[0]["arrival"]["does"] == "守着案上那只铜漏的浮箭"
 
 
 def test_whom_the_plan_has_hurt_stays_where_it_gets_at_him():
