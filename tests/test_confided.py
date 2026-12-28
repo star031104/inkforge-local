@@ -110,6 +110,21 @@ def test_half_an_answer_goes_back(answer, fault):
     assert _settled(answer)[0] == [], "and without a better one the scene is written as planned"
 
 
+def test_what_he_stops_the_lead_with_is_no_secret_coming_out():
+    """朝廷的银子只认太平账 is his reason; what he has kept quiet he owns up to in the chapter after this one."""
+    argued = {**PLAN, "scenes": normalize_scenes([_scene("孟川把私记摊开", obstacle="钟四娘当面说“报实了，来年没有人给我们修塘”")])}
+    says = {"scene": 1, "who": "钟四娘", "to": "孟川", "quote": "报实了，来年没有人给我们修塘", "kind": FIRST_TIME}
+    told = {**TOLD, "scene": 1, "what": "报实了，来年没有人修塘", "asks": "那压着不报，死的人就少了吗"}
+    argued["thread_actions"] = ["谁在报潮：payoff 他自己说了"]
+    owed = "他自己的道理，钟四娘：他拦了这么久，说出口的都是规矩和数目，读者还没有听他说过自己顾着什么。这一章他又在拦，借眼前这件事让他用自己的话当面说出一句"
+    rows, asked = _settled({"scenes": [says], "told": [told]}, plan={**argued, "owed": ["别的一件", owed]})
+    assert rows == [] and "【还没有到说破的时候】钟四娘：" in asked[0]["user"] and "faults" not in asked[0]
+    owns = "他自己的道理，钟四娘：读者还没有听他说过为什么（怕来年没有人修塘）。这一章他认下来，让他自己把这个缘故说出口"
+    for line in (owns, "他自己的道理，塘丁：他拦了这么久"):
+        rows, asked = _settled({"scenes": [says], "told": [told]}, plan={**argued, "owed": [line]})
+        assert [row["who"] for row in rows] == ["钟四娘"] and ("【还没有到说破的时候】" in asked[0]["user"]) is (line != owns)
+
+
 def test_the_second_thing_is_not_out_with_the_first():
     early = TOLD | TWO | {"answer": "六年前报晚了的是他，老梁没有回来的也是因为他"}
     rows, asked = _settled({"scenes": [SPOKEN], "told": [early]}, {"scenes": [SPOKEN], "told": [TOLD | TWO]})

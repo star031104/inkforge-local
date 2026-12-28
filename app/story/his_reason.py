@@ -65,6 +65,16 @@ def reason_words(project: dict[str, Any], line: str) -> tuple[list[str], set[str
     return names, why_pairs(_reason_of(project, who), names), SAID if _OWNED in line else HALF_SAID
 
 
+def only_reasons(owed: Any) -> list[str]:
+    """Who gives his reason in this chapter and does not own up to what he has done, by the lines this module has written.
+
+    朝廷的银子只认太平账, 韩敬斋 says in front of the prefect to stop the lead; that was taken for a secret coming out, the lead was to
+    ask 那压着不报，死的人就少了, he to answer 账上少，银子才拨得下来, and the next chapter, in which he owns up, had nothing left to say.
+    """
+    lines = [str(line) for line in owed] if isinstance(owed, list) else []
+    return [line.partition("，")[2].partition("：")[0] for line in lines if line.startswith(HIS_REASON) and _OWNED not in line]
+
+
 def _stance(person: dict[str, Any], why: set[str]) -> str:
     """What he is afraid for, out of the clauses of his card that have nothing of the deed in them."""
     clauses = [

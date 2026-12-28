@@ -83,6 +83,7 @@ from app.story.debate import has_debate, normalize_debate
 from app.story.epistemics import claims_made, gives_away, kept_past
 from app.story.evidence import verify_quote
 from app.story.gap_slips import gap_slips, gaps_note
+from app.story.his_reason import only_reasons
 from app.story.lead_names import lead_of, seen_by, taken_over
 from app.story.matters import chapter_day
 from app.story.scales import render_scales
@@ -390,6 +391,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
     contract, table = render_contract({**project["chapters"][index], "plan": plan}), render_scales(project)
     lengths, today = conversions(f"{listed}\n{contract}", table) if "时辰" in table else "", chapter_day(project, index)
     lead, former = (names_of(lead_of(project)) or [""])[0], taken_over(project)
+    reasoning = only_reasons(plan.get("owed"))
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600, number=index + 1),
         render_settled(project, listed, index),
@@ -399,6 +401,7 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
         gaps_note(f"{listed}\n{contract}", table, today),
         f"【{lead}要是说起自己的来历】怎么会成了{former}，他自己也讲不清，就说不知道，不替听的人解释。他说得出口的，只有睁开眼看见的地方、"
         f"旁人管他叫什么；再往前的{former}，他没有见过。听的人也只能从他说出口的那几个字里去猜、去问。" if former else "",
+        f"【还没有到说破的时候】{'、'.join(reasoning)}：这一章他拿自己的道理当面拦人，瞒着的照旧瞒着。那是讲一个道理，kind 写“{NEWS}”。" if reasoning else "",
         f"【要答的】第 {'、'.join(map(str, numbers))} 场",
     ) if part)
     held: list[dict[str, Any]] = []
@@ -414,8 +417,8 @@ async def settle_confidences(project: dict[str, Any], index: int, plan: dict[str
             if row.get("kind") != FIRST_TIME:
                 continue
             who, to = (person_meant(names, _line(row.get(key))) for key in ("who", "to"))
-            if who == to or {who, to} - set(names.values()):
-                continue  # nobody of the book says it there, whatever has been picked
+            if who == to or {who, to} - set(names.values()) or who in reasoning:
+                continue  # nobody of the book says it there, or it is not his secret, whatever has been picked
             scene = scenes[number - 1]
             if not _as_planned(scene_beat(scene), row.get("quote")):
                 faults.append(f"第 {number} 场的 quote 计划里没有：照抄计划里写他说出口的那几个字，不替他编台词；计划里他没有说，kind 就不是“{FIRST_TIME}”")
