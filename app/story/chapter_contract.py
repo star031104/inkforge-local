@@ -150,6 +150,12 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
         if (own := _dict(_dict(row).get("underway"))).get("steps"):
             seen = "；".join(str(_dict(step).get("does", "")) for step in own["steps"][:MOST_STEPS])
             task(STEP_BY_STEP, f"{own.get('who', '')}{own.get('deed', '')}，当着众人做了一阵子，读者看得见其中几步，没有一句话带过去（计划里的几步：{seen}）")
+    if (row := _dict(plan.get("penalty"))).get("steps"):
+        seen = "；".join(str(_dict(step).get("does", "")) for step in row["steps"][:MOST_STEPS])
+        task(STEP_BY_STEP, (
+            f"{row.get('what', '')}落到{row.get('who', '')}身上（读者从第 {row.get('since', '')} 章起就知道犯了要这样），看得见它怎样落下来，"
+            f"没有一句话带过去（计划里的几步：{seen}）"
+        ))
     task("转折", core["turning_point"])
     task("章末结果", core["ending_hook"])
     for action in _strings(plan.get("thread_actions"), 3):

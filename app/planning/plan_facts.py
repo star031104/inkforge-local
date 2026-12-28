@@ -176,15 +176,23 @@ def held_back(plan: dict[str, Any], kept: list[Kept]) -> dict[str, Any]:
     lines = {
         code: (label, text) for code, label, before in plan_rows(plan) if not route_field(code) and (text := left_out(before, kept)) != before
     }
+
+    def in_steps(own: Any) -> Any:
+        if not isinstance(own, dict) or not own.get("steps"):
+            return own
+        return {**own, "steps": [{**step, **{key: left_out(step.get(key), kept) for key in ("does", "back")}} for step in own["steps"]]}
+
     rounds = [
-        {**row, "moves": [{**move, **{key: left_out(move.get(key), kept) for key in ("does", "with")}} for move in row.get("moves") or []], **(
-            {"underway": {**own, "steps": [{**step, **{key: left_out(step.get(key), kept) for key in ("does", "back")}} for step in own["steps"]]}}
-            if isinstance(own := row.get("underway"), dict) and own.get("steps") else {}
-        )}
+        {
+            **row, "moves": [{**move, **{key: left_out(move.get(key), kept) for key in ("does", "with")}} for move in row.get("moves") or []],
+            **({"underway": in_steps(row["underway"])} if row.get("underway") else {}),
+        }
         for row in plan.get("rounds") or [] if isinstance(row, dict)
     ]
     if rounds:
         plan = {**plan, "rounds": rounds}
+    if plan.get("penalty"):
+        plan = {**plan, "penalty": in_steps(plan["penalty"])}
     if not lines:
         return plan
     review = plan.get("review") if isinstance(plan.get("review"), dict) else {}

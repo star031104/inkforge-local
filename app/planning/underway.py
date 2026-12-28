@@ -21,42 +21,29 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
-from app.planning.amounts import figures
 from app.planning.opening import author_block
 from app.planning.scenes import normalize_scenes, scene_beat
+from app.planning.steps import DOES_CHARS, FEWEST, MOST, SAME, as_step, opening, share, step_faults, step_schema
 from app.story.authority_text import render_settled
-from app.story.cast import card_names, in_full, names_of, person_meant
+from app.story.cast import card_names, names_of, person_meant
 from app.story.chapter_contract import render_contract
-from app.story.clauses import pairs
 from app.story.epistemics import gives_away, kept_past
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 LASTS, AT_ONCE = "要做上一阵子", "一下就成"
-FEWEST, MOST = 3, 5
-DOES_CHARS, BACK_CHARS = (8, 90), 60
 # He has done it before where so many lines of one page are about it, each with so many of its telling characters.
 AT_LENGTH, TELLING = 4, 3
 PAGE_CHARS = 1800
-# So much of a step is in another one, or in a move of the exchange: it is no step of its own.
-SAME = 0.6
 # So much of something hidden on his card stands in what a later chapter is to bring out.
 FOR_LATER = 0.35
-# A speech of this length that stands on the earlier page has been heard.
-HEARD = 6
 _WANTS = re.compile(r"^(?:想要|想|打算|准备|决意|一心|定要|非要|得|要)+")
-_PARTS, _SENTENCES, _QUOTED = re.compile(r"[；。！？\n]"), re.compile(r"[^。；！？\n]+"), re.compile(r"“([^”]+)”")
+_PARTS, _SENTENCES = re.compile(r"[；。！？\n]"), re.compile(r"[^。；！？\n]+")
 _NUMERALS = r"零〇一二两三四五六七八九十百千\d"
 _COUNTED = re.compile(rf"[{_NUMERALS}]{{2,}}个?([\u4e00-\u9fff])")
 _HAN, _LITTLE = re.compile(r"[\u4e00-\u9fff]"), "不了的地得着过我你他她它这那从把被在是有也就再来去上下里外到个逼让叫给和与跟一二两三四五六七八九十百千零第"
-# 第四十三个: how far he has come is his own reckoning.
-_PLACE_IN_ORDER = re.compile(rf"第[{_NUMERALS}]+\w?")
-_TEXT = {"type": "string"}
 UNDERWAY_SCHEMA = object_schema({
-    "lasts": {"type": "string", "enum": [LASTS, AT_ONCE]}, "before": _TEXT,
-    "steps": {"type": "array", "items": object_schema(
-        {"after": {"type": "integer"}, "does": _TEXT, "back": _TEXT, "names": {"type": "array", "items": _TEXT}}, ["after", "does"],
-    )},
+    "lasts": {"type": "string", "enum": [LASTS, AT_ONCE]}, "before": {"type": "string"}, "steps": step_schema(("after", {"type": "integer"})),
 }, ["lasts", "steps"])
 
 UNDERWAY_SYSTEM = f"""你是长篇小说的场面设计。下面这一场里，两边一手一手地争，先后已经排好；争的同时，在场的另一个人有自己的一件事要做。没有给它排出步子，写正文的人就会一句话带过去，读者等了很久的一件事就这样没了。请你把这件事排成几步，插在各手中间，正文由别人照着写。
@@ -75,11 +62,6 @@ UNDERWAY_SYSTEM = f"""你是长篇小说的场面设计。下面这一场里，�
 - 前文做过的，读者看过了：同一个人再出来，要往前走一步，那一回说过的话、做过的动作不再来一遍；
 - 两边的手和先后不改，也不替他们添话；不添资料里没有的人名、数目、东西和往事；谁还不知道的，不从他嘴里出来。
 只输出严格 JSON：{{"lasts":"{LASTS}","before":"","steps":[{{"after":0,"does":"","back":"","names":[""]}}]}}"""
-
-
-def _share(one: str, other: str) -> float:
-    left, right = pairs(one), pairs(other)
-    return len(left & right) / min(len(left), len(right)) if left and right else 0.0
 
 
 def underway(project: dict[str, Any], plan: dict[str, Any]) -> dict[str, str]:
@@ -129,7 +111,7 @@ def _untold(project: dict[str, Any], plan: dict[str, Any], who: str) -> str:
     later = [str(line) for key in ("reserved", "must_avoid") for line in plan.get(key) or []]
     return "；".join(
         sentence.strip() for sentence in _SENTENCES.findall(str(card.get("secrets", "") or ""))
-        if not any(_share(sentence, line) >= FOR_LATER for line in later)
+        if not any(share(sentence, line) >= FOR_LATER for line in later)
     )
 
 
@@ -137,41 +119,19 @@ def _whole(value: Any) -> int:
     return int(value) if str(value).strip().lstrip("-").isdigit() else -1
 
 
-def _step(project: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
-    names = item.get("names") if isinstance(item.get("names"), list) else []
-    return {
-        "after": _whole(item.get("after")),
-        **{key: in_full(project, str(item.get(key, "") or "").strip().strip("。；;")) for key in ("does", "back")},
-        "names": [name for value in names if (name := str(value or "").strip())],
-    }
-
-
 def _faults(steps: list[dict[str, Any]], row: dict[str, Any], known: str, page: str, own: dict[str, str], unknown: list[str]) -> list[str]:
     """What keeps these from being steps of one thing that is done while the others argue."""
-    faults, last = [], len(row["moves"]) + 1
+    faults, last = step_faults(steps, known, page), len(row["moves"]) + 1
     places = [step["after"] for step in steps]
-    if not FEWEST <= len(steps) <= MOST:
-        faults.append(f"steps 要 {FEWEST} 到 {MOST} 步，现在 {len(steps)} 步")
     if places != sorted(places) or any(not 0 <= place <= last for place in places):
-        faults.append(f"after 从小到大，只能是 0 到 {last}")
+        faults.insert(0, f"after 从小到大，只能是 0 到 {last}")
     elif not any(0 < place < last for place in places):
-        faults.append("两边争的时候它没有停：至少有一步接在当中的某一手后面")
-    for place, step in enumerate(steps):
-        said, start = f"{step['does']}。{step['back']}", step["does"][:24]
-        if not DOES_CHARS[0] <= len(step["does"]) <= DOES_CHARS[1] or len(step["back"]) > BACK_CHARS:
-            faults.append(f"“{start}”：does 写 20 到 60 字，back 写 10 到 40 字")
-        if strange := next((name for name in step["names"] if name not in known and not _PLACE_IN_ORDER.fullmatch(name)), ""):
-            faults.append(f"“{start}”里的“{strange}”资料里没有：人名、数目不要自己添，写看得见的样子")
-        elif figure := next((found for found in figures(_PLACE_IN_ORDER.sub("", said)) if found not in known), ""):
-            faults.append(f"“{start}”里的“{figure}”资料里没有，数目不要自己添")
-        if any(_share(step["does"], other["does"]) >= SAME for other in steps[:place]):
-            faults.append(f"“{start}”把前面一步又做了一遍，往下走一步")
-        if any(_share(step["does"], move["does"]) >= SAME for move in row["moves"]):
-            faults.append(f"“{start}”是两边争的一手，不是{own['who']}自己这件事")
-        if heard := next((words for words in _QUOTED.findall(said) if len(words) >= HEARD and words.strip("。！？") in page), ""):
-            faults.append(f"“{heard}”前文那一回已经说过，这一回要往前走一步")
+        faults.insert(0, "两边争的时候它没有停：至少有一步接在当中的某一手后面")
+    for step in steps:
+        if any(share(step["does"], move["does"]) >= SAME for move in row["moves"]):
+            faults.append(f"“{opening(step)}”是两边争的一手，不是{own['who']}自己这件事")
         if unknown and (told := gives_away(step["does"], unknown)):
-            faults.append(f"“{start}”里{own['who']}说出了还不知道的事（{told}）")
+            faults.append(f"“{opening(step)}”里{own['who']}说出了还不知道的事（{told}）")
     return faults
 
 
@@ -205,7 +165,8 @@ async def settle_underway(project: dict[str, Any], index: int, plan: dict[str, A
         found.clear()
         if str(result.get("lasts", "")).strip() == AT_ONCE:
             return
-        steps = [_step(project, item) for item in result.get("steps") or [] if isinstance(item, dict)] if isinstance(result.get("steps"), list) else []
+        given = [item for item in result["steps"] if isinstance(item, dict)] if isinstance(result.get("steps"), list) else []
+        steps = [{"after": _whole(item.get("after")), **as_step(project, item)} for item in given]
         if faults := _faults(steps, row, user, page, own, unknown):
             raise ValueError("；".join(faults[:5]))
         found.update(**own, before=str(result.get("before", "") or "").strip()[:80], steps=steps)

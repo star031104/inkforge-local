@@ -17,6 +17,7 @@ from typing import Any
 from app.core.clock import utc_now
 from app.planning.genre_profiles import is_period_setting
 from app.planning.hours import hour_note
+from app.planning.penalty import penalty_note
 from app.planning.price import main_note, price_note
 from app.planning.arrival import arrival_note
 from app.planning.awaited import awaited
@@ -146,6 +147,7 @@ def scene_instruction(
         main_note(scenes, plan or {}, number),
         price_note(scenes[number - 1]),
         rounds_note(plan or {}, number),
+        penalty_note(plan or {}, number),
         confided_note(plan or {}, number),
         found_note(plan or {}, number),
         reader,

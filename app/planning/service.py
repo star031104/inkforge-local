@@ -69,6 +69,7 @@ from app.planning.learned import look_up
 from app.planning.plan_facts import check_plan_facts, held_back, names_in_full, not_brought_out
 from app.planning.plan_review import improve_plan
 from app.planning.read_through import read_routes
+from app.planning.penalty import settle_penalty
 from app.planning.price import render_owed
 from app.planning.reader_tasks import first_seen, first_told, known_before, recall_told_by, still_told
 from app.planning.route_validation import volume_beat
@@ -432,7 +433,8 @@ def build_planning_handlers(
                 plan = await settle_confidences(project, index, plan, structured_completion)
                 plan = await settle_findings(project, index, plan, structured_completion, lesson)
                 plan = await settle_rounds(project, index, plan, structured_completion)
-                plan = held_back(await settle_underway(project, index, plan, structured_completion), kept)
+                plan = await settle_underway(project, index, plan, structured_completion)
+                plan = held_back(await settle_penalty(project, index, plan, structured_completion), kept)
             return plan
         except Exception as exc:
             if recoverable_model_error(exc):

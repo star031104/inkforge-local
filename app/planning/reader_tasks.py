@@ -20,6 +20,7 @@ from app.planning.awaited import awaited, falls_on
 from app.planning.comparisons import closing_words
 from app.planning.danger import danger_passage, greatest_danger, tells
 from app.planning.planned_days import undated
+from app.planning.penalty import comes_down
 from app.planning.price import main_scene, scene_weight
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.standoff import goes_on_meanwhile, is_contested
@@ -54,8 +55,9 @@ ROOM_PER_TASK, MOST_ROOM = 0.25, 2.2
 WAKING_ROOM = 1.5
 # A scene in which the two sides come back at each other needs room for every one of their moves.
 ROUNDS_ROOM = 1.5
-# What somebody goes on doing all the while, step by step, comes on top of that, and of what the chapter was measured for.
-MEANWHILE_ROOM, WITH_THE_STEPS = 0.5, 1.1
+# What goes step by step, something done all the while or done to somebody at last, comes on top of that, and of what the chapter
+# was measured for.
+STEPS_ROOM, WITH_THE_STEPS = 0.5, 1.1
 # And so does the day the reader has been waiting for, next to the talk that comes before it.
 AWAITED_ROOM = 1.5
 # Its scene is one more than the chapter was measured for, and what the chapter tells of the days before is only the way there.
@@ -429,13 +431,14 @@ def scene_lengths(
     plan = chapter["plan"] if isinstance(chapter.get("plan"), dict) else {}
     main, day = main_scene(scenes, plan), awaited(project, index, plan)
     that_day = falls_on(project, index, scenes, day["date"]) if day.get("scene") else []
+    by_steps = [number for number in range(1, len(scenes) + 1) for there in (goes_on_meanwhile, comes_down) if there(plan, number)]
     weights = [
         min(MOST_ROOM, max(
             scene_weight(scene, number, main), ROUNDS_ROOM if is_contested(plan, number) else 0, AWAITED_ROOM if day.get("scene") == number else 0,
-        ) + ROOM_PER_TASK * placed.count(number)) + (MEANWHILE_ROOM if goes_on_meanwhile(plan, number) else 0)
+        ) + ROOM_PER_TASK * placed.count(number)) + STEPS_ROOM * by_steps.count(number)
         for number, scene in enumerate(scenes, start=1)
     ]
-    if any(goes_on_meanwhile(plan, number) for number in range(1, len(scenes) + 1)):
+    if by_steps:
         target = round(target * WITH_THE_STEPS)
     if that_day:
         target = round(target * WITH_THE_DAY)
