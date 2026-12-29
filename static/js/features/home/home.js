@@ -78,19 +78,35 @@ function outlineRow(row,currentId,goals){
   else{const lead=document.createElement("i");lead.className="lead";lead.setAttribute("aria-hidden","true");b.append(lead);side.textContent=row.chars?`${row.chars.toLocaleString()} 字`:"未写"}
   b.append(side);b.onclick=()=>openOutlineRow(row.id);return b;
 }
-function renderOutline(box,goals){
+function renderPlanRoute(){
+  if(!project)return;
   const currentId=lastWrittenChapter()?.id||"";
-  box.replaceChildren(...bookOutline().filter(v=>goals||v.rows.length).map(v=>{
+  $("#planRoute").replaceChildren(...bookOutline().map(v=>{
     const s=document.createElement("section"),h=document.createElement("h2");h.textContent=v.title;s.append(h);
-    if(goals&&v.goal){const p=document.createElement("p");p.textContent=v.goal;s.append(p)}
-    s.append(...v.rows.map(r=>outlineRow(r,currentId,goals)));
-    if(goals&&!v.planned)s.append(homeButton("让 AI 拆成章节",()=>planningModal(),"ghost"));
+    if(v.goal){const p=document.createElement("p");p.textContent=v.goal;s.append(p)}
+    s.append(...v.rows.map(row=>outlineRow(row,currentId,true)));
+    if(!v.planned)s.append(homeButton("让 AI 拆成章节",()=>planningModal(),"ghost"));
     return s;
   }));
-  const at=box.querySelector(".current");
-  if(at)box.scrollTop=at.offsetTop-box.offsetTop-box.clientHeight*.5;
 }
-function renderPlanRoute(){if(project)renderOutline($("#planRoute"),true)}
+/* The contents page: the volume being written is open, the others are one line each. */
+function renderContents(){
+  const box=$("#homeContents"),currentId=lastWrittenChapter()?.id||"",volumes=bookOutline().filter(v=>v.rows.length);
+  const at=Math.max(0,volumes.findIndex(v=>v.rows.some(row=>row.id&&row.id===currentId)));
+  box.replaceChildren(...volumes.map((v,i)=>{
+    const d=document.createElement("details"),s=document.createElement("summary"),name=document.createElement("b"),count=document.createElement("span");
+    const written=v.rows.filter(row=>row.chars).length;
+    d.open=i===at;name.textContent=v.title;count.textContent=written&&written<v.rows.length?`${written} / ${v.rows.length} 章`:`${v.rows.length} 章`;
+    s.append(name,count);d.append(s,...v.rows.map(row=>outlineRow(row,currentId,false)));return d;
+  }));
+  const now=box.querySelector(".current");
+  if(!now)return;
+  /* Start at the open volume's heading, or lower when the current chapter is further down. */
+  const open=now.parentElement,top=open.offsetTop-box.offsetTop,need=now.offsetTop+now.offsetHeight*2-box.offsetTop-box.clientHeight;
+  if(need<=0)return;
+  box.lastElementChild.style.marginBottom=`${Math.max(0,top+box.clientHeight-box.scrollHeight)}px`;
+  box.scrollTop=Math.max(top,need);
+}
 function renderHome(){
   if(!project)return;
   const title=$("#homeTitle"),lines=homeTitleLines(project.title);
@@ -99,9 +115,9 @@ function renderHome(){
   title.replaceChildren(...lines.map(text=>{const s=document.createElement("span");s.textContent=text;return s}));
   const last=lastWrittenChapter(),total=project.chapters.reduce((n,c)=>n+homeChars(c),0),written=project.chapters.filter(homeChars).length;
   const progress=$("#homeProgress"),quote=$("#homeLast"),actions=$("#homeActions");
-  renderOutline($("#homeContents"),false);
   if(last){
-    progress.textContent=[project.genre,`写了 ${written} 章，共 ${total.toLocaleString()} 字`].filter(Boolean).join("，");
+progress.textContent=`写了 ${written} 章，共 ${total.toLocaleString()} 字`;
+    progress.title=project.genre||"";
     quote.textContent=`上次停在：${lastSentence(last.content)}`;
     actions.replaceChildren(homeButton("接着写",resumeWriting,"primary"),homeButton("让 AI 写完全书",()=>fullBookDirectorModal(),"ghost"));
   }else{
@@ -110,6 +126,7 @@ function renderHome(){
     actions.replaceChildren(homeButton("从灵感开始",()=>incubatorModal(),"primary"),homeButton("直接写第一章",resumeWriting,"ghost"));
   }
   if(!onboardingModelReady())actions.append(homeButton("先连接模型",()=>settingsModal()));
+  renderContents();
 }
 async function refreshHomeBooks(){
   const box=$("#homeBooks");let list=[];
@@ -120,8 +137,8 @@ async function refreshHomeBooks(){
       if(saveTimer&&!await save("before-switch"))return;
       $("#projectSelect").value=p.id;await loadProject(p.id);refreshHomeBooks();
     },"home-other");
-    const cover=document.createElement("i"),label=document.createElement("span");
-    cover.dataset.cover=coverOf(p.id);cover.setAttribute("aria-hidden","true");label.textContent=name;b.append(cover,label);
+    const cover=document.createElement("i"),label=document.createElement("span"),count=document.createElement("small");
+    cover.dataset.cover=coverOf(p.id);cover.setAttribute("aria-hidden","true");label.textContent=name;count.textContent=`${p.chapter_count} 章`;label.append(count);b.append(cover,label);
     b.title=`打开《${name}》，${p.chapter_count} 章`;return b;
   });
   if(others.length>3)books.push(homeButton(`全部 ${list.length} 本`,()=>{showView("chapters");$("#bookMenu").open=true;$("#projectSelect").focus()}));
@@ -148,6 +165,7 @@ function bindHome(){
   $$(".tabs button").forEach(b=>b.onclick=()=>showView(b.dataset.tab));
   $("#homeBtn").onclick=()=>showView("home");
   $("#homeIdeaForm").addEventListener("submit",startFromIdea);
+  $("#homeIdea").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("#homeIdeaForm").requestSubmit()}});
   Inkforge.events.on("project:loaded",()=>{renderHome();renderPlanRoute();if(document.body.dataset.view==="home")refreshHomeBooks()});
   Inkforge.events.on("project:saved",()=>{renderHome();if(document.body.dataset.view==="planning")renderPlanRoute()});
 }

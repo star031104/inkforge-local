@@ -40,7 +40,7 @@
   <header>
     <button type="button" class="brand" id="homeBtn" aria-label="回到书房" title="回到书房">砚火</button>
     <nav class="tabs" aria-label="主导航">
-      <button type="button" data-tab="home">书房</button>
+      <button type="button" class="active" aria-current="page" data-tab="home">书房</button>
       <button type="button" data-tab="chapters">写作</button>
       <button type="button" data-tab="planning">规划</button>
       <button type="button" data-tab="resources">资料</button>
@@ -70,21 +70,24 @@
   </header>
 
   <section class="home" id="home" aria-label="书房">
-    <div class="spread">
-      <div class="page cover-page" id="homeCover"><h1 id="homeTitle" class="home-title"></h1></div>
-      <div class="page home-contents">
-        <p id="homeProgress" class="home-progress"></p>
-        <div id="homeContents" class="contents"></div>
-        <p id="homeLast" class="home-last"></p>
-        <div class="home-actions" id="homeActions"></div>
+    <div class="home-desk">
+      <div class="open-book">
+        <div class="cover-page" id="homeCover"><h1 id="homeTitle" class="home-title"></h1></div>
+        <div class="home-contents">
+          <p id="homeProgress" class="home-progress"></p>
+          <div id="homeContents" class="contents"></div>
+          <p id="homeLast" class="home-last"></p>
+          <div class="home-actions" id="homeActions"></div>
+        </div>
       </div>
-    </div>
-    <div class="spread-foot">
-      <nav id="homeBooks" class="home-books" aria-label="其他作品"></nav>
-      <form id="homeIdeaForm" class="idea-form">
-        <input id="homeIdea" data-ui-only maxlength="2000" aria-label="写一句灵感，开一本新书" placeholder="写一句灵感，开一本新书">
-        <button type="submit">开书</button>
-      </form>
+      <aside class="home-side" aria-label="其他作品与新书">
+        <nav id="homeBooks" class="home-books" aria-label="其他作品"></nav>
+        <form id="homeIdeaForm" class="idea-form">
+          <h2>开一本新书</h2>
+          <textarea id="homeIdea" data-ui-only maxlength="2000" rows="3" aria-label="写一句灵感，开一本新书" placeholder="写一句灵感，AI 给出两套可以开写的方案"></textarea>
+          <button class="ghost" type="submit">开书</button>
+        </form>
+      </aside>
     </div>
   </section>
 

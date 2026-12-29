@@ -3,26 +3,49 @@
 [data-cover="1"]{background-color:var(--cover-1-base);background-image:var(--cover-1);color:var(--cover-light)}
 [data-cover="2"]{background-color:var(--cover-2-base);background-image:var(--cover-2);color:var(--cover-dark)}
 [data-cover="3"]{background-color:var(--cover-3-base);background-image:var(--cover-3);color:var(--cover-light)}
-.cover-page{display:flex;align-items:flex-end;container-type:inline-size;overflow:hidden}
-.home-title{margin:0;color:inherit;font:400 min(22cqw,calc(86cqw/var(--len,3)))/1.04 var(--font-brush);letter-spacing:-.04em}
+/* Two pages of real book proportion, never stretched to fill the window; the
+   shelf and the new-book form stand beside them. */
+.home{--page-h:min(calc(100vh - 64px),700px,calc((100vw - var(--rail-w) - 368px)*.725));--page-w:calc(var(--page-h)/1.45);display:grid;place-items:center;padding:32px;overflow:auto}
+.home-desk{display:grid;grid-template-columns:auto minmax(220px,264px);gap:40px;height:var(--page-h)}
+.open-book{display:grid;grid-template-columns:var(--page-w) var(--page-w);height:var(--page-h);border-radius:var(--radius);background:var(--paper);box-shadow:var(--shadow-book);overflow:hidden}
+.cover-page{display:flex;align-items:flex-end;padding:9%;container-type:inline-size;overflow:hidden}
+.home-title{margin:0;color:inherit;font:400 min(24cqw,calc(92cqw/var(--len,3)))/1.04 var(--font-brush);letter-spacing:-.04em}
 .home-title span{display:block;white-space:nowrap}
-.home-contents{display:flex;flex-direction:column;overflow:hidden}
-.home-progress{margin:0 0 18px;color:var(--text-muted);font-size:15px}
-.contents{flex:0 1 auto;min-height:80px;overflow:auto;padding-right:8px;margin-right:-8px}
-.contents h2{margin-bottom:10px}
-.home-last{margin:22px 0 20px;padding-top:20px;border-top:1px solid var(--line);font:400 17px/1.8 var(--font-serif)}
-.home-actions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.home-actions button{min-height:50px;font-size:16px}
-.home-actions .quiet{grid-column:1/-1}
-.home-books{display:flex;align-items:center;gap:22px;min-width:0;flex:1}
-button.home-other{display:flex;align-items:center;gap:12px;min-width:0;max-width:200px;min-height:56px;padding:0;border:0;background:transparent;color:var(--text);font:600 17px/1.4 var(--font-serif);letter-spacing:0}
+.home-contents{display:flex;flex-direction:column;min-width:0;min-height:0;padding:28px 32px;border-left:1px solid var(--line)}
+.home-progress{margin:0 0 10px;color:var(--text-muted);font-size:14px}
+.contents{flex:1;min-height:60px;overflow:auto;padding-right:10px;margin-right:-10px}
+.contents summary{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-height:38px;list-style:none;cursor:pointer}
+.contents summary::-webkit-details-marker{display:none}
+.contents details[open]>summary{position:sticky;top:0;background:var(--paper)}
+.contents summary:hover{color:var(--accent)}
+.contents summary b{font:600 16px/38px var(--font-serif);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.contents summary span{flex:none;color:var(--text-muted);font-size:13px}
+.contents details+details{border-top:1px solid var(--line-soft)}
+.contents details[open]{padding-bottom:8px}
+.contents button.outline-row{min-height:29px}
+.contents .outline-row b{font-size:15px;line-height:29px}
+.contents .outline-row span{color:var(--text-muted);font-size:13px}
+.contents .outline-row.current span{color:inherit}
+.home-last{margin:14px 0 16px;padding-top:14px;border-top:1px solid var(--line);font:400 15px/1.7 var(--font-serif);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.home-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.home-actions button{min-height:42px;padding:0 8px;font-size:15px}
+.home-actions .quiet{grid-column:1/-1;min-height:34px}
+.home-side{display:flex;flex-direction:column;justify-content:space-between;gap:24px;min-height:0}
+.home-books{display:flex;flex-direction:column;align-items:flex-start;gap:14px;min-height:0;overflow:auto;padding:1px}
+button.home-other{display:flex;align-items:center;gap:14px;width:100%;min-height:64px;padding:0;border:0;background:transparent;color:var(--text);text-align:left;font:600 16px/1.5 var(--font-serif);letter-spacing:0}
 button.home-other:hover{background:transparent;color:var(--accent)}
-.home-other i{flex:none;width:38px;height:54px;border-radius:3px;box-shadow:var(--shadow-sm)}
-.home-other span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.home-books .quiet{flex:none}
-.home-books .quiet:only-child{margin-left:-10px}
-.idea-form{display:flex;gap:10px;flex:0 1 50%;min-width:280px}
-.idea-form input{min-height:48px;padding:0 14px;border-color:var(--line-strong);border-radius:var(--radius-lg);font-size:15px}
-.idea-form button{flex:none;min-height:48px;padding:0 26px;font-size:16px}
-@media (max-width:1080px){.home-books{gap:14px}button.home-other{max-width:130px}}
-@media (max-width:860px){.cover-page{min-height:120vw}.home .spread-foot{flex-direction:column;align-items:stretch}.home-books{flex-wrap:wrap}}
+.home-other i{flex:none;width:45px;height:64px;border-radius:3px;box-shadow:0 0 0 1px var(--line),var(--shadow-sm)}
+.home-other span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-other small{display:block;color:var(--text-muted);font:400 13px/1.5 var(--font-ui)}
+.home-books .quiet{flex:none;min-height:36px;margin-left:-10px;color:var(--text-muted)}
+.idea-form h2{margin:0 0 10px;font:600 16px/1.5 var(--font-serif)}
+.idea-form textarea{display:block;min-height:92px;padding:10px 12px;border-color:var(--line-strong);border-radius:var(--radius-lg);font-size:14px;line-height:1.7;resize:none}
+.idea-form button{width:100%;min-height:42px;margin-top:10px;font-size:15px}
+@media (max-width:1080px){.home{--page-h:min(calc(100vh - 40px),calc((100vw - var(--rail-w) - 244px)*.82));--page-w:calc(var(--page-h)/1.64);padding:20px}.home-desk{gap:24px;grid-template-columns:auto 180px}.home-contents{padding:22px 20px}}
+@media (max-width:860px){
+  .home{display:block;padding:20px}
+  .home-desk,.open-book{display:block;height:auto}
+  .cover-page{height:min(110vw,70vh)}
+  .home-contents{border-left:0}
+  .home-side{margin-top:28px}
+}

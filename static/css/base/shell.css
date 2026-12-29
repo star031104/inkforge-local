@@ -63,7 +63,7 @@ body[data-view="home"] .rooms,body[data-view="chapters"] .rooms{display:none!imp
 @keyframes page-in{from{opacity:0}to{opacity:1}}
 
 /* ---------- the open book ---------- */
-.home,.tab-page.active{display:flex;flex-direction:column;align-items:center;height:100vh;padding:32px 32px 0}
+.tab-page.active{display:flex;flex-direction:column;align-items:center;height:100vh;padding:32px 32px 0}
 .tab-page{display:none}
 .spread{
   flex:1;min-height:0;width:100%;max-width:1360px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:minmax(0,1fr);
@@ -98,7 +98,7 @@ button.room-row:hover{background:transparent;border-color:var(--line-soft);color
 .wizard-empty{margin-bottom:24px}
 
 /* ---------- the book's outline: contents at home, route on the plan ---------- */
-.contents section+section,.plan-route section+section{margin-top:26px}
+.plan-route section+section{margin-top:26px}
 button.outline-row{display:flex;align-items:baseline;width:100%;min-height:40px;padding:0;border:0;border-radius:0;background:transparent;color:var(--text);text-align:left;font-weight:400;letter-spacing:0}
 button.outline-row:hover{background:transparent;color:var(--accent)}
 .outline-row b{font:400 18px/40px var(--font-serif);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -260,7 +260,7 @@ button.mode.active{background:var(--paper);font-weight:600}
   main{grid-template-columns:172px minmax(0,1fr) 260px}
   .left-panel{padding-left:6px;padding-right:6px}
   .ai-panel{padding-left:16px;padding-right:16px}
-  .home,.tab-page.active{padding:20px 20px 0}
+  .tab-page.active{padding:20px 20px 0}
   .page{padding:32px 26px}
   .editor-nav #prevChapterBtn,.editor-nav #nextChapterBtn{display:none}
   .plan-route .outline-row{grid-template-columns:22px 1fr;padding:8px 0}
