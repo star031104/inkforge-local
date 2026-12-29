@@ -69,8 +69,10 @@ PLAN_FACTS_SCHEMA = object_schema({
 }, ["conflicts"])
 # 午时初刻, 四十贯, 三十一人, 2.4: something a sum can be done with.
 _NUMBER = re.compile(r"[0-9]+|[零一二两三四五六七八九十百千万半廿]+(?=[\u4e00-\u9fff])|[子丑寅卯辰巳午未申酉戌亥](?:时|初|正)")
-# What somebody has said, as the plan has it, without the stop at its end.
-_SPOKEN = re.compile(r"“([^“”]{4,}?)[。！？…]*”")
+# What somebody has said, as the plan has it, without the stop at its end.  An hour or a sum between such marks is nobody's words.
+_SPOKEN = re.compile(r"“([^“”]{6,}?)[。！？…]*”")
+_HOUR_OR_SUM = re.compile(r"[零一二两三四五六七八九十百千万半廿初正月日年时刻更点子丑寅卯辰巳午未申酉戌亥贯文两人第个，、]")
+WORDS_LEFT = 4
 # What keeps somebody from coming at all; "随后离开" ends every visit and is none of it.
 _KEPT_AWAY = re.compile(
     r"死|身亡|丧命|断气|咽气|下葬|出殡|昏迷|失踪|逃走|逃离|被抓|被捕|押[进在走到送往回]|关[进在]|下狱|收监|入狱|锁在"
@@ -314,7 +316,10 @@ def _word_for_word(project: dict[str, Any], index: int, conflicts: list[dict[str
     pages = [str(chapter.get("content", "") or "") for chapter in project.get("chapters", [])[:index]]
     return [
         item for item in conflicts
-        if any(words not in item["after"] and any(words in page for page in pages) for words in _SPOKEN.findall(item["before"]))
+        if any(
+            words not in item["after"] and len(_HOUR_OR_SUM.sub("", words)) >= WORDS_LEFT and any(words in page for page in pages)
+            for words in _SPOKEN.findall(item["before"])
+        )
     ]
 
 

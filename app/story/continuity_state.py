@@ -22,7 +22,7 @@ from typing import Any
 
 from app.story.cast import names_of
 from app.story.memory import relevance
-from app.story.since_then import GONE, another_since, written_since
+from app.story.since_then import GONE, another_in, another_since, handled_by, written_since
 
 ITEM_STATES = ("active", "lost", "destroyed", "transferred")
 INJURY_STATES = ("fresh", "healing", "healed")
@@ -78,7 +78,6 @@ THERE, LEAD_SHARE = 4, 0.7
 # After so many chapters a thing nobody touched counts for half.
 LATELY = 4
 _DETAIL = re.compile(r"[（(]")
-_CLAUSE_ENDS = re.compile(r"[，；：。！？“”]")
 # Characters around an item mention searched for a recovery/repair word.
 RECOVERY_WINDOW = 30
 NEGATIONS = (
@@ -317,9 +316,8 @@ def out_of_date(project: dict[str, Any], current_index: int) -> list[str]:
         head = _head(name)
         if state.get("state") in GONE or kinds[head] > 1 or not (found := written_since(project, state, current_index, head)):
             return bool(state.get("state") in GONE and another_since(project, state, current_index, head))
-        clause = next((part for part in _CLAUSE_ENDS.split(found[1]) if head in part), "")
         holder = _holder(state)
-        return not (holder and holder in found[1]) and any(person in clause for person in people if person != holder)
+        return not (holder and holder in found[1]) and bool(handled_by(found[1], head, people))
 
     return [_item_line(name, state) for name, state in states.items() if moved(name, state)]
 
@@ -437,6 +435,8 @@ def check_continuity_draft(
     for name, state in item_states(memory, number).items():
         if state.get("state") not in {"lost", "destroyed"} or not name:
             continue
+        if another_since(project, state, current_index, _head(name)) or another_in(text, _head(name)):
+            continue  # what is in use is the other one
         recovered = recovered_near(text, name)
         for sentence in _sentences(text):
             position = sentence.find(name)

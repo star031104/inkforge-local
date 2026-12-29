@@ -9,7 +9,7 @@ import pytest
 from app.planning.plan_facts import PLAN_FACTS_SYSTEM, check_plan_facts, plan_facts_events
 from app.planning.rolling_replan import apply_replan_changes, replan_targets
 from app.story.chapter_contract import HIS_WISH, build_contract, render_contract
-from app.story.continuity_state import item_states, out_of_date, render_continuity_state, render_items
+from app.story.continuity_state import check_continuity_draft, item_states, out_of_date, render_continuity_state, render_items
 from app.story.own_plan import MARK, SAID_BY_HIM, changed_by_hand, his_words, names_in_wish, wish_lines
 from app.story.since_then import LONGEST_QUOTE, another_since, written_since
 
@@ -60,6 +60,8 @@ def test_the_record_says_which_one_is_gone_and_what_was_written_since():
     assert "最近一次" not in render_items(moved, 1, ""), "nothing was written since"
     assert out_of_date({**moved, "characters": people}, 2) and not out_of_date(moved, 2), "somebody the book knows has it now"
     assert not out_of_date({**moved, "characters": people}, 3), "the last time it is only spoken of"
+    thought = _book(rope, pages=("", "小满想起那根缰绳，没有作声。", ""))
+    assert not out_of_date({**thought, "characters": people}, 2), "who thinks of it has it not"
     assert written_since(moved, item_states(moved["memory"], 9)["缰绳"], 3, "缰绳") == (3, "没有人提起缰绳")
     two = _book(_event("欠据（东街）", 1), _event("欠据（西街）", 1), pages=("", "他把欠据烧了。", ""))
     assert "最近一次" not in render_items(two, 2, ""), "nobody knows which of the two that was"
@@ -167,6 +169,26 @@ def test_a_chapter_he_has_changed_by_hand_is_not_planned_over():
     after, applied = apply_replan_changes(project, changes, 0)
     assert [item["chapter"] for item in applied] == [3]
     assert after["chapters"][1]["route"]["goal"] == "老秦去码头" and "plan_stale" not in after["chapters"][1] and after["chapters"][2]["plan_stale"]
+
+
+def test_a_draft_may_use_the_other_one():
+    broken = {**BROKEN, "item": "马灯"}
+    used = "他提起马灯，举起来照了照路。他举起马灯，往沟里看。"
+    [found] = check_continuity_draft(_book(broken), 2, used)
+    assert "已毁坏" in found["message"]
+    assert check_continuity_draft(_book(broken, pages=(FELL + ANOTHER, "", "")), 2, used) == []
+    assert check_continuity_draft(_book(broken), 2, "他另找了一盏马灯。" + used) == []
+
+
+def test_an_hour_between_quotation_marks_is_nobodys_words():
+    project = _book(pages=("他念道：“八月十八未时三刻。”", "雨下了一夜。", ""))
+    project["production_spec"] = "渡船八月十八午时初刻开。"
+
+    async def completion(_settings, _messages, **_more):
+        return {"conflicts": [{"code": "goal", "quote": "八月十八未时三刻", "fact": "渡船八月十八午时初刻开", "rewrite": "老秦报出“八月十八午时初刻”"}], "figures": []}, []
+
+    checked = asyncio.run(check_plan_facts(project, 2, {**deepcopy(PLAN), "goal": "老秦报出“八月十八未时三刻”"}, completion))
+    assert checked["goal"] == "老秦报出“八月十八午时初刻”" and checked["review"]["facts_spoken"] == []
 
 
 def test_the_rules_name_no_thing_of_any_book():

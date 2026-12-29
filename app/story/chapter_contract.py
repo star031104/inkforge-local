@@ -193,7 +193,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
     if asked := _strings(chapter.get("asked_for"), 8):
         lines.append("作者读完这一章以后要求改过的，和下面哪一条对不上，都以这里为准：\n- " + "\n- ".join(asked))
     if any(item["kind"] == HIS_WISH for item in contract["tasks"]):
-        lines.append(f"作者动笔以前交代过这一章怎么写（下面标着“{HIS_WISH}”的几条）：和别的哪一条对不上，都以它为准；照它写出来的不算毛病。")
+        lines.append(f"作者动笔以前交代过这一章怎么写（下面标着“{HIS_WISH}”的几条）：和下面别的哪一条对不上，都以它为准；照它写出来的不算毛病。")
     if contract["tasks"]:
         lines.append("要完成的事（评审会逐项核对）：")
         lines.extend(f"{item['id']} {item['kind']}：{item['text']}{LET_GO if item.get('let_go') else ''}" for item in contract["tasks"])
