@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import sys
 
 import httpx
 import pytest
 
 from app.api import container
+from app.core import awake
 from app.core.routing import ServiceError
 from app.director import again
 from app.director.common import TaskStoppedError
@@ -148,3 +150,21 @@ def test_a_pause_while_it_rests_is_a_pause(monkeypatch, store):
     asyncio.run(asyncio.wait_for(press_pause(), 20))
     task = store.get_director_task(task_id)
     assert (task["status"], task["message"]) == ("paused", "自动导演已暂停，可从当前检查点继续") and planned == []
+
+
+def test_the_computer_stays_awake_as_long_as_somebody_writes(monkeypatch, store):
+    told: list[int] = []
+    monkeypatch.setattr(awake, "_tell_windows", lambda state: bool(told.append(state)))
+    with awake.awake(), awake.awake():
+        assert told == [0x80000001]
+    assert told == [0x80000001, 0x80000000], "asked for once and given back once, however many books are written"
+
+    monkeypatch.setattr(again, "STILL_LOOKING", 0)
+    task_id, _rested, _planned = _book(monkeypatch, store, [[ValueError("坏了")] * 3, [], []])
+    asyncio.run(container._run_auto_director(task_id))
+    assert store.get_director_task(task_id)["status"] == "paused" and told[2:] == [0x80000001, 0x80000000]
+
+
+def test_windows_takes_the_request():
+    assert awake._tell_windows(0x80000001) is (sys.platform == "win32")
+    awake._tell_windows(0x80000000)

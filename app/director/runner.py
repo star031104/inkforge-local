@@ -6,6 +6,7 @@ import time
 from contextlib import suppress
 from typing import Any
 
+from app.core.awake import awake
 from app.core.routing import ServiceError
 from app.director import again
 from app.llm.client import ModelContentFilteredError
@@ -132,8 +133,9 @@ def install(ctx: DirectorContext) -> None:
         started = time.monotonic()
         try:
             opening = "自动导演已启动"
-            while opening:
-                opening = await _run_from_checkpoint(task_id, opening, started)
+            with awake():
+                while opening:
+                    opening = await _run_from_checkpoint(task_id, opening, started)
         finally:
             lease_heartbeat.cancel()
             with suppress(asyncio.CancelledError):
