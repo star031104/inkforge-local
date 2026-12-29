@@ -408,7 +408,10 @@ def list_messages(
 # Rid of the lists, he still thought five hard chapters out of ten to the last word he
 # had room for.  Every sentence is held against the whole ledger, so half the sentences
 # are half the work; how much there is to compare with does not shrink, nor may it.
+# It is the sentences that count, though: with sixty to eighty of them one reader in four
+# still came to no answer and was asked again, with fewer than sixty one in fourteen.
 SEARCHED_AT_ONCE = 2400
+SENTENCES_AT_ONCE = 50
 
 
 def search_portions(numbered_draft: str) -> list[tuple[int, int]]:
@@ -417,7 +420,8 @@ def search_portions(numbered_draft: str) -> list[tuple[int, int]]:
         (int(match.group(1)), len(line)) for line in numbered_draft.splitlines() if (match := re.match(r"\[P(\d+)-S\d+\]", line))
     ]
     total = sum(length for _number, length in paragraphs)
-    shares = min(len(paragraphs), -(-total // SEARCHED_AT_ONCE))
+    sentences = len(re.findall(r"\[P\d+-S\d+\]", numbered_draft))
+    shares = min(len(paragraphs), max(-(-total // SEARCHED_AT_ONCE), -(-sentences // SENTENCES_AT_ONCE)))
     if shares < 2:
         return []
     portions: list[tuple[int, int]] = []

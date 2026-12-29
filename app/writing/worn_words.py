@@ -19,8 +19,8 @@ GESTURES = (
 )
 # A reaction told by what somebody does not do.
 _SILENCE = re.compile(
-    r"没(?:答|接|说话|作声|吭声|出声|应|搭[话腔]|再说|再问|开口|抬头|回头|看[他她]|动(?![静过用手笔筷]))"
-    r"|没有(?:回答|说话)|不(?:说话|作声|吭声)|沉默"
+    r"没有?(?:答|接|说话|作声|吭声|出声|应(?![该当有付对验])|搭[话腔]|再说|再问|开口|抬头|回头|看[他她]|动(?![静过用手笔筷]))"
+    r"|没有回答|不(?:说话|作声|吭声)|沉默"
 )
 # 顿了一下, 看了一眼, 应了一声: nothing happens, and it stands between any two lines of speech.
 _LIGHT = re.compile(r"[\u4e00-\u9fff]了(?:一下|两下|一眼|一声|一会儿|一息|片刻|一阵)")
@@ -69,6 +69,11 @@ def light_touches(project: dict[str, Any], index: int) -> tuple[int, list[str]]:
     return len(found), [word for word, _count in Counter(found).most_common(3)]
 
 
+def silences_in(text: str) -> int:
+    """How often the text, outside what is said aloud, tells of somebody who does not answer or stir."""
+    return len(_SILENCE.findall(_SPOKEN.sub("", text)))
+
+
 def silences_so_far(written: str) -> str:
     """A word to the writer of a scene when the scenes before it have let enough questions drop.
 
@@ -76,7 +81,7 @@ def silences_so_far(written: str) -> str:
     who did not look up, did not move and did not answer, and the chapter
     before it had been in measure.
     """
-    count = len(_SILENCE.findall(_SPOKEN.sub("", written)))
+    count = silences_in(written)
     return (
         f"这一章前面几场里，已经有 {count} 处拿“没应声、没抬头、没动、没答”代替反应。这一场让人物把话说出来，把事做出来："
         "答偏、反问、岔开、伸手去拿都行；非留白不可的，只留最要紧的一处。"

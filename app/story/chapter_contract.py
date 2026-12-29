@@ -23,7 +23,7 @@ LACKS = 0.8
 # What the chapter is there for.  When it is missing it is no matter of a sentence put in somewhere.
 STEP_BY_STEP = "一步一步写出来"
 WHAT_IT_IS_FOR = ("目标", "转折", STEP_BY_STEP)
-AT_LENGTH = "这是这一章的大事：缺的写成一小段，看得见谁在做、谁应了、谁没有应，不用一句话交代"
+AT_LENGTH = "这是这一章的大事：缺的写成一小段，看得见谁在做、在场最要紧的那一个怎样应他，不用一句话交代"
 # So many steps of what somebody goes on doing in the main scene are named in the contract.
 MOST_STEPS = 5
 # What the checks of a plan noted on it; a line they have corrected still stands there as it was.

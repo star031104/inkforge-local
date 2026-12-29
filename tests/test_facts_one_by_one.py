@@ -7,6 +7,8 @@ from app.review.focused_critics import (
     LISTS_SCHEMA,
     MERGED_SCHEMA,
     SEARCH_SCHEMA,
+    SEARCHED_AT_ONCE,
+    SENTENCES_AT_ONCE,
     _last_runs,
     broken_facts,
     list_messages,
@@ -145,18 +147,29 @@ def test_a_long_chapter_is_shared_out_by_length():
 
 def test_every_reader_of_a_long_chapter_answers_for_his_part():
     """Without the lists five hard chapters in ten were still thought about until there was no room left to answer in."""
-    draft = "\n".join(f"第{number}段，" + "他把匣子合上又打开，数了一遍。" * 6 + "没有人作声。" for number in range(1, 41))
+    draft = "\n".join(f"第{number}段，" + "他把匣子合上又打开，数了一遍，" * 10 + "没有人作声。" for number in range(1, 41))
     wrong = {"checker": "facts", "severity": "medium", "transition": "无", "authority_evidence": "旧簿十七册锁在箱里", "message": "匣子早就锁上了"}
     first, second = {**wrong, "evidence_ids": ["P2-S1", "P30-S1"]}, {**wrong, "evidence_ids": ["P30-S1"], "message": "匣子早就锁上了，打不开"}
     result, asked = _audit([{"issues": [first]}, {"issues": [second]}, {"issues": []}, LISTED, {"issues": []}], draft=draft)
     parts = [call["text"] for call in asked if "几个人分着读" in call["text"]]
     assert len(parts) == 3 and all(call["schema"] is SEARCH_SCHEMA for call in asked[:3])
-    assert ["第 1 段到第 14 段（P1 到 P14）" in parts[0], "P28 到 P40" in parts[2]] == [True, True]
+    assert ["第 1 段到第 13 段（P1 到 P13）" in parts[0], "P28 到 P40" in parts[2]] == [True, True]
     before = {text.partition("【这一章几个人分着读】")[0] for text in parts}
     assert len(before) == 1, "the same text for all of them up to the last lines, so the endpoint reads it once"
     assert sum("匣子早就锁上了" in item["message"] for item in result["issues"]) == 1, "two who see one thing have found one thing"
     [merged] = [item for item in result["checkers"] if item["checker"] == "merged"]
     assert merged["status"] == "completed"
+
+
+def test_short_lines_are_shared_out_by_their_number():
+    """Seventy sentences of quick talk are no longer than thirty of description, and every one of them is held against the ledger."""
+    talk = "\n".join(f"[P{number}-S1]“多少？”[P{number}-S2]“四十。”[P{number}-S3]他点头。" for number in range(1, 51))
+    portions = search_portions(talk)
+    assert len(talk) < 2 * SEARCHED_AT_ONCE and len(portions) == 3
+    assert portions[0][0] == 1 and portions[-1][1] == 50 and [a[1] + 1 for a in portions[:-1]] == [b[0] for b in portions[1:]]
+    assert all((last - first + 1) * 3 <= SENTENCES_AT_ONCE + 3 for first, last in portions)
+    told = "\n".join(f"[P{number}-S1]{'他把匣子合上又打开，数了一遍，' * 3}没有人作声。" for number in range(1, 31))
+    assert search_portions(told) == [], "one reader is enough for thirty sentences"
 
 
 def test_a_task_is_asked_for_again_when_the_sentence_that_did_it_is_gone():

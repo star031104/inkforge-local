@@ -21,6 +21,7 @@ from typing import Any
 from app.llm.errors import recoverable_model_error
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
+from app.review.bystanders import quieter
 from app.review.moved import moved
 from app.review.page_reading import PROOF
 from app.story.chapter_boundary import opens_on
@@ -92,7 +93,7 @@ EDIT_SYSTEM = """你是中文长篇小说的定稿编辑。输入是编了号的
 3. 用最少的改动。能换几个字就不重写整句，能删一句就不补一段。
 4. 给了“以此为准”的，正文和它不合的说法一律照它改正，写得像本来就是这样，不解释，不补来历。写着“复判认定”的，只改它认定的那一处和受它牵连的句子；问题里说的别处是头一个人猜的，本来写对的不要跟着改。
 5. 同一个错出在几处，要说明白的那句话只在头一处说一次，别处只把数目、名字、说法换对；几处写上同一句解释，读者会觉得是补丁。
-6. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。写明是“这一章的大事”的，不是一两句的事：补在它本来该发生的那一处，写 150 到 400 字，轮到哪一个写哪一个，用资料里有的名字和数目，看得见在场的人怎样应、谁没有应；原来一句话带过去的那一句换掉，前后的话改得接上。任务的原话是写给你看的纲要，不搬进正文，更不塞进人物嘴里：换成他这个人在那时候会说的话。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。要补人物明白、断定一件事的，写出他当场看见、摸到、听见的是哪一样，读者看得出他怎样想到这里；凭的东西不够，就写他起了疑心，不写成断定。要补一个人是谁、做什么的，借旁人叫他的一声、他手里的家什、认得他的人看他的一眼带出来，不让他自己站出来报姓名、报来历。
+6. 说正文缺了什么的，找最自然的一处补进去，一两句，写成动作、说话或看得见的东西，不写成交代。写明是“这一章的大事”的，不是一两句的事：补在它本来该发生的那一处，写 150 到 400 字，轮到哪一个写哪一个，用资料里有的名字和数目；在场的人里只写应得最要紧的那一个，他说了什么、伸手做了什么，旁的人没有事做就不写到他；原来一句话带过去的那一句换掉，前后的话改得接上。任务的原话是写给你看的纲要，不搬进正文，更不塞进人物嘴里：换成他这个人在那时候会说的话。补进去的事，要让人站在原来的地方、用那一会儿工夫就办得到：离得远看不清小东西，背对着看不见身后，话没说完来不及做完一件大事。要补人物明白、断定一件事的，写出他当场看见、摸到、听见的是哪一样，读者看得出他怎样想到这里；凭的东西不够，就写他起了疑心，不写成断定。要补一个人是谁、做什么的，借旁人叫他的一声、他手里的家什、认得他的人看他的一眼带出来，不让他自己站出来报姓名、报来历。
 7. 这一章要做到的事不能改没；换到另一场，开头交代的时辰、地方也不能改没，写错了就换成对的；人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
 8. 标着“轻”的问题，如果改起来要牵动好几处，就不改。
 """ + EDITS_FORMAT
@@ -645,7 +646,8 @@ async def edit_findings(
     sound: list[dict[str, Any]] = []
     seen: dict[int, list[str]] = {}
     tries = 0
-    ids = [unit_id for unit_id, _start, _sentence in split_draft_units(draft)]
+    units = split_draft_units(draft)
+    ids = [unit_id for unit_id, _start, _sentence in units]
     order = {unit_id: position for position, unit_id in enumerate(ids)}
     paragraph = {position: unit_id.partition("-")[0] for unit_id, position in order.items()}
 
@@ -665,6 +667,11 @@ async def edit_findings(
             for row in applied
         ) if place >= 0 else False
 
+    def standing(raw: Any) -> str:
+        """What this edit takes the place of."""
+        row, _problem = _read_edit(raw, units, order)
+        return draft[row["start"]:row["end"]] if row else ""
+
     def validate(result: dict[str, Any]) -> None:
         nonlocal tries, sound
         tries += 1
@@ -676,6 +683,7 @@ async def edit_findings(
         }, last=tries > 1)
         if tries == 1:
             seen.update({number: _listed_places(result, number) for number in range(1, len(findings) + 1)})
+        given = quieter(draft, findings, given, [standing(raw) for raw in given])
         text, applied, problems = apply_edits(draft, given)
         problems = [*beside_it, *problems]
         reasons = {
