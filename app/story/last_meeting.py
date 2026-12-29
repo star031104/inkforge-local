@@ -21,6 +21,12 @@ THERE = 2
 _HANDED = re.compile(r"递|塞|接[过下]|(?:交|送|还|留|分|借)给|[放搁交系别揣披戴挂按压][^，。；]{0,10}(?:手里|手上|手心|掌心|怀里|衣襟|袖|腰|肩|腕|身上|包袱)")
 
 
+# 报晚了，结我自己添: said between them before, and nobody else would know what it means.
+_BETWEEN_THEM = re.compile(r"“[^“”]{4,}”")
+# Her name opens the clause, or somebody turns to her; 债不转给她 only speaks of her.
+_BEFORE_HER = r"(?:^|[，。；：、“”（）\s见对向跟和同与朝陪扶拉迎等遇])"
+
+
 def whom_he_told(project: dict[str, Any], index: int) -> tuple[str, int]:
     """``(name, chapter)`` of the first one the lead has told what he had kept back about himself; ``("", 0)`` where nobody was."""
     known = set(card_names(project).values())
@@ -59,16 +65,16 @@ def only_business(project: dict[str, Any], index: int, scenes: Sequence[dict[str
 
     She stood in the street, he asked whether the old bond was in the file,
     she said it was and went home: the clerk of the court could have told him.
+    The scene looked at is the one she is in: a debt that was not to go to her
+    named her more often than the scene in which she came.
     """
     who = last_meeting(project, index).partition("，")[2].partition("：")[0]
-    named = [f"{scene.get('choice', '')}。{scene.get('outcome', '')}".count(who) if who else 0 for scene in scenes]
-    if not any(named) or any(
-        count and _HANDED.search("。".join(scene.get(key, "") for key in ("choice", "outcome", "cost")))
-        for count, scene in zip(named, scenes, strict=True)
-    ):
+    said = ["。".join(str(scene.get(key, "") or "") for key in ("choice", "outcome", "cost", "tells")) for scene in scenes]
+    there = [len(re.findall(_BEFORE_HER + re.escape(who), text)) if who else 0 for text in said]
+    if not any(there) or any(count and (_HANDED.search(text) or _BETWEEN_THEM.search(text)) for count, text in zip(there, said, strict=True)):
         return ""
-    number = max(range(1, len(scenes) + 1), key=lambda place: (named[place - 1], place))
+    number = max(range(1, len(scenes) + 1), key=lambda place: (there[place - 1], place))
     return (
-        f"第 {number} 场是{who}在这本书里的{LAST_MEETING}，写的只是“{scenes[number - 1].get('outcome', '')[:80]}”："
+        f"第 {number} 场是{who}在这本书里的{LAST_MEETING}，写的只是“{str(scenes[number - 1].get('outcome', '') or '')[:80]}”："
         "问一句公事，答一句公事，换了谁来答都一样"
     )

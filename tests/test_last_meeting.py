@@ -71,6 +71,8 @@ ASKED = [
     ({"cost": "柳三娘把那截缰绳塞进他手里"}, False),
     ({"choice": "陆七接过柳三娘那只旧水囊"}, False),
     ({"outcome": "柳三娘替他把号牌系在腰上，没有说话"}, False),
+    ({"tells": "柳三娘只把“渡口的灯我自己添”再说一遍，说完先走"}, False),  # what they said to each other before
+    ({"tells": "柳三娘说“销了”"}, True),
 ])
 def test_the_last_meeting_is_no_question_of_the_office(scene, said):
     """He asked whether the bond was in the file, she said it was: the clerk could have told him."""
@@ -85,3 +87,11 @@ def test_whoever_reads_the_plan_is_told():
     assert FAREWELL in [item["kind"] for item in review_plan(project, 8, plan, 3000)] and f"说“{FAREWELL}”的" in REVIEW_SYSTEM
     warm = {**plan, "scenes": [ASKED[0], ASKED[1] | {"cost": "柳三娘把那截缰绳塞进他手里"}]}
     assert FAREWELL not in [item["kind"] for item in review_plan(project, 8, warm, 3000)]
+
+
+def test_the_scene_that_only_speaks_of_her_is_not_the_meeting():
+    """不转给柳三娘 stood in the first scene three times; she came in the second, once."""
+    spoken_of = {"choice": "陆七不把债推给柳三娘", "outcome": "欠据挂着，不转柳三娘", "cost": "", "tells": "债不落到柳三娘头上"}
+    assert "第 2 场" in only_business(_project(TOLD), 8, [spoken_of, {"choice": "陆七点了点头", "outcome": "柳三娘说案子销了"}])
+    assert only_business(_project(TOLD), 8, [spoken_of, {"choice": "陆七上船", "outcome": "船离了岸"}]) == "", "that she is missing is somebody else's to say"
+    assert only_business(_project(TOLD), 8, [spoken_of, {"choice": "陆七上船", "outcome": "柳三娘先走", "tells": "柳三娘只说“水囊里是新添的”"}]) == ""

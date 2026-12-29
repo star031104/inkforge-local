@@ -31,12 +31,14 @@ from app.planning.same_matter import Kept, laid_out, left_out
 from app.story.authority_text import OWN_SECRETS, render_settled
 from app.story.cast import in_full, named_in
 from app.story.clock import clock_slips
+from app.story.continuity_state import out_of_date
 from app.story.core_facts import authors_words
 from app.story.day_count import YESTERDAY, correct_day_counts, day_names
 from app.story.evidence import verify_quote
 from app.story.chapter_contract import still_to_learn
 from app.story.fact_slips import slip_lines
 from app.story.matters import chapter_day, yesterday_line
+from app.story.own_plan import names_in_wish
 from app.story.scene_days import names_in_scenes
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -67,6 +69,8 @@ PLAN_FACTS_SCHEMA = object_schema({
 }, ["conflicts"])
 # 午时初刻, 四十贯, 三十一人, 2.4: something a sum can be done with.
 _NUMBER = re.compile(r"[0-9]+|[零一二两三四五六七八九十百千万半廿]+(?=[\u4e00-\u9fff])|[子丑寅卯辰巳午未申酉戌亥](?:时|初|正)")
+# What somebody has said, as the plan has it, without the stop at its end.
+_SPOKEN = re.compile(r"“([^“”]{4,}?)[。！？…]*”")
 # What keeps somebody from coming at all; "随后离开" ends every visit and is none of it.
 _KEPT_AWAY = re.compile(
     r"死|身亡|丧命|断气|咽气|下葬|出殡|昏迷|失踪|逃走|逃离|被抓|被捕|押[进在走到送往回]|关[进在]|下狱|收监|入狱|锁在"
@@ -90,7 +94,7 @@ PLAN_FACTS_SYSTEM = """你是长篇小说的连续性编辑。输入是截至上
 6. 提前：计划把“留给后面各章的事”里写明的事在本章就做掉了（提前找到、提前拿到、提前说破、提前摊牌，或者那一章要点的账、要算的数、要忍住不说的话，在本章已经点过、算过、忍过一回）。改成只露出一点苗头，或者换成不碰那件事的一步；在本章到了期、躲不开的，只用半句写它来了、没有成、改到哪天，要紧的过程留给那一章。这时 fact 抄那一章的安排。“程序看出来的”点了名的场次，逐场照这一条查。
 7. 两场一样：后一场查到、说破、争定的，前一场的结果里已经有了。把后一场改成承接前一场结果的下一步：人物拿着已经知道的去做一件新的事，碰上新的阻力。这时 code 写后一场的编号，fact 抄前一场的原话。
 8. 话没有下文：前一场讲定了“到时候怎样，就怎么办”，后一场里那个情况来了，计划却没有写谁照着做，也没有写为什么不照做。在后一场的结果里补上：谁照做了，或者谁、为了什么放过了。这时 code 写后一场结果的编号，fact 抄前一场讲定它的原话。
-不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到，本人把自己一直瞒着的事说出来）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；“让读者弄明白”写着的事在场的人还不知道（那是给读者看的，视角人物心里清楚就行）；事实里没有提到的事；写法可以更好。拿不准就不报。
+不算冲突：计划安排在本章当场发生的变化（交出、打开、说破、反悔、赶到，本人把自己一直瞒着的事说出来）；计划让某人在这一章露面、开口、找上门（他的脾气、习惯和约好的日子，不等于他在别的日子不能来；事实写明他死了、走了、被关着、来不了，才算冲突）；“让读者弄明白”写着的事在场的人还不知道（那是给读者看的，视角人物心里清楚就行）；事实里没有提到的事；坏了、丢了、用完了的只是那一件，计划里用的是同一类的另一件（事实写着后来又有别的在用，或者是随处都有、坏了就换的东西）；写法可以更好。拿不准就不报。
 改写要求：
 - 只改冲突的部分，保留这一行原来要达到的目的和长短；目的已经达成过时，改成承接已有结果的下一步。
 - 改过的那一场仍然要有人挡着、有人选择、有新的结果，不能变成把前一场再说一遍。
@@ -292,6 +296,28 @@ def _repeated_scenes(result: Any, rows: list[tuple[str, str, str]]) -> list[dict
     return found
 
 
+def _on_old_records(project: dict[str, Any], index: int, conflicts: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Corrections that rest on a record which holds no longer.
+
+    One lamp fell down the steps of the tower, and another was hung up the same evening.  Six lines of the last plan were put
+    right for the broken one, and the lamp the book was to close on hung nowhere.
+    """
+    lines = out_of_date(project, index)
+    return [item for item in conflicts if any(verify_quote(line, item["fact"])["verified"] for line in lines)]
+
+
+def _word_for_word(project: dict[str, Any], index: int, conflicts: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Corrections that alter what stands between quotation marks although a chapter before has it word for word.
+
+    “报晚了，结我自己添” was what she had said.  The memory of that chapter had it in fewer words, and hers were put right by those.
+    """
+    pages = [str(chapter.get("content", "") or "") for chapter in project.get("chapters", [])[:index]]
+    return [
+        item for item in conflicts
+        if any(words not in item["after"] and any(words in page for page in pages) for words in _SPOKEN.findall(item["before"]))
+    ]
+
+
 def _groundless(result: Any, rows: list[tuple[str, str, str]]) -> list[dict[str, str]]:
     """Lines in which somebody is certain of what nothing shows him; what proves them stands in the plan itself.
 
@@ -385,13 +411,14 @@ def _followed(project: dict[str, Any], index: int, plan: dict[str, Any], names: 
 
 async def check_plan_facts(
     project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion,
-    later: list[str] | None = None, early: list[str] | None = None,
+    later: list[str] | None = None, early: list[str] | None = None, wish: str = "",
 ) -> dict[str, Any]:
     """The plan with contradicting lines corrected; ``plan["review"]`` says what changed.
 
     ``project`` is the chapter-local view, ``later`` what the volume keeps for
     the chapters after this one, and ``early`` the scenes that seem to spend
-    some of it here.  Lines of a route the author locked are reported and left
+    some of it here.  Lines of a route the author locked, and what he has asked
+    for by name in his ``wish`` for the chapter, are reported and left
     alone.  ``plan["figures"]`` holds the numbers settled for this chapter
     before it is written, without how they were found: the inspector set his
     day by a difference only the lead had measured, because the sum stood
@@ -442,12 +469,17 @@ async def check_plan_facts(
     conflicts += [item for item in _groundless(result, rows) if item["code"] not in taken]
     kept_silent = _untaught(lesson, settled, conflicts)
     conflicts = [item for item in conflicts if item not in kept_silent]
+    old, spoken = _on_old_records(project, index, conflicts), _word_for_word(project, index, conflicts)
+    conflicts = [item for item in conflicts if item not in old and item not in spoken]
     own = _asked_here(project, index, conflicts, later or [])
     conflicts = [item for item in conflicts if item not in own]
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
     kept = [item for item in conflicts if route_stands(project, index, item["code"])]
-    applied = [item for item in conflicts if item not in kept]
+    # What was changed for the same reason in the other lines goes with it.
+    named = {item["fact"] for item in conflicts if names_in_wish(wish, item["before"], item["after"])}
+    wished = [item for item in conflicts if item not in kept and item["fact"] in named]
+    applied = [item for item in conflicts if item not in kept and item not in wished]
     figures = settled_figures(result, f"{settled}\n{listed}")
     plan = rewritten(plan, {item["code"]: item["after"] for item in applied})
     if names := _renamed(plan, applied):
@@ -459,7 +491,8 @@ async def check_plan_facts(
         **plan, "figures": [line for line, _how in figures],
         "review": {
             **review, "facts": [*counted, *applied], "facts_locked": kept, "facts_needed": sorted(needed),
-            "facts_own": [item["label"] for item in own],
+            "facts_own": [item["label"] for item in own], "facts_wished": wished,
+            "facts_old": [item["label"] for item in old], "facts_spoken": [item["label"] for item in spoken],
             "figures": [f"{line}（{how}）" for line, how in figures],
         },
     }
@@ -489,6 +522,16 @@ def plan_facts_events(review: dict[str, Any], number: int) -> list[tuple[str, st
         events.append((
             f"第 {number} 章写前核对：你锁定的路线有 {len(locked)} 处和前文对不上，没有改动，请留意（{shown(locked)}）", "warning"
         ))
+    if wished := review.get("facts_wished"):
+        events.append((
+            f"第 {number} 章写前核对：你点名要写的有 {len(wished)} 处和前文对不上，照你的意思没有改动，请留意（{shown(wished)}）", "warning"
+        ))
+    if review.get("facts_old"):
+        events.append((
+            f"第 {number} 章写前核对：有几处改法照的是物品账上过了时的一行（坏的是另一件，或者东西早已换了人拿着），已保留原计划（{'、'.join(review['facts_old'][:4])}）", "info"
+        ))
+    if review.get("facts_spoken"):
+        events.append((f"第 {number} 章写前核对：计划里引的原话和前文一字不差，核对要改，没有照改（{'、'.join(review['facts_spoken'][:4])}）", "info"))
     if review.get("facts_needed"):
         events.append((
             f"第 {number} 章写前核对：有几处改法会让{'、'.join(review['facts_needed'])}从这一章里消失，前文没有写他来不了，已保留原计划", "info"

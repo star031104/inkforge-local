@@ -30,10 +30,12 @@
     return stood>=0&&scenes[stood]?scenes[stood]:sceneOf(line,lines.length===before.length?scenes[at]:null);
   });
 
-  /* Marks the plan as the author's own, with how many chapters before it are written. */
+  /* Marks the plan as the author's own, with how many chapters before it are written.  He has just made it or read it through:
+     whatever a change of the route had against the one before is settled, or it would be planned anew all the same. */
   function mark(plan,chapters,chapterId,{edited=false,wish=""}={}){
     const at=chapters.findIndex(chapter=>chapter.id===chapterId),said=wish.trim(),own=plan.by_author||{};
     const after=chapters.slice(0,Math.max(0,at)).filter(chapter=>String(chapter.content||"").trim()).length;
+    if(at>=0)delete chapters[at].plan_stale;
     plan.by_author={after,edited:edited||!!own.edited,wish:said&&!FILLED_IN.some(words=>said.startsWith(words))?said:own.wish||""};
     return plan;
   }

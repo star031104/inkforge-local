@@ -283,10 +283,11 @@ function renderPlanStrip(){
 }
 /* Lines of the plan that contradicted earlier chapters and were corrected before writing. */
 function planFactsNotice(p){
-  const review=asObject(p.review),fixed=asArray(review.facts),locked=asArray(review.facts_locked);
+  const review=asObject(p.review),fixed=asArray(review.facts),locked=asArray(review.facts_locked),wished=asArray(review.facts_wished);
   const rows=list=>list.map(x=>`<p><b>${escapeHtml(x.label||"")}</b>：<s>${escapeHtml(x.before||"")}</s><br>${escapeHtml(x.after||"")}<br><span class="muted">前文写明：${escapeHtml(x.fact||"")}</span></p>`).join("");
   return (fixed.length?`<details class="entry-card"><summary><b>写前核对</b> · 改正 ${fixed.length} 处和前文对不上的安排</summary>${rows(fixed)}</details>`:"")
     +(locked.length?`<details class="entry-card" open><summary><b>请留意</b> · 你锁定的路线有 ${locked.length} 处和前文对不上，没有改动</summary>${rows(locked)}</details>`:"")
+    +(wished.length?`<details class="entry-card" open><summary><b>请留意</b> · 你点名要写的有 ${wished.length} 处和前文对不上，照你的意思没有改动；划线下面是核对给的改法</summary>${rows(wished)}</details>`:"")
     +planThingsBox(p)+planConfidedBox(p)+planFoundBox(p)+planRoundsBox(p);
 }
 /* Read-only: what is which among the papers of the chapter, as the writer and the critics are told. */

@@ -20,7 +20,9 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
+from app.story.cast import names_of
 from app.story.memory import relevance
+from app.story.since_then import GONE, another_since, written_since
 
 ITEM_STATES = ("active", "lost", "destroyed", "transferred")
 INJURY_STATES = ("fresh", "healing", "healed")
@@ -76,6 +78,7 @@ THERE, LEAD_SHARE = 4, 0.7
 # After so many chapters a thing nobody touched counts for half.
 LATELY = 4
 _DETAIL = re.compile(r"[（(]")
+_CLAUSE_ENDS = re.compile(r"[，；：。！？“”]")
 # Characters around an item mention searched for a recovery/repair word.
 RECOVERY_WINDOW = 30
 NEGATIONS = (
@@ -279,13 +282,46 @@ def injury_states(memory: dict[str, Any], before_number: int) -> dict[str, dict[
     }
 
 
-def _item_line(name: str, state: dict[str, Any]) -> str:
+def _item_line(name: str, state: dict[str, Any], since: str = "") -> str:
     parts = [ITEM_STATE_LABELS.get(str(state.get("state")), str(state.get("state")))]
+    if state.get("state") in GONE and (how := str(state.get("note", "") or "").strip()):
+        parts[0] += f"（{how}）"
     for key, label in (("holder", "在谁手里"), ("place", "放在"), ("access", "再拿到它要先")):
         value = str(state.get(key, "") or "").strip()
         if value and value not in {"无", "没有", "不需要"}:
             parts.append(f"{label}：{value}")
-    return f"- 【{name}】{'；'.join(parts)}（第{state.get('chapter_number')}章）"
+    return f"- 【{name}】{'；'.join(parts)}（第{state.get('chapter_number')}章）{since}"
+
+
+def item_line(project: dict[str, Any], current_index: int, name: str, state: dict[str, Any], one_of_many: bool = False) -> str:
+    """What is on record about a thing, and what the chapters after that have written of it.
+
+    A lamp of the tower fell down the steps, and the same evening another one was lit and hung up.  Eight chapters on the record
+    still said of the lamp that it was broken, and the last chapter was made to close on an empty hook.
+    """
+    if state.get("state") in GONE and (found := another_since(project, state, current_index, _head(name))):
+        return _item_line(name, state, f"；没了的只是这一件，第{found[0]}章又有另一件在用：“{found[1]}”")
+    if not one_of_many and (found := written_since(project, state, current_index, _head(name))):
+        return _item_line(name, state, f"；最近一次写到是第{found[0]}章：“{found[1]}”")
+    return _item_line(name, state)
+
+
+def out_of_date(project: dict[str, Any], current_index: int) -> list[str]:
+    """The records that hold no longer: of what is gone another one has been in use since, or somebody else has had the thing."""
+    memory = project.get("memory", {}) if isinstance(project.get("memory"), dict) else {}
+    states = item_states(memory, current_index + 1)
+    kinds = Counter(map(_head, states))
+    people = [name for card in project.get("characters") or [] if isinstance(card, dict) for name in names_of(card)]
+
+    def moved(name: str, state: dict[str, Any]) -> bool:
+        head = _head(name)
+        if state.get("state") in GONE or kinds[head] > 1 or not (found := written_since(project, state, current_index, head)):
+            return bool(state.get("state") in GONE and another_since(project, state, current_index, head))
+        clause = next((part for part in _CLAUSE_ENDS.split(found[1]) if head in part), "")
+        holder = _holder(state)
+        return not (holder and holder in found[1]) and any(person in clause for person in people if person != holder)
+
+    return [_item_line(name, state) for name, state in states.items() if moved(name, state)]
 
 
 def _head(name: str) -> str:
@@ -341,18 +377,19 @@ def _others_line(head: str, states: list[dict[str, Any]]) -> str:
 
 def render_items(project: dict[str, Any], current_index: int, focus: str = "", limit: int = STATE_LINES) -> str:
     """Where every tracked thing is now, what ``focus`` is about first; of a kind the latest few, the rest in a line."""
-    shown: list[str] = []
+    shown: list[tuple[str, dict[str, Any]]] = []
     others: dict[str, list[dict[str, Any]]] = {}
     met: Counter[str] = Counter()
     for name, state in _in_play(project, current_index, focus):
         head = _head(name)
         met[head] += 1
         if met[head] <= OF_A_KIND:
-            shown.append(_item_line(name, state))
+            shown.append((name, state))
         else:
             others.setdefault(head, []).append(state)
     rest = [_others_line(head, states) for head, states in others.items()]
-    return "\n".join([*shown[:max(1, limit - len(rest))], *rest][:limit])
+    lines = [item_line(project, current_index, name, state, met[_head(name)] > 1) for name, state in shown[:max(1, limit - len(rest))]]
+    return "\n".join([*lines, *rest][:limit])
 
 
 def crowded_items_note(project: dict[str, Any], current_index: int) -> str:
@@ -380,8 +417,8 @@ def render_continuity_state(project: dict[str, Any], current_index: int, focus: 
         return ""
     return (
         "以下为截至本章开始时有证据的物品与伤势状态。已经交出、封存或藏起来的东西不会自己回到谁手里："
-        "再用到时，要写出它从哪里、经谁的手、怎样拿到；已遗失/已毁坏的道具不得无交代地再次使用，"
-        "新伤不得无故消失。\n" + "\n".join(lines)
+        "再用到时，要写出它从哪里、经谁的手、怎样拿到；已遗失/已毁坏的道具不得无交代地再次使用（说的是没了的那一件，同一类的另一件照用），"
+        "新伤不得无故消失。带着“最近一次写到”的，它在哪里、在谁手里以那一次为准。\n" + "\n".join(lines)
     )
 
 

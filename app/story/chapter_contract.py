@@ -12,6 +12,7 @@ from typing import Any
 
 from app.story.evidence import verify_quote
 from app.story.memory import normalize_thread_status
+from app.story.own_plan import wish_lines
 from app.story.taken_out import KEPT, speaks_of
 
 CORE_KEYS = ("goal", "conflict", "turning_point", "ending_hook")
@@ -27,6 +28,8 @@ AT_LENGTH = "这是这一章的大事：缺的写成一小段，看得见谁在�
 # So many steps of what somebody goes on doing in the main scene are named in the contract.
 MOST_STEPS = 5
 # What the checks of a plan noted on it; a line they have corrected still stands there as it was.
+# What he wrote into 这次想怎么写 went to whoever planned the chapter, and to nobody after him.
+HIS_WISH = "作者交代"
 PLAN_NOTES = ("review", "warnings", "fallback", "reminders", "known_before", "told_by", "stands", "weighed", "pleas", "answer_scene", "by_author")
 # Checked one by one: a fact among twenty lines of plan is easily read over.
 FACT_KEYS = {
@@ -113,6 +116,8 @@ def build_contract(chapter: dict[str, Any]) -> dict[str, Any]:
             tasks.append({"id": f"C{len(tasks) + 1}", "kind": kind, "text": text, **({"let_go": True} if let_go(text) else {})})
 
     task("目标", core["goal"])
+    for line in wish_lines(chapter):
+        task(HIS_WISH, line)
     task("读者要知道", "；".join(still_to_learn(route, plan)))
     task("读者要知道", str(plan.get("danger", "") or "").strip())
     task("读者要知道", str(plan.get("explain", "") or "").strip())
@@ -187,6 +192,8 @@ def render_contract(chapter: dict[str, Any]) -> str:
     lines: list[str] = []
     if asked := _strings(chapter.get("asked_for"), 8):
         lines.append("作者读完这一章以后要求改过的，和下面哪一条对不上，都以这里为准：\n- " + "\n- ".join(asked))
+    if any(item["kind"] == HIS_WISH for item in contract["tasks"]):
+        lines.append(f"作者动笔以前交代过这一章怎么写（下面标着“{HIS_WISH}”的几条）：和别的哪一条对不上，都以它为准；照它写出来的不算毛病。")
     if contract["tasks"]:
         lines.append("要完成的事（评审会逐项核对）：")
         lines.extend(f"{item['id']} {item['kind']}：{item['text']}{LET_GO if item.get('let_go') else ''}" for item in contract["tasks"])

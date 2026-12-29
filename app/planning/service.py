@@ -45,6 +45,7 @@ from app.story.matters import left_behind, render_reckoning, unsaid
 from app.story.minor_people import render_roster
 from app.story.names_apart import render_later_people
 from app.story.near_text import NEAR_TITLE, near_chapters, render_near
+from app.story.own_plan import MARK, his_words
 from app.story.retrieval import render_memories, retrieve_memories
 from app.story.story_digest import render_story_digest
 from app.story.thread_ledger import open_threads
@@ -388,6 +389,8 @@ def build_planning_handlers(
                     project, index + 1, str(route_value("ending_hook", result.get("ending_hook", "")))
                 )["reasons"],
             }
+            if said := his_words(body.instruction):
+                plan[MARK] = {"wish": said}  # everybody who works on the plan from here on goes by it too
             if not why and (why := his_reason(project, index, route, [scene["obstacle"] for scene in normalize_scenes(plan["scenes"])])):
                 plan["owed"] = [*owed, why]
             plan["told_by"] = recall_told_by(project, index, plan, result.get("recall_words"))
@@ -412,6 +415,7 @@ def build_planning_handlers(
                 checked = await check_plan_facts(
                     project, index, plan, structured_completion, later_events(volume or {}, index + 1),
                     [*spent_early(project, volume or {}, index + 1, plan["scenes"]), *shown_early(kept, plan["scenes"])],
+                    his_words(body.instruction),
                 )
                 plan = names_in_full(project, not_brought_out(plan, checked, kept))
                 plan["told_by"] = still_told(plan)

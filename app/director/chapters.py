@@ -38,7 +38,7 @@ from app.story.story_digest import arc_ranges
 from app.review.literary_review import DIMENSIONS, review_chapter
 from app.storage.project_service import ProjectConflictError
 from app.story.chapter_contract import unfinished_items
-from app.story.own_plan import said_of, stands, wish_of, with_his_wish
+from app.story.own_plan import SAID_BY_HIM, said_of, stands, wish_of, with_his_wish
 from app.story.standing_errors import note_standing_errors
 from app.story.temporal_context import finish_memory_rebuild
 from app.director.arc_upkeep import run_arc_upkeep
@@ -414,7 +414,7 @@ def install(ctx: DirectorContext) -> None:
         chapter = project["chapters"][index]
         plan = await chapter_plan(
             ChapterActionRequest(project=project, chapter_id=chapter["id"], instruction=(
-                "自动导演模式：服从上层路线和已发生事实，只规划本章。" + (f"\n作者对这一章的要求：{wish}" if (wish := wish_of(chapter)) else "")
+                "自动导演模式：服从上层路线和已发生事实，只规划本章。" + (f"\n{SAID_BY_HIM}{wish}" if (wish := wish_of(chapter)) else "")
             ),
                                  config={"target_words": int(config["target_words"])})
         )

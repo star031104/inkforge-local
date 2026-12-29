@@ -16,7 +16,8 @@ chapters (default 3, as in novel-studio's sealed 3-chapter window):
   fields ``goal / conflict / turning_point / ending_hook``;
 * routes edited or locked by the author (``source=author`` and
   ``author_fingerprint`` written by the planning editor, ``locked``,
-  ``author_locked``) or chapters that already have prose are skipped;
+  ``author_locked``), chapters whose plan he has changed by hand and chapters
+  that already have prose are skipped;
 * the chapter's execution plan is kept and marked ``plan_stale``;
 * the adjusted volume routes go through the same deterministic validator as
   before, one change at a time: a change that brings a new fault into any
@@ -50,6 +51,7 @@ from app.story.cast import cast_names
 from app.story.chapter_moves import render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
 from app.story.near_text import near_chapters
+from app.story.own_plan import changed_by_hand
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -141,7 +143,7 @@ def replan_targets(project: dict[str, Any], index: int, window: int) -> list[int
             continue
         if volume_id and str(chapter.get("volume_id", "")) != volume_id:
             break  # never re-plan across a volume boundary
-        if route_is_locked(project, chapter):
+        if route_is_locked(project, chapter) or changed_by_hand(chapter):
             continue
         targets.append(number)
     return targets
@@ -369,7 +371,7 @@ def apply_replan_changes(
             continue
         chapter = updated["chapters"][number - 1]
         route = chapter.get("route")
-        if not isinstance(route, dict) or route_is_locked(updated, chapter):
+        if not isinstance(route, dict) or route_is_locked(updated, chapter) or changed_by_hand(chapter):
             continue
         diff = {}
         for key, values in (change.get("fields") or {}).items():

@@ -48,3 +48,9 @@ test('the page says what becomes of his plan', () => {
   for (const plan of [{}, {by_author: {wish: '慢一点'}}]) assert.equal(notice(plan, ''), '');
   assert.equal(notice({by_author: {after: 2, edited: true}}, '正文'), '');
 });
+
+test('a plan he has made or kept after a change of the route is not out of date', () => {
+  const chapters = [{id: 'a', content: '正文'}, {id: 'b', content: '', plan_stale: {after_chapter: 1}}, {id: 'c', content: '', plan_stale: {after_chapter: 1}}];
+  mark({}, chapters, 'b', {wish: '写他够得着的地方'});
+  assert.ok(!('plan_stale' in chapters[1]) && chapters[2].plan_stale);
+});
