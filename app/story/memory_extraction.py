@@ -88,14 +88,16 @@ continuity_notes 多数章节是空数组。正文没交代的、留到后面再
     MemoryStage(
         name="facts",
         label="原子事实与描写账本",
-        fields=("facts", "description_updates"),
+        fields=("facts", "marks", "description_updates"),
         schema="""{{
   "facts":[{{"text":"以后必须保持一致的原子事实，不超过45字","tags":["人物或地点"],"importance":1,"confidence":"confirmed或suspected","visibility":"objective/private/rumor","evidence":"正文连续原句8-30字","supersedes_id":"若替代旧事实则填旧事实ID"}}],
+  "marks":[{{"what":"它叫什么","looks":"什么样、怎么做、怎么念，照正文写全，不超过40字","means":"什么意思、什么时候用；正文没说就留空","evidence":"正文连续原句8-30字"}}],
   "description_updates":[{{"character":"人物名","aspect":"外貌/动作/情绪/环境意象","phrase":"本章已用、后续不宜机械复述的显著描写，8-30字"}}]
 }}
-facts 最多{facts}项，description_updates 最多{descriptions}项；importance 为 1-5。
-有人亲口说起自己或别人的来历、年份、职务、经没经手过哪件事、人在哪里，真话谎话都要记，各占一项，text 写成“谁对谁说：……”，照他的原意写，不改成客观事实；importance 写 4，visibility 写 private，tags 写上说的人、听的人和说到的人。以后有人问起，他得答得和这一次一样。""",
-        caps={"facts": 8, "descriptions": 4},
+facts 最多{facts}项，marks 最多{marks}项，description_updates 最多{descriptions}项；importance 为 1-5。
+有人亲口说起自己或别人的来历、年份、职务、经没经手过哪件事、人在哪里，真话谎话都要记，各占一项，text 写成“谁对谁说：……”，照他的原意写，不改成客观事实；importance 写 4，visibility 写 private，tags 写上说的人、听的人和说到的人。以后有人问起，他得答得和这一次一样。
+marks 多数章节是空数组。只记书里自己定下、往后还要照着再用的：记号、暗语、口诀、招式、阵法、约好的动作。这一章头一回写明它什么样，或者写明样子改了，才记，一样一项；人人都会的动作、平常东西的样子、旧事实里已经有的，都不记。""",
+        caps={"facts": 8, "marks": 8, "descriptions": 4},
         state_keys=("facts",),
         max_tokens=1700,
     ),
@@ -192,7 +194,7 @@ minor_people 最多{people}项。只记“已有角色”名单以外、有名�
 )
 
 ARRAY_FIELDS = (
-    "character_updates", "facts", "plot_threads", "timeline",
+    "character_updates", "facts", "marks", "plot_threads", "timeline",
     "relationship_updates", "continuity_notes", "description_updates",
     "item_updates", "injury_updates", "matters", "minor_people",
 )
@@ -268,6 +270,26 @@ def real_clashes(notes: list[Any], text: str) -> list[str]:
     ]
 
 
+def marks_as_facts(marks: list[Any]) -> list[dict[str, Any]]:
+    """A sign, a password, a move: the way it goes the first time is the way it goes whenever it comes back.
+
+    Five signs were taught in one scene; what was kept of them was that eight
+    had been written down on a sheet.  The next morning they were other signs.
+    """
+    facts = []
+    for item in marks:
+        if not isinstance(item, dict):
+            continue
+        what, looks, means = (str(item.get(key, "") or "").strip().rstrip("。；") for key in ("what", "looks", "means"))
+        means = re.sub(r"^(?:意思)?(?:就?是|表示)", "", means)
+        if what and looks and looks != what:
+            facts.append({
+                "text": f"{what}：{looks}" + (f"，意思是{means}" if means else ""), "tags": [what[:24]], "importance": 4,
+                "confidence": "confirmed", "visibility": "objective", "evidence": item.get("evidence", ""),
+            })
+    return facts
+
+
 def settled_block(summary: Any, settlement: Any) -> str:
     """What a chapter changed for good, as a checklist for the stages that keep the books.
 
@@ -287,7 +309,7 @@ def settled_block(summary: Any, settlement: Any) -> str:
 
 def _trim_to_caps(stage: MemoryStage, result: dict[str, Any], caps: dict[str, int]) -> dict[str, Any]:
     limits = {
-        "facts": caps.get("facts"), "description_updates": caps.get("descriptions"),
+        "facts": caps.get("facts"), "marks": caps.get("marks"), "description_updates": caps.get("descriptions"),
         "character_updates": caps.get("characters"), "plot_threads": caps.get("threads"),
         "timeline": caps.get("timeline"), "relationship_updates": caps.get("relations"),
         "continuity_notes": caps.get("notes"),
@@ -451,6 +473,7 @@ async def extract_staged_memory(
             merged[key] = []
     if not isinstance(merged.get("scene_settlement"), dict):
         merged["scene_settlement"] = {}
+    merged["facts"] = [*marks_as_facts(merged.pop("marks")), *merged["facts"]]
     merged["continuity_notes"] = real_clashes(merged["continuity_notes"], shared_context)
     merged["summary"] = str(merged.get("summary", ""))
     merged["story_so_far"] = str(merged.get("story_so_far", ""))[:4000]
