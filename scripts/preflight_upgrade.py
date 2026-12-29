@@ -13,6 +13,8 @@ from datetime import datetime
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# The oldest copy can be the only one that still holds a deleted book.
+KEEP_BACKUPS = 10
 
 
 def fingerprint() -> str:
@@ -58,7 +60,7 @@ def backup_database(source_path: Path) -> Path | None:
                 source.backup(target)
                 target.commit()
     backups = sorted(destination_dir.glob("inkforge-before-upgrade-*.db"), reverse=True)
-    for old in backups[5:]:
+    for old in backups[KEEP_BACKUPS:]:
         old.unlink(missing_ok=True)
     return destination
 
