@@ -59,6 +59,19 @@ ROUNDS_ONCE_SOUND = 2
 LINES_TRIED = 2
 
 
+# Twenty minutes went into the last seven points of a chapter without one word on the screen.
+MENDING, READING, CUTTING, WEIGHING = "还剩下的毛病正在一处一处改", "改过的地方正在复查", "正在删讲了两遍的话", "正在看关键选择写出分量没有"
+
+
+def with_word(say: Callable[[str], None], line: str, step: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    """The step, and before it a word of what is being done for whoever looks on."""
+    async def run(*given: Any) -> Any:
+        say(line)
+        return await step(*given)
+
+    return run
+
+
 def _missing(audit: dict[str, Any]) -> list[dict[str, Any]]:
     """Contract tasks that are not on the page yet, in the shape of findings."""
     return [{"issue_id": line, "message": line} for line in unfinished_items(audit.get("contract_report"))]

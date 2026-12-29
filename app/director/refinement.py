@@ -41,7 +41,10 @@ from app.llm.errors import planning_exception_detail, recoverable_model_error
 from app.director.arc_upkeep import one_row_each
 from app.director.common import _craft_overrides, _known_audit_score
 from app.director.context import DirectorContext
-from app.director.final_fixes import correct_in_place, correction_event, step_event, tightened_draft, tightened_event, weighed_draft, weighed_event
+from app.director.final_fixes import (
+    CUTTING, MENDING, READING, WEIGHING, correct_in_place, correction_event, step_event, tightened_draft, tightened_event, weighed_draft,
+    weighed_event, with_word,
+)
 from app.review.audit_votes import voted_audit
 from app.story.chapter_contract import render_contract, unfinished_items
 from app.story.lead_names import one_man_line
@@ -497,16 +500,22 @@ def install(ctx: DirectorContext) -> None:
                 passed = _refinement_candidate_passes(
                     audit, contract_result, int(config["quality_threshold"])
                 )
+
+                def now(line: str) -> None:
+                    # On the screen, and no event of its own: the list of events has room for the last few chapters.
+                    task["message"] = f"第 {chapter_index + 1} 章：{line}"
+                    _save_director_task(task)
+
                 if passed or not needs_new_text(audit):
                     revised, refused, sound = {"draft": draft, "audit": audit, "contract": contract_result, "attempt": best_attempt}, spoiled, passed
                     in_place = {
                         # Whoever goes on from the draft of the last revision is told what that one broke.
-                        "mend": lambda text, found: _director_mend_chapter(
+                        "mend": with_word(now, MENDING, lambda text, found: _director_mend_chapter(
                             project, chapter, text, found, refused if text == revised["draft"] else None
-                        ),
-                        "read": lambda text: _read_again(
+                        )),
+                        "read": with_word(now, READING, lambda text: _read_again(
                             task, project, chapter, chapter_index, text, best_attempt, target_chars, confirm=not passed
-                        ),
+                        )),
                     }
                     best, corrected, left = await correct_in_place(revised, int(config["quality_threshold"]), **in_place)
                     if sound and (corrected or left):
@@ -517,13 +526,13 @@ def install(ctx: DirectorContext) -> None:
                     if passed:
                         best, cuts = await tightened_draft(
                             best, int(config["quality_threshold"]), read=in_place["read"],
-                            tighten=lambda text: _director_tighten(project, chapter, text, target_chars, config),
+                            tighten=with_word(now, CUTTING, lambda text: _director_tighten(project, chapter, text, target_chars, config)),
                         )
                         if cuts:
                             task = _save_director_task(task, *tightened_event(chapter_index + 1, cuts))
                         best, shown = await weighed_draft(
                             best, int(config["quality_threshold"]), read=in_place["read"],
-                            weigh=lambda text, refused: _director_weigh(project, chapter, chapter_index, text, refused, config),
+                            weigh=with_word(now, WEIGHING, lambda text, refused: _director_weigh(project, chapter, chapter_index, text, refused, config)),
                         )
                         chapter["plan"] = {**(chapter.get("plan") or {}), "weighed": shown.added or shown.seen}
                         if shown.added:

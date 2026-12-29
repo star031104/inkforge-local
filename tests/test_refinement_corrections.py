@@ -7,6 +7,7 @@ import pytest
 
 from app.director import refinement
 from app.director.context import DirectorContext
+from app.director.final_fixes import CUTTING, MENDING, READING, WEIGHING
 from app.review.chapter_edits import ChapterEdit
 from app.review.next_chapter import CATEGORY
 from app.review.tightening import Tighter
@@ -40,7 +41,7 @@ def _refine(
     said, read = [], []
 
     def note(task, message=None, _level="info"):
-        said.append(str(message))
+        said.append(str(message or task.get("message", "")))
         return task
 
     async def audit(request):
@@ -93,6 +94,13 @@ def test_a_chapter_that_passes_is_corrected_line_by_line(tmp_path, score):
     assert read == [TEXT, RIGHT], "only what was changed is read again"
     assert any("第 1 章已过审，又改好了 1 处" in line for line in said)
     assert book["chapters"][0]["authority_state"] == "locked" and book["chapters"][0]["execution"]["issues"] == []
+
+
+def test_whoever_looks_on_is_told_what_is_being_done(tmp_path):
+    """Twenty of thirty-five minutes went into the last seven points, and nothing on the screen moved."""
+    _book, said, _read = _refine(tmp_path, score=92)
+    steps = [line for line in said if line.startswith("第 1 章：")]
+    assert steps[:4] == [f"第 1 章：{line}" for line in (MENDING, READING, CUTTING, WEIGHING)]
 
 
 def test_what_cannot_be_put_right_stays_and_is_named(tmp_path):
