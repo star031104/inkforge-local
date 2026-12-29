@@ -114,14 +114,14 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 | `static/js/core/dialogs.js` | 新建 / 重命名作品与删除确认窗口 |
 | `static/js/features/settings/` | `model-settings.js` 模型与服务设置、`usage.js` 用量与费用（`window.inkforgeUsage` / `Inkforge.usage`） |
 | `static/js/features/planning/` | `planning.js` 全书 / 分卷 / 单章规划、`preflight.js` 开写前设定预检、`wizard.js` 新书向导 |
-| `static/js/features/writing/` | `generation.js` 提示词预览与正文生成、`workspace.js` 场景与作者偏好、调用统计、候选评测、`branches.js` 分支试写、`manuscript.js` 正文页与候选稿的显示 |
+| `static/js/features/writing/` | `generation.js` 提示词预览与正文生成、`workspace.js` 场景与作者偏好、调用统计、候选评测、`branches.js` 分支试写、`prose-field.js` 按段排版的正文编辑、`manuscript.js` 正文页与候选稿的显示 |
 | `static/js/features/story/` | `resources.js` 资料 / Canon / 知识图谱 / 人物卡 / 世界书、`memory.js` 故事记忆、`story-graph.js` 关系图与时间线、`history-debate.js` 交锋与时代称谓 |
 | `static/js/features/review/` | `editorial.js` 审校 / 修订 / 接纳、`governance.js` 契约 / 权威 / 专业工作台 / 项目体检、`calibration.js` 评分校准、`volume-review.js` 整卷回顾 |
 | `static/js/features/director/` | `director.js` 自动导演、自动精修与灵感孵化 |
 | `static/js/features/io/` | `export-panel.js` 导出面板、`manuscript-export.js` 正文导出、`export-cleanup.js` 导出前检查、`manuscript-import.js` 旧稿导入、`github-backup.js` GitHub 备份 |
 | `static/js/features/storage/` | `versions-backups.js` 版本历史与备份恢复中心 |
 | `static/js/features/evaluation/` | `evaluation.js` 质量评测面板 |
-| `static/js/features/home/` | `home.js` 首页与页面切换（`Inkforge.home.showView`） |
+| `static/js/features/home/` | `home.js` 书房首页、封面、目录与页面切换（`Inkforge.home.showView`） |
 | `static/js/features/onboarding/` | `onboarding.js` 首启欢迎页与上手清单 |
 | `static/js/bootstrap.js` | DOM 事件绑定和应用启动（最后加载） |
 | `static/css/base/` | `tokens.css` 颜色令牌（唯一允许出现颜色值的文件）、`layout.css` 重置 / 控件 / 通用卡片、`components.css` 统一视觉层、`shell.css` 应用外壳、`sheet.css` 弹窗 |

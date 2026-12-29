@@ -24,7 +24,7 @@
     else root.setAttribute('data-theme', pref);
     root.dataset.themePref = pref;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if(meta) meta.setAttribute('content', effective(pref) === 'dark' ? '#111215' : '#f6f7f8');
+    if(meta) meta.setAttribute('content', effective(pref) === 'dark' ? '#0b0c0e' : '#131417');
     const button = document.getElementById('themeToggleBtn');
     if(button){
       button.textContent = ICONS[pref];
@@ -44,7 +44,7 @@
     apply(read());
     const button = document.getElementById('themeToggleBtn');
     if(button) button.addEventListener('click', cycle);
-    // Header "工具" menu: close after choosing an item, on outside click or Escape.
+    // Rail "工具" menu: close after choosing an item, on outside click or Escape.
     const menus = () => document.querySelectorAll('details.tool-menu[open]');
     document.addEventListener('click', event => {
       menus().forEach(menu => {

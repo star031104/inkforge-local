@@ -97,7 +97,7 @@ function scenesModal() {
       updateModeHelp();
       $("#instruction").value = `只处理场景「${scene.title || "未命名"}」。保留既定事实、视角与退出状态。`;
       $("#modal").close(); $("#editor").focus();
-      if (span) $("#editor").setSelectionRange(...span);
+      if (span) { $("#editor").setSelectionRange(...span); $("#editor").revealSelection(); }
       sceneGenerationId = scene.id;
       try { await generate(); } finally { sceneGenerationId = ""; }
     }));

@@ -32,3 +32,25 @@ test('resuming goes to the last chapter with prose, not the last chapter', () =>
   assert.equal(lastWrittenChapter(target).id, 'b');
   assert.equal(lastWrittenChapter({chapters: []}), null);
 });
+
+test('contents follow the volumes: written chapters, then the ones only planned', () => {
+  const target = {
+    chapters: [{id: 'a', title: '改过的名字', content: '一二三', route_id: 'r1'}, {id: 'z', title: '番外', content: ''}],
+    planning: {volumes: [
+      {title: '账上的人', chapters: [{id: 'r1', number: 1, title: '醒在渡口', goal: '活下来'}, {id: 'r2', number: 2, title: '两本账'}]},
+      {title: '水落之前', chapter_start: 9, chapter_end: 16, chapters: []},
+    ]},
+  };
+  const outline = bookOutline(target);
+  assert.deepEqual(outline[0].rows.map(r => [r.id, r.title, r.chars]), [['a', '改过的名字', 3], ['z', '番外', 0]]);
+  assert.equal(outline[0].title, '第一卷　账上的人');
+  assert.equal(outline[1].planned, false);
+  const listed = outline.flatMap(v => v.rows.map(r => r.id)).filter(Boolean);
+  assert.deepEqual(listed.sort(), ['a', 'z'], 'every chapter is listed exactly once');
+  assert.equal(bookOutline({chapters: [{id: 'a', content: ''}]})[0].title, '目录');
+});
+
+test('a book keeps its cover', () => {
+  assert.equal(coverOf('book-1'), coverOf('book-1'));
+  for (const id of ['', 'x', '3473d4b2-7a98']) assert.ok([1, 2, 3].includes(coverOf(id)));
+});

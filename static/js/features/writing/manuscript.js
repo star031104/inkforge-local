@@ -3,11 +3,10 @@
    #editor, so generation, revision and acceptance stay unaware of the layout. */
 let draftInkText="";
 
-/* Titles are one-line textareas so a long name can wrap in brush script. */
+/* Titles are one-line textareas so a long name can wrap. */
 function fitTitle(el){
   if(!el)return;
   if(/[\r\n]/.test(el.value))el.value=el.value.replace(/[\r\n]+/g,"");
-  el.style.setProperty("--len",Math.max(2,[...el.value].length));
   growField(el);
 }
 function growField(el){
@@ -17,7 +16,7 @@ function growField(el){
   if(page)page.scrollTop=top;
 }
 /* Called by renderWordCount(): every path that shows or edits prose ends there. */
-function fitManuscript(){growField($("#editor"));fitTitle($("#chapterTitle"));fitTitle($("#titleInput"));renderDraftInk()}
+function fitManuscript(){fitTitle($("#chapterTitle"));fitTitle($("#titleInput"));renderDraftInk()}
 
 function renderDraftInk(){
   const draft=$("#draft"),editor=$("#editor");if(!draft||!editor)return;
@@ -38,16 +37,13 @@ function followDraft(before){
   const page=$("#manuscript");
   if(document.body.classList.contains("is-writing")&&before)page.scrollTop=page.scrollHeight;
 }
-/* The kept words now sit in the textarea; an ember copy on top fades away. */
+/* The kept words are the author's now: their paragraphs dry from ember to black. */
 function dryInk(text){
   const editor=$("#editor");
   if(!text||!editor.value.endsWith(text)||matchMedia("(prefers-reduced-motion:reduce)").matches)return;
-  const ghost=document.createElement("div");
-  ghost.className="draft ink-drying";ghost.setAttribute("aria-hidden","true");ghost.textContent=text;
-  editor.insertAdjacentElement("afterend",ghost);
-  ghost.style.top=`${editor.offsetTop+editor.scrollHeight-ghost.offsetHeight-parseFloat(getComputedStyle(editor).paddingBottom)}px`;
-  ghost.style.left=`${editor.offsetLeft}px`;ghost.style.width=`${editor.offsetWidth}px`;
-  ghost.addEventListener("animationend",()=>ghost.remove(),{once:true});
+  [...editor.children].slice(-text.split("\n").length).forEach(p=>{
+    p.classList.add("drying");p.addEventListener("animationend",()=>p.classList.remove("drying"),{once:true});
+  });
 }
 function bindManuscript(){
   const draft=$("#draft"),page=$("#manuscript");
@@ -56,7 +52,7 @@ function bindManuscript(){
   new MutationObserver(()=>{
     const text=draft.textContent,kept=draftInkText;draftInkText=text;
     renderDraftInk();followDraft(nearEnd);
-    if(!text&&kept){growField($("#editor"));dryInk(kept)}
+    if(!text&&kept)dryInk(kept)
   }).observe(draft,{childList:true,characterData:true,subtree:true});
   new MutationObserver(()=>{nearEnd=true;renderDraftInk()}).observe($("#stopBtn"),{attributes:true,attributeFilter:["class"]});
   for(const el of [$("#chapterTitle"),$("#titleInput")]){

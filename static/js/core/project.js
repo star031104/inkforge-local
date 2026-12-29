@@ -141,13 +141,6 @@ function chapterScoreBadge(c,q){
   const score=q.score===null?null:Math.round(q.score);
   return `<span class="chapter-score ${chapterScoreTone(score)}" aria-label="${score===null?"未审计":`审计 ${score} 分`}">${score===null?"未审":score}</span>`;
 }
-// A chapter is a drop of ink: the more it holds, the bigger the drop.
-function chapterDropSize(c){
-  const chars=String(c?.content||"").replace(/\s/g,"").length;
-  if(!chars)return 10;
-  const target=Math.max(100,+project?.settings?.target_words||1200);
-  return Math.round(12+12*Math.sqrt(Math.min(1.4,chars/target)/1.4));
-}
 function chapterItemTitle(c,q){
   const top=chapterTopIssue(c),chars=String(c.content||"").replace(/\s/g,"").length,parts=[`${chars.toLocaleString()} 字`,c.route?"已绑定 AI 章节路线":"尚未绑定章节路线",q.label];
   if(top)parts.push(`主要问题：${top.category||"质量问题"}${ISSUE_SEVERITY_LABEL[String(top.severity||"").toLowerCase()]?`（${ISSUE_SEVERITY_LABEL[String(top.severity).toLowerCase()]}）`:""}`);
@@ -181,7 +174,7 @@ function renderChapters() {
   });
   $("#chapterListSummary").textContent=rows.length===project.chapters.length?`共 ${rows.length} 章`:`${project.chapters.length} 章里的 ${rows.length} 章`;
   $(".left-panel")?.classList.toggle("few-chapters",project.chapters.length<=12&&!query&&filter==="all");
-  $("#chapterList").innerHTML = rows.length?rows.map(({c,i,q}) => `<button type="button" class="chapter-item ${c.id===activeChapterId?"active":""}" data-id="${escapeHtml(c.id)}" title="${escapeAttr(chapterItemTitle(c,q))}"><i class="ink-drop ${q.key==="empty"?"empty":q.tone}" style="--drop:${chapterDropSize(c)}px" aria-hidden="true"></i><span class="chapter-item-main">${escapeHtml(c.title || `第${i+1}章`)}</span><span class="chapter-item-side">${chapterScoreBadge(c,q)}</span></button>`).join(""):'<div class="empty-state compact">没有符合条件的章节</div>';
+  $("#chapterList").innerHTML = rows.length?rows.map(({c,i,q}) => `<button type="button" class="chapter-item ${c.id===activeChapterId?"active":""}" data-id="${escapeHtml(c.id)}" title="${escapeAttr(chapterItemTitle(c,q))}"><i class="ink-drop ${q.key==="empty"?"empty":q.tone}" aria-hidden="true"></i><span class="chapter-item-main">${escapeHtml(c.title || `第${i+1}章`)}</span><span class="chapter-item-side">${chapterScoreBadge(c,q)}</span></button>`).join(""):'<div class="empty-state compact">没有符合条件的章节</div>';
   $$(".chapter-item").forEach(el => {
     el.onclick = () => Inkforge.store.selectChapter(el.dataset.id);
     el.onmouseenter = el.onfocus = () => loadChapterCost(el);

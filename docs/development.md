@@ -75,8 +75,9 @@ Windows 便携版和安装包通过 `scripts/build_windows.ps1` 构建。依赖�
 
 - 墨是作者的，火是 AI 的：正文和主要按钮用墨色；余烬色只用在 AI 刚写的字、当前所在的位置和需要处理的问题上。
 - 页面由 `body[data-view]` 决定（`home`、`chapters`、`planning`、`resources`、`review`），切换统一用 `Inkforge.home.showView(name)`。应用外壳样式在 `static/css/base/shell.css`，弹窗样式在最后加载的 `static/css/base/sheet.css`。
+- 正文 `#editor` 和候选稿 `#draft` 是按段排版的 contenteditable（每行一个 `<div>`，首行缩进），由 `static/js/features/writing/prose-field.js` 提供和 textarea 相同的 `value`、`selectionStart`、`setSelectionRange`、`setRangeText`；`#draft` 仍用 `textContent` 读写。不要直接改它们的 `innerHTML`。
 - 候选稿 `#draft` 紧跟在正文 `#editor` 后面，由 `static/js/features/writing/manuscript.js` 观察显示；生成、修订、接纳的代码不关心布局。
-- 毛笔字和宋体随软件附带（`static/fonts/`，SIL OFL，裁剪到 GB2312；600 字重只含一级字），生僻字回退到系统字体。
+- 毛笔字和宋体随软件附带（`static/fonts/`，SIL OFL，裁剪到 GB2312），生僻字回退到系统字体。
 
 - 所有颜色只在 `static/css/base/tokens.css` 中定义：浅色“白水”与深色“墨夜”两套语义令牌（`--paper`、`--surface`、`--line`、`--text-*`、`--accent*`、`--gold*`、`--green*`、`--blue*` 等）。
 - 功能样式表与 JS 内联样式只能引用令牌（`var(--…)`，透明度用 `color-mix`），不得写十六进制或 `rgb()` 颜色；`tests/test_architecture.py` 会检查。SVG 需要颜色时用 `style="fill:var(--…)"`，因为 SVG 展示属性不支持 CSS 变量。

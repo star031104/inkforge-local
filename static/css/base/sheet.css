@@ -1,9 +1,8 @@
 /* 砚火 · dialogs as sheets of the same paper.  Loaded last: feature stylesheets
    lay their dialogs out as boxes in boxes; here the outer boxes become ruled
    sections, so a dialog reads like a page instead of a control panel. */
-dialog{width:min(1040px,94vw);border:0;background:var(--bg)}
-.modal-head{background:var(--bg);padding:30px 44px 12px}
-.modal-head h2{font-size:46px}
+dialog{width:min(1040px,94vw);border:0;background:var(--paper)}
+.modal-head{background:var(--paper);padding:30px 44px 12px}
 #modalBody{padding:10px 44px 44px;font-size:14px}
 #modalBody label{font-size:13px}
 #modalBody input:not([type=checkbox]):not([type=radio]):not([type=range]),#modalBody textarea,#modalBody select{font-size:15px}
@@ -39,4 +38,4 @@ dialog{width:min(1040px,94vw);border:0;background:var(--bg)}
 #modalBody .director-progress>span{position:relative;background:var(--text)}
 #modalBody .director-progress>span:after{content:"";position:absolute;right:-9px;top:-8px;width:19px;height:19px;border-radius:50%;background:radial-gradient(circle at 62% 38%,var(--ember-core),var(--ember-deep) 48%,var(--ink-solid) 76%)}
 
-@media (max-width:860px){.modal-head{padding:18px 20px 8px}.modal-head h2{font-size:34px}#modalBody{padding:8px 20px 28px}}
+@media (max-width:860px){.modal-head{padding:18px 20px 8px}#modalBody{padding:8px 20px 28px}}
