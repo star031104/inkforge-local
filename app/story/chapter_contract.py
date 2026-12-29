@@ -27,7 +27,7 @@ AT_LENGTH = "这是这一章的大事：缺的写成一小段，看得见谁在�
 # So many steps of what somebody goes on doing in the main scene are named in the contract.
 MOST_STEPS = 5
 # What the checks of a plan noted on it; a line they have corrected still stands there as it was.
-PLAN_NOTES = ("review", "warnings", "fallback", "reminders", "known_before", "told_by", "stands", "weighed", "pleas", "answer_scene")
+PLAN_NOTES = ("review", "warnings", "fallback", "reminders", "known_before", "told_by", "stands", "weighed", "pleas", "answer_scene", "by_author")
 # Checked one by one: a fact among twenty lines of plan is easily read over.
 FACT_KEYS = {
     "grounds": "全书的底，写到时不能反过来（没写到不算缺失）",

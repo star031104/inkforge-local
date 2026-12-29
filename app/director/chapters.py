@@ -38,6 +38,7 @@ from app.story.story_digest import arc_ranges
 from app.review.literary_review import DIMENSIONS, review_chapter
 from app.storage.project_service import ProjectConflictError
 from app.story.chapter_contract import unfinished_items
+from app.story.own_plan import said_of, stands, wish_of, with_his_wish
 from app.story.standing_errors import note_standing_errors
 from app.story.temporal_context import finish_memory_rebuild
 from app.director.arc_upkeep import run_arc_upkeep
@@ -412,7 +413,9 @@ def install(ctx: DirectorContext) -> None:
         """The book with the detailed plan of the chapter that is to be written next."""
         chapter = project["chapters"][index]
         plan = await chapter_plan(
-            ChapterActionRequest(project=project, chapter_id=chapter["id"], instruction="自动导演模式：服从上层路线和已发生事实，只规划本章。",
+            ChapterActionRequest(project=project, chapter_id=chapter["id"], instruction=(
+                "自动导演模式：服从上层路线和已发生事实，只规划本章。" + (f"\n作者对这一章的要求：{wish}" if (wish := wish_of(chapter)) else "")
+            ),
                                  config={"target_words": int(config["target_words"])})
         )
         if plan.get("fallback"):
@@ -438,7 +441,7 @@ def install(ctx: DirectorContext) -> None:
                 project, [{"chapter": index + 1, "fields": corrected_route}], index - 1
             )
             chapter = project["chapters"][index]
-        chapter["plan"] = plan
+        chapter["plan"] = with_his_wish(plan, chapter)
         chapter.pop("plan_stale", None)
         plan_review = plan.get("review") if isinstance(plan.get("review"), dict) else {}
         for message, level in plan_facts_events(plan_review, index + 1):
@@ -510,7 +513,10 @@ def install(ctx: DirectorContext) -> None:
                 else:
                     project = await _stock_old_days(task, project, config, index)
                     project = await _look_up_learned(task, project, config, index)
-                    project = await _plan_chapter(task, project, config, index)
+                    if stands(project, index):
+                        _director_event(task, said_of(project, index))
+                    else:
+                        project = await _plan_chapter(task, project, config, index)
                 chapter = project["chapters"][index]
                 draft_checkpoint = task.get("chapter_draft_checkpoint", {})
                 if (
