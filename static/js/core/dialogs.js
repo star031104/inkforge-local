@@ -12,7 +12,7 @@ function newProjectModal(){
     button.disabled=true;button.textContent="创建中…";
     try{
       if(saveTimer)await save("before-new-project");
-      const created=await api("/api/projects",{method:"POST",body:JSON.stringify({title})});
+      const created=await createBook(title);
       $("#modal").close();await loadProjects(created.id);toast(`已创建《${title}》`);
     }catch(e){toast(e.message,5000);button.disabled=false;button.textContent="创建并打开"}
   };

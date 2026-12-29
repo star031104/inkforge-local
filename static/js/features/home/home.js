@@ -153,8 +153,11 @@ async function startFromIdea(event){
   try{
     if(wizardProjectHasWork(project)){
       if(saveTimer&&!await save("before-new-project"))return;
-      const created=await api("/api/projects",{method:"POST",body:JSON.stringify({title:"未命名故事"})});
+      const created=await createBook("未命名故事");
       await loadProjects(created.id);
+    }else if(!onboardingModelReady()){
+      const settings=await settingsForNewBook();
+      if(settings){project.settings=settings;dirty();if(!await save("new-book-settings"))return;await loadProject(project.id)}
     }
     incubatorModal(true);
     const field=$("#incubatorSeed");field.value=seed;field.dispatchEvent(new Event("input",{bubbles:true}));

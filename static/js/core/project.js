@@ -81,6 +81,22 @@ function updateSelectedProjectOption(){
   const option=[...$("#projectSelect").options].find(item=>item.value===project.id);
   if(option)option.textContent=`${project.title||"未命名故事"} · ${project.chapters.length}章`;
 }
+/* Model settings live in each book.  A new one starts with those of the open
+   book, or of the most recent book that has a model, so it can write at once. */
+async function settingsForNewBook(){
+  if(String(project?.settings?.base_url||"").trim())return JSON.parse(JSON.stringify(project.settings));
+  for(const item of asArray(await api("/api/projects"))){
+    if(item.id===project?.id)continue;
+    const other=await api(`/api/projects/${item.id}`);
+    if(String(other?.settings?.base_url||"").trim())return other.settings;
+  }
+  return null;
+}
+async function createBook(title){
+  const settings=await settingsForNewBook(),created=await api("/api/projects",{method:"POST",body:JSON.stringify({title})});
+  if(!settings)return created;
+  return await api(`/api/projects/${created.id}`,{method:"PUT",body:JSON.stringify({...created,settings,_expected_updated_at:created.updated_at,_save_reason:"new-book-settings"})});
+}
 async function loadProjects(selectId) {
   let list = await api("/api/projects");
   if (!list.length) {
