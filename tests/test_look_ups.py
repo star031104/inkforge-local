@@ -286,6 +286,15 @@ def test_refusals_are_said_in_plain_words(monkeypatch, status, words):
         asyncio.run(search_sources(SETTINGS, "宋代 仵作"))
 
 
+def test_a_missing_key_is_named_and_so_is_the_service(monkeypatch):
+    monkeypatch.setattr(web_search, "resolved_api_key", lambda settings: str(settings.get("api_key") or ""))
+    _serve(monkeypatch, lambda _request: httpx.Response(403))
+    with pytest.raises(SearchError, match="DeepSeek 搜索：没有.*Key"):
+        asyncio.run(search_sources({**SETTINGS, "api_key": ""}, "宋代 仵作"))
+    with pytest.raises(SearchError, match="Wikipedia：.*拒绝"):
+        asyncio.run(search_sources({"research": {"provider": "wikipedia"}}, "宋代 仵作"))
+
+
 def test_no_network_is_a_search_error(monkeypatch):
     def refuse(request):
         raise httpx.ConnectError("no", request=request)

@@ -30,6 +30,7 @@ from app.llm.providers import guess_server, resolved_api_key
 from app.story.memory import relevance, terms
 
 AUTO, DEEPSEEK, WIKIPEDIA, SEARXNG, BRAVE = "auto", "deepseek", "wikipedia", "searxng", "brave"
+SERVICE_NAMES = {DEEPSEEK: "DeepSeek 搜索", WIKIPEDIA: "Wikipedia", SEARXNG: "SearXNG", BRAVE: "Brave Search"}
 PROVIDERS = (AUTO, DEEPSEEK, WIKIPEDIA, SEARXNG, BRAVE)
 
 DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
@@ -83,7 +84,10 @@ def search_provider(settings: dict[str, Any]) -> str:
         return DEEPSEEK
     if str(research.get("searxng_url") or "").strip():
         return SEARXNG
-    return BRAVE if str(research.get("brave_api_key") or "").strip() else WIKIPEDIA
+    if str(research.get("brave_api_key") or "").strip():
+        return BRAVE
+    # With DeepSeek's address and no key it is the key that is missing, and that is what the author should be told.
+    return DEEPSEEK if guess_server(str(settings.get("base_url") or "")) == "deepseek" else WIKIPEDIA
 
 
 def searches_by_itself(settings: dict[str, Any]) -> bool:
@@ -161,7 +165,7 @@ def _rows(value: Any) -> list[dict[str, Any]]:
 async def _deepseek(client: httpx.AsyncClient, settings: dict[str, Any], query: str, count: int) -> list[dict[str, Any]]:
     key = _deepseek_key(settings)
     if not key:
-        raise SearchError("DeepSeek 搜索要用 DeepSeek 的接口地址和 Key，请在模型设置里填好，或者换一种检索服务")
+        raise SearchError("没有 DeepSeek 的接口地址或 Key，请在模型设置里填好并保存，或者换一种检索服务")
     data = await _answer(
         client, "POST", DEEPSEEK_SEARCH_URL, headers={"Authorization": f"Bearer {key}"}, json={"query": query, "count": count},
     )
@@ -224,7 +228,11 @@ async def search_sources(settings: dict[str, Any], query: str, limit: int = 8) -
     if not query:
         raise SearchError("请写要查什么")
     async with httpx.AsyncClient(timeout=SEARCH_SECONDS, headers=AGENT) as client:
-        rows = await _SERVICES[search_provider(settings)](client, settings, query, max(limit, 8))
+        provider = search_provider(settings)
+        try:
+            rows = await _SERVICES[provider](client, settings, query, max(limit, 8))
+        except SearchError as exc:
+            raise SearchError(f"{SERVICE_NAMES[provider]}：{exc}") from exc
     kept: dict[str, dict[str, Any]] = {}
     for row in rows:
         if row["url"] and row["title"] and not is_fiction(row) and on_topic(query, row):
