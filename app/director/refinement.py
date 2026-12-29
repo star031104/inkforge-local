@@ -37,6 +37,7 @@ from app.review.memory_settlement import _apply_director_memory
 from app.review.literary_review import review_chapter
 from app.review.next_chapter import CATEGORY as OLD_WAY, told_the_old_way
 from app.review.repair_list import KEPT_NOTES, Carried, asked_for, carry_out, kept_until_the_end, list_event, tick_off
+from app.review.said_later import said_later
 from app.llm.errors import planning_exception_detail, recoverable_model_error
 from app.director.arc_upkeep import one_row_each
 from app.director.common import _craft_overrides, _known_audit_score
@@ -169,6 +170,7 @@ def install(ctx: DirectorContext) -> None:
         items = asked_for(project, str(chapter.get("id", "")), str(task["config"].get("instruction", "")))
         if not items:
             return task, Carried(text)
+        items = [{**item, "later": said_later(project, index, item)} for item in items]
         carried = await carry_out(
             str(chapter.get("title", "")), text, items, settings=project.get("settings", {}), completion=run_structured_completion,
             contract=render_contract(chapter), naming=one_man_line(project, index, text), number=index + 1,

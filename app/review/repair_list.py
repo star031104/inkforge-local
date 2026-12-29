@@ -16,6 +16,10 @@ editor would not do though the words it quotes stand in the chapter.  After that
 an entry is done, or the text is what it was and the entry stays with the reason:
 half of a scene moved somewhere else is worse than the scene where it stood.
 
+Chapters behind this one are written, too, and may have said already what an
+entry asks for: their lines go with it, and what was written is held against
+them (``said_later``).
+
 An entry that is done may have cost a sentence nobody had asked about, or
 brought one (``side_by_side``).  That goes round with the second try, and when
 it comes to nothing the text of the first one stands.
@@ -42,6 +46,7 @@ from app.llm.structured_output import CHECK
 from app.llm.together import all_answers
 from app.review.chapter_edits import EDITS_FORMAT, ChapterEdit, apply_edits, edit_findings, places_of
 from app.review.editorial_workflow import ON_PURPOSE, READER
+from app.review.said_later import against_what_follows
 from app.review.side_by_side import MOST as AFTERTHOUGHTS
 from app.review.side_by_side import not_asked_for, said_twice
 from app.story.evidence import split_draft_units, verify_quote
@@ -88,8 +93,9 @@ ASKED_SYSTEM = """你是中文长篇小说的责任编辑。输入是编了号�
 5. 一处改了，后面受它牵连的话一起改：换过的数目、东西、谁在场、谁说过什么、谁记得什么、谁已经知道什么，后文不能再照原来的写。日子和数目照正文抄全，是哪个月的就写哪个月。改完把每一处和它前后各三句连起来读一遍，接不上的一起改。没有要求动的句子，连一个“仍”“照旧”也不添。
 6. 这一章要做到的事不能改没；换到另一场，开头交代的时辰、地方也不能改没。人物说话的方式、叙述视角、原来的节奏都保持；不添新人物、新情节、新设定。
 7. 类别写着“作者”的几条是写书的人自己提的，和这一章要做到的事对不上时，照作者的办。别的几条和它对不上，或者会改掉读者在前面各章已经读到的事的，不改，写进 left。
-8. 要求里说到别的章、说到规划和设定的，不归你管，只做这一章正文里能做的；这一章没有要动的，写进 left，why 只写“本章不用动”。
-9. 要求把整段情节挪到别处、把几场的先后重排，改几句做不成的，一个字都不动，写进 left，why 写“要挪动整段，得由作者来改”。
+8. 一条下面列着“后面的章已经写定”的，那几句读者接着就会读到，一个字也不会改。这一章补的、改的，原因、日子、数目、谁在场、谁做了什么，都要和它们说的是一回事；要求里举的例子和它们对不上的，不用那个例子，照它们说的写，不搬它们的原话。
+9. 要求里说到别的章、说到规划和设定的，不归你管，只做这一章正文里能做的；这一章没有要动的，写进 left，why 只写“本章不用动”。
+10. 要求把整段情节挪到别处、把几场的先后重排，改几句做不成的，一个字都不动，写进 left，why 写“要挪动整段，得由作者来改”。
 """ + EDITS_FORMAT
 
 CHECK_SYSTEM = """你核对小说改稿。每一条给你看几样：要求改什么，原来怎么写，现在怎么写；没有列出来的正文一个字都没有动。只看现在的文字照要求做到了没有，一条一条核对。
@@ -200,7 +206,8 @@ def _finding(draft: str, item: dict[str, Any]) -> dict[str, Any]:
     return {
         "severity": "high" if item.get("severity") == "high" or item.get("source") in BY_THE_AUTHOR else "medium",
         "category": "作者" if item.get("source") in BY_THE_AUTHOR else str(item.get("category") or item.get("source")),
-        "message": message, "suggestion": str(item.get("suggestion", "") or "").strip(), "authority": "",
+        "message": message, "suggestion": str(item.get("suggestion", "") or "").strip(),
+        "authority": "", "later": item["later"] if isinstance(item.get("later"), list) else [],
         "ids": places_of(draft, split_draft_units(draft), {"evidence": [*evidence, *quotes]}), "short": str(item.get("why", "") or ""),
         "refused": str(item.get("refused", "") or ""), "standing": str(item.get("standing", "") or ""),
     }
@@ -500,13 +507,19 @@ async def carry_out(
             contract=contract, system=ASKED_SYSTEM, heading=ASKED_HEADING, may_leave=True,
         ))
         asked = [str(item["message"]) for item in waiting]
-        verdicts, odds, *unasked = await all_answers(settings, [
+        later = {place: item["later"] for place, item in enumerate(waiting, start=1) if item.get("later")}
+        written = [(place, "\n……\n".join(new.strip() for _old, new in _pairs(edit, place))[:SHOWN]) for place in later]
+        verdicts, odds, behind, *unasked = await all_answers(settings, [
             partial(_checked, waiting, text, edit, naming, settings, completion), partial(_at_odds, text, edit, naming, settings, completion),
+            partial(against_what_follows, written, later, naming, settings, completion),
             *([] if last else [partial(not_asked_for, asked, edit.rows, naming, settings, completion)]),
         ])
         for place, what in odds.items():
             if verdicts[place][2] != UNCHECKED:
                 verdicts[place] = (HALF, "", "；".join(part for part in (verdicts[place][2], SPOILED + what) if part))
+        for place, what in behind.items():
+            why = verdicts.get(place, ("", "", ""))[2]
+            verdicts[place] = (HALF, "", "；".join(part for part in (why if why != UNCHECKED else "", what) if part))
         # An entry is done, or not one of the words changed for it alone stays.
         undone = {place for place, (verdict, _now, why) in verdicts.items() if verdict != DONE and why != UNCHECKED}
         carried.draft = _put_in(text, edit, [row for row in edit.rows if not {*row["n"]} <= undone]).draft

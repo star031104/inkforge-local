@@ -249,6 +249,7 @@ def _describe(number: int, row: dict[str, Any]) -> str:
          else f"   以此为准：{row['authority'][:240]}") if row["authority"] else "",
         f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
         f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
+        "   后面的章已经写定：\n" + "\n".join(f"     {line}" for line in row["later"]) if row.get("later") else "",
         f"   上一次照这一条改的没有用上，正文还是原来的：{row['short']}。这一次一步改到位，把这个避开" if row.get("short") else "",
         f"   上一次这一条没有动，说的是：{row['refused']}。" + (
             f"可是它引的“{row['standing'][:40]}”就在这一章里" if row.get("standing") else "提要求的人看过了"
