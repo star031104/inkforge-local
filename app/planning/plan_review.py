@@ -58,6 +58,8 @@ CHAPTER_LINES = (("opening_beat", "开场"), ("key_choice", "关键选择"), ("e
 SIZES = (MAIN, ORDINARY, PASSING)
 EMPTY, NOTHING = "（空）", ("无", "没有", "（空）", "空")
 LONGEST_LINE, FEWEST_CHARS = 160, 2
+# What the chapter is to close on and a part of the last outcome are one picture when they share so much, and so many pairs.
+SAME_PICTURE, SEEN_AGAIN = 0.5, 3
 # What a scene told its reader before stays when it is to tell one thing more.
 KEEPS_LESSON = 0.6
 # Something is told where somebody wants, does or finds out something, not where the scene is or who begins it.
@@ -218,6 +220,43 @@ def _out_of_sight(plan: dict[str, Any], scenes: list[dict[str, str]]) -> str:
         f"最后一场先在“{'、'.join(places[:-1])}”，后来到了“{places[-1]}”，章末却停在“{picture[:60]}”：那是前面那个地方，他走开以后看不见了。"
         f"这一场就停在“{places[-2]}”，“{places[-1]}”那边的事写成他看着谁动身去办，或者挪到前面先写"
     )
+
+
+def picture_last(plan: dict[str, Any], names: Iterable[str]) -> dict[str, Any]:
+    """The plan with the outcome of its last scene told so that it ends on what the chapter is to close on.
+
+    韩敬斋印留石上没人收，孟川被押回潮房: a scene is written in the order of its outcome, so after the seal that nobody
+    picked up came the walk back, a clerk met on the way, and a door that was opened; the chapter ended on 进去。
+    """
+    scenes = plan.get("scenes") if isinstance(plan.get("scenes"), list) else []
+    if not scenes or not isinstance(scenes[-1], dict):
+        return plan
+    names = [name for name in names if name]
+    called = set().union(*map(_chinese_bigrams, names))
+    ending = re.sub(r"[“”「」『』]", "", str(plan.get("ending_hook", "") or "")).strip().rstrip("。；")
+    picture = _chinese_bigrams(re.split(r"[；。]", ending)[-1]) - called
+    parts = [part.strip() for part in re.split(r"[；。]", str(scenes[-1].get("outcome", "") or "")) if part.strip()]
+
+    def like(text: str) -> float:
+        own = _chinese_bigrams(text) - called
+        return len(own & picture) / max(1, min(len(own), len(picture))) if len(own & picture) >= SEEN_AGAIN else 0.0
+
+    def seen_in(part: str) -> float:
+        return max(map(like, (part, *part.split("，"))))
+
+    if not parts or max(map(seen_in, parts)) < SAME_PICTURE:
+        return plan
+    place = max(range(len(parts)), key=lambda number: (seen_in(parts[number]), number))
+    clauses = parts[place].split("，")
+    shown = max(range(len(clauses)), key=lambda number: (like(clauses[number]), number))
+    after = clauses[shown + 1:] if like(clauses[shown]) >= SAME_PICTURE else []
+    if any(not clause.startswith(tuple(names)) for clause in after):
+        # 裴让之把旧簿翻回缺页，指节压在纸茬上: what follows goes on about the same man.
+        after = []
+    told = [*parts[:place], *parts[place + 1:], *after, "，".join(clauses[:len(clauses) - len(after)])]
+    if told == parts:
+        return plan
+    return {**plan, "scenes": [*scenes[:-1], {**scenes[-1], "outcome": "；".join(told) + "。"}]}
 
 
 def review_plan(

@@ -20,7 +20,7 @@ from app.story.authority_text import (
     render_relationships,
 )
 from app.story.calendar import countdown_lines
-from app.story.cast import fixed_marks, names_of
+from app.story.cast import cast_names, fixed_marks, names_of
 from app.story.clock import clock_notes, clock_shifts, clock_times
 from app.story.chapter_boundary import (
     PREVIOUS_ENDING_TITLE,
@@ -68,7 +68,7 @@ from app.planning.arrival import settle_arrival
 from app.planning.opening import author_block
 from app.planning.learned import look_up
 from app.planning.plan_facts import check_plan_facts, held_back, names_in_full, not_brought_out
-from app.planning.plan_review import improve_plan
+from app.planning.plan_review import improve_plan, picture_last
 from app.planning.read_through import read_routes
 from app.planning.penalty import settle_penalty
 from app.planning.price import render_owed
@@ -414,6 +414,7 @@ def build_planning_handlers(
                 )
                 plan = names_in_full(project, not_brought_out(plan, checked, kept))
                 plan["told_by"] = still_told(plan)
+            plan = picture_last(plan, cast_names(project))
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
             fixed = json.dumps(project.get("planning", {}).get("fixed_dates", []), ensure_ascii=False)
