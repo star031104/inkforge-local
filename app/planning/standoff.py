@@ -40,7 +40,9 @@ nobody said.  It has a course of its own now, in which the arguments fall one to
 Six moves leave no room for whoever is neither the one we follow nor the one in his way, and
 sometimes the chapter turns on just him: 裴让之 lays the stub with the name on the gate post, and
 韩敬斋 takes back his word.  In the exchange nobody laid anything down, and he gave in to nothing.
-So that deed is looked up in the plan, and the fourth move is his.
+So that deed is looked up in the plan, and the fourth move is his.  What it makes the other one do is no part of it: the day he
+gave in with the fourth move, 改口叫停，认数, he asked with the fifth who would answer for the silver, and there was nothing left
+to ask for.  He gives in once, when the last move is over, and that stands in ``yields``.
 
 Where the same two have met in the scene before, the exchange goes on from what
 came of it: given all scenes and told to begin with what stands in the way, the
@@ -165,6 +167,9 @@ ONE_THING, _PARTS = 3, re.compile(r"[^，；。：]+")
 # He destroys something, and what makes a man do that.
 _BREAKS = re.compile(r"[撕砸摔烧剪]|扯[下破断开碎]|割[下破断开]|折断|掰断|捏碎")
 _BY_FORCE = re.compile(r"[夺抢抽拽扯揪扑搜掰]|[伸动]手")
+# He gives in there.  改口 alone may be another condition, and 说他自己认下 is what he wants of the other one.
+_GIVES_IN = re.compile(r"改口[^，。；]{0,4}[认放准停]|认了?数|松了?口|服软|让步|不再拦|放行")
+_NOT_SO = re.compile(r"(?:[不没未别休才逼要]|[叫让说令]他)[^，。；]{0,3}$")
 _WORDS = re.compile(r"\W+")
 # 他没有交, 还打算接着记: two things that somebody keeps back.
 _AND_ALSO = re.compile(r"[；;]|，(?=还|又|也|另|并|且)")
@@ -206,7 +211,7 @@ kind 照抄上面四个名称；who 谁；before 在场的谁，只写名字；w
 最后写 yields：拦的人为什么到这一步才停手：他怕什么、图什么，眼前还有什么更要紧，20 到 50 字。计划的结果是没有办成的，倒数第二手就把路堵死，末一手写他怎么收场，yields 写对方拿什么堵的。
 排的时候守住这几条：
 - 拦的人每一手各凭各的，同一个理由说第二遍不算一手；写一笔、报上去也不算，那是以后的事，眼前谁也没有少什么。
-- 停在计划写好的“结果”上，结果不改。
+- 停在计划写好的“结果”上，结果不改。拦的人改口、认下来、放行，是末一手以后的事，只写进 yields；前面哪一手把他逼得最狠，写他手上、脸上一顿，不写他认了。
 - 他做的每一个动作都是被前一手逼出来的。计划里写了要做、没写为什么偏要这样做的，在对方的前一手里给它一个来由，不另添人和东西。
 - 每一手都照 unsaid 查一遍：把不能说的说出了口，或者让人一听就猜得出来，就换一个说法、换一样东西。计划里写着他这样说的，也要换。
 - 只用资料里已经有的人、东西、规矩和事，不添新的人、新的东西、新的罪名、新的数目。东西是什么样子、怎么来的、放了多久，照资料写。谁还不知道的事，他不能拿来用；后面的章才发生的、不能说破的，碰都不碰。
@@ -299,7 +304,7 @@ def turned_by(project: dict[str, Any], plan: dict[str, Any], scenes: list[dict[s
 
     Whoever is only won over there, by what he sees and hears, does nothing that could be a move.
     """
-    text = str(plan.get("turning_point", "") or "").strip()
+    text = in_full(project, plan.get("turning_point")).strip()
     parts, names = [part for part in re.split(r"[，；。！？]", text) if part], card_names(project)
     whose = [(len(alias), alias, name) for alias, name in names.items() if parts and parts[0].casefold().startswith(alias)]
     if not whose:
@@ -406,6 +411,21 @@ def _his_alone(moves: list[dict[str, str]], blocks: str) -> list[dict[str, str]]
     end = next((place for place in range(2, len(parts), 2) if any(parts[place].startswith(name) for name in others)), 0)
     his = "".join(parts[: end - 1]) if end else ""
     return [*moves[:-1], {**moves[-1], "does": his}] if len(his) >= DOES_CHARS[0] else moves
+
+
+def _not_yet(moves: list[dict[str, str]], blocks: str, names: dict[str, str]) -> list[dict[str, str]]:
+    """The moves before the last one without what says that he has given in: he is still in the way in the next of them."""
+    left = []
+    for move in moves[:-1]:
+        parts, his, kept = _CLAUSE_ENDS.split(move["does"]), _one_of(move["who"], blocks), []
+        for part, end in zip(parts[::2], [*parts[1::2], ""], strict=True):
+            if whose := max((alias for alias in names if part.casefold().startswith(alias)), key=len, default=""):
+                his = _one_of(names[whose], blocks)
+            if not (his and (found := _GIVES_IN.search(part)) and not _NOT_SO.search(part[:found.start()])):
+                kept += [part, end]
+        does = "".join(kept).rstrip("，；。：")
+        left.append({**move, "does": does} if len(does) >= DOES_CHARS[0] else move)
+    return [*left, *moves[-1:]]
 
 
 def _not_argued(plan: dict[str, Any], row: dict[str, Any]) -> list[str]:
@@ -668,8 +688,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                 ],
                 "yields": in_full(project, yields),
             }
-            if argued:
-                row["moves"] = _his_alone(row["moves"], blocks)
+            row["moves"] = _not_yet(_his_alone(row["moves"], blocks) if argued else row["moves"], blocks, names)
             broken = _faults(row, user, names, pov, len(steps))
             slight = _blemishes(row, scenes, table, day, told_there, unknown, found_in(plan, number), names)
             slight += [*(_not_argued(plan, row) if argued else []), *_not_turned(row, turn, names)]

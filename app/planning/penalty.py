@@ -24,7 +24,7 @@ from app.planning.rule_breaks import rules_to_keep
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.steps import FEWEST, MOST, as_step, opening, step_faults, step_schema
 from app.story.authority_text import render_settled
-from app.story.cast import card_names, in_full, person_meant
+from app.story.cast import card_names, in_full, names_of, person_meant
 from app.story.chapter_contract import render_contract
 from app.story.evidence import verify_quote
 
@@ -46,8 +46,11 @@ _DEED = re.compile(
 )
 _INSTRUMENT = re.compile(r"[杖笞鞭板棍]")
 # What stands in every book at this point, and says nothing of this man.
-_ANYBODY = re.compile(r"一声(?:没|不)[吭响]|咬(?:紧|着|住)?牙|面不改色|眉头都?[没不]|昂[首着]|挺直|血肉模糊|皮开肉绽|鲜血淋漓|血肉横飞|惨叫")
+_ANYBODY = re.compile(r"一声(?:没|不)[吭响]|咬(?:紧|着|住)?牙|牙关|面不改色|眉头都?[没不]|昂[首着]|挺直|血肉模糊|皮开肉绽|鲜血淋漓|血肉横飞|惨叫")
 _SENTENCES = re.compile(r"[^。；！？\n]+[。；！？]?”?")
+# 右手食指中指裹布不能弯: he does not clench that one, 右手断指裹布攥紧, to bear it.
+_LAME = re.compile(r"([左右])手[^，。；\n]{0,10}(?:[弯动]不[了得]|不能[弯动]|使不上|[握攥]不[住紧]|[断残废])")
+_GRIPS = r"手[^，。；]{0,8}?[攥握抓捏抠揪提写]"
 _TEXT = {"type": "string"}
 PENALTY_SCHEMA = object_schema({"quote": _TEXT, "who": _TEXT, "holds": _TEXT, "steps": step_schema()}, ["quote", "who", "holds", "steps"])
 
@@ -101,6 +104,18 @@ def comes_due(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict
     return {}
 
 
+def _with_a_lame_hand(project: dict[str, Any], who: str, lines: list[str]) -> str:
+    """What he is to do with the hand that by his card he cannot use; ``""`` when he does nothing of the kind."""
+    card = next((item for item in project.get("characters") or [] if isinstance(item, dict) and who in names_of(item)), {})
+    lame = _LAME.search("。".join(str(card.get(key, "") or "") for key in ("appearance", "appearance_state", "description")))
+    if not lame:
+        return ""
+    # 差役右手攥着杖 is somebody else's hand.
+    his = re.compile(rf"(?:{'|'.join(map(re.escape, names_of(card)))}|[他她]|自己|[的又只仍还用拿把])*({lame[1]}{_GRIPS})")
+    grips = next((found[1] for line in lines for clause in re.split(r"[，。；]", line) if (found := his.match(clause))), "")
+    return f"“{grips}”：{who}的{lame[1]}手使不上，换另一只手，或者换别的" if grips else ""
+
+
 def _of_each_chapter(heard: list[tuple[int, str]]) -> str:
     """One line for each chapter in which it was heard, the first and the last ones."""
     first = list({number: (number, line) for number, line in reversed(heard)}.values())[::-1]
@@ -151,6 +166,8 @@ async def settle_penalty(project: dict[str, Any], index: int, plan: dict[str, An
         faults += [
             f"“{opening(step)}”里的“{worn[0]}”放在谁身上都行，写只有他才会有的" for step in steps if (worn := _ANYBODY.search(step["does"]))
         ]
+        if lame := _with_a_lame_hand(project, person_meant(names, who), [holds, *(step["does"] for step in steps)]):
+            faults.insert(0, lame)
         if faults:
             raise ValueError("；".join(faults[:5]))
         what = "、".join(dict.fromkeys(match[0] for match in _DEED.finditer(due["rule"])))

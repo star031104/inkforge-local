@@ -14,9 +14,10 @@ from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
     BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, TURNED_IN_PUBLIC, argued_in, contested, course_for, own_moves,
-    _his_alone, _without_cause, rounds_note, settle_rounds, turned_by,
+    _his_alone, _not_yet, _without_cause, rounds_note, settle_rounds, turned_by,
 )
 from app.storage.schema.project import ensure_project_defaults
+from app.story.cast import card_names
 from app.story.chapter_contract import render_contract
 from app.writing.dialogue_rehearsal import rehearse_dialogue
 from app.writing.requests import ChapterActionRequest
@@ -367,6 +368,7 @@ BY_HIM = "裴让之翻开登记簿，把那一行指给韩敬斋看，说这块�
 
 @pytest.mark.parametrize(("turning", "found"), [
     (BY_HIM, {"who": "裴让之", "does": "翻开登记簿，把那一行指给韩敬斋看，说这块牌已经入册"}),
+    ("裴让之翻开登记簿，指给韩敬斋看；韩伸手按了按纸，改口说自己认", {"who": "裴让之", "does": "翻开登记簿，指给韩敬斋看"}),  # 韩 is another one
     ("裴让之看见登记簿上那一行，才断定这块牌已经入册", {}),  # he is won over, and does nothing
     ("韩敬斋按住登记簿，改口先寄他处", {}),  # he stands in the way
     ("孟川翻开登记簿，指出这块牌已经入册", {}),  # the one we follow
@@ -376,6 +378,27 @@ BY_HIM = "裴让之翻开登记簿，把那一行指给韩敬斋看，说这块�
 def test_what_a_third_one_does_and_the_chapter_turns_on_is_looked_up(turning, found):
     plan = _plan(TURNED, turning_point=turning)
     assert turned_by(_project(plan=plan), plan, plan["scenes"], 1) == found
+
+
+def test_he_gives_in_once_and_that_is_when_the_last_move_is_over():
+    """改口叫停，认数 stood in the fourth move, and in the fifth he asked who would answer for the silver."""
+    names = card_names(_project())
+    moves = [
+        {"who": "韩敬斋", "does": "逼他当众认数，不交牌就不放行", "with": ""},
+        {"who": "孟川", "does": "孟川看着韩敬斋，松口说牌在自己手里，韩敬斋没有让步", "with": ""},
+        {"who": "韩敬斋", "does": "收了笑，改口要他把铺盖也打开", "with": ""},
+        {"who": "裴让之", "does": "把那一行指给韩敬斋看；韩敬斋按了按纸，改口叫停，认数", "with": ""},
+        {"who": "韩敬斋", "does": "认了数，又问祭典核不清，谁来担", "with": ""},
+        {"who": "孟川", "does": "说算在他一个人头上，韩敬斋松了口", "with": ""},
+    ]
+    left = [move["does"] for move in _not_yet(moves, "韩敬斋", names)]
+    assert left == [
+        moves[0]["does"], moves[1]["does"], moves[2]["does"], "把那一行指给韩敬斋看；韩敬斋按了按纸", "又问祭典核不清，谁来担", moves[5]["does"],
+    ]
+    assert _not_yet([{"who": "韩敬斋", "does": "改口认数", "with": ""}, moves[1]], "韩敬斋", names)[0]["does"] == "改口认数", "nothing would be left of it"
+    given = [*MOVES[:3], {**MOVES[3], "does": f"{MOVES[3]['does']}，韩敬斋改口叫停"}, *MOVES[4:]]
+    settled, _asked = _settle(_plan(), {"scenes": [{**SETTLED, "moves": given}]})
+    assert settled["rounds"][0]["moves"] == MOVES
 
 
 def test_the_fourth_move_is_his_by_whom_the_chapter_turns():

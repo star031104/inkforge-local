@@ -116,6 +116,16 @@ def test_what_does_not_hold_goes_back(change, fault):
     assert fault in asked[0]["fault"] and settled["penalty"]["steps"] == STEPS
 
 
+def test_he_does_not_clench_the_hand_he_cannot_use():
+    """右手断指裹布攥紧，一杖一杖数: by his card two fingers of that hand have not bent since the first chapter."""
+    project = _project()
+    project["characters"][0]["appearance"] = "二十出头，右手食指中指裹布不能弯，左手写字。"
+    others = [STEPS[0] | {"back": "老葛右手抓住缰绳"}, STEPS[1] | {"does": "曹驿丞右手攥着鞭子站到他身后，头一鞭下来，他肩上的刀伤先疼"}, *STEPS[2:]]
+    for clenched in ({"holds": "右手断指裹布攥紧，一下一下往下数"}, {"steps": [STEPS[0], STEPS[1] | {"does": "头一鞭下来，他用右手去抓拴马的木桩"}, *STEPS[2:]]}):
+        settled, asked = _settle({**ANSWER, **clenched}, {**ANSWER, "steps": others}, project=project)
+        assert "陆七的右手使不上，换另一只手" in asked[0]["fault"] and settled["penalty"]["steps"] == others
+
+
 def test_without_steps_the_chapter_is_written_as_planned():
     settled, _asked = _settle({**ANSWER, "who": "驿卒"})
     assert "penalty" not in settled and "没有排出步子，照计划写" in settled["warnings"][0]

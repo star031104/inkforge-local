@@ -10,7 +10,7 @@ from app.llm.structured_output import PLAN
 from app.planning.plan_facts import held_back
 from app.planning.reader_tasks import scene_lengths
 from app.planning.standoff import own_moves, rounds_note
-from app.planning.underway import AT_ONCE, LASTS, MOST, UNDERWAY_SYSTEM, done_before, own_steps, settle_underway, underway
+from app.planning.underway import AT_ONCE, LASTS, MOST, UNDERWAY_SYSTEM, called_by_name, done_before, own_steps, settle_underway, underway
 from app.story.chapter_contract import STEP_BY_STEP, build_contract
 from tests.test_standoff import MOVES, SCENES, SETTLED, _plan, _project
 
@@ -37,10 +37,11 @@ def _told(plan: dict | None = None) -> dict:
     return project
 
 
-def _settle(*answers: dict, plan: dict | None = None, **chapter) -> tuple[dict, list]:
+def _settle(*answers: dict, plan: dict | None = None, _first: str = "", **chapter) -> tuple[dict, list]:
     asked, left = [], list(answers)
     project = _told(plan)
     project["chapters"][1] |= chapter
+    project["chapters"][0]["content"] = _first or project["chapters"][0]["content"]
 
     async def completion(_settings, messages, *, validate=None, **options):
         asked.append({"user": messages[1]["content"], **options})
@@ -61,7 +62,8 @@ def _settle(*answers: dict, plan: dict | None = None, **chapter) -> tuple[dict, 
 @pytest.mark.parametrize(("want", "blocks", "who"), [
     (STAGED[0]["want"], "韩敬斋", "邬书手"),
     ("孟川要把半块旧牌留在自己手里", "韩敬斋", ""),  # he has his moves
-    ("裴让之想把登记簿上的字一行一行核完", "韩敬斋", ""),  # the fourth move is his
+    ("孟川要把八十一行字一行一行核完", "韩敬斋", "孟川"),  # so many of them are no move of an exchange, whoever does it
+    ("孟川要把半块旧牌留在自己手里；裴让之想把登记簿上的字一行一行核完", "韩敬斋", "裴让之"),  # one move of six is all he has
     (STAGED[0]["want"], "韩敬斋、邬书手", ""),  # he is in the way himself
     ("要把欠数念完", "韩敬斋", ""),  # nobody is named
     ("", "韩敬斋", ""),
@@ -69,8 +71,20 @@ def _settle(*answers: dict, plan: dict | None = None, **chapter) -> tuple[dict, 
 def test_whose_business_goes_on_beside_the_quarrel(want, blocks, who):
     plan = _plan([STAGED[0] | {"want": want}, *STAGED[1:]], rounds=[SETTLED | {"blocks": blocks}])
     found = underway(_told(), plan)
-    assert found.get("who", "") == who and (not who or found["deed"] == ROLL)
+    assert found.get("who", "") == who and (who != "邬书手" or found["deed"] == ROLL)
     assert underway(_told(), _plan(STAGED)) == {}, "without an exchange there is nothing beside it"
+
+
+def test_what_is_counted_off_comes_before_what_somebody_only_wants():
+    def whose(*wants: str, moves: list) -> str:
+        return underway(_told(), _plan([STAGED[0] | {"want": "；".join(wants)}, *STAGED[1:]], rounds=[SETTLED | {"moves": moves}])).get("who", "")
+
+    reads = {"who": "邬书手", "does": "把册子按在石阶上，从头一户往下念", "with": "欠数册子"}
+    his_too = [MOVES[0], reads, *MOVES[2:]]
+    assert whose("裴让之想看清韩敬斋的脸色", f"邬书手要{ROLL}", moves=his_too) == "邬书手", "what he does in one move is not over with it"
+    assert whose("裴让之想看清韩敬斋的脸色", "邬书手要把院门关严", moves=his_too) == "裴让之", "between two such things the one without a move"
+    assert whose("孟川要把半块旧牌留在自己手里", moves=[MOVES[0], reads, *MOVES[2:5], reads]) == "孟川", "the lead without a move"
+    assert whose("孟川要把半块旧牌留在自己手里", moves=his_too) == "", "and with one of them he has what he needs"
 
 
 def test_the_page_on_which_it_was_done_before_is_found_by_what_was_counted_off():
@@ -121,8 +135,48 @@ def test_how_far_he_has_come_is_his_own_reckoning():
 
 
 def test_what_is_done_with_one_movement_of_the_hand_needs_no_steps():
-    settled, asked = _settle({"lasts": AT_ONCE, "before": "", "steps": []})
+    nothing = {"lasts": AT_ONCE, "before": "", "steps": []}
+    hands_over = _plan([STAGED[0] | {"want": "邬书手要把登记簿递到知府手里"}, *STAGED[1:]], rounds=[deepcopy(SETTLED)])
+    settled, asked = _settle(nothing, plan=hands_over)
     assert len(asked) == 1 and "underway" not in settled["rounds"][0] and "warnings" not in settled
+    settled, asked = _settle(nothing, ANSWER)
+    assert "“四十二户”要一个一个来，不是一下就成的" in asked[0]["fault"] and settled["rounds"][0]["underway"]["steps"] == STEPS
+
+
+YARD = "\n".join((
+    "邬书手把册子摊在井沿上。", "“第一户，柳大成。”", "“柳大成，我大伯。”墙根下的后生应了一声。", "“第二户，陆满仓家。”他等了等，“陆满仓，去年还来帮着修过院墙。”",
+    "“第三户，孟川记。”他念错了，重念，“第三户，何有田。”", "“第四户，左右各半。”", "后生又问：“何有田是不是搬走了？”",
+))
+
+
+def test_those_who_have_a_name_are_called_by_it():
+    project = _told()
+    project["chapters"][0]["content"] = YARD
+    people = called_by_name(project, 1, 1)
+    assert list(people) == ["柳大成", "陆满仓", "何有田"], "nobody of the cast, and no words that only stand between two marks"
+    assert people["柳大成"] == "第1章：“柳大成，我大伯。”墙根下的后生应了一声。" and "去年还来帮着修过院墙" in people["陆满仓"]
+    assert called_by_name(project, 1, 0) == called_by_name(_told(), 1, 1) == {}
+
+    named = [
+        STEPS[0] | {"does": "邬书手站上石阶，念头一户柳大成，念完抬头等一声应", "back": "墙根下的后生把头低了下去", "names": ["柳大成"]},
+        STEPS[1] | {"does": "塘丁来夺册子，他把册子按在胸口，背着往下念到陆满仓", "back": "没有人替他答", "names": ["陆满仓"]}, *STEPS[2:],
+    ]
+    without = [STEPS[0] | {"does": "邬书手站上石阶，念完头一户，抬头等一声应", "back": "人堆里应了半声", "names": ["第一户"]}, STEPS[1] | {"back": "没有人替他答"}, *STEPS[2:]]
+    without[1] = without[1] | {"does": "塘丁来夺册子，他把册子按在胸口，背着往下念到第四户", "names": ["第四户"]}
+    settled, asked = _settle({**ANSWER, "steps": without}, {**ANSWER, "steps": named}, _first=YARD)
+    assert "【读者听过名字的】\n- 柳大成（第1章：“柳大成，我大伯。”墙根下的后生应了一声。）" in asked[0]["user"]
+    assert asked[0]["fault"].startswith("读者听过名字的有柳大成、陆满仓、何有田，步子里只叫出 0 个：至少 2 个")
+    own = settled["rounds"][0]["underway"]
+    assert own["steps"] == named and list(own["people"]) == ["柳大成", "陆满仓"]
+    assert "柳大成，读者听过：第1章：“柳大成，我大伯。”墙根下的后生应了一声。\n" in rounds_note(settled, 1)
+
+
+def test_the_move_he_has_in_the_exchange_is_not_done_again():
+    reads = {"who": "邬书手", "does": "把册子按在石阶上，从头一户往下念", "with": "欠数册子"}
+    plan = _plan(STAGED, rounds=[SETTLED | {"moves": [*MOVES[:3], reads, *MOVES[4:]]}])
+    again = [STEPS[0] | {"does": "把册子按在石阶上，从头一户柳家往下念"}, *STEPS[1:]]
+    settled, asked = _settle({**ANSWER, "steps": again}, ANSWER, plan=plan)
+    assert "就是第 4 手，那一手已经排了" in asked[0]["fault"] and settled["rounds"][0]["underway"]["steps"] == STEPS
 
 
 def test_the_exchange_is_written_without_them_when_nothing_holds():
