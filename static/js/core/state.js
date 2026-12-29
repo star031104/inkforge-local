@@ -1,7 +1,7 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const uid = () => crypto.randomUUID();
-const REQUIRED_API_SCHEMA = 57;
+const REQUIRED_API_SCHEMA = 58;
 const asArray = value => Array.isArray(value) ? value : [];
 const asObject = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 let project = null;
@@ -72,13 +72,13 @@ function normalizeProject(raw) {
     lore_recursion_steps:Number.isFinite(+p.settings.lore_recursion_steps)?+p.settings.lore_recursion_steps:2,
     creative_freedom:["strict","balanced","exploratory"].includes(p.settings.creative_freedom)?p.settings.creative_freedom:"balanced"
   });
-  ["model_routing","reasoning_provider","reasoning_base_url","reasoning_api_key","reasoning_model","role_routes"].forEach(k=>delete p.settings[k]);p.settings.research=asObject(p.settings.research);p.settings.research.provider=p.settings.research.provider||"bing_rss";p.settings.research.searxng_url=p.settings.research.searxng_url||"";p.settings.research.brave_api_key=p.settings.research.brave_api_key||"";
+  ["model_routing","reasoning_provider","reasoning_base_url","reasoning_api_key","reasoning_model","role_routes"].forEach(k=>delete p.settings[k]);p.settings.research=asObject(p.settings.research);p.settings.research.provider=["deepseek","wikipedia","searxng","brave"].includes(p.settings.research.provider)?p.settings.research.provider:"auto";p.settings.research.searxng_url=p.settings.research.searxng_url||"";p.settings.research.brave_api_key=p.settings.research.brave_api_key||"";
   p.style=asObject(p.style);p.style.sample=p.style.sample||"";p.style.profile=p.style.profile||"";
   p.style.dos=asArray(p.style.dos);p.style.donts=asArray(p.style.donts);p.style.source_ids=asArray(p.style.source_ids);
   p.references=asArray(p.references).filter(x=>x&&typeof x==="object").map(x=>({...x,id:x.id||uid(),name:x.name||"未命名资料",kind:x.kind||"background",text:x.text||"",enabled:x.enabled!==false,user_verified:!!x.user_verified,source_work:x.source_work||"",notes:x.notes||""}));
   p.knowledge=asObject(p.knowledge);p.knowledge.entities=asArray(p.knowledge.entities);p.knowledge.facts=asArray(p.knowledge.facts);p.knowledge.relations=asArray(p.knowledge.relations);p.knowledge.review_queue=asArray(p.knowledge.review_queue);
   p.governance=asObject(p.governance);p.governance.revisions=asObject(p.governance.revisions);p.governance.assets=asArray(p.governance.assets);
-  p.research=asObject(p.research);["sources","claims","conflicts","dossiers"].forEach(k=>p.research[k]=asArray(p.research[k]));
+  p.research=asObject(p.research);["sources","claims","conflicts","dossiers","notes"].forEach(k=>p.research[k]=asArray(p.research[k]));p.research.looked_up=asObject(p.research.looked_up);
   p.narrative_state=asObject(p.narrative_state);p.narrative_state.events=asArray(p.narrative_state.events);p.narrative_state.character_state=asObject(p.narrative_state.character_state);p.narrative_state.relationship_state=asObject(p.narrative_state.relationship_state);
   p.voice_lab=asObject(p.voice_lab);p.voice_lab.samples=asArray(p.voice_lab.samples);p.voice_lab.profiles=asObject(p.voice_lab.profiles);p.voice_lab.tests=asArray(p.voice_lab.tests);
   p.editorial=asObject(p.editorial);["drafts","reviews","revisions","finalizations"].forEach(k=>p.editorial[k]=asArray(p.editorial[k]));

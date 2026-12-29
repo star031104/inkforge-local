@@ -426,7 +426,7 @@
     "enable_thinking": false,
     "thinking_budget": 0,
     "research": {
-      "provider": "bing_rss",
+      "provider": "auto",
       "searxng_url": "",
       "brave_api_key": ""
     }
@@ -1209,7 +1209,9 @@
     "sources": [],
     "claims": [],
     "conflicts": [],
-    "dossiers": []
+    "dossiers": [],
+    "notes": [],
+    "looked_up": {}
   },
   "narrative_state": {
     "schema_version": 1,

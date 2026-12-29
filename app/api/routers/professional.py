@@ -7,6 +7,9 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.llm.errors import planning_exception_detail, recoverable_model_error
+from app.llm.telemetry import usage_scope
+from app.planning.real_world import answer_question, look_up_facts
 from app.storage.project_store import ProjectStore
 from app.storage.schema.project import ensure_project_defaults
 from app.storage.project_service import ProjectConflictError
@@ -21,17 +24,28 @@ from app.story.story_systems import (
     bump_authority,
     create_editorial_draft,
     create_revision_proposal,
-    fetch_public_source,
     finalize_editorial,
     governance_report,
     register_asset,
-    search_sources,
 )
+from app.writing.craft_settings import craft_setting
+from app.story.web_search import SearchError, fetch_public_source, search_provider, search_sources
 
 
 class Mutation(BaseModel):
     project: dict[str, Any]
     item: dict[str, Any] = Field(default_factory=dict)
+
+
+class LookUpRequest(BaseModel):
+    project: dict[str, Any]
+    chapter_id: str
+    instruction: str = Field(default="", max_length=20_000)
+
+
+class AskRequest(BaseModel):
+    project: dict[str, Any]
+    question: str = Field(min_length=2, max_length=100)
 
 
 class SearchRequest(BaseModel):
@@ -104,7 +118,34 @@ def create_professional_router(store_provider: Callable[[], ProjectStore], compl
             results = await search_sources(body.project.get("settings", {}), body.query, body.limit)
         except (ValueError, httpx.HTTPError) as exc:
             raise HTTPException(502, f"联网检索失败：{exc}") from exc
-        return {"query": body.query, "results": results, "source_tiers": SOURCE_TIERS}
+        return {"query": body.query, "results": results, "service": search_provider(body.project.get("settings", {})), "source_tiers": SOURCE_TIERS}
+
+    @router.post("/api/research/look-up")
+    async def research_look_up(body: LookUpRequest) -> dict[str, Any]:
+        """What a chapter touches of the real world, for whoever plans by hand; the client keeps the answer in its copy of the book."""
+        project = ensure_project_defaults(body.project)
+        index = next((place for place, item in enumerate(project["chapters"]) if item.get("id") == body.chapter_id), None)
+        if index is None:
+            raise HTTPException(404, "章节不存在")
+        if craft_setting(project, "web_lookup") == "off":
+            return {"notes": [], "looked_up": project["research"]["looked_up"], "said": []}
+        with usage_scope(project.get("id"), body.chapter_id):
+            found = await look_up_facts(project, index, complete, body.instruction)
+        return {"notes": found.notes, "looked_up": found.research["looked_up"], "said": found.said}
+
+    @router.post("/api/research/ask")
+    async def research_ask(body: AskRequest) -> dict[str, Any]:
+        project = ensure_project_defaults(body.project)
+        try:
+            with usage_scope(project.get("id")):
+                found = await answer_question(project, body.question, complete)
+        except TimeoutError as exc:
+            raise HTTPException(504, "查得太久，没有等到结果，请再试一次") from exc
+        except Exception as exc:
+            if not isinstance(exc, SearchError) and not recoverable_model_error(exc):
+                raise
+            raise HTTPException(502, f"没有查成：{exc if isinstance(exc, SearchError) else planning_exception_detail(exc)}") from exc
+        return {"notes": found.notes, "said": found.said}
 
     @router.post("/api/research/source")
     async def source_add(body: Mutation) -> dict[str, Any]:

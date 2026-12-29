@@ -37,6 +37,7 @@ from app.story.authority_text import (
 from app.story.bare_days import render_other_days
 from app.story.calendar import countdown_lines
 from app.story.fact_slips import check_fact_slips
+from app.story.look_ups import render_for_audit
 from app.story.matters import chapter_day, render_reckoning
 from app.story.minor_people import minor_named
 from app.story.near_text import copied_from, render_near
@@ -457,6 +458,7 @@ def install_audit_routes(ctx: Any) -> None:
                         part for part in (rules_by_now(project, index + 1), render_world_rules(project, draft)) if part
                     ),
                     "world": render_lore(project, draft, index, block_cap("world", roomy=roomy)),
+                    "looked_up": render_for_audit(project, index, query, 1200),
                     "near": _near_block(project, index, draft) if roomy and craft_setting(project, "near_text", body.config) else "",
                     "hearing": render_kept(kept_from(project, chapter, draft)),
                 }

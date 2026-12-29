@@ -82,6 +82,7 @@ from app.planning.own_questions import others
 from app.planning.plan_questions import question_plan
 from app.planning.planned_days import day_doubts
 from app.planning.read_through import read_routes
+from app.planning.real_world import LookedUp, look_up_facts
 from app.planning.retelling import trim_retelling, without_retelling
 from app.planning.reveals import move_reveals, schedule_text, split_answers
 from app.planning.scales import settle_scales
@@ -144,6 +145,7 @@ class DirectorPlanningService:
     voices: Callable[..., Any]
     old_days: Callable[..., Any]
     learned: Callable[..., Any]
+    real_facts: Callable[..., Any]
     agree_volumes: Callable[..., Any]
     question_plan: Callable[..., Any]
     full_outline: Callable[..., str]
@@ -177,6 +179,9 @@ def create_director_planning_service(
 
     async def director_learned(project: dict[str, Any], index: int) -> tuple[list[dict[str, Any]], list[str]]:
         return await look_up(project, index, structured_completion)
+
+    async def director_real_facts(project: dict[str, Any], index: int, instruction: str = "") -> LookedUp:
+        return await look_up_facts(project, index, structured_completion, instruction)
 
     async def director_agree_volumes(
         project: dict[str, Any], bible: dict[str, Any], volumes: list[dict[str, Any]], fresh: Iterable[str] = ()
@@ -1200,6 +1205,7 @@ def create_director_planning_service(
         voices=director_voices,
         old_days=director_old_days,
         learned=director_learned,
+        real_facts=director_real_facts,
         agree_volumes=director_agree_volumes,
         question_plan=director_question_plan,
         full_outline=_director_full_outline,

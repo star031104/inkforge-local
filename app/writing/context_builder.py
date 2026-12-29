@@ -40,6 +40,7 @@ from app.story.retrieval import MemoryHit, render_memories, retrieve_memories
 from app.planning.narrative_policy import guidance as narrative_guidance
 from app.planning.model import render_planning_context
 from app.writing.prompt_policy import apply_task_prompt_policy, creative_freedom_rule
+from app.story.look_ups import TITLE as LOOKED_UP_TITLE, render_look_ups
 from app.story.references import combined_style_corpus, render_reference_context
 from app.review.small_issues import recurring_advice
 from app.writing.craft_study import render_craft_cards
@@ -988,6 +989,8 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         PromptSection(
             "相关资料证据", reference_context, 88, required=False, min_chars=600
         ),
+        # One that is new to this chapter each time stands among the parts that change anyway.
+        PromptSection(LOOKED_UP_TITLE, render_look_ups(project, current_index, query), 90, min_chars=600),
         PromptSection("激活的世界书", "\n\n".join(lore_groups["after"]), 89),
         PromptSection(
             "全书滚动进展",

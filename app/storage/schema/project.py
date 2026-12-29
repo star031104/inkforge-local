@@ -14,6 +14,7 @@ from app.llm.providers import migrate_model_settings
 from app.storage.schema.planning import empty_planning, ensure_planning_defaults
 from app.story.references import ensure_reference_defaults
 from app.story.story_systems import ensure_professional_defaults
+from app.story.web_search import normalize_provider
 from app.storage.schema.writing_skills import ensure_project_writing_skills
 
 
@@ -78,7 +79,7 @@ def default_project(project_id: str, title: str, now: str) -> dict[str, Any]:
             "lore_recursion_steps": 2,
             "creative_freedom": "balanced",
             "research": {
-                "provider": "bing_rss",
+                "provider": "auto",
                 "searxng_url": "",
                 "brave_api_key": "",
             },
@@ -437,7 +438,7 @@ def ensure_project_defaults(project: dict[str, Any]) -> dict[str, Any]:
     settings.setdefault("thinking_budget", 0)
     if not isinstance(settings.get("research"), dict):
         settings["research"] = {}
-    settings["research"].setdefault("provider", "bing_rss")
+    settings["research"]["provider"] = normalize_provider(settings["research"].get("provider"))
     settings["research"].setdefault("searxng_url", "")
     settings["research"].setdefault("brave_api_key", "")
     if not isinstance(project.get("style"), dict):

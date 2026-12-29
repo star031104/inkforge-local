@@ -102,6 +102,7 @@ class DirectorDependencies:
     director_voices: Callable[[], Callable[..., Any]]
     director_old_days: Callable[[], Callable[..., Any]]
     director_learned: Callable[[], Callable[..., Any]]
+    director_real_facts: Callable[[], Callable[..., Any]]
     director_agree_volumes: Callable[[], Callable[..., Any]]
     director_question_plan: Callable[[], Callable[..., Any]]
     director_seed_brief: Callable[[], Callable[..., Any]]

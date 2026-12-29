@@ -62,6 +62,9 @@ Keys (settings):
     small_issues            bool  – keep leftover findings per arc and warn about recurring ones (default True)
     craft_study             bool  – use the switched-on technique cards from 拆书 (default True)
     audit_votes             int   – 1, or 3 readings of each first draft with a vote (default 1)
+    web_lookup              str   – "auto": before a chapter is planned, what it touches of the real world is looked up
+                                    on the web, where the endpoint is DeepSeek's or the author chose a search
+                                    service; "off": never (default "auto")
 Keys (governance):
     banned_phrases          list  – author-defined phrases that must never appear
 """
@@ -108,6 +111,7 @@ CRAFT_DEFAULTS: dict[str, Any] = {
     "small_issues": True,
     "craft_study": True,
     "audit_votes": 1,
+    "web_lookup": "auto",
 }
 
 
@@ -158,6 +162,8 @@ def craft_setting(
             return "light"
         text = str(value or "").strip().lower()
         return text if text in {"auto", "full", "light"} else "auto"
+    if key == "web_lookup":
+        return "off" if str(value).strip().lower() in {"off", "false", "0"} else "auto"
     if key == "critic_mode":
         return "single" if str(value or "").strip().lower() == "single" else "focused"
     return value

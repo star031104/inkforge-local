@@ -64,6 +64,8 @@ from app.director.draft_choice import (
 
 # The card says it in one sentence, and a chapter can be written with that.
 OLD_DAYS_TRIED = 2
+# Where the network does not answer, each try costs a chapter its waiting time.
+LOOK_UPS_TRIED, LOOK_UPS_REST = 2, 5
 
 
 def _near_miss(audit: dict, threshold: int) -> bool:
@@ -141,6 +143,7 @@ def install(ctx: DirectorContext) -> None:
     director_read_routes = ctx.director_read_routes
     director_old_days = ctx.director_old_days
     director_learned = ctx.director_learned
+    director_real_facts = ctx.director_real_facts
     _director_chapter_memory = ctx._director_chapter_memory
     _director_generate_prose = ctx._director_generate_prose
     _director_initial_draft = ctx._director_initial_draft
@@ -409,6 +412,22 @@ def install(ctx: DirectorContext) -> None:
             _director_event(task, note, "success")
         return store.save(project["id"], {**project, "characters": characters}, reason=f"director-chapter-{index + 1}-learned")
 
+    async def _look_up_facts(task: dict[str, Any], project: dict[str, Any], config: dict[str, Any], index: int) -> dict[str, Any]:
+        """The book with what this chapter touches of the real world looked up; after two failures in a row it is left alone for a few chapters."""
+        if craft_setting(project, "web_lookup", config) == "off" or index < int(task.get("look_ups_rest_until", 0) or 0):
+            return project
+        found = await director_real_facts(project, index, wish_of(project["chapters"][index]))
+        for line in found.said:
+            _director_event(task, f"第 {index + 1} 章：{line}", "success" if any(note["facts"] for note in found.notes) else "info")
+        failures = int(task.get("look_ups_failed", 0) or 0) + 1 if found.failed else 0
+        if failures >= LOOK_UPS_TRIED:
+            failures, task["look_ups_rest_until"] = 0, index + 1 + LOOK_UPS_REST
+            _director_event(task, f"连着 {LOOK_UPS_TRIED} 章没有查成，接下来 {LOOK_UPS_REST} 章先不查，照常写", "warning")
+        task["look_ups_failed"] = failures
+        if found.failed or found.research == project.get("research"):
+            return project
+        return store.save(project["id"], {**project, "research": found.research}, reason=f"director-chapter-{index + 1}-looked-up")
+
     async def _plan_chapter(task: dict[str, Any], project: dict[str, Any], config: dict[str, Any], index: int) -> dict[str, Any]:
         """The book with the detailed plan of the chapter that is to be written next."""
         chapter = project["chapters"][index]
@@ -513,6 +532,7 @@ def install(ctx: DirectorContext) -> None:
                 else:
                     project = await _stock_old_days(task, project, config, index)
                     project = await _look_up_learned(task, project, config, index)
+                    project = await _look_up_facts(task, project, config, index)
                     if stands(project, index):
                         _director_event(task, said_of(project, index))
                     else:

@@ -95,7 +95,7 @@ CHECKERS: tuple[Checker, ...] = (
         "world", "世界规则与地理",
         "是否违反本书不可违背规则、世界书设定、能力体系限制、地理位置与移动距离、时代制度与器物；"
         "东西的轻重大小合不合常理：一个人拿不拿得动，一只匣子、一只袖子装不装得下，差得离谱时报 medium。",
-        ("rules", "world"),
+        ("rules", "world", "looked_up"),
     ),
 )
 
@@ -169,7 +169,7 @@ BLOCK_LABELS = {
 }
 # Optional blocks kept out of BLOCK_LABELS so callers that fill every label do
 # not switch on conditional checkers by accident.
-OPTIONAL_BLOCK_LABELS = {"debate": "本章交锋结构", "near": "前两章原文"}
+OPTIONAL_BLOCK_LABELS = {"debate": "本章交锋结构", "near": "前两章原文", "looked_up": "查到的现实资料"}
 
 
 def _block_label(key: str) -> str:
@@ -181,7 +181,7 @@ BLOCK_CAPS = {
     "characters": 2600, "epistemic": 2400, "relationships": 1200,
     "facts": 2400, "continuity_state": 1000, "matters": 1000, "recalls": 1200, "description_ledger": 1000,
     "narrative": 900, "existing_tail": 900, "route": 2600, "threads": 2200,
-    "rules": 2200, "world": 1800, "hooks": 900, "debate": 1800, "near": 4000,
+    "rules": 2200, "world": 1800, "hooks": 900, "debate": 1800, "near": 4000, "looked_up": 1600,
 }
 # The merged low-risk checker sees every block at roughly half size.
 MERGED_CAP_SHARE = 0.5

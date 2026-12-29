@@ -46,6 +46,7 @@ DEPENDENCY_NAMES = {
     "director_voices": "director_voices",
     "director_old_days": "director_old_days",
     "director_learned": "director_learned",
+    "director_real_facts": "director_real_facts",
     "director_agree_volumes": "director_agree_volumes",
     "director_question_plan": "director_question_plan",
     "director_seed_brief": "director_seed_brief",

@@ -245,6 +245,7 @@ function updateCounts() {
   $("#characterCount").textContent = project.characters?.length || 0;
   $("#fanficCount").textContent = asArray(project.characters).filter(x=>x?.canon_profile?.enabled).length;
   $("#referenceCount").textContent = asArray(project.references).filter(x=>x?.enabled!==false).length;
+  $("#lookUpCount").textContent = asArray(project.research?.notes).filter(x=>x?.enabled!==false&&asArray(x?.facts).length).length;
   $("#worldCount").textContent = project.world_entries?.length || 0;
   $("#knowledgeCount").textContent = asArray(project.knowledge?.facts).length+asArray(project.knowledge?.relations).length+asArray(project.memory?.relationships).length;
   const m=project.memory||{}; $("#memoryCount").textContent = (m.facts?.length||0)+(m.plot_threads?.length||0)+(m.timeline?.length||0)+(m.relationships?.length||0);

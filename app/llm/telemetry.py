@@ -298,6 +298,27 @@ class Call:
             pass  # Observability failure must not discard a completed manuscript.
 
 
+def record_fee(settings: dict, workload: str, label: str, cost_usd: float) -> None:
+    """One paid request that is no model call, such as a web search: it has a price and no tokens."""
+    if _path is None:
+        return
+    project_id, chapter_id = _scope.get()
+    row = {
+        "id": str(uuid.uuid4()), "created_at": datetime.now(timezone.utc).isoformat(), "model": label[:160],
+        "provider": str(settings.get("provider", ""))[:40], "server": _server_for(settings)[:40], "workload": workload[:40],
+        "critic_budget": "", "project_id": project_id, "chapter_id": chapter_id, "price_family": None,
+        "prompt_tokens": 0, "completion_tokens": 0, "cache_hit_tokens": 0, "cache_miss_tokens": 0,
+        "estimated_prompt_tokens": 0, "estimated_completion_tokens": 0, "token_source": "usage", "attempts": 1,
+        "finish_reason": "stop", "duration_seconds": 0.0, "status": "completed", "error_type": "", "cost_usd": cost_usd,
+    }
+    try:
+        with sqlite3.connect(_path, timeout=2) as db:
+            db.execute("INSERT INTO model_calls VALUES (?,?,?)", (row["id"], row["created_at"], json.dumps(row)))
+            _rollup(db, row)
+    except sqlite3.Error:
+        pass  # As above: counting must not stop the work.
+
+
 def _call_tokens(call: dict[str, Any]) -> tuple[int, int]:
     """Real prompt/completion tokens when reported, otherwise the estimates."""
     real = call.get("token_source") in USAGE_SOURCES

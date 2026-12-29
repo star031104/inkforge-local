@@ -41,6 +41,7 @@ from app.story.hook_ledger import evaluate_hook_admission
 from app.story.last_meeting import last_meeting
 from app.story.lead_names import lead_of
 from app.story.long_quiet import turn_to_answer
+from app.story.look_ups import TITLE as LOOKED_UP_TITLE, render_look_ups
 from app.story.matters import left_behind, render_reckoning, unsaid
 from app.story.minor_people import render_roster
 from app.story.names_apart import render_later_people
@@ -243,6 +244,7 @@ def build_planning_handlers(
             render_items(project, index, scene_text), render_injuries(project, index),
             crowded_items_note(project, index),
         ) if part)
+        looked_up = render_look_ups(project, index, scene_text)
         author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700, number=index + 1)
         context = f"""{author}
     【长期作者意图】
@@ -258,7 +260,7 @@ def build_planning_handlers(
     【东西现在在哪、伤好了没有】
     {items or '暂无记录。'}
     【相关设定】
-    {render_lore(project, scene_text, index, 1800 if local else 3600) or '没有触发的设定。'}
+    {render_lore(project, scene_text, index, 1800 if local else 3600) or '没有触发的设定。'}{f"{chr(10)}    【{LOOKED_UP_TITLE}】{chr(10)}{looked_up}" if looked_up else ''}
     【人物与读者知情边界】
     {epistemic}
     【分层规划】

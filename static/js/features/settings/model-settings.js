@@ -78,7 +78,7 @@ function settingsModal() {
     </div></section>
   </div></details>
   <details class="settings-section" id="usageSection"><summary>用量与成本 <small class="field-hint">本作品的调用次数、缓存命中率与费用</small></summary><div id="usageBody"></div></details>
-  <details class="settings-section"><summary>联网检索</summary><div class="form-grid compact-grid"><label>检索服务<select id="mResearchProvider"><option value="bing_rss" ${s.research?.provider==="bing_rss"?"selected":""}>Bing RSS（免密钥）</option><option value="wikipedia" ${s.research?.provider==="wikipedia"?"selected":""}>Wikipedia</option><option value="searxng" ${s.research?.provider==="searxng"?"selected":""}>自建 SearXNG</option><option value="brave" ${s.research?.provider==="brave"?"selected":""}>Brave Search</option></select></label><label>SearXNG 地址<input id="mSearx" value="${escapeHtml(s.research?.searxng_url||"")}"></label><label class="span-two">Brave Search Key<input id="mBraveKey" type="password" value="" placeholder="${savedBraveKey?"已保存；输入新 Key 可替换":"未配置"}" autocomplete="new-password">${savedBraveKey?'<span class="key-clear"><input id="mClearBraveKey" type="checkbox">清除已保存 Key</span>':""}</label></div></details>
+  <details class="settings-section"><summary>联网检索 <small class="field-hint">写之前查这一章用得上的真实知识</small></summary><div class="form-grid compact-grid"><label class="toggle-row span-two"><input id="qWebLookup" type="checkbox" ${s.web_lookup!=="off"?"checked":""}><span>写之前自动查资料<small>规划每一章以前，先看它用得上哪些真实的行当、制度、器物，最多查三件，对过来源再交给写手和审校。用 DeepSeek 时不用另外申请 Key，每章约多花不到一美分，不用查的章更少；用别家模型时，要在下面选一个检索服务才会自动查。搜索词里不会带本书的人名和书名。断网或查不到时照常写</small></span></label><label>检索服务<select id="mResearchProvider">${[["auto","自动选择（推荐）"],["deepseek","DeepSeek 搜索（用现有 Key）"],["wikipedia","Wikipedia（免费，国内可能连不上）"],["searxng","自建 SearXNG"],["brave","Brave Search"]].map(([v,t])=>`<option value="${v}" ${(s.research?.provider||"auto")===v?"selected":""}>${t}</option>`).join("")}</select></label><label>SearXNG 地址<input id="mSearx" value="${escapeHtml(s.research?.searxng_url||"")}"></label><label class="span-two">Brave Search Key<input id="mBraveKey" type="password" value="" placeholder="${savedBraveKey?"已保存；输入新 Key 可替换":"未配置"}" autocomplete="new-password">${savedBraveKey?'<span class="key-clear"><input id="mClearBraveKey" type="checkbox">清除已保存 Key</span>':""}</label><button type="button" class="ghost" id="mTestSearch">测一下检索</button><p id="mTestSearchResult" class="muted" aria-live="polite"></p></div></details>
   <p class="credential-note">Key 会在本机加密保存，不会写入作品、历史版本、备份或导出文件；也可以通过环境变量 INKFORGE_API_KEY 提供。</p><div class="settings-actions"><button class="ghost" id="mClearAllKeys" type="button">清除所有已保存 Key</button><button class="model-save" id="mSave" type="button">保存设置</button></div>`;
   $("#modal").showModal();
   inkforgeEffort.bind();
@@ -188,6 +188,17 @@ function settingsModal() {
     catch(error){toast(`无法获取推荐参数：${error.message||error}`,5000)}
     finally{button.disabled=false}
   };
+  const researchChoice=()=>({provider:$("#mResearchProvider").value,searxng_url:$("#mSearx").value.trim(),brave_api_key:$("#mClearBraveKey")?.checked||clearAllRequested?"":$("#mBraveKey").value.trim()||savedBraveKey});
+  $("#mTestSearch").onclick=async()=>{
+    const button=$("#mTestSearch"),box=$("#mTestSearchResult");button.disabled=true;box.textContent="正在搜“宋代 仵作 验尸 步骤”…";
+    try{
+      const settings={...s,base_url:$("#mBase").value.trim(),api_key:currentKey(),research:researchChoice()};
+      const result=await api("/api/research/search",{method:"POST",body:JSON.stringify({project:{...project,settings},query:"宋代 仵作 验尸 步骤",limit:5})}),rows=asArray(result.results);
+      const names={deepseek:"DeepSeek 搜索",wikipedia:"Wikipedia",searxng:"SearXNG",brave:"Brave Search"};
+      box.textContent=rows.length?`能用：${names[result.service]||result.service} 找到 ${rows.length} 条，例如《${rows[0].title}》`:`${names[result.service]||result.service} 连得上，但没有搜到相关的内容，建议换一个检索服务`;
+    }catch(error){box.textContent=error.message}
+    finally{button.disabled=false}
+  };
   const usageSection=$("#usageSection");
   usageSection.ontoggle=()=>{if(usageSection.open&&window.inkforgeUsage)window.inkforgeUsage.renderSummary($("#usageBody"),project?.id)};
   $("#mClearAllKeys").onclick=()=>{clearAllRequested=true;$("#mKey").value="";$("#mBraveKey").value="";if($("#mClearKey"))$("#mClearKey").checked=true;if($("#mClearBraveKey"))$("#mClearBraveKey").checked=true;toast("已标记全部 Key；点击保存后生效",4500)};
@@ -205,7 +216,8 @@ function settingsModal() {
     project.governance.banned_phrases=$("#qBanned").value.split(/[,，\n]/).map(x=>x.trim()).filter(x=>x.length>=2);
     project.governance.term_allowlist=$("#qTermAllow").value.split(/[,，、\n]/).map(x=>x.trim()).filter(Boolean);
     {const pov=document.querySelector('input[name="qPovModern"]:checked')?.value||"auto";if(pov==="auto")delete project.governance.pov_modern_allowed;else project.governance.pov_modern_allowed=pov==="yes";}
-    s.research={provider:$("#mResearchProvider").value,searxng_url:$("#mSearx").value.trim(),brave_api_key:$("#mClearBraveKey")?.checked||clearAllRequested?"":$("#mBraveKey").value.trim()||savedBraveKey};
+    s.web_lookup=$("#qWebLookup").checked?"auto":"off";
+    s.research=researchChoice();
     await save("model-settings");$("#modal").close();
     if(clearAllRequested)toast("全部已保存 Key 已清除",5000);
     await checkModel();

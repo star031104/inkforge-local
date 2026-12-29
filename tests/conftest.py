@@ -74,6 +74,11 @@ def _no_reading_beside_the_steps(monkeypatch):
     async def same_lead(project, _index):
         return project["characters"], []
 
+    async def nothing_to_look_up(project, _index, _instruction=""):
+        from app.planning.real_world import LookedUp
+
+        return LookedUp(project["research"], [], [])
+
     async def same_volumes(_project, _bible, volumes, _fresh=()):
         return volumes, []
 
@@ -88,6 +93,7 @@ def _no_reading_beside_the_steps(monkeypatch):
     monkeypatch.setattr(container, "director_card_answers", no_cards)
     monkeypatch.setattr(container, "director_voices", same_voices)
     monkeypatch.setattr(container, "director_old_days", same_lead)
+    monkeypatch.setattr(container, "director_real_facts", nothing_to_look_up)
     monkeypatch.setattr(container, "director_agree_volumes", same_volumes)
     monkeypatch.setattr(container, "director_question_plan", no_questions)
     monkeypatch.setattr("app.planning.beats.question_chapters", no_listener)

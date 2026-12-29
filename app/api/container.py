@@ -40,6 +40,7 @@ from app.storage.project_service import ProjectConflictError
 from app.storage.project_store import ProjectStore
 from app.storage.semantic_index import reciprocal_rank_fusion
 from app.storage.schema.project import ensure_project_defaults
+from app.story.look_ups import notes_of
 from app.story.memory_integrity import get_memory_commit
 from app.writing.candidate_selection import read_plainly
 from app.writing.chapter_session import add_turn, new_session, prepare_messages
@@ -227,6 +228,7 @@ def local_quality_known_context(project: dict[str, Any], chapter: dict[str, Any]
         "chapter_plan": chapter.get("plan", {}),
         "chapter_scene_goal": chapter.get("scene_goal", ""),
         "chapter_author_note": chapter.get("author_note", ""),
+        "looked_up": [fact.get("text", "") for note in notes_of(project) for fact in note.get("facts") or [] if isinstance(fact, dict)],
     }
     return bounded_excerpt(json.dumps(payload, ensure_ascii=False), 60_000)
 
@@ -468,6 +470,7 @@ director_card_answers = director_planning.card_answers
 director_voices = director_planning.voices
 director_old_days = director_planning.old_days
 director_learned = director_planning.learned
+director_real_facts = director_planning.real_facts
 director_agree_volumes = director_planning.agree_volumes
 director_question_plan = director_planning.question_plan
 _director_full_outline = director_planning.full_outline
@@ -502,6 +505,7 @@ director_runtime = create_director_runtime(
         director_voices=lambda: director_voices,
         director_old_days=lambda: director_old_days,
         director_learned=lambda: director_learned,
+        director_real_facts=lambda: director_real_facts,
         director_agree_volumes=lambda: director_agree_volumes,
         director_question_plan=lambda: director_question_plan,
         director_seed_brief=lambda: director_seed_brief,

@@ -41,6 +41,14 @@ def _revision_title(payload: Any) -> str:
         return "未命名故事"
 
 
+def _authority(project: dict[str, Any], field: str) -> Any:
+    """What a draft may rest on: a look-up made before each chapter overrules nothing, and makes no earlier draft stale."""
+    value = project.get(field)
+    if field != "research" or not isinstance(value, dict):
+        return value
+    return {key: item for key, item in value.items() if key not in {"notes", "looked_up"}}
+
+
 class ProjectStore(
     SemanticIndexMixin,
     SqliteSchemaMixin,
@@ -171,8 +179,8 @@ class ProjectStore(
                 int(previous_revision or 0), int(clean_revisions.get(authority_kind, 0) or 0)
             )
         for authority_kind, fields in authority_fields.items():
-            before = {field: existing.get(field) for field in fields}
-            after = {field: clean.get(field) for field in fields}
+            before = {field: _authority(existing, field) for field in fields}
+            after = {field: _authority(clean, field) for field in fields}
             if (
                 content_hash(before) != content_hash(after)
                 and int(clean_revisions.get(authority_kind, 0) or 0)
