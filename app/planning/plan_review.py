@@ -40,6 +40,7 @@ from app.story.cast import named_in, names_of
 from app.story.chapter_moves import MOVE_KINDS, about_records, move_kind, overused_means, plan_means
 from app.story.clock import clock_times
 from app.story.evidence import verify_quote
+from app.story.last_meeting import only_business
 from app.story.memory import lexical_similarity
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -67,6 +68,7 @@ KEEPS_LESSON = 0.6
 TOLD_IN = {"want", "obstacle", "choice", "outcome", "tells"}
 UNTOLD, TWICE, WORN, GROUNDLESS, PLAYED, OPEN, UNSTAGED = "读者不明白", "讲了两遍", "手段重复", "没有来由", "重演", "没有下文", "没有落到场上"
 NOT_GIVEN, ALL_DAY, BESIDE, OUT_OF_SIGHT, GRANTED = "当面没有交", "一待大半天", "谜底说破在小场里", "章末看不见", "准了又拦"
+FAREWELL = "最后一面只谈了公事"
 # Lines that may stay empty: not every scene costs somebody something, teaches the reader something or finds something out.
 MAY_BE_EMPTY = {"by", "cost", "tells"}
 # Somebody measures, counts, recognises; what comes of it has to come to him from something.
@@ -114,6 +116,7 @@ REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计�
 说“当面没有交”的，等着的人自己来了，从前为什么没有送到就不作数了：在两个人都在的那一场的 outcome 里接上半句，写东西当场交到他手里，他收在身上哪里。跟前有不该看见的人，就写怎么避开那双眼睛递过去。
 说“一待大半天”的，一个人进来、说话、离开本来是一口气的事：照那一条里写的，只改他进来的那一场的 when。
 说“准了又拦”的，前一场的结果不退回去：改后一场的 obstacle，从已经准了的地方往下走，换一样还没有办成的来拦。
+说“最后一面只谈了公事”的，那一场的 choice 和 outcome 各改半句：公事一句带过；来的那个人把前面写过的、和两个人都有干系的一样东西交到他手里，写明是哪一样，他收在哪里；或者两个人说一句旁人听了只当平常的话，写明说的是从前哪一件事。跟前有外人，没有对外人说过的事不说破。
 说“谜底说破在小场里”的，照那一条改两场的 size。那一条说谁来晚了的，只改说破那一场的 obstacle，让他在跟前当面不认；后一场里同一番话不再争，choice 从说破以后往下走。
 说“没有落到场上”的，挑时候、地方合得上的一场，把这件事写进它的 choice 或者 outcome：谁在那里亲手做了什么，于是得到了什么。要量、要数、要查出来的，写他量、数、翻看的那一下，不只写一个得数；原来那一行的内容留着。已经有一场换一种说法做了这件事的，不用改。
 说“重演”的，读者刚在前面读过：这一场改成从那时的结果往下走一步，多知道一样、换了条件、换了人、这一回成了或者断了；没有下一步可走，就把它的 size 写成“过场”，outcome 缩成半句，只说它如今怎么样，把“重头戏”给别的场。只是用着同样的东西、办的是另一件事，不用改。
@@ -306,6 +309,8 @@ def review_plan(
         held, place, given = granted_before(scene["obstacle"], [earlier["outcome"] for earlier in scenes[: number - 1]], names)
         if held:
             add(GRANTED, f"第 {number} 场受阻于“{held}”，第 {place} 场的结果已经是“{given}”，不能再拿它来拦")
+    if cold := only_business(project, index, scenes):
+        add(FAREWELL, cold)
     if waiting := still_to_hand_over(project, index, scenes):
         add(NOT_GIVEN, waiting)
     if visit := long_stay(project, scenes):

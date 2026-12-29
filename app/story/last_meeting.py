@@ -7,6 +7,8 @@ when the book closes and what becomes of the others, and nobody whether those tw
 """
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from typing import Any
 
 from app.story.cast import card_names, names_of
@@ -15,6 +17,8 @@ from app.story.lead_names import lead_of, narrated_name
 LAST_MEETING = "最后一面"
 # With her name in so many lines of the page she is there, and not only spoken of.
 THERE = 2
+# Something goes from one to the other: 把那截绳头塞进他手里, 交给他, 替他系在腕上.
+_HANDED = re.compile(r"递|塞|接[过下]|(?:交|送|还|留|分|借)给|[放搁交系别揣披戴挂按压][^，。；]{0,10}(?:手里|手上|手心|掌心|怀里|衣襟|袖|腰|肩|腕|身上|包袱)")
 
 
 def whom_he_told(project: dict[str, Any], index: int) -> tuple[str, int]:
@@ -48,3 +52,23 @@ def met(line: str, text: str) -> float:
     """How much of it stands in ``text``: whether the one the line is about is there."""
     who = line.partition("，")[2].partition("：")[0]
     return min(1.0, sum(who in part for part in text.split("\n")) / THERE) if who else 0.0
+
+
+def only_business(project: dict[str, Any], index: int, scenes: Sequence[dict[str, str]]) -> str:
+    """What is wrong with the last meeting as it is planned; ``""`` where something passes from one to the other.
+
+    She stood in the street, he asked whether the old bond was in the file,
+    she said it was and went home: the clerk of the court could have told him.
+    """
+    who = last_meeting(project, index).partition("，")[2].partition("：")[0]
+    named = [f"{scene.get('choice', '')}。{scene.get('outcome', '')}".count(who) if who else 0 for scene in scenes]
+    if not any(named) or any(
+        count and _HANDED.search("。".join(scene.get(key, "") for key in ("choice", "outcome", "cost")))
+        for count, scene in zip(named, scenes, strict=True)
+    ):
+        return ""
+    number = max(range(1, len(scenes) + 1), key=lambda place: (named[place - 1], place))
+    return (
+        f"第 {number} 场是{who}在这本书里的{LAST_MEETING}，写的只是“{scenes[number - 1].get('outcome', '')[:80]}”："
+        "问一句公事，答一句公事，换了谁来答都一样"
+    )

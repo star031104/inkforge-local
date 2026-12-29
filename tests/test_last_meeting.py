@@ -8,7 +8,8 @@ import pytest
 from app.planning.reader_tasks import reader_note, reader_tasks
 from app.planning.scenes import normalize_scenes
 from app.story.chapter_contract import build_contract
-from app.story.last_meeting import LAST_MEETING, last_meeting, met, whom_he_told
+from app.planning.plan_review import FAREWELL, REVIEW_SYSTEM, review_plan
+from app.story.last_meeting import LAST_MEETING, last_meeting, met, only_business, whom_he_told
 
 TOLD = {"scene": 2, "who": "陆七", "to": "柳三娘", "lead": True, "own": True, "what": "军报是他拆的"}
 SCENES = [
@@ -57,3 +58,30 @@ def test_her_scene_has_it_and_the_contract_asks_for_it():
     scenes = normalize_scenes(plan["scenes"])
     assert reader_note(project, 8, chapter, scenes, 2) == f"这一场里还要写到：{line}。" and line not in reader_note(project, 8, chapter, scenes, 1)
     assert [item["text"] for item in build_contract(chapter)["tasks"] if item["kind"] == "还没有交代"] == [line]
+
+
+ASKED = [
+    {"choice": "陆七把债认在自己名下，不转给柳三娘", "outcome": "债主收了欠据", "want": "", "obstacle": "", "cost": ""},
+    {"choice": "陆七只问那桩案子销了没有，柳三娘答一句就走", "outcome": "柳三娘说案子销了，转身回了渡口", "want": "", "obstacle": "", "cost": ""},
+]
+
+
+@pytest.mark.parametrize(("scene", "said"), [
+    ({}, True),
+    ({"cost": "柳三娘把那截缰绳塞进他手里"}, False),
+    ({"choice": "陆七接过柳三娘那只旧水囊"}, False),
+    ({"outcome": "柳三娘替他把号牌系在腰上，没有说话"}, False),
+])
+def test_the_last_meeting_is_no_question_of_the_office(scene, said):
+    """He asked whether the bond was in the file, she said it was: the clerk could have told him."""
+    scenes = [ASKED[0], ASKED[1] | scene]
+    found = only_business(_project(TOLD), 8, scenes)
+    assert bool(found) == said and ("第 2 场是柳三娘在这本书里的最后一面" in found) == said
+    assert only_business(_project(TOLD), 7, scenes) == only_business(_project(), 8, scenes) == only_business(_project(TOLD), 8, []) == ""
+
+
+def test_whoever_reads_the_plan_is_told():
+    project, plan = _project(TOLD), {"goal": "陆七上船", "scenes": ASKED}
+    assert FAREWELL in [item["kind"] for item in review_plan(project, 8, plan, 3000)] and f"说“{FAREWELL}”的" in REVIEW_SYSTEM
+    warm = {**plan, "scenes": [ASKED[0], ASKED[1] | {"cost": "柳三娘把那截缰绳塞进他手里"}]}
+    assert FAREWELL not in [item["kind"] for item in review_plan(project, 8, warm, 3000)]
