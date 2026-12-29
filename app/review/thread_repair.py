@@ -13,6 +13,12 @@ does not say to whom; the clerk of the morning was named as the one who has the
 list of the dead, and every plan after that was told so.  So a paragraph comes
 with its neighbours, and a sentence that names somebody who is neither near the
 quotation nor a party to the thread gives way to the quotation itself.
+
+Only what came after the last chapter that moved the thread was shown.  How many
+died was answered aloud in the twenty-eighth chapter, 实死一百一十八人，我认; the
+chapter wrote "moved on" beside it, two more did, and at the end of the book the
+question was called a debt over five paragraphs of the thirtieth.  So what every
+chapter put down about the thread itself goes along, with its sentence.
 """
 from __future__ import annotations
 
@@ -32,6 +38,8 @@ _MIN_QUOTE = 8
 _EXCERPT = 220
 # So much of the paragraph before and after it comes along, and so many paragraphs around a quotation are its scene.
 _BESIDE, _AROUND = 80, 10
+# Of the chapters that moved a thread so many are laid out, each with what it wrote and its sentence; the oldest go first.
+_MOVES, _MOVED, _SAID, _LOOKED_UP = 14, 110, 80, 3
 
 THREAD_REPAIR_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -66,8 +74,9 @@ THREAD_REPAIR_PROMPT = """你是长篇小说的连续性编辑，负责核对“
 - drop：这是规划阶段的次要设想，正文从未真正向读者承诺过，读者不会期待回收。reason 写理由。
 - open：读者会期待回收，但正文既没推进也没兑现，属于真实的线索债务。suggestion 写一句应在后文如何回收。
 规则：
-1. quote 必须逐字来自给出的摘录，不得改写、拼接或编造；找不到原文就不要判 resolved/advanced。
+1. quote 必须逐字来自给出的摘录或“各章写到它”里的原文，不得改写、拼接或编造；找不到原文就不要判 resolved/advanced。
 2. 不确定时选 open，不要为了消除债务而勉强判定。
+   账本写着“推进中”，不等于没有回答：先看“各章写到它”，前面哪一章已经把标题问的事说出来了，就判 resolved，写那一章的章号，引那一章的原文；后面几章再提到它，不改变这一点。
 3. 如线索缺少“预期回收”，在 expected_payoff 中补一句它最终要回答或兑现什么。
 只输出 JSON：{"threads":[{"id":"...","verdict":"...","chapter":0,"quote":"","payoff":"","latest":"","expected_payoff":"","reason":"","suggestion":""}]}"""
 
@@ -133,6 +142,32 @@ def _thread_terms(thread: dict[str, Any]) -> tuple[set[str], set[str]]:
     return _bigrams(core), _bigrams(people)
 
 
+def _moves(project: dict[str, Any], thread: dict[str, Any], rows: list[dict[str, Any]], start: int) -> list[dict[str, Any]]:
+    """What each chapter up to ``start`` put down about the thread, or about one that was found to be the same, with its sentence.
+
+    An older book has kept only which chapters they were: of those the passage that speaks most of it is looked up.
+    """
+    own = {str(thread.get("id", ""))} | {
+        str(other.get("id", "")) for other in project.get("memory", {}).get("plot_threads", [])
+        if isinstance(other, dict) and other.get("merged_into") == thread.get("id")
+    }
+    moves, bare = [], []
+    for row, chapter in zip(rows, project.get("chapters", []), strict=False):
+        settlement = chapter.get("settlement") if isinstance(chapter.get("settlement"), dict) else {}
+        updates = [item for item in settlement.get("thread_updates") or [] if isinstance(item, dict) and str(item.get("id", "")) in own]
+        page = _norm(row["content"]) if updates else ""
+        for update in updates:
+            latest, said = str(update.get("latest", "")).strip(), str(update.get("evidence", "")).strip()
+            quoted = said[:_SAID] if len(_norm(said[:_SAID])) >= _MIN_QUOTE and _norm(said[:_SAID]) in page else ""
+            if row["number"] <= start and (latest or quoted):
+                moves.append({"chapter": row["number"], "text": latest[:_MOVED], "quote": quoted})
+        if not updates and row["number"] < start and own & {str(item) for item in settlement.get("thread_ids") or []}:
+            bare.append(row)
+    for row in bare[-_LOOKED_UP:]:
+        moves.extend({"chapter": item["chapter"], "text": "", "quote": item["text"]} for item in _evidence(thread, [row], 1, 1))
+    return sorted(moves, key=lambda item: item["chapter"])[-_MOVES:]
+
+
 def _evidence(thread: dict[str, Any], rows: list[dict[str, Any]], start: int, limit: int = 5) -> list[dict[str, Any]]:
     core, people = _thread_terms(thread)
     if not core:
@@ -164,7 +199,7 @@ def _start_chapter(project: dict[str, Any], thread: dict[str, Any], written: int
     return max(1, last)
 
 
-def _thread_brief(thread: dict[str, Any], evidence: list[dict[str, Any]], start: int) -> str:
+def _thread_brief(thread: dict[str, Any], evidence: list[dict[str, Any]], start: int, moves: list[dict[str, Any]] | None = None) -> str:
     lines = [
         f"【线索 {thread.get('id', '')}】{thread.get('title', '')}",
         f"状态：{thread.get('status', 'open')}；类型：{thread.get('type', '')}；回收窗口：{thread.get('target_window', '')}；最近推进：第 {start} 章",
@@ -175,6 +210,11 @@ def _thread_brief(thread: dict[str, Any], evidence: list[dict[str, Any]], start:
     ]
     if thread.get("payoff"):
         lines.append(f"已记录回收：{thread.get('payoff')}")
+    if moves:
+        lines.append("各章写到它：")
+        lines.extend(
+            f"  第{item['chapter']}章：{item['text']}{'原文：' if item['quote'] else ''}{item['quote']}".replace("\n", "\n    ") for item in moves
+        )
     if evidence:
         lines.append("相关正文摘录：")
         lines.extend(f"  第{item['chapter']}章：{item['text']}".replace("\n", "\n    ") for item in evidence)
@@ -375,8 +415,8 @@ async def repair_plot_threads(
         batch = targets[offset : offset + batch_size]
         starts = {str(t.get("id", "")): _start_chapter(working, t, written) for t in batch}
         briefs = [
-            _thread_brief(t, _evidence(t, rows, starts[str(t.get("id", ""))]), starts[str(t.get("id", ""))])
-            for t in batch
+            _thread_brief(t, _evidence(t, rows, start), start, _moves(working, t, rows, start))
+            for t in batch for start in (starts[str(t.get("id", ""))],)
         ]
         messages = [
             {"role": "system", "content": THREAD_REPAIR_PROMPT},

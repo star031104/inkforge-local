@@ -219,3 +219,36 @@ def test_somebody_who_is_not_in_the_scene_is_not_written_into_the_ledger():
     assert _register("孟川把名单交给四娘", ["韩敬斋"])[0] == "孟川把名单交给四娘"
     # A party to the thread may be named wherever he is.
     assert _register("名单在钟四娘手里，韩敬斋还没有认账", ["韩敬斋"])[0] == "名单在钟四娘手里，韩敬斋还没有认账"
+
+
+def _answered(updates, *, target=20, content="韩青放下笔，抬头说：“那一年死的一共四十七个人，我认。”"):
+    """The question was answered in chapter 8, the ledger says "moved on", and two more chapters touched it."""
+    project = _project(target)
+    thread = project["memory"]["plot_threads"][0]
+    thread.update(id="t-dead", title="那一年到底死了多少人", expected_payoff="查明死了多少人", status="progressing", stakeholders=[], last_advanced_chapter=19)
+    project["memory"]["plot_threads"].append({"id": "t-same", "title": "死了几个人", "status": "closed", "payoff": "重复，已并入", "merged_into": "t-dead"})
+    project["chapters"][7]["content"] += f"\n\n{content}"
+    for number, settlement in updates.items():
+        project["chapters"][number - 1]["settlement"] = settlement
+    calls = []
+    answers = [{"id": "t-dead", "verdict": "resolved", "chapter": 8, "quote": "那一年死的一共四十七个人，我认。", "payoff": "第8章韩青当众认下四十七人"}]
+    repaired, report = asyncio.run(repair_plot_threads(project, [{"category": "线索回收缺口", "source_id": "t-dead"}], _fake(answers, calls)))
+    return repaired["memory"]["plot_threads"][0], report, calls[0]["messages"][1]["content"]
+
+
+SAID_ALOUD = {"thread_updates": [{"id": "t-dead", "status": "progressing", "latest": "韩青当众认下四十七人", "evidence": "那一年死的一共四十七个人，我认。"}]}
+
+
+def test_a_question_that_was_answered_ten_chapters_ago_is_not_a_debt():
+    later = {"thread_updates": [{"id": "t-same", "status": "progressing", "latest": "赵衍又提起那些人", "evidence": "这一句正文里没有"}]}
+    thread, report, shown = _answered({8: SAID_ALOUD, 19: later})
+    assert "各章写到它：\n  第8章：韩青当众认下四十七人原文：那一年死的一共四十七个人，我认。" in shown
+    assert "第19章：赵衍又提起那些人\n" in shown and "这一句正文里没有" not in shown, "what is no longer on the page is not quoted"
+    assert thread["status"] == "closed" and thread["payoff_chapter"] == 8 and not report["open"]
+
+
+def test_an_older_book_has_only_kept_which_chapters_they_were():
+    _thread, _report, shown = _answered({8: {"thread_ids": ["t-dead"]}, 12: {"thread_ids": ["t-letter"]}})
+    assert "第8章：原文：" in shown and "那一年死的一共四十七个人" in shown and "第12章：" not in shown.split("相关正文摘录")[0].split("待核对线索")[1]
+    _thread, _report, shown = _answered({})
+    assert "各章写到它" not in shown, "a book that kept nothing is asked about as before"
