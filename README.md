@@ -40,7 +40,7 @@
 | 数据存储 | 本地 SQLite，作品与模型凭据分库保存 |
 | 模型接口 | 一个自定义 OpenAI 兼容 Base URL（本地或云端均可） |
 | 模型选择 | 测试连通后从列表选择写作模型，可另选规划审校模型 |
-| 自动化测试 | 2776 项；Windows / Linux × Python 3.10 / 3.12；从不读写 `data/` |
+| 自动化测试 | 2802 项；Windows / Linux × Python 3.10 / 3.12；从不读写 `data/` |
 | API 兼容版本 | `57` |
 
 ## 下载安装
@@ -387,7 +387,8 @@ inkforge-local/
 │  ├─ js/bootstrap.js        事件绑定与启动
 │  ├─ css/base/              设计令牌、基础布局、统一视觉层
 │  └─ css/features/          各功能样式
-├─ docs/                      架构说明、重构评估、开发验证与评测手册
+├─ docs/                      架构说明、开发验证与评测手册
+├─ packaging/                 Windows 安装包配置
 ├─ scripts/                   启动器、发布构建、离线评测与工程检查
 ├─ tests/                     工作流、可靠性、传输与架构测试
 ├─ data/                      本地数据库与自动备份（不入库）
@@ -437,6 +438,12 @@ inkforge-local/
 仓库包含运行源码、静态资源、依赖、启动脚本、自动化测试和可复现的评测/基准脚本。测试报告、截图、临时数据库和本机基准结果不纳入版本控制。
 
 ### 未发布（main 分支）
+
+桌面端、新界面与导出：
+
+- 桌面端：双击 `run.bat` 或桌面快捷方式就打开砚火自己的窗口，不再留着命令框；托盘里的“砚”图标在，就说明正在运行，关掉窗口后自动创作继续。网页端照常可用。
+- “墨火”界面：首页打开就是正在写的书；AI 写的字先以火色接在正文后面，点“留下”才变成正文；规划、资料、审校各占一整页，浅色和深色两种主题都重新配色。
+- 作品导出：整本、当前章、选定章节或设定资料可导出成 Word / PDF / Markdown / TXT / EPUB，桌面端会弹出“另存为”。
 
 长篇不忘事：
 
@@ -504,7 +511,7 @@ inkforge-local/
 - 删除读者模拟：去掉审校页的“读者模拟”、相关后台任务与接口。
 - 旧作品照常打开：旧版本保存的读者报告、发布状态等记录原样保留在数据库中，不会被删除或改写。
 - 自动导演的“发布门禁 / 可发布”改称“定稿门禁 / 可定稿”。
-- 代码结构重整（不改变功能）：后端按 `core / llm / storage / story / planning / writing / review / evaluation / director / io / api` 分包，`prompts.py`、`planning.py`、`db.py`、`main.py` 按职责拆开；前端脚本按功能分目录，样式拆为 `css/base` 与 `css/features`；新增架构测试约束依赖方向。详见 [重构评估](docs/refactor-assessment.md) 与 [系统架构](docs/architecture.md)。
+- 代码结构重整（不改变功能）：后端按 `core / llm / storage / story / planning / writing / review / evaluation / director / io / api` 分包，`prompts.py`、`planning.py`、`db.py`、`main.py` 按职责拆开；前端脚本按功能分目录，样式拆为 `css/base` 与 `css/features`；新增架构测试约束依赖方向。详见 [系统架构](docs/architecture.md)。
 
 ### v0.36.0 更新
 
@@ -557,7 +564,7 @@ python scripts/check_static.py
 python scripts/check_project.py
 ```
 
-当前共 2776 项 Python 测试。测试使用临时数据库，`tests/conftest.py` 在导入应用前把数据库、凭据、备份路径全部指向临时目录，并在任何路径落入仓库 `data/` 时直接失败，因此从不读取或写入作者作品。离线评测同时覆盖正文机械问题与版本化提示词的结构、事实边界、未来信息隔离和局部改写尺度；结果写入 `output/evaluation.json`。基准使用 10 万、50 万和 100 万字合成作品，结果写入 `output/benchmark.json`，只能反映运行机器上的保存开销，不能代表真实模型效果。
+当前共 2802 项 Python 测试。测试使用临时数据库，`tests/conftest.py` 在导入应用前把数据库、凭据、备份路径全部指向临时目录，并在任何路径落入仓库 `data/` 时直接失败，因此从不读取或写入作者作品。离线评测同时覆盖正文机械问题与版本化提示词的结构、事实边界、未来信息隔离和局部改写尺度；结果写入 `output/evaluation.json`。基准使用 10 万、50 万和 100 万字合成作品，结果写入 `output/benchmark.json`，只能反映运行机器上的保存开销，不能代表真实模型效果。
 
 开发服务可通过 `INKFORGE_DB_PATH` 指向独立数据库，并可用 `INKFORGE_SECRET_PATH`、`INKFORGE_BACKUP_PATH` 指定隔离凭据库和备份目录；不设置时继续使用原有作品库。调用统计使用同目录的独立 `*-telemetry.db`，最多保留 5000 条记录。CI 配置覆盖 Windows / Linux、Python 3.10 / 3.12，并强制执行 Ruff；远端执行结果以 CI 实际运行记录为准。
 

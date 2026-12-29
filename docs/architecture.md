@@ -231,37 +231,6 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 82. 人说过的来历（`app/story/epistemics.py`、`app/story/memory_extraction.py`）：人物亲口说起自己或别人的来历、年份、职务、经没经手过一件事，真话谎话都按“谁对谁说：……”记下，写在说话人的卡片上，听的人和说的人都算知情，别人不知情；以后再说起时，计划、正文和审校看到的是同一句。
 83. 复判不许替正文编理由（`app/review/second_look.py`）：“也许只是那一会儿”“可能另有一回”这类要靠没写出来的情形才说得通的理由，不能推翻审校的发现；说谎、猜测、详略不同，要在正文或资料里看得出来。
 84. 主角要有得手的时候（`app/planning/beat_review.py`）：节拍表多一栏 `gain`，写主角这一章靠自己当场办成的一件看得见的事；接连四章没有，就退回去补一件。事件里没写到的不算数，改稿时事件换了，这一栏也跟着作废。
-
-新增行为与 DeepWrite 的对照、验证范围和后续优先级见 [长篇稳定性与创作质量优化报告](deepwrite-optimization.md)。
-
-## 发布形态
-
-- `dist/InkForge` 是带齐运行环境的便携版，适合完全离线分发。
-- `dist/InkForge-Deploy` 是体积更小的自动部署版，首次启动按需安装 Python 和锁定依赖。
-- 两种形态都把作品、凭据、日志和备份放入用户数据目录，不写入只读安装目录。
-- 自动部署启动器对官方 Python 安装包校验固定 SHA-256，依赖环境由应用版本和 `requirements.txt` 指纹隔离。
-
-## 如何新增 / 删除一个功能
-
-新增：
-
-1. **后端包**：确定归属包（规划 → `app/planning`，写作 → `app/writing`，审校 → `app/review`，故事事实 → `app/story`，导入导出 → `app/io` …）。纯规则写成无 I/O 的函数；需要调用模型时接收 `completion` 回调或使用 `app.llm`，不要导入 `app.api`。项目 JSON 新字段在 `app/storage/schema/project.py::ensure_project_defaults` 里只做加法默认值。
-2. **路由**：在 `app/api/routers/<功能>.py` 写 `create_<功能>_router(...)`，依赖通过参数传入（`lambda: container.store` 等）；请求模型放在路由文件或 `app/api/schemas.py`。
-3. **注册**：在 `app/main.py::register_routers` 中 `include_router`；需要跨路由共享的回调放进 `app/api/container.py`。
-4. **前端脚本**：新建 `static/js/features/<区域>/<功能>.js`，末尾用 `Inkforge.register("<功能>", {...})` 注册公开函数；按钮的事件绑定写在 `static/js/bootstrap.js`。
-5. **样式**：新建 `static/css/features/<功能>.css`，颜色只用 `base/tokens.css` 的令牌。
-6. **index.html**：按顺序加入 `<script>` / `<link>`，地址带 `?v=<APP_VERSION>`；新增按钮或面板入口。
-7. **测试**：在 `tests/` 增加单元测试与 API 测试；运行 `python -m pytest -q`、`ruff check .`、`python scripts/check_static.py`、`python scripts/check_project.py`。`tests/test_architecture.py` 会检查依赖方向和静态资源引用。
-8. 修改 HTTP 契约时同时提升 `app/core/config.py::API_SCHEMA_VERSION` 与 `static/js/core/state.js::REQUIRED_API_SCHEMA`。
-
-删除：
-
-1. 删除后端模块、路由文件及其在 `app/main.py` / `app/api/container.py` 中的注册和回调；`grep` 功能名确认没有其他导入。
-2. 删除前端脚本、样式、`index.html` 中的引用、按钮与 `bootstrap.js` 中的绑定；`tests/test_architecture.py` 会发现未被引用的静态文件。
-3. **不要删除作品数据**：项目 JSON 与 `project_extensions` 中该功能写过的键保持原样，确保旧作品照常打开；如需清理，另写幂等迁移。
-4. 删除只覆盖该功能的测试，保留共用测试；更新 README 功能列表、发布说明和本文档。
-
-长篇评测指标、基准集与运行器见 [长篇评测体系](evaluation.md)；实现位于 `app/evaluation/longform.py`。v0.37 的结构调整背景见 [重构评估](refactor-assessment.md)。
 85. 期限到了要有下文（`app/story/deadlines.py`）：规划里定下的每个期限（“三日之内”“改到八月十五”“八月十五前给准数”）都算出是哪一天；到了那天的那一章和它的下一章都没写结果，就列成疑点，交给通读的人补一句。同一个人改了期，以新日子为准；上一卷定的、这一卷到期的也算。
 86. 场记通读（`app/planning/traces.py`）：通读时另有一遍专门跟线：一样东西在谁手里、放在哪里，一个约定哪天到期，一条消息谁先知道，一个小人物叫什么，都从第一章跟到最后一章，断了就在合适的章里补上那一步（先改完打架的，再跟线，免得同一处补两遍；刚换过写法的行留到下一遍再看）。节拍里补进去的话，会一起带进这一章的路线。同一个小人物有两个名字的，由程序统一成一个；有人物卡的、两个名字同场出现的不动。
 87. 路线不丢节拍里的话（`app/planning/carried.py`）：节拍表写给这一章的事，排成路线时整句不见了，或者点了名的人不见了，由程序补进这一章的“必须保持”。疑点的规则都在 `app/planning/doubts.py`，另加两条：同一样东西在五章以上的转折、章末里反复拿出来用；两章的章名里有同样的四个字以上。
@@ -667,3 +636,32 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 487. 排错了早晚，程序先指给核对的人看（`another_hour.py::elsewhen`）：同一份计划，八回里有四回他根本没看出来。现在哪一场当场写着的东西，设定里只在别的时候才有，就连同那一条设定列进“钟点”那一栏，让他判断是当场真有，还是只是说起它。翻了手头 41 份计划，只多指了一处，那一处写的是“往后该挂灯时”。
 488. 早有一章答过的，不算欠着（`thread_repair.py::_moves`）：全书写完，核对线索的那一步说“定波四年决口到底死了多少人”没有回答，其实第 28 章韩敬斋当众说了“实死一百一十八人。我认。”。那一章在账本上写的是“推进中”，后面两章又提到它，核对的人手里就只有第 30 章的五段摘录。现在每一章写到这条线索时自己记下的那一句，连同正文里的原句，都按章列给他看；并进来的重复线索也算；旧书没有记那么细，就从记了名的那几章里各找一段最相关的。
 489. 回头改前面的章，先看后面怎么说（`app/review/said_later.py`、`repair_list.py`）：整卷回顾看出“八月十三当众验牌”没有下文，给第 25 章列了一条，顺口举了三个例子，“如韩敬斋未到、塘务厅不肯开柜、会勘文书未下”。精修把三个例子原样写成一句话，得了 100 分；可是第 28 章塘丁念过那天的窄条，韩敬斋是来了的，要收牌，被人挡了回去。改稿的人手里只有这一章，审稿的也只对前面的章。现在动手以前，程序按清单上那一条的字眼到后面已经写好的章里找，说到同一件事的几句（越少见的字眼越算数，日子也算字眼）连同章号一起给改稿的人看，写明要和它们说的是一回事；改完把新写的几句和那几句两两摆在一起，问照字面能不能同时是真的，打架的退回去重写，两回都对不上就不改，缘故记在清单上。
+
+## 发布形态
+
+- `dist/InkForge` 是带齐运行环境的便携版，适合完全离线分发。
+- `dist/InkForge-Deploy` 是体积更小的自动部署版，首次启动按需安装 Python 和锁定依赖。
+- 两种形态都把作品、凭据、日志和备份放入用户数据目录，不写入只读安装目录。
+- 自动部署启动器对官方 Python 安装包校验固定 SHA-256，依赖环境由应用版本和 `requirements.txt` 指纹隔离。
+
+## 如何新增 / 删除一个功能
+
+新增：
+
+1. **后端包**：确定归属包（规划 → `app/planning`，写作 → `app/writing`，审校 → `app/review`，故事事实 → `app/story`，导入导出 → `app/io` …）。纯规则写成无 I/O 的函数；需要调用模型时接收 `completion` 回调或使用 `app.llm`，不要导入 `app.api`。项目 JSON 新字段在 `app/storage/schema/project.py::ensure_project_defaults` 里只做加法默认值。
+2. **路由**：在 `app/api/routers/<功能>.py` 写 `create_<功能>_router(...)`，依赖通过参数传入（`lambda: container.store` 等）；请求模型放在路由文件或 `app/api/schemas.py`。
+3. **注册**：在 `app/main.py::register_routers` 中 `include_router`；需要跨路由共享的回调放进 `app/api/container.py`。
+4. **前端脚本**：新建 `static/js/features/<区域>/<功能>.js`，末尾用 `Inkforge.register("<功能>", {...})` 注册公开函数；按钮的事件绑定写在 `static/js/bootstrap.js`。
+5. **样式**：新建 `static/css/features/<功能>.css`，颜色只用 `base/tokens.css` 的令牌。
+6. **index.html**：按顺序加入 `<script>` / `<link>`，地址带 `?v=<APP_VERSION>`；新增按钮或面板入口。
+7. **测试**：在 `tests/` 增加单元测试与 API 测试；运行 `python -m pytest -q`、`ruff check .`、`python scripts/check_static.py`、`python scripts/check_project.py`。`tests/test_architecture.py` 会检查依赖方向和静态资源引用。
+8. 修改 HTTP 契约时同时提升 `app/core/config.py::API_SCHEMA_VERSION` 与 `static/js/core/state.js::REQUIRED_API_SCHEMA`。
+
+删除：
+
+1. 删除后端模块、路由文件及其在 `app/main.py` / `app/api/container.py` 中的注册和回调；`grep` 功能名确认没有其他导入。
+2. 删除前端脚本、样式、`index.html` 中的引用、按钮与 `bootstrap.js` 中的绑定；`tests/test_architecture.py` 会发现未被引用的静态文件。
+3. **不要删除作品数据**：项目 JSON 与 `project_extensions` 中该功能写过的键保持原样，确保旧作品照常打开；如需清理，另写幂等迁移。
+4. 删除只覆盖该功能的测试，保留共用测试；更新 README 功能列表、发布说明和本文档。
+
+长篇评测指标、基准集与运行器见 [长篇评测体系](evaluation.md)；实现位于 `app/evaluation/longform.py`。
