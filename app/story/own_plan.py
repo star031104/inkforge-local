@@ -81,7 +81,7 @@ def wish_lines(chapter: dict[str, Any]) -> list[str]:
     return [line[:WISH_LINE] for line in lines if len(line) >= FEWEST_CHARS and not (len(line) <= HEADING and line[-1] in "：:")][:WISH_LINES]
 
 
-def _pairs(text: str) -> set[str]:
+def naming_pairs(text: str) -> set[str]:
     return {
         run[at:at + 2] for run in re.findall(r"[\u3400-\u9fff]+", str(text or "")) for at in range(len(run) - 1)
         if not _PLAIN & set(run[at:at + 2])
@@ -94,4 +94,4 @@ def names_in_wish(wish: str, before: str, after: str) -> set[str]:
     He wanted the white lamp hung up again at the end of the book.  The check
     of the plan found a lamp that was broken, and took his out of every line.
     """
-    return (_pairs(before) - _pairs(after)) & _pairs(wish) if wish else set()
+    return (naming_pairs(before) - naming_pairs(after)) & naming_pairs(wish) if wish else set()

@@ -32,7 +32,8 @@ _LIGHT = {
 _PARTS = tuple((re.compile(words), start * 60, end * 60) for words, start, end in (
     (r"凌晨|拂晓|黎明|天[没不]亮|天亮[之以]?前|后半夜|[四五]更", 0, 7),
     (r"清早|清晨|早晨|早上|[大一]早|天[刚蒙一]*亮(?![之以]?前)", 4, 10),
-    (r"上午|午前", 7, 13),
+    (r"白天|白日|日间", 5, 19),
+    (r"上午|午前|近午", 7, 13),
     (r"正午|中午|晌午|当午", 10, 14),
     (r"午后|下午|过午|后半晌", 12, 18),
     (r"傍晚|黄昏|日落|日头落|掌灯|上灯|擦黑|天黑[之以]?前", 16, 20),
@@ -66,7 +67,7 @@ def hour_note(project: dict[str, Any], index: int, scene: dict[str, str]) -> str
     ) if said else ""
 
 
-def _stretch(when: str) -> tuple[int, int] | None:
+def stretch_of(when: str) -> tuple[int, int] | None:
     """From when to when a scene can last, in minutes from midnight, or ``None`` when it does not say."""
     parts = [(start, end) for words, start, end in _PARTS if words.search(when)]
     parts += [(time.start - _ROUGHLY, time.end + _ROUGHLY) for time, _start, _end in clock_times(when)]
@@ -77,7 +78,7 @@ def missed_hours(project: dict[str, Any], index: int, plan: dict[str, Any]) -> l
     """Scenes laid out around a thing that does not come at that time of this day."""
     table, notes = render_scales(project), []
     for number, scene in enumerate(plan.get("scenes") or [], start=1):
-        stretch = _stretch(str(scene.get("when", "") or "")) if isinstance(scene, dict) else None
+        stretch = stretch_of(str(scene.get("when", "") or "")) if isinstance(scene, dict) else None
         if stretch is None:
             continue
         words = _chinese_bigrams(staged_text(scene))

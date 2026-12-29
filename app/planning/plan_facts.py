@@ -22,13 +22,15 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK
+from app.planning.another_hour import against_the_hour, at_another_hour
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.hours import missed_hours
 from app.planning.opening import author_block
 from app.planning.scenes import scene_beat
 from app.planning.rolling_replan import route_is_locked
 from app.planning.same_matter import Kept, laid_out, left_out
-from app.story.authority_text import OWN_SECRETS, render_settled
+from app.planning.validation import _chinese_bigrams
+from app.story.authority_text import OWN_SECRETS, render_lore, render_settled
 from app.story.cast import in_full, named_in
 from app.story.clock import clock_slips
 from app.story.continuity_state import out_of_date
@@ -62,6 +64,9 @@ TAKEN_OUT = 3
 # So many characters in a row are what the route has asked for: 午时初刻私记.
 ROUTE_RUN, _HAN = 6, re.compile(r"[\u3400-\u9fff]+")
 MAX_FIGURES = 4
+# Of so many pairs of characters the title shares with a line, this share has to be left in it.
+TITLE_PAIRS, TITLE_LEFT = 3, 0.5
+LORE_CHARS = 2400
 _TEXT = {"type": "string"}
 PLAN_FACTS_SCHEMA = object_schema({
     **CONFLICT_SCHEMA["properties"],
@@ -324,6 +329,16 @@ def _word_for_word(project: dict[str, Any], index: int, conflicts: list[dict[str
     ]
 
 
+def _title_gone(title: str, item: dict[str, str]) -> bool:
+    """Whether a correction takes out what the chapter is named for.
+
+    白灯还亮在第四十一级 was to end with the lamp there, and the check hung it "on the bar at the top": the same place, and
+    nothing left of the title.  All five such corrections in a hundred and seventy were mistaken.
+    """
+    named = _chinese_bigrams(title) & _chinese_bigrams(item["before"])
+    return len(named) >= TITLE_PAIRS and len(named & _chinese_bigrams(item["after"])) < TITLE_LEFT * len(named)
+
+
 def _groundless(result: Any, rows: list[tuple[str, str, str]]) -> list[dict[str, str]]:
     """Lines in which somebody is certain of what nothing shows him; what proves them stands in the plan itself.
 
@@ -417,7 +432,7 @@ def _followed(project: dict[str, Any], index: int, plan: dict[str, Any], names: 
 
 async def check_plan_facts(
     project: dict[str, Any], index: int, plan: dict[str, Any], completion: Completion,
-    later: list[str] | None = None, early: list[str] | None = None, wish: str = "",
+    later: list[str] | None = None, early: list[str] | None = None, wish: str = "", moved: bool = False,
 ) -> dict[str, Any]:
     """The plan with contradicting lines corrected; ``plan["review"]`` says what changed.
 
@@ -425,7 +440,8 @@ async def check_plan_facts(
     the chapters after this one, and ``early`` the scenes that seem to spend
     some of it here.  Lines of a route the author locked, and what he has asked
     for by name in his ``wish`` for the chapter, are reported and left
-    alone.  ``plan["figures"]`` holds the numbers settled for this chapter
+    alone.  A plan whose scenes were ``moved`` to another hour is read once
+    more.  ``plan["figures"]`` holds the numbers settled for this chapter
     before it is written, without how they were found: the inspector set his
     day by a difference only the lead had measured, because the sum stood
     behind it, and no critic objected to what the contract said.
@@ -441,10 +457,8 @@ async def check_plan_facts(
     if not rows or (index == 0 and not later and not slips and not hours):
         return {**plan, "review": {**review, "facts": counted}} if counted else plan
     settings = project.get("settings", {})
-    settled = "\n".join(part for part in (
-        author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700, number=index + 1),
-        render_settled(project, listed, index),
-    ) if part)
+    author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700, number=index + 1)
+    settled = "\n".join(part for part in (author, render_settled(project, listed, index)) if part)
     if slips:
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if hours:
@@ -481,11 +495,20 @@ async def check_plan_facts(
     conflicts = [item for item in conflicts if item not in own]
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
+    title = str(project["chapters"][index].get("title", "") or "")
+    late, elsewhen = [] if moved else against_the_hour(plan, conflicts, f"{author}\n{render_lore(project, listed, index, LORE_CHARS)}"), {}
+    # What only the planner put there may give way; what the chapter is there for has its hour moved.
+    if any(route_field(item["code"]) or _title_gone(title, item) or names_in_wish(wish, item["before"], item["after"]) for item in late):
+        elsewhen = await at_another_hour(project, index, plan, rows, late, completion, wish)
+    if elsewhen:
+        conflicts = [item for item in conflicts if item["fact"] not in {other["fact"] for other in late}]
     kept = [item for item in conflicts if route_stands(project, index, item["code"])]
     # What was changed for the same reason in the other lines goes with it.
     named = {item["fact"] for item in conflicts if names_in_wish(wish, item["before"], item["after"])}
     wished = [item for item in conflicts if item not in kept and item["fact"] in named]
-    applied = [item for item in conflicts if item not in kept and item not in wished]
+    named = {item["fact"] for item in conflicts if item not in kept and _title_gone(title, item)}
+    titled = [item for item in conflicts if item not in kept and item not in wished and item["fact"] in named]
+    applied = [item for item in conflicts if item not in kept and item not in wished and item not in titled]
     figures = settled_figures(result, f"{settled}\n{listed}")
     plan = rewritten(plan, {item["code"]: item["after"] for item in applied})
     if names := _renamed(plan, applied):
@@ -493,15 +516,24 @@ async def check_plan_facts(
         plan, applied = rewritten(plan, {item["code"]: item["after"] for item in followed}), [*applied, *followed]
         things = [reduce(lambda line, old: line.replace(old, names[old][0]), names, str(line)) for line in plan.get("things") or []]
         plan = {**plan, "things": things} if things else plan
-    return {
-        **plan, "figures": [line for line, _how in figures],
+    now = {code: (label, text) for code, label, text in plan_rows(plan)}
+    applied += [
+        {"code": code, "label": now[code][0], "before": now[code][1], "after": line, "fact": late[0]["fact"], "quote": now[code][1]}
+        for code, line in elsewhen.items()
+    ]
+    before = review if moved else {}
+    checked = {
+        **rewritten(plan, elsewhen), "figures": [line for line, _how in figures],
         "review": {
-            **review, "facts": [*counted, *applied], "facts_locked": kept, "facts_needed": sorted(needed),
-            "facts_own": [item["label"] for item in own], "facts_wished": wished,
-            "facts_old": [item["label"] for item in old], "facts_spoken": [item["label"] for item in spoken],
+            **review, "facts": [*counted, *applied], "facts_needed": sorted({*(before.get("facts_needed") or []), *needed}),
+            **{key: [*(before.get(key) or []), *(item for item in found if item not in (before.get(key) or []))] for key, found in (
+                ("facts_locked", kept), ("facts_wished", wished), ("facts_title", titled), ("facts_own", [item["label"] for item in own]),
+                ("facts_old", [item["label"] for item in old]), ("facts_spoken", [item["label"] for item in spoken]),
+            )},
             "figures": [f"{line}（{how}）" for line, how in figures],
         },
     }
+    return await check_plan_facts(project, index, checked, completion, later, early, wish, moved=True) if elsewhen else checked
 
 
 def route_changes(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -531,6 +563,10 @@ def plan_facts_events(review: dict[str, Any], number: int) -> list[tuple[str, st
     if wished := review.get("facts_wished"):
         events.append((
             f"第 {number} 章写前核对：你点名要写的有 {len(wished)} 处和前文对不上，照你的意思没有改动，请留意（{shown(wished)}）", "warning"
+        ))
+    if titled := review.get("facts_title"):
+        events.append((
+            f"第 {number} 章写前核对：有 {len(titled)} 处改法会把本章标题里写的东西改没，已保留原计划，请留意（{shown(titled)}）", "warning"
         ))
     if review.get("facts_old"):
         events.append((

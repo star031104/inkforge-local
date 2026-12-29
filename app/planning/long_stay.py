@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.planning.hours import _stretch
+from app.planning.hours import stretch_of
 from app.planning.scenes import staged_text
 from app.planning.validation import _chinese_bigrams
 from app.story.calendar import leading_date, parse_story_dates
@@ -44,7 +44,7 @@ def _hours(scenes: list[dict[str, str]]) -> list[tuple[int, int] | None]:
     """From when to when each scene lasts; one that follows at once lasts where the one before it did."""
     hours: list[tuple[int, int] | None] = []
     for scene in scenes:
-        hours.append(_stretch(scene["when"]) or (hours[-1] if hours and NEXT[:2] in scene["when"] else None))
+        hours.append(stretch_of(scene["when"]) or (hours[-1] if hours and NEXT[:2] in scene["when"] else None))
     return hours
 
 
