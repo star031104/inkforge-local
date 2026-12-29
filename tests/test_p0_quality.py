@@ -28,7 +28,7 @@ from app.review.manuscript_quality import (
 )
 from app.llm.telemetry import workload_health
 from app.review.editorial_policy import refinement_convergence
-from app.story.memory_extraction import MEMORY_STAGES, extract_staged_memory
+from app.story.memory_extraction import EVERY_CHAPTER, extract_staged_memory
 from app.review.memory_settlement import _verified_evidence
 
 DRAFT = (
@@ -130,7 +130,7 @@ def test_staged_memory_merges_stage_fields_and_shares_prefix():
         return _full_memory(), []
 
     result = asyncio.run(extract_staged_memory({}, "SHARED", {"facts": "旧事实"}, completion=fake))
-    assert len(calls) == len(MEMORY_STAGES)
+    assert len(calls) == len(EVERY_CHAPTER)
     assert all(call[1]["content"] == "SHARED" for call in calls)
     assert result["summary"] == "周砚拒绝交出玉佩。"
     assert result["facts"][0]["text"] == "玉佩在周砚手中"

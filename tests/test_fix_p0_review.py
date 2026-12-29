@@ -19,7 +19,7 @@ from app.review.manuscript_quality import (
 import app.review.manuscript_quality as manuscript_quality
 from app.llm.telemetry import workload_health
 from app.review.editorial_policy import refinement_convergence
-from app.story.memory_extraction import MEMORY_STAGES, extract_staged_memory, memory_time_budget
+from app.story.memory_extraction import EVERY_CHAPTER, MEMORY_STAGES, extract_staged_memory, memory_time_budget
 from app.review.memory_settlement import _apply_director_memory
 
 
@@ -187,7 +187,7 @@ def test_staged_memory_returns_completed_stages_when_budget_runs_out():
     assert time.monotonic() - started < 3
     assert result["summary"] == "摘要"
     assert result["memory_mode"] == "staged_partial"
-    assert set(result["failed_stages"]) == {stage.name for stage in MEMORY_STAGES if not stage.required}
+    assert set(result["failed_stages"]) == {stage.name for stage in EVERY_CHAPTER if not stage.required}
 
 
 def test_failed_stage_is_reported_in_failed_stages():

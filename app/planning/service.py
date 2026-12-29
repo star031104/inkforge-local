@@ -62,6 +62,7 @@ from app.planning.beats import (
     told_before,
 )
 from app.planning.core_facts import settle_bible
+from app.planning.counted import told_once
 from app.planning.danger import danger_task
 from app.planning.answer_scene import with_answer_first
 from app.planning.arrival import settle_arrival
@@ -414,7 +415,7 @@ def build_planning_handlers(
                 )
                 plan = names_in_full(project, not_brought_out(plan, checked, kept))
                 plan["told_by"] = still_told(plan)
-            plan = picture_last(plan, cast_names(project))
+            plan = told_once(project, index, picture_last(plan, cast_names(project)))
             planned = json.dumps(plan_itself(plan), ensure_ascii=False)
             stage_text = render_people(project, scene_text, index + 1, 9000, secrets=True) + planned
             fixed = json.dumps(project.get("planning", {}).get("fixed_dates", []), ensure_ascii=False)

@@ -77,7 +77,7 @@ def test_build_stage_inputs_uses_chapter_text_and_prior_state():
     project = _project()
     shared, blocks = build_stage_inputs(project, 0, CONTENT)
     assert SENTENCE in shared and "第 1 章" in shared
-    assert set(blocks) == {"story_so_far", "characters", "facts", "plot_threads", "relationships", "objects", "matters", "minor_people"}
+    assert set(blocks) == {"story_so_far", "characters", "facts", "plot_threads", "relationships", "objects", "matters", "minor_people", "marks"}
 
 
 def test_repair_reruns_only_failed_stages_and_clears_flags():

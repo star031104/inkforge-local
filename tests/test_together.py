@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from app.story.memory_extraction import MEMORY_STAGES, extract_staged_memory
+from app.story.memory_extraction import EVERY_CHAPTER, MEMORY_STAGES, extract_staged_memory
 
 CLOUD = {"base_url": "https://api.example.com/v1"}
 HOME = {"base_url": "http://127.0.0.1:8080/v1"}
@@ -33,15 +33,15 @@ class Desk:
 def test_the_books_are_kept_at_once_after_the_first_stage() -> None:
     desk = Desk()
     result = asyncio.run(extract_staged_memory(CLOUD, "正文", {}, completion=desk))
-    assert desk.asked[0] == MEMORY_STAGES[0].label and desk.most == len(MEMORY_STAGES) - 1
-    assert [item["stage"] for item in result["extraction_stages"]] == [stage.name for stage in MEMORY_STAGES]
+    assert desk.asked[0] == MEMORY_STAGES[0].label and desk.most == len(EVERY_CHAPTER) - 1
+    assert [item["stage"] for item in result["extraction_stages"]] == [stage.name for stage in EVERY_CHAPTER]
     assert result["summary"] == "潮水退了。" and result["facts"] == [{"text": "灯是红的"}] and result["failed_stages"] == []
 
 
 def test_a_local_model_is_asked_one_thing_after_the_other() -> None:
     desk = Desk()
     asyncio.run(extract_staged_memory(HOME, "正文", {}, completion=desk))
-    assert desk.most == 1 and desk.asked == [stage.label for stage in MEMORY_STAGES]
+    assert desk.most == 1 and desk.asked == [stage.label for stage in EVERY_CHAPTER]
 
 
 def test_one_lost_stage_costs_the_others_nothing() -> None:

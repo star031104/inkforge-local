@@ -70,14 +70,14 @@ def _settle(*answers: dict, plan: dict | None = None, _first: str = "", **chapte
 ])
 def test_whose_business_goes_on_beside_the_quarrel(want, blocks, who):
     plan = _plan([STAGED[0] | {"want": want}, *STAGED[1:]], rounds=[SETTLED | {"blocks": blocks}])
-    found = underway(_told(), plan)
+    found = underway(_told(), 1, plan)
     assert found.get("who", "") == who and (who != "邬书手" or found["deed"] == ROLL)
-    assert underway(_told(), _plan(STAGED)) == {}, "without an exchange there is nothing beside it"
+    assert underway(_told(), 1, _plan(STAGED)) == {}, "without an exchange there is nothing beside it"
 
 
 def test_what_is_counted_off_comes_before_what_somebody_only_wants():
     def whose(*wants: str, moves: list) -> str:
-        return underway(_told(), _plan([STAGED[0] | {"want": "；".join(wants)}, *STAGED[1:]], rounds=[SETTLED | {"moves": moves}])).get("who", "")
+        return underway(_told(), 1, _plan([STAGED[0] | {"want": "；".join(wants)}, *STAGED[1:]], rounds=[SETTLED | {"moves": moves}])).get("who", "")
 
     reads = {"who": "邬书手", "does": "把册子按在石阶上，从头一户往下念", "with": "欠数册子"}
     his_too = [MOVES[0], reads, *MOVES[2:]]

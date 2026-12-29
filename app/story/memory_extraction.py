@@ -39,7 +39,7 @@ from app.story.core_facts import render_core_facts
 from app.story.continuity_state import render_continuity_state
 from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
-from app.llm.structured_output import shape_shown
+from app.llm.structured_output import CHECK, shape_shown
 from app.llm.together import all_answers
 from app.story.matters import chapter_day, render_matters, unchanged
 from app.story.memory import normalize_thread_status
@@ -66,6 +66,9 @@ class MemoryStage:
     required: bool = False
     # Read next to what the core stage settled, so nothing that moved is missed.
     settled: bool = False
+    # Asked only of a chapter that says one of these words often enough, and thought through before the answer.
+    when: str = ""
+    think: str = ""
 
 
 MEMORY_STAGES: tuple[MemoryStage, ...] = (
@@ -88,16 +91,14 @@ continuity_notes 多数章节是空数组。正文没交代的、留到后面再
     MemoryStage(
         name="facts",
         label="原子事实与描写账本",
-        fields=("facts", "marks", "description_updates"),
+        fields=("facts", "description_updates"),
         schema="""{{
   "facts":[{{"text":"以后必须保持一致的原子事实，不超过45字","tags":["人物或地点"],"importance":1,"confidence":"confirmed或suspected","visibility":"objective/private/rumor","evidence":"正文连续原句8-30字","supersedes_id":"若替代旧事实则填旧事实ID"}}],
-  "marks":[{{"what":"它叫什么","looks":"什么样、怎么做、怎么念，照正文写全，不超过40字","means":"什么意思、什么时候用；正文没说就留空","evidence":"正文连续原句8-30字"}}],
   "description_updates":[{{"character":"人物名","aspect":"外貌/动作/情绪/环境意象","phrase":"本章已用、后续不宜机械复述的显著描写，8-30字"}}]
 }}
-facts 最多{facts}项，marks 最多{marks}项，description_updates 最多{descriptions}项；importance 为 1-5。
-有人亲口说起自己或别人的来历、年份、职务、经没经手过哪件事、人在哪里，真话谎话都要记，各占一项，text 写成“谁对谁说：……”，照他的原意写，不改成客观事实；importance 写 4，visibility 写 private，tags 写上说的人、听的人和说到的人。以后有人问起，他得答得和这一次一样。
-marks 多数章节是空数组。只记书里自己定下、往后还要照着再用的：记号、暗语、口诀、招式、阵法、约好的动作。这一章头一回写明它什么样，或者写明样子改了，才记，一样一项；人人都会的动作、平常东西的样子、旧事实里已经有的，都不记。""",
-        caps={"facts": 8, "marks": 8, "descriptions": 4},
+facts 最多{facts}项，description_updates 最多{descriptions}项；importance 为 1-5。
+有人亲口说起自己或别人的来历、年份、职务、经没经手过哪件事、人在哪里，真话谎话都要记，各占一项，text 写成“谁对谁说：……”，照他的原意写，不改成客观事实；importance 写 4，visibility 写 private，tags 写上说的人、听的人和说到的人。以后有人问起，他得答得和这一次一样。""",
+        caps={"facts": 8, "descriptions": 4},
         state_keys=("facts",),
         max_tokens=1700,
     ),
@@ -191,7 +192,31 @@ minor_people 最多{people}项。只记“已有角色”名单以外、有名�
         state_keys=("minor_people",),
         max_tokens=900,
     ),
+    MemoryStage(
+        name="marks",
+        label="书里自己定的记号",
+        fields=("marks",),
+        schema="""{{
+  "marks":[{{"what":"它叫什么；没有名字就写第几个、哪一串里的，例如“开门的暗号”“头一式”","looks":"什么样：怎么做、怎么念、怎么画，照正文写全，不超过40字","means":"什么意思；正文没说就留空","evidence":"正文连续原句8-30字"}}]
+}}
+这一栏只记书里自己定下、往后还要照样再用的：记号、暗语、口诀、招式、阵法、约好的动作。后面的章节看不到正文，只看得到这一栏，照它再写一遍。
+1. 从头到尾过一遍正文：凡是写出了样子的，一个一条，不合并；连着做的一串也拆开，一下一条，what 写明是哪一串里的第几下。
+2. 同一个后来又写了一遍，样子换了的，后来那个另写一条，what 前面加“后来的”。做到一半改了的，记改对以后的样子。
+3. 只说做了、念了，没有写出样子的，不写。人人都会的动作（点头、拱手、敲门）、平常东西的样子、谁的习惯、只用这一回的，不写。“前面定下的”里已经有、样子没有变的，不写。
+没有就返回空数组，最多{marks}项。""",
+        caps={"marks": 12},
+        state_keys=("marks",),
+        max_tokens=1600,
+        when=(
+            r"暗号|暗语|暗记|口令|口诀|切口|记号|手势|手诀|手语|法诀|咒语|念咒|招式|剑招|拳谱|剑谱|阵法|阵图|阵眼|符文|符箓|密语|旗语|信号"
+            r"|比(?:出|划|完|着|“|了[一两三几]?[下遍个])|所比"
+        ),
+        think=CHECK,
+    ),
 )
+EVERY_CHAPTER = tuple(stage for stage in MEMORY_STAGES if not stage.when)
+# A book that has a thing of this kind speaks of it more than once in the chapter that shows it.
+SPOKEN_OF = 3
 
 ARRAY_FIELDS = (
     "character_updates", "facts", "marks", "plot_threads", "timeline",
@@ -270,6 +295,10 @@ def real_clashes(notes: list[Any], text: str) -> list[str]:
     ]
 
 
+# The tag of a fact that says how a sign goes.
+MARK = "记号"
+
+
 def marks_as_facts(marks: list[Any]) -> list[dict[str, Any]]:
     """A sign, a password, a move: the way it goes the first time is the way it goes whenever it comes back.
 
@@ -284,7 +313,7 @@ def marks_as_facts(marks: list[Any]) -> list[dict[str, Any]]:
         means = re.sub(r"^(?:意思)?(?:就?是|表示)", "", means)
         if what and looks and looks != what:
             facts.append({
-                "text": f"{what}：{looks}" + (f"，意思是{means}" if means else ""), "tags": [what[:24]], "importance": 4,
+                "text": f"{what}：{looks}" + (f"，意思是{means}" if means else ""), "tags": [MARK, what[:24]], "importance": 4,
                 "confidence": "confirmed", "visibility": "objective", "evidence": item.get("evidence", ""),
             })
     return facts
@@ -305,6 +334,11 @@ def settled_block(summary: Any, settlement: Any) -> str:
     ]
     lines = list(dict.fromkeys(line for line in lines if line))
     return "【本章结算（前一步从同一段正文得出；逐条对照，不要漏掉，也不要写出正文没有的事）】\n- " + "\n- ".join(lines) if lines else ""
+
+
+def _asked_of(stage: MemoryStage, shared_context: str) -> bool:
+    """Whether a stage that only some chapters need is asked of this one."""
+    return not stage.when or len(re.findall(stage.when, shared_context.rpartition("本章正文：")[2])) >= SPOKEN_OF
 
 
 def _trim_to_caps(stage: MemoryStage, result: dict[str, Any], caps: dict[str, int]) -> dict[str, Any]:
@@ -372,6 +406,7 @@ async def extract_staged_memory(
     if only is not None:
         selected = {str(name) for name in only}
         stages = tuple(stage for stage in stages if stage.name in selected)
+    stages = tuple(stage for stage in stages if _asked_of(stage, shared_context))
 
     def remaining() -> float | None:
         return None if deadline is None else deadline - time.monotonic()
@@ -421,6 +456,7 @@ async def extract_staged_memory(
                     token_ceiling=stage.max_tokens * 2,
                     workload="extraction",
                     schema=memory_stage_schema(stage.fields),
+                    **({"think": stage.think} if stage.think else {}),
                 )
                 # structured_completion retries internally; bound the whole call.
                 result, noted = (
@@ -568,6 +604,10 @@ def build_stage_inputs(
             render_matters(prior, chapter_index, chapter_day(prior, chapter_index), content, codes=True) or "暂无记录"
         ),
         "minor_people": "【已经出过场的配角】\n" + (render_minor_people(prior, chapter_index, content, 20) or "暂无记录"),
+        "marks": "【前面定下的】\n" + ("\n".join(
+            f"- {item['text']}" for item in memory.get("facts", [])
+            if isinstance(item, dict) and MARK in (item.get("tags") or []) and item.get("active", True) is not False
+        )[-3000:] or "暂无记录"),
     }
     return shared_context, state_blocks
 
