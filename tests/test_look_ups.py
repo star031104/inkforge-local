@@ -149,6 +149,13 @@ def test_what_only_touches_the_question_is_said_to(monkeypatch):
     assert "没有查到" not in answered.said[0] + render_look_ups({**project, "research": answered.research}, 0, "")
 
 
+def test_the_question_nobody_answered_is_named(monkeypatch):
+    _found(monkeypatch, [_row(1, WASH)])
+    two = {"items": [*ASK["items"], {"question": "左手怎样写字", "query": "左手 写字 执笔"}]}
+    said = _look(_project(), _model(two, _answers(_fact("先洗净尸身", (1, "先用温水洗净尸身"))))).said
+    assert said[1] == "没有查到：左手怎样写字"
+
+
 def test_what_contradicts_the_book_is_kept_for_the_author_alone(monkeypatch):
     _found(monkeypatch, [_row(1, WASH)])
     project = _project()

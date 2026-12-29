@@ -82,7 +82,7 @@ FACT_SYSTEM = f"""你给长篇小说作者当资料员。下面有几个问题�
 - quotes：材料里支持它的原话，一段材料抄一句，8 到 40 个字，一字不改；source 写那段材料的号。两三段材料都这么说，就都列上。
 - differs：几段材料说得不一样，一句话写明怎么不一样；没有就写空字符串。
 - clash：这一条和【本书的设定】对不上，写明和哪一条对不上；没有就写空字符串。书里没提到的不算对不上。
-小说、游戏、影视剧、广告里的说法不算资料。材料说的不是问题里那个朝代、那个行当，不要硬套。
+小说、游戏、影视剧、广告里的说法不算资料。材料说的不是问题里那个朝代、那个行当，不要硬套。材料里读不通、像是扫描认错了字的句子（“笞三十”认成“答三十”），整条不用。
 只返回 JSON：{{"items":[{{"n":1,"answered":false,"facts":[{{"text":"","quotes":[{{"source":1,"quote":""}}],"differs":"","clash":""}}]}}]}}"""
 
 # Said to a model, not about the world.
@@ -306,6 +306,8 @@ def _said(notes: list[dict[str, Any]], errors: list[Exception]) -> list[str]:
         lines.append(f"查了 {len(notes)} 件现实里的事，得到 {count} 条能用的：" + "；".join(
             note["question"] + ("" if note["answered"] else "（没有查到直接的答案，只有相关的）") for note in notes if note["facts"]
         ))
+        if missing := [note["question"] for note in notes if not note["facts"] and not note["clashes"]]:
+            lines.append("没有查到：" + "；".join(missing))
     elif notes:
         lines.append(f"查了 {len(notes)} 件现实里的事，没有找到靠得住的，照常写")
     clashes = sum(len(note["clashes"]) for note in notes)
