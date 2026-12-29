@@ -33,6 +33,7 @@ from app.story.clauses import pairs
 from app.story.core_facts import core_facts
 from app.story.day_count import read_number
 from app.story.evidence import verify_quote
+from app.story.told_since import KNOWING, OF_THE_RULE
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 Question = dict[str, str]
@@ -41,8 +42,6 @@ Question = dict[str, str]
 MOST_RULES, MOST_BREAKS, OF_ONE_RULE = 6, 3, 2
 QUOTE = 40
 NOBODY = "没有人"
-# 知道, 不知道 and 只有 stand in every sentence about who alone knows; so many other pairs of characters make two of them one secret.
-KNOWING, OF_ONE_SECRET = pairs("知道") | pairs("不知道") | pairs("只有") | pairs("仍不知"), 3
 _PUNISHED = re.compile(
     r"斩|[杀砍]头|处[死决斩]|死罪|掉脑袋|杖|板子|刺配|流放|充军|下狱|坐牢|收监|[问论治定]罪|有罪|按律|革[职去差]|除名|开除|逐出|赶出|抄家|连坐|受罚|罚|戴枷|没收|反噬|折寿"
 )
@@ -121,7 +120,7 @@ def _alike(one: str, other: str) -> bool:
 
 def of_one_secret(one: str, other: str) -> bool:
     """Whether two sentences about who alone knows of something speak of one thing: they name the same people and the same matter."""
-    return len((pairs(one) & pairs(other)) - KNOWING) >= OF_ONE_SECRET
+    return len((pairs(one) & pairs(other)) - KNOWING) >= OF_THE_RULE
 
 
 def _known_from(project: dict[str, Any], rule: Rule) -> int:

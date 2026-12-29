@@ -346,6 +346,7 @@ def _character_core(
     name = str(character.get("name", "")).strip()
     secret = str(character.get("secrets", "") or "").strip() if pov else ""
     told = secrets_by_now(project, current_chapter_number or 0, secret) if secret and project else ""
+    over = secrets_by_now(project, current_chapter_number or 0, character.get("hard_limits") or "") if project else ""
     ledger = [
         item
         for item in character.get("knowledge_ledger", [])
@@ -377,7 +378,7 @@ def _character_core(
         f"稳定外貌锚点：{character.get('appearance', '')}\n"
         f"当前可变外观（衣着/伤势/伪装）：{character.get('appearance_state', '')}\n"
         f"习惯动作：{character.get('mannerisms', '')}\n"
-        f"绝不可写偏：{character.get('hard_limits', '')}\n"
+        f"绝不可写偏：{character.get('hard_limits', '')}{over}\n"
         f"关系视角：{character.get('relationships', '')}\n"
         f"{goal_line(character, current_chapter_number, project)}\n"
         f"当前状态：{character.get('state', '')}\n"

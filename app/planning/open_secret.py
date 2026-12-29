@@ -6,70 +6,85 @@ on.  Both then closed on the author's own sentence: 知道皇帝真哑的仍只�
 him to speak up, 仍不知皇帝失声.  A model writes what the author says of the beginning into the end as well.  And the sentence stood
 first among the facts of the book, so that writer and critics of the last three chapters were told that nobody had noticed.
 
-So when the bible is written, every sentence of the author's that says who alone knows of something is laid beside the last great
-scene.  Asked whether they know it afterwards a small model says no, because the author has written so.  Therefore it says first
-what they see there, and may only leave them in the dark if it can quote what else the book lets them believe.  When they know,
-the sentence holds until that chapter and another one takes its place among the facts, and the lines that close on 仍不知 are
+So when the bible is written, the author's sentences that say who alone knows of something are laid beside the last great scene.
+Asked whether they know it afterwards a small model says no, because the author has written so.  Therefore it says first what
+they see there, and may only leave them in the dark if it can quote what else the book lets them believe.  When they know, the
+sentence holds until that chapter and another one takes its place among the facts, and the lines that close on 仍不知 are
 written anew: what he makes of it.
+
+All of them are asked about in one go.  By itself 编过一套手势，只有他们两个懂 was answered with the muteness of the emperor, two times
+out of three, and two answers would have written the same line.  And what somebody is able to do nobody learns by looking on: a
+sentence with 懂 is not asked about at all.
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from functools import partial
+from dataclasses import dataclass
 from typing import Any
 
 from app.core.text import where_changed
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK
-from app.llm.together import all_answers
 from app.planning.answers import great_day
 from app.planning.comparisons import SENTENCES
-from app.planning.rule_breaks import KNOWING, Rule, of_one_secret, rules_to_keep
+from app.planning.rule_breaks import Rule, of_one_secret, rules_to_keep
 from app.story.clauses import pairs
 from app.story.evidence import verify_quote
+from app.story.told_since import KNOWING, OF_THE_SECRET
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 Row = tuple[str, str, str]
 
 KNOW, IN_THE_DARK, ELSEWHERE = "心里明白了", "还蒙在鼓里", "不沾边"
-THERE, AWAY, ANOTHER = "在场", "不在场", "说的是别的事"
-# So many lines are written anew for one secret, and so long may the new half sentence be.
-MOST_LINES, HALF_SENTENCE = 6, 60
+THERE, AWAY = "在场", "不在场"
+# So many lines are written anew, and so long may the new half sentence be.
+MOST_LINES, HALF_SENTENCE = 8, 60
 SECRET, FACTS = 24, 8
-# So many pairs of characters has a fact in common with what the secret is called.
-OF_THE_SECRET = 2
+_MATTER = re.compile(
+    r"(?:知道|晓得|清楚)[^，。；]{0,16}只有|只有[^，。；]{1,24}(?:知道|晓得|清楚)|最多[^，。；]{1,14}(?:知道|晓得|清楚)|没有(?:第[二三四五]个|别的?|旁)人(?:知道|晓得)"
+)
 _UNAWARE = re.compile(
     r"(?:仍旧?|还|始终|一直|依旧|依然|照旧|终究|至今|到最后|从头到尾)(?:都|也|是)?(?:不|没有?|未|无人|没人)(?:曾|再|能|人)?(?:知道?|晓得|明白|察觉|看出|看破|识破|发觉|认出|听说)"
     r"|(?:知道|晓得|明白|清楚)[^，。；]{0,16}的?(?:仍旧?|还是?|始终|依旧|依然)[^，。；]{0,4}只有"
 )
 _IGNORANT = re.compile(r"(?:不|未|没有?)(?:知道?|晓得|明白|看出|查出|认出)|只有[^，。；]{1,24}(?:知道|晓得|清楚)|(?:知道|晓得|清楚)[^，。；]{0,16}只有")
 _PIECES = re.compile(r"[^，。；！？→\n]+")
-_TEXT = {"type": "string"}
+_SOMEBODY = re.compile(r"^(?:从那天起)?(?:他们?|她们?|其|此人)")
+_TEXT, _NUMBER = {"type": "string"}, {"type": "integer"}
 SEEN_SCHEMA = object_schema({
-    "secret": _TEXT, "sees": _TEXT, "quote": _TEXT, "cover": _TEXT, "know": {"type": "string", "enum": [KNOW, IN_THE_DARK, ELSEWHERE]},
-    "lines": {"type": "array", "items": object_schema({"n": {"type": "integer"}, "there": {"type": "string", "enum": [THERE, AWAY, ANOTHER]}, "after": _TEXT}, ["n", "there"])},
-}, ["secret", "sees", "know"])
+    "items": {"type": "array", "items": object_schema(
+        {"n": _NUMBER, "secret": _TEXT, "sees": _TEXT, "quote": _TEXT, "cover": _TEXT, "know": {"type": "string", "enum": [KNOW, IN_THE_DARK, ELSEWHERE]}},
+        ["n", "secret", "sees", "know"],
+    )},
+    "lines": {"type": "array", "items": object_schema(
+        {"n": _NUMBER, "of": _NUMBER, "there": {"type": "string", "enum": [THERE, AWAY]}, "after": _TEXT}, ["n", "of", "there"],
+    )},
+}, ["items"])
 
-SEEN_SYSTEM = f"""小说的作者写明了，有一件事只有谁知道。书走到最后有一场大事，是当着许多人的面发生的。书还没有动笔，你没有参加写，只核对一件事：作者没有写到的那些人，站在那里从头看到尾，心里会明白那件事吗？
-- secret：作者说的“那件事”是哪一件，照他的话写，20 字以内；
-- sees：他们在那一场里亲眼看见、亲耳听见了什么，跟那件事有关的，只写看得见、听得见的，30 字以内；那一场跟那件事没有关系，写“{ELSEWHERE}”；
+SEEN_SYSTEM = f"""小说的作者写明了，有几件事只有谁知道。书走到最后有一场大事，是当着许多人的面发生的。书还没有动笔，你没有参加写，只核对一件事：作者没有写到的那些人，站在那里从头看到尾，心里会明白其中哪一件吗？
+items：作者写的一句一条，一条一条分开看，一句里的事不要拿去答另一句。
+- secret：这一句说的是谁的什么事，照他的话写，20 字以内，不写有几个人知道；
+- sees：他们在那一场里亲眼看见、亲耳听见了什么，跟这件事有关的，只写看得见、听得见的，30 字以内；那一场跟这件事没有关系，写“{ELSEWHERE}”；
 - quote：写它的几个字，从【最后那场大事】里逐字照抄；{ELSEWHERE}就留空；
 - cover：书里当场给了他们另一个人人肯信的说法，把那个说法从【最后那场大事】里逐字照抄；没有写这样的说法，留空；
-- know：从“{KNOW}”“{IN_THE_DARK}”“{ELSEWHERE}”里选一个。看见的已经容不下别的解释，哪怕谁也没有说破，也是“{KNOW}”；只有 cover 写得出来，才是“{IN_THE_DARK}”；
-- lines：【书里写着到最后还有人不知道的】一条一条答。there 写引号里说的那个人，那一场“{THERE}”还是“{AWAY}”；说的是所有的人，写“{THERE}”；引号里说的不是那件事，写“{ANOTHER}”。know 是“{KNOW}”而他又{THERE}，就写 after：把引号里那半句换成他从那天起心里明白了，拿它怎么办（追问、压下、装作不知、当面说破，照他的身份和他要的东西来），30 字以内，接得上前后的话，不再写他不知道；别的 after 留空。
-只输出 JSON：{{"secret":"","sees":"","quote":"","cover":"","know":"","lines":[{{"n":1,"there":"","after":""}}]}}"""
+- know：从“{KNOW}”“{IN_THE_DARK}”“{ELSEWHERE}”里选一个。看见的已经容不下别的解释，哪怕谁也没有说破，也是“{KNOW}”；只有 cover 写得出来，才是“{IN_THE_DARK}”。
+lines：【书里写着到最后还有人不知道的】一条一条答。
+- of：引号里说他不知道的，是上面第几件事，写那一条的号；都不是，写 0；
+- there：引号里说的那个人，那一场“{THERE}”还是“{AWAY}”；说的是所有的人，写“{THERE}”；
+- after：那件事是“{KNOW}”，他又{THERE}，才写：把引号里那半句换成他从那天起心里明白了，拿它怎么办（说破、压下、装作不知，照他的身份和他要的东西来），30 字以内。写着“整句”的，写出是谁，用名字或者“在场的人”；别的接得上前半句就行。书到这里就完了，不起新的事，不再写他不知道。别的 after 留空。
+只输出 JSON：{{"items":[{{"n":1,"secret":"","sees":"","quote":"","cover":"","know":""}}],"lines":[{{"n":1,"of":1,"there":"","after":""}}]}}"""
 
 
 @dataclass(frozen=True)
 class Closing:
-    """Half a sentence of the bible that lets somebody know nothing of it to the last page."""
+    """Half a sentence of the bible that lets somebody know nothing of it to the last page; ``whole`` when nothing in front of it says who."""
 
     code: str
     text: str
     clause: str
+    whole: bool = False
 
 
 @dataclass
@@ -78,18 +93,18 @@ class Seen:
 
     rule: Rule
     secret: str
-    changed: dict[Closing, str] = field(default_factory=dict)
 
 
-def closings(rows: list[Row], rule: Rule) -> list[Closing]:
-    """Where the ending, or the last step of somebody's way, says that he still does not know."""
-    about, found = pairs(rule.text) - KNOWING, []
+def closings(rows: list[Row], rules: list[Rule]) -> list[Closing]:
+    """Where the ending, or the last step of somebody's way, says that he still does not know one of these things."""
+    about, found = set[str]().union(*(pairs(rule.text) for rule in rules)) - KNOWING, []
     for code, _label, text in rows:
         if code.partition(".")[0] not in {"ending_state", "major_character_arcs"}:
             continue
+        last = text.rpartition("→")[2]
         found += [
-            Closing(code, text, piece.strip()) for piece in _PIECES.findall(text.rpartition("→")[2])
-            if _UNAWARE.search(piece) and about & (pairs(piece) - KNOWING)
+            Closing(code, text, piece.group().strip(), not last[:piece.start()].strip("，。；！？ ") or last[:piece.start()].rstrip()[-1:] in "。；！？")
+            for piece in _PIECES.finditer(last) if _UNAWARE.search(piece.group()) and about & (pairs(piece.group()) - KNOWING)
         ]
     return found[:MOST_LINES]
 
@@ -104,45 +119,59 @@ def _scene(project: dict[str, Any], bible: dict[str, Any]) -> tuple[int, str]:
     return chapter, "\n".join(dict.fromkeys(part for part in (*told, str(bible.get("ending_state", "") or "")) if part))
 
 
-async def _look(project: dict[str, Any], rule: Rule, scene: str, rows: list[Row], completion: Completion) -> Seen | None:
-    """What is known afterwards; ``None`` when they still do not know it, and when nobody answers."""
-    lines, found = closings(rows, rule), Seen(rule, "")
-    listed = "\n".join(f"{number}. “{line.clause}”——{line.text}" for number, line in enumerate(lines, start=1))
+def _known(item: dict[str, Any], number: int, scene: str) -> bool:
+    """Whether they know this one afterwards; a ``ValueError`` when the answer does not bear out what it says."""
+    know = str(item.get("know", "") or "")
+    if know == ELSEWHERE:
+        return False
+    if not verify_quote(scene, item.get("quote"))["verified"]:
+        raise ValueError(f"items 第 {number} 条的 quote 要从【最后那场大事】里逐字照抄；那一场跟这件事没有关系，know 写“{ELSEWHERE}”")
+    if know == IN_THE_DARK and not verify_quote(scene, item.get("cover"))["verified"]:
+        raise ValueError(f"items 第 {number} 条的 cover 里没有书里给他们的另一个说法。他们亲眼看见了“{str(item.get('sees', ''))[:40]}”，没有人给过别的说法，就是“{KNOW}”")
+    return know != IN_THE_DARK
+
+
+async def _look(project: dict[str, Any], rules: list[Rule], scene: str, rows: list[Row], completion: Completion) -> tuple[list[Seen], dict[Closing, str]]:
+    """``(what they know afterwards, the lines written anew)``; neither when nobody answers."""
+    lines = closings(rows, rules)
+    listed = "\n".join(f"{number}. “{line.clause}”{'（整句）' if line.whole else ''}——{line.text}" for number, line in enumerate(lines, start=1))
+    known: list[Seen] = []
+    changed: dict[Closing, str] = {}
 
     def validate(result: dict[str, Any]) -> None:
-        found.secret, found.changed = "", {}
-        know, given = str(result.get("know", "") or ""), {item.get("n"): item for item in result.get("lines") or [] if isinstance(item, dict)}
-        if know == ELSEWHERE:
-            return
-        if not verify_quote(scene, result.get("quote"))["verified"]:
-            raise ValueError(f"quote 要从【最后那场大事】里逐字照抄；那一场跟那件事没有关系，know 写“{ELSEWHERE}”")
-        if know == IN_THE_DARK:
-            if not verify_quote(scene, result.get("cover"))["verified"]:
-                raise ValueError(f"cover 里没有书里给他们的另一个说法。他们亲眼看见了“{str(result.get('sees', ''))[:40]}”，没有人给过别的说法，就是“{KNOW}”")
-            return
-        changed: dict[Closing, str] = {}
+        known.clear()
+        changed.clear()
+        items, given = ({item.get("n"): item for item in result.get(key) or [] if isinstance(item, dict)} for key in ("items", "lines"))
+        if missing := [str(number) for number in range(1, len(rules) + 1) if number not in items]:
+            raise ValueError(f"items 里第 {'、'.join(missing)} 条没有答")
+        seen = {
+            number: Seen(rule, str(items[number].get("secret", "") or "").strip("。 ")[:SECRET])
+            for number, rule in enumerate(rules, start=1) if _known(items[number], number, scene)
+        }
         for number, line in enumerate(lines, start=1):
             row = given.get(number) or {}
-            after = str(row.get("after", "") or "").strip().strip("“”").rstrip("。；，")
-            if any(word in str(row.get("there", "")) for word in (AWAY, ANOTHER)):
+            if row.get("of") not in seen or AWAY in str(row.get("there", "")):
                 continue
+            after = str(row.get("after", "") or "").strip().strip("“”").rstrip("。；，")
             if not after or len(after) > HALF_SENTENCE or _IGNORANT.search(after):
                 raise ValueError(f"lines 第 {number} 条“{line.clause}”要换成他明白了以后怎么办，30 字以内，不再写他不知道")
+            if line.whole and _SOMEBODY.search(after):
+                raise ValueError(f"lines 第 {number} 条是整句，前面没有说是谁，after 里写出名字，或者“在场的人”")
             changed[line] = after
-        found.secret, found.changed = str(result.get("secret", "") or "").strip("。 ")[:SECRET], changed
+        known.extend(item for item in seen.values() if item.secret)
 
     try:
         await completion(
             project.get("settings", {}),
-            [{"role": "system", "content": SEEN_SYSTEM}, {"role": "user", "content": "\n\n".join(part for part in (
-                f"【作者写明的】{rule.text}", f"【最后那场大事】\n{scene}",
+            [{"role": "system", "content": SEEN_SYSTEM}, {"role": "user", "content": "\n\n".join((
+                "【作者写明的】\n" + "\n".join(f"{number}. {rule.text}" for number, rule in enumerate(rules, start=1)), f"【最后那场大事】\n{scene}",
                 f"【书里写着到最后还有人不知道的】\n{listed}" if listed else "【书里写着到最后还有人不知道的】没有，lines 留空。",
-            ) if part)}],
-            temperature=0.1, max_tokens=900, timeout_seconds=150, workload="planning", schema=SEEN_SCHEMA, validate=validate, think=CHECK,
+            ))}],
+            temperature=0.1, max_tokens=700 + 300 * len(rules), timeout_seconds=150, workload="planning", schema=SEEN_SCHEMA, validate=validate, think=CHECK,
         )
     except Exception:  # noqa: BLE001 - nobody looked: the plan is as good as it was
-        return None
-    return found if found.secret else None
+        return [], {}
+    return known, changed
 
 
 def facts_after(facts: list[dict[str, Any]], seen: Seen, chapter: int) -> list[dict[str, Any]]:
@@ -164,20 +193,20 @@ def facts_after(facts: list[dict[str, Any]], seen: Seen, chapter: int) -> list[d
 async def settle_open_secrets(project: dict[str, Any], bible: dict[str, Any], completion: Completion, rows: list[Row]) -> tuple[list[dict[str, str]], list[dict[str, Any]], list[str]]:
     """``(changes, facts, notes)``: lines of the bible written anew, the facts of the book, and what the author is told.  Never stops planning."""
     facts = [item for item in bible.get("core_facts") or [] if isinstance(item, dict)]
-    rules = [rule for rule in rules_to_keep(project) if rule.alone]
+    rules: list[Rule] = []
+    for rule in rules_to_keep(project):
+        # The author's sentence and the rule that was made of it are about one thing.
+        if rule.alone and _MATTER.search(rule.text) and not any(of_one_secret(rule.text, other.text) for other in rules):
+            rules.append(rule)
     chapter, scene = _scene(project, bible)
     if not rules or not chapter or not scene or is_local_endpoint(project.get("settings", {})):
         return [], facts, []
-    looked = await all_answers(project.get("settings", {}), [partial(_look, project, rule, scene, rows, completion) for rule in rules])
-    texts, told, notes = {code: text for code, _label, text in rows}, list[Seen](), list[str]()
-    for seen in (item for item in looked if item):
-        for line, after in seen.changed.items():
-            texts[line.code] = texts[line.code].replace(line.clause, after, 1)
-        # The author's sentence and the rule that was made of it are about one thing.
-        if any(of_one_secret(seen.rule.text, other.rule.text) for other in told):
-            continue
-        told.append(seen)
+    known, changed = await _look(project, rules, scene, rows, completion)
+    texts = {code: text for code, _label, text in rows}
+    for line, after in changed.items():
+        texts[line.code] = texts[line.code].replace(line.clause, after, 1)
+    for seen in known:
         facts = facts_after(facts, seen, chapter)
-        notes.append(f"“{seen.secret}”到第 {chapter} 章当着众人发生了，从那一章起，在场的人都按明白了来写")
+    notes = [f"“{seen.secret}”到第 {chapter} 章当着众人发生了，从那一章起，在场的人都按明白了来写" for seen in known]
     changes = [{"code": code, "before": text, "after": texts[code]} for code, _label, text in rows if texts[code] != text]
     return changes, facts, [*notes, *(f"结尾改了一句：{where_changed(item['before'], item['after'], 40)}" for item in changes[:2])]

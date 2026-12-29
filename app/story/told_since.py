@@ -5,6 +5,9 @@ so, and they go on saying it to every chapter after the one he tells it in: 六�
 不可违背规则 four chapters after he had told the woman he works with.  Whoever obeys it has the two of them forget it.
 Neither text is wrong and neither is touched.  Beside such a sentence it is said in which chapter that ended, and before
 whom.
+
+So it is with 只有四个人知道, once the whole court has seen it (``planning/open_secret.py``), and with 不知道皇帝真哑 on the card of
+one who stood there.
 """
 from __future__ import annotations
 
@@ -12,6 +15,8 @@ import re
 from collections.abc import Iterable
 from typing import Any, NamedTuple
 
+from app.story.clauses import pairs
+from app.story.core_facts import core_facts
 from app.story.epistemics import claims_made
 
 # 没跟任何人说过, 未对人说, 从不对人讲, 一直没说, 没人知道, 外人不知.
@@ -19,6 +24,10 @@ _NOBODY = re.compile(
     r"(?:没(?:有)?|未|不)曾?(?:跟|对|向|和|同|与)(?:任何|旁|别|外)?人(?:说|提|讲|透露|交代)[起过]*"
     r"|(?:一直|始终|从来|从|至今)(?:都)?(?:没(?:有)?|不|未)(?:说|讲|提)(?:出来|[起过]*)"
     r"|(?:没(?:有)?|无)人(?:知道|知晓|晓得)|谁(?:也|都)不(?:知道|晓得)|(?:外|旁|别)人不(?:知道?|晓得)"
+)
+# 知道他真的哑了的只有四个人, 只有他们两个懂, 不知道皇帝真哑.
+_FEW = re.compile(
+    r"(?:知道|晓得|清楚|懂|认得)[^，。；\n]{0,16}只有|只有[^，。；\n]{1,24}(?:知道|晓得|清楚|懂|认得)|(?:不|未|没有?)(?:知道?|晓得|明白|看出|察觉|发觉)"
 )
 _SENTENCE = re.compile(r"[^。；！？\n]+[。；！？]?")
 _RUN = re.compile(r"[\u3400-\u9fff]+")
@@ -29,6 +38,9 @@ SHARED, PART = 3, 0.35
 # A sentence with fewer of its own only points back: 这件事他没跟任何人说过.
 OWN = 3
 SHOWN = 6
+# So many pairs of characters has a sentence in common with the author's own about the few who know, or with what the secret is called.
+OF_THE_RULE, OF_THE_SECRET = 3, 2
+KNOWING = pairs("知道") | pairs("不知道") | pairs("只有") | pairs("仍不知")
 # A longer one is named by its beginning and its end.
 SHORT, HEAD = 36, 12
 
@@ -40,9 +52,12 @@ class Told(NamedTuple):
     chapter: int
     by: str = ""
     to: str = ""
+    seen: bool = False
 
     @property
     def since(self) -> str:
+        if self.seen:
+            return f"第{self.chapter}章当着众人发生过，在场的人心里都明白了"
         return f"第{self.chapter}章" + (f"{self.by}已经对{self.to}说过" if self.to else "已经说出来了")
 
 
@@ -103,9 +118,23 @@ def told_since(project: dict[str, Any], number: int, text: str) -> list[Told]:
     return list(dict.fromkeys(found))
 
 
+def seen_since(project: dict[str, Any], number: int, text: str) -> list[Told]:
+    """The sentences of ``text`` that name the few who know of something, or say that somebody does not, and everybody has seen it since."""
+    seen = [
+        (int(item["from"]), pairs(str(item.get("rule", ""))) - KNOWING, pairs(str(item["line"]).partition("：")[0]) - KNOWING)
+        for item in core_facts(project) if 0 < int(item.get("from") or 0) < number
+    ]
+    return list(dict.fromkeys(
+        Told(sentence if len(sentence) <= SHORT else f"{sentence[:SHORT]}……", chapter, seen=True)
+        for part in (_SENTENCE.findall(str(text or "")) if seen else [])
+        if _FEW.search(sentence := part.strip()) for chapter, rule, secret in seen
+        if len(pairs(sentence) & rule) >= OF_THE_RULE or len(pairs(sentence) & secret) >= OF_THE_SECRET
+    ))
+
+
 def told_note(project: dict[str, Any], number: int, text: str, where: str) -> str:
     """What to say beside ``text``, which is called ``where``; ``""`` as long as it holds."""
-    rows = told_since(project, number, text)[:SHOWN]
+    rows = [*seen_since(project, number, text), *told_since(project, number, text)][:SHOWN]
     if not rows:
         return ""
     return (

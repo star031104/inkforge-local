@@ -94,6 +94,8 @@ def character_card(
         add(NOT_YET_KNOWN, "；".join(not_yet_known(character, chapter_number)), 400)
     add("外貌", character.get("appearance"), 160)
     add("绝不可写偏", character.get("hard_limits"), 200)
+    if project and (over := secrets_by_now(project, chapter_number, character.get("hard_limits") or "")):
+        lines.append(over)
     add("性格", character.get("personality"), 160)
     add("底线", character.get("values"), 100)
     add("说话方式", character.get("voice"), 180)
@@ -172,8 +174,9 @@ def brief_card(
     unknown = "；".join(not_yet_known(character, chapter_number)) if chapter_number > 1 else ""
     if unknown:
         written.insert(1, f"{NOT_YET_KNOWN}：{_clause(unknown, 160)}")
-    if secrets and project and (told := secrets_by_now(project, chapter_number, character.get("secrets") or "")):
-        written.append(told)
+    for held in ("hard_limits", *(["secrets"] if secrets else [])):
+        if project and (told := secrets_by_now(project, chapter_number, character.get(held) or "")):
+            written.append(told)
     wants = "" if held_later else goal_line(character, chapter_number, project)
     return "\n".join([f"【{_text(character.get('name'), 24)}】{_clause(character.get('role'), 80)}", *written, *([wants] if wants else [])])
 
