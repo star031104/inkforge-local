@@ -49,7 +49,7 @@ def last_meeting(project: dict[str, Any], index: int) -> str:
     lead = narrated_name(project, index) or next(iter(names_of(lead_of(project))), "")
     return (
         f"{LAST_MEETING}，{who}：{lead}没有对人说过的那件事，头一个说给了{who}（第{number}章）。合上书以前，两个人再照一回面："
-        f"{who}自己来，或者在{lead}要经过的地方等着；一两句话、一样递到手里的东西就够，东西从前面写过的里头来。"
+        f"{who}自己来，或者在{lead}要经过的地方等着；有一样就够：一两句只有他们两个人懂的话，或者前面写过的一样东西递到手里，临时捡来的不算。"
         f"话不说满，也不说给旁人听；不抢{lead}最后自己做的那件事。人来不了的，写{who}托人带来的那一样"
     )
 

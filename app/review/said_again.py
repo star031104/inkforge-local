@@ -13,6 +13,9 @@ with a reason each time.
   is there for; three of them side by side for the third time are a report, and
   whoever reads for pleasure skips it.
 
+* 望潮台离了他也照旧转……他到了配所，记潮的差事照旧做下去便是。Then he opens his mouth: “到配所，照旧记潮。”  It was
+  the one sentence the last chapter of a book had been kept for, and the narrator had said it first.
+
 None of this is a mistake and none of it costs a point.  The places are laid
 before the editor side by side, and it is he who says which one stays.
 """
@@ -25,6 +28,7 @@ from typing import NamedTuple
 
 from app.story.calendar import find_dates
 from app.story.evidence import split_draft_units
+from app.story.own_plan import naming_pairs
 
 # A thought that comes back in narration: so many pairs of characters in common, so much of the shorter
 # sentence, so far apart.  Two sentences next to each other go on with one thing.
@@ -44,6 +48,9 @@ _FIGURE = re.compile(
 TOGETHER, ANOTHER = 45, 100
 FIGURES, TELLINGS = 3, 3
 MOST_THOUGHTS, MOST_RECITALS, MOST_SHOWN, QUOTED = 3, 2, 6, 60
+# What is said out loud: so many pairs of characters that name something, and this share of them in what was told since
+# anybody spoke last, so near to it.  Once in two hundred and twenty-nine chapters, and there it was the line that mattered.
+SAID_PAIRS, SAID_SHARE, NEAR = 4, 0.6, 110
 
 
 class Recital(NamedTuple):
@@ -77,6 +84,18 @@ def thought_twice(draft: str) -> list[tuple[tuple[int, str], tuple[int, str]]]:
             if second[0] - first[0] >= APART and len(left & right) >= max(SAME_THOUGHT, THOUGHT_SHARE * min(len(left), len(right))):
                 found.append((first, second))
                 break
+    return found
+
+
+def told_first(draft: str) -> list[tuple[int, int]]:
+    """Where the narrator has said already what somebody says next, and where he says it."""
+    found, spoken = [], list(_SPOKEN.finditer(draft))
+    for number, speech in enumerate(spoken):
+        words, since = naming_pairs(speech[0]), max(speech.start() - NEAR, spoken[number - 1].end() if number else 0)
+        if len(words) < SAID_PAIRS or len(words & naming_pairs(draft[since:speech.start()])) < SAID_SHARE * len(words):
+            continue
+        told = max(_SENTENCE.finditer(draft, since, speech.start()), key=lambda sentence: len(words & naming_pairs(sentence[0])))
+        found.append((told.start(), speech.start()))
     return found
 
 
@@ -130,6 +149,7 @@ def said_again(draft: str, names: Iterable[str] = ()) -> list[Again]:
         return Again(f"{what}：" + "；".join(f"{unit}“{text[:QUOTED]}”" for unit, _start, text in found), [(unit, text) for unit, _start, text in found])
 
     return [
+        *(told("旁白先说破了，他接着才说出口；留他说出口的那一句，旁白里跟它一个意思的删掉", places) for places in told_first(draft)[:MOST_THOUGHTS]),
         *(told("同一个意思说了两回", [first[0], second[0]]) for first, second in thought_twice(draft)[:MOST_THOUGHTS]),
         *(
             told(f"同一组数（{'、'.join(item.figures)}）报了 {len(item.places)} 回", item.places[:MOST_SHOWN])

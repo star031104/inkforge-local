@@ -37,11 +37,13 @@ from app.planning.same_matter import played_before
 from app.planning.scenes import MAIN, MAX_SCENES, ORDINARY, PASSING, SCENE_SCHEMA, normalize_scenes, scene_beat, scene_capacity, staged_text
 from app.planning.validation import _chinese_bigrams
 from app.story.cast import named_in, names_of
+from app.story.chapter_contract import HIS_WISH
 from app.story.chapter_moves import MOVE_KINDS, about_records, move_kind, overused_means, plan_means
 from app.story.clock import clock_times
 from app.story.evidence import verify_quote
 from app.story.last_meeting import only_business
 from app.story.memory import lexical_similarity
+from app.story.own_plan import wish_lines, wish_of
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -105,7 +107,7 @@ REVIEW_SCHEMA = object_schema(
 )
 
 REVIEW_SYSTEM = """你是长篇小说的章节规划编辑。下面的章节计划还没有动笔，检查出了几处问题，每一处前面有编号。一处一处想清楚怎么解决，只改非改不可的那几行，别的一个字也不动，不要把整份计划抄回来。
-目标、阻力、转折、章末结果和各项禁令已经定稿，不能改，也不能用新的安排绕开。
+目标、阻力、转折、章末结果和各项禁令已经定稿，不能改，也不能用新的安排绕开。写了“作者交代”的也一样：谁来、谁先开口、说哪句话、做什么都照它；要改就改它没有说到的那一场，几场它都说到了，这一处就不改。
 
 说“没有哪一场让读者弄明白”的，先看计划里是不是已经换一种说法写明白了：
 - 已经写明白的，把写明白它的那半句从场次的某一行里逐字抄进 answers 的 there，这一处就不用改。
@@ -374,8 +376,8 @@ def _edits(
     _who, first, last = long_stay(project, scenes) or ("", 0, 0)
     if first:
         lines[f"{first}.when"] = (f"第{first}场时候", scenes[first - 1]["when"])
-    said = "\n".join([_fixed(plan), _shown(plan, scenes), *(item["message"] for item in findings)])
-    here, taken = _people(project, said), []
+    said, wish = "\n".join([_fixed(plan), _shown(plan, scenes), *(item["message"] for item in findings)]), wish_of({"plan": plan})
+    here, taken, begun = _people(project, said), [], set()
     for item in changes if isinstance(changes, list) else []:
         code = str(item.get("code", "") or "").strip().strip("[]") if isinstance(item, dict) else ""
         if code not in lines or any(code == other["code"] for other in taken):
@@ -390,6 +392,9 @@ def _edits(
                 text = f"{before.rstrip('。；')}；{text}" if text else before
         if text == before or len(text) > LONGEST_LINE or _people(project, text) - here:
             continue
+        if key == "starts" and before and before in wish:
+            begun.add((number, code.partition(".")[0]))
+            continue
         if key == "when" and not one_visit(scenes, first, last, text):
             continue
         if not text and key not in MAY_BE_EMPTY or text and len(text) < FEWEST_CHARS or key == "size" and text not in SIZES:
@@ -400,7 +405,8 @@ def _edits(
             "code": code, "label": label, "before": before, "after": text, **({"problem": number} if finding else {}),
             **({"task": task} if task else {}), **({"stands": True} if stands else {}), **({"until": last} if key == "when" else {}),
         })
-    return taken
+    # She was to come and say it to him; he had to ask her for it, so that one scene should begin with him.
+    return [edit for edit in taken if (edit.get("problem"), edit["code"].partition(".")[0]) not in begun]
 
 
 def _new_words(edit: dict[str, str]) -> str:
@@ -434,14 +440,15 @@ def _restaged(
 
 
 def _fixed(plan: dict[str, Any]) -> str:
-    return "\n".join(
+    lines = [
         f"{label}：{plan.get(key)}"
         for key, label in (
             ("goal", "目标"), ("conflict", "阻力"), ("turning_point", "转折"), ("ending_hook", "章末结果"),
             ("must_keep", "必须保持"), ("must_avoid", "不能发生"),
         )
         if plan.get(key)
-    )
+    ]
+    return "\n".join([*lines, *(f"{HIS_WISH}：{line}" for line in wish_lines({"plan": plan}))])
 
 
 async def improve_plan(

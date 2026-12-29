@@ -31,6 +31,7 @@ def _project(*rows: dict, target: int = 9) -> dict:
 def test_the_last_chapter_owes_the_two_of_them_a_meeting():
     line = last_meeting(_project(TOLD), 8)
     assert line.startswith(f"{LAST_MEETING}，柳三娘：陆七没有对人说过的那件事，头一个说给了柳三娘（第6章）。")
+    assert "有一样就够：一两句只有他们两个人懂的话，或者前面写过的一样东西递到手里，临时捡来的不算" in line
     assert whom_he_told(_project(TOLD), 8) == ("柳三娘", 6)
     assert last_meeting(_project(TOLD), 7) == "", "the book goes on"
     assert last_meeting(_project(TOLD, target=0), 8) == "", "nobody knows how long it is to be"

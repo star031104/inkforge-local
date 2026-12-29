@@ -15,7 +15,7 @@ from app.planning.whole_route import EVENT, line_name, shown
 from app.review.chapter_edits import EDIT_SYSTEM
 from app.review.local_quality import TOLD_AGAIN, local_quality_check
 from app.review.page_reading import _KINDS
-from app.review.said_again import recitals, said_again, thought_twice
+from app.review.said_again import recitals, said_again, thought_twice, told_first
 from app.review.tightening import CUT_SYSTEM, tighten
 from app.story.matters import render_reckoning, unsaid
 from tests.test_grounds_and_first_words import _dated, _matter
@@ -235,6 +235,19 @@ def test_what_is_thought_and_then_said_is_no_repetition():
     assert thought_twice(f"{THOUGHT}\n{BETWEEN}\n“{AGAIN}”他说。") == []
     assert thought_twice(f"{THOUGHT}\n{BETWEEN}\n“算了。{AGAIN}就这样。”他说。") == [], "the middle of a speech has no quotation mark of its own"
     assert thought_twice(f"{THOUGHT}{AGAIN}") == [], "two sentences side by side go on with one thing"
+
+
+def test_the_narrator_does_not_say_it_before_he_opens_his_mouth():
+    sees = "孩子把灯挂稳了。他看了一会儿，心里慢慢松下来。"
+    first, says = "铺子换了掌柜也照样开张，豆腐照样卖。", "“铺子照样开张，豆腐照样卖。”他说。"
+    draft = f"{sees}{first}\n{says}\n门外有人应了一声。"
+    assert told_first(draft) == [(draft.index(first), draft.index("“"))]
+    told, = said_again(draft)
+    assert told.places == [("P1-S3", first), ("P2-S1", says)] and "留他说出口的那一句" in told.line
+    assert told_first(f"{sees}\n{says}") == [], "what he sees is not what he says"
+    assert told_first(f"“{first}”她说。\n{says}") == [], "one says it after the other"
+    assert told_first(f"{first}\n{BETWEEN * 3}\n{says}") == [], "it was told long ago"
+    assert told_first(f"{first}\n“照样卖。”他说。") == [], "two words are soon in common"
 
 
 def test_three_figures_told_for_the_third_time_are_a_report():

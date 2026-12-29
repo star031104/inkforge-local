@@ -96,6 +96,30 @@ def test_one_scene_in_which_he_stands_is_enough():
     assert "stands" not in soft and soft["review"]["findings"]
 
 
+def test_who_begins_a_scene_the_author_has_described_begins_it():
+    """She was to come and say it; so that one scene should begin with the lead, he had to ask her for it."""
+    plan = _plan([SCENES[0], {**SCENES[1], "cost": "认下了账"}, {**SCENES[2], "cost": "少睡一夜"}])
+    asked, changes = [], [
+        {"problem": 1, "code": "2.starts", "rewrite": "孟川"}, {"problem": 1, "code": "2.choice", "rewrite": "孟川先开口，叫廖三把欠条拿出来"},
+        {"problem": 1, "code": "3.starts", "rewrite": "孟川"},
+    ]
+
+    def improved(wish: str, changes: list[dict]) -> dict:
+        async def completion(_settings, messages, **_options):
+            asked.append(messages[1]["content"])
+            return {"changes": changes}, []
+
+        return asyncio.run(improve_plan(_project(), 0, {**plan, **({"by_author": {"wish": wish}} if wish else {})}, 3000, completion))
+
+    assert improved("", changes[:2])["scenes"][1]["starts"] == "孟川" and "作者交代" not in asked[0]
+    wish = "廖三自己找上门来讨债，不用孟川去问。\n周有德不说话。"
+    kept = improved(wish, changes)
+    assert kept["scenes"] == plan["scenes"] and [item["kind"] for item in kept["review"]["findings"]] == ["一直在应付"]
+    assert "作者交代：廖三自己找上门来讨债，不用孟川去问。\n作者交代：周有德不说话。" in asked[1].partition("【当前场景安排】")[0]
+    other = improved(wish, [*changes[:2], {"problem": 1, "code": "1.starts", "rewrite": "孟川"}])
+    assert other["scenes"] == [{**plan["scenes"][0], "starts": "孟川"}, *plan["scenes"][1:]], "he may begin the one nothing was said about"
+
+
 @pytest.mark.parametrize(("sizes", "main"), [
     (("过场", "重头戏", "普通"), 2), (("普通", "普通", "普通"), 2), (("重头戏", "重头戏", "普通"), 2), (("", "", ""), 0),
 ])
