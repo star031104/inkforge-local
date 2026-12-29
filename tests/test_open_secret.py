@@ -171,6 +171,22 @@ def test_the_facts_of_the_book_change_in_that_chapter():
     assert not any("四人" in line for line in chapter_core_facts(project, "顾延之问皇帝", 15))
 
 
+def test_the_day_is_given_another_chapter_and_the_facts_go_with_it():
+    completion, _asked = _judge(YES)
+    project = _project()
+    bible, _notes = asyncio.run(hold_what_was_seen(project, BIBLE, completion))
+    # The beats of the volume come after the bible and may bring an answer out a chapter earlier or later.
+    answers = [{**answer, "reveal_chapter": 12 if place == 0 else 10} for place, answer in enumerate(bible["mystery_answers"])]
+    project["planning"]["master"] = {**bible, "mystery_answers": answers, "core_facts": normalize_core_facts(bible["core_facts"])}
+    before, there, later = (render_core_facts(project, number) for number in (11, 12, 13))
+    assert "四人" in before and "第 12 章才发生" in before and "第 14 章" not in before + there + later
+    assert "四人" not in there + later and "就在这一章当着众人发生" in there and "第 12 章当着众人发生以后" in later
+    kept = [item for item in project["planning"]["master"]["core_facts"] if item.get("answer")]
+    assert {item["answer"] for item in kept} == {BIBLE["mystery_answers"][0]["question"]} and len(kept) == 2
+    project["planning"]["master"]["mystery_answers"] = []
+    assert "第 14 章当着众人发生以后" in render_core_facts(project, 15), "nobody asks it any more: it stays where it was"
+
+
 def test_what_a_card_and_the_rules_say_of_the_beginning_is_dated():
     completion, _asked = _judge(YES)
     project = _project(book_rules="知道皇帝真哑的只有四人：皇帝、太后、冯安、阿蘅；其余人不知道，不得混。\n传话说错一个字，挨板子。")

@@ -112,14 +112,14 @@ def closings(rows: list[Row], rules: list[Rule]) -> list[Closing]:
     return found[:MOST_LINES]
 
 
-def _scene(project: dict[str, Any], bible: dict[str, Any]) -> tuple[int, str]:
-    """``(chapter, text)`` of the last great scene: its answers, what the plot says of that day, and how the book ends."""
+def _scene(project: dict[str, Any], bible: dict[str, Any]) -> tuple[int, str, str]:
+    """``(chapter, text, question)`` of the last great scene: its answers, what the plot says of that day, and how the book ends."""
     answers = [item for item in bible.get("mystery_answers") or [] if isinstance(item, dict)]
-    chapter, on_that_day = great_day(project, answers)
+    chapter, on_that_day, question = great_day(project, answers)
     told = [str(item.get(key, "") or "") for item in answers if int(item.get("reveal_chapter") or 0) >= chapter for key in ("truth", "reveal")]
     plot = [part.strip() for part in SENTENCES.findall(str(bible.get("main_plot", "") or "")) if part.strip()]
     told += [part for place, part in enumerate(plot, start=1) if place > len(plot) - 2 or on_that_day(part)]
-    return chapter, "\n".join(dict.fromkeys(part for part in (*told, str(bible.get("ending_state", "") or "")) if part))
+    return chapter, "\n".join(dict.fromkeys(part for part in (*told, str(bible.get("ending_state", "") or "")) if part)), question
 
 
 def _known(item: dict[str, Any], number: int, scene: str) -> bool:
@@ -180,18 +180,21 @@ async def _look(project: dict[str, Any], rules: list[Rule], scene: str, rows: li
     return known, changed
 
 
-def facts_after(facts: list[dict[str, Any]], seen: Seen, chapter: int) -> list[dict[str, Any]]:
-    """The facts of the book with the one that holds until ``chapter`` and the one that holds from there on."""
-    kept, place = [], 0
+def facts_after(facts: list[dict[str, Any]], seen: Seen, chapter: int, question: str = "") -> list[dict[str, Any]]:
+    """The facts of the book with the one that holds until ``chapter`` and the one that holds from there on.
+
+    With the ``question`` that is answered there: when its chapter is settled anew, both go with it.
+    """
+    kept, place, there = [], 0, {"answer": question} if question else {}
     for item in facts:
         line = str(item.get("line", "") or "")
         same = of_one_secret(seen.rule.text, line) or len((pairs(line) & pairs(seen.secret)) - KNOWING) >= OF_THE_SECRET
         over = not item.get("from") and same and _IGNORANT.search(line)
-        kept.append({**item, "until": chapter} if over else item)
+        kept.append({**item, "until": chapter, **there} if over else item)
         place = place or (len(kept) if over else 0)
     new = {
         "line": f"{seen.secret}：第 {chapter} 章当着众人发生以后，在场的人心里都明白了，作者写的“只有谁知道”管到那时为止"[:80],
-        "wrong": "那以后在场的人还像不知道一样", "secret": True, "from": chapter, "rule": seen.rule.text[:80],
+        "wrong": "那以后在场的人还像不知道一样", "secret": True, "from": chapter, "rule": seen.rule.text[:80], **there,
     }
     return [*kept[:place or 1], new, *kept[place or 1:]][:FACTS]
 
@@ -204,7 +207,7 @@ async def settle_open_secrets(project: dict[str, Any], bible: dict[str, Any], co
         # The author's sentence and the rule that was made of it are about one thing.
         if rule.alone and _MATTER.search(rule.text) and not any(of_one_secret(rule.text, other.text) for other in rules):
             rules.append(rule)
-    chapter, scene = _scene(project, bible)
+    chapter, scene, question = _scene(project, bible)
     if not rules or not chapter or not scene or is_local_endpoint(project.get("settings", {})):
         return [], facts, []
     known, changed = await _look(project, rules, scene, rows, completion)
@@ -212,7 +215,7 @@ async def settle_open_secrets(project: dict[str, Any], bible: dict[str, Any], co
     for line, after in changed.items():
         texts[line.code] = texts[line.code].replace(line.clause, after, 1)
     for seen in known:
-        facts = facts_after(facts, seen, chapter)
+        facts = facts_after(facts, seen, chapter, question)
     notes = [f"“{seen.secret}”到第 {chapter} 章当着众人发生了，从那一章起，在场的人都按明白了来写" for seen in known]
     changes = [{"code": code, "before": text, "after": texts[code]} for code, _label, text in rows if texts[code] != text]
     return changes, facts, [*notes, *(f"结尾改了一句：{where_changed(item['before'], item['after'], 40)}" for item in changes[:2])]

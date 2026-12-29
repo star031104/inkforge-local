@@ -156,6 +156,8 @@ def normalize_core_facts(value: Any) -> list[dict[str, Any]]:
                 # The chapters between which it holds, for what the whole court comes to see (``planning/open_secret.py``).
                 **{key: chapter for key in ("from", "until") if (chapter := whole_number(item.get(key)))},
                 **({"rule": rule[:80]} if (rule := str(item.get("rule", "") or "").strip()) else {}),
+                # The mystery whose chapter these are: it may be given another one.
+                **({"answer": answer} if (answer := str(item.get("answer", "") or "").strip()) else {}),
             })
     return facts[:8]
 

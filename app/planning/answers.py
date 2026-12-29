@@ -275,12 +275,14 @@ def _asked_of_that_day(questions: list[str], chapters: dict[int, int], day: dict
     return own if own and about[own] >= OF_THAT_DAY else 0
 
 
-def great_day(project: dict[str, Any], answers: list[dict[str, Any]]) -> tuple[int, Callable[[str], bool]]:
-    """``(chapter, there)``: the chapter of the last great scene of the book, and whether a line tells of that day."""
+def great_day(project: dict[str, Any], answers: list[dict[str, Any]]) -> tuple[int, Callable[[str], bool], str]:
+    """``(chapter, there, question)``: the chapter of the last great scene of the book, whether a line tells of that day, and the mystery
+    that asks how it goes, when there is one."""
     total, day = _chapters(project), _last_day(project)
     chapters = {number: chapter for number, item in enumerate(answers, start=1) if (chapter := int(item.get("reveal_chapter") or 0))}
     own = _asked_of_that_day([str(item.get("question", "")) for item in answers], chapters, day) if day["date"] else 0
-    return chapters[own] if own else climax_chapter(total) if total else 0, lambda text: bool(day["date"]) and _on_that_day(text, day)
+    chapter = chapters[own] if own else climax_chapter(total) if total else 0
+    return chapter, lambda text: bool(day["date"]) and _on_that_day(text, day), str(answers[own - 1].get("question", "")) if own else ""
 
 
 def crowded_day(rows: dict[int, dict[str, Any]], questions: list[str], chapters: dict[int, int], total: int, day: dict[str, str]) -> tuple[int, list[int]]:

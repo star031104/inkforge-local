@@ -52,10 +52,25 @@ def authors_words(project: dict[str, Any]) -> str:
     return str(project.get("production_spec", "") or project.get("premise", "") or "")
 
 
+def _on_its_day(project: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    """A fact that begins or ends with a mystery's answer goes where the answer goes.
+
+    The bible had the emperor stand before the court in chapter 15, the beats in chapter 14: for that one chapter everybody who had
+    just seen him write instead of speaking was held not to know.
+    """
+    answers = _master(project).get("mystery_answers", []) if item.get("answer") else []
+    now = next((int(row.get("reveal_chapter") or 0) for row in answers if isinstance(row, dict) and row.get("question") == item["answer"]), 0)
+    was = int(item.get("from") or item.get("until") or 0)
+    if not now or now == was:
+        return item
+    line = str(item["line"]).replace(f"第 {was} 章", f"第 {now} 章")
+    return {**item, "line": line, **{key: now for key in ("from", "until") if item.get(key)}}
+
+
 def core_facts(project: dict[str, Any]) -> list[dict[str, Any]]:
     """The facts of the book's list, and second among them who knows whom when the lead goes on with another's life."""
     rows = _master(project).get("core_facts", [])
-    facts = [item for item in rows if isinstance(item, dict) and item.get("line")] if isinstance(rows, list) else []
+    facts = [_on_its_day(project, item) for item in rows if isinstance(item, dict) and item.get("line")] if isinstance(rows, list) else []
     acquaintances = identity_fact(project) if facts else None
     return [*facts[:1], acquaintances, *facts[1:]] if acquaintances else facts
 
