@@ -13,7 +13,7 @@ cannot change.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
@@ -55,6 +55,10 @@ _HAN = re.compile(r"[\u3400-\u9fff]+")
 _PLAIN = re.compile(r"[的了着过是在有不没也还就都又再这那他她它我你己]")
 # So many characters in one run are taken from a page and not found again by chance.
 COPIED = 7
+# What somebody said back then may have to be quoted to the letter; how he bent down to say it may not.  Shorter runs
+# than this are a name and what everybody does: 裴让之从袖里取出.
+REPLAYED = 10
+_SPOKEN = re.compile(r"[“「『][^”」』]*[”」』]?")
 # 孟川无来源, 视角无从得知: the finding is that he cannot know it.
 _NO_WAY_TO_KNOW = re.compile(
     r"(?:无|没有)(?:来源|渠道|途径)|无从(?:得?知|知[道晓]|得来)|知情边界|限知|越界|(?:不该|不应|不可能|不会|还不能|还不该)(?:已经)?(?:得?知|知[道晓])|未公开|是[^，。；]{1,8}的秘密"
@@ -192,8 +196,20 @@ def _beyond_him(item: dict[str, Any]) -> bool:
     )))
 
 
-def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
-    """What the editor is asked to change, the heaviest first."""
+def _told_in(authority: str, earlier: Sequence[str]) -> int:
+    """The number of the earlier chapter whose telling this is, 0 when it comes from a card, the plan or a list."""
+    pieces = [run for run in _HAN.findall(_SPOKEN.sub(" ", authority)) if len(run) >= 5]
+    whole = sum(map(len, pieces))
+    if whole < COPIED:
+        return 0
+    return next((
+        number for number in range(len(earlier), 0, -1)
+        if 2 * sum(len(run) for run in pieces if run in earlier[number - 1]) > whole
+    ), 0)
+
+
+def findings_to_mend(draft: str, audit: dict[str, Any], earlier: Sequence[str] = ()) -> list[dict[str, Any]]:
+    """What the editor is asked to change, the heaviest first; ``earlier`` is the text of the chapters before."""
     units = split_draft_units(draft)
     found = [
         {
@@ -212,6 +228,9 @@ def findings_to_mend(draft: str, audit: dict[str, Any]) -> list[dict[str, Any]]:
         for line in unfinished_items(audit.get("contract_report"))
     ]
     found.sort(key=lambda row: list(_WEIGHT).index(row["severity"]))
+    for row in found[:MAX_FINDINGS]:
+        if row["authority"] and not (row.get("again") or row.get("beyond")) and (page := _told_in(row["authority"], earlier)):
+            row.update(page=page, told=_SPOKEN.sub("", earlier[page - 1]))
     return found[:MAX_FINDINGS]
 
 
@@ -222,7 +241,11 @@ def _describe(number: int, row: dict[str, Any]) -> str:
         # Under 以此为准 the editor wrote the very sentence down that the reader was not to have twice.
         (f"   读者已经读过的原话（这一处要写得和它不一样，不把它的字句搬过来）：{row['authority'][:240]}" if row.get("again")
          else f"   他还不知道的就是这一件（只给你看，好认得出是哪一处；正文里不写出来，也不换一种说法写出来，多半删掉那半句就行）：{row['authority'][:240]}"
-         if row.get("beyond") else f"   以此为准：{row['authority'][:240]}") if row["authority"] else "",
+         if row.get("beyond") else
+         # Two names were read out in the wrong order; the man who had leaned over the slate eight chapters ago leaned over it again.
+         f"   以此为准（第{row['page']}章写过，读者看过了：只拿来对次序、名字、数目、谁做的、东西在哪，不把那时候的动作和话搬过来再演一遍）："
+         f"{row['authority'][:240]}" if row.get("page")
+         else f"   以此为准：{row['authority'][:240]}") if row["authority"] else "",
         f"   审校指出的位置：{'、'.join(row['ids'])}" if row["ids"] else "",
         f"   建议：{row['suggestion'][:200]}" if row["suggestion"] else "",
         f"   上一次照这一条改的没有用上，正文还是原来的：{row['short']}。这一次一步改到位，把这个避开" if row.get("short") else "",
@@ -499,7 +522,7 @@ def _run_of(source: str, text: str) -> str:
 
 
 def _to_the_point(
-    draft: str, findings: list[dict[str, Any]], edits: list[Any], places: dict[int, list[str]],
+    draft: str, findings: list[dict[str, Any]], edits: list[Any], places: dict[int, list[str]], *, last: bool = False,
 ) -> tuple[list[Any], list[str], int]:
     """``(edits that mend what was found, what is wrong with others, how many mend nothing)``.
 
@@ -509,7 +532,8 @@ def _to_the_point(
     he wrote the number of one about a page that is turned twice.  So the
     program looks: is it where that finding is, or do the words he changed come
     up in it, or in what else was changed for it?  ``places`` are those he
-    listed before anybody asked.
+    listed before anybody asked.  After the ``last`` try a scene told over again
+    is taken: the mistake it was written for is put right in it.
     """
     units = split_draft_units(draft)
     order = {unit_id: position for position, (unit_id, _start, _sentence) in enumerate(units)}
@@ -562,6 +586,18 @@ def _to_the_point(
                 f"第 {copied[0]} 条说的是读者已经读过，{row['name']} 却把那一句里的“{copied[1][:24]}”搬了过来：换一种写法，或者删掉"
             )
             continue
+        anew = _SPOKEN.sub("", row["text"])
+        replayed = next((
+            (findings[number - 1]["page"], run, number) for number in meant if not last and findings[number - 1].get("page")
+            and len(run := _run_of(findings[number - 1]["told"], anew)) >= REPLAYED
+            and len(run) > len(_run_of(findings[number - 1]["told"], _SPOKEN.sub("", old)))
+        ), None)
+        if replayed:
+            wrong.append(
+                f"第 {replayed[2]} 条只要照第{replayed[0]}章把错的那一点改对，{row['name']} 却把那一章的“{replayed[1][:24]}”又演了一遍："
+                "读者看过了，去掉这些动作，只换次序、名字、数目这样的字"
+            )
+            continue
         usable.append({**raw, "n": meant})
     return usable, wrong, len(edits) - len(usable) - len(wrong)
 
@@ -575,10 +611,11 @@ async def edit_chapter(
     completion: Completion,
     contract: str = "",
     spoiled: list[str] | None = None,
+    earlier: Sequence[str] = (),
 ) -> ChapterEdit:
     """The draft with its confirmed findings corrected; unchanged when that did not work."""
     return await edit_findings(
-        title, draft, findings_to_mend(draft, audit), settings=settings, completion=completion, contract=contract, spoiled=spoiled,
+        title, draft, findings_to_mend(draft, audit, earlier), settings=settings, completion=completion, contract=contract, spoiled=spoiled,
     )
 
 
@@ -636,7 +673,7 @@ async def edit_findings(
         # A reader's own remarks are checked against every change that was made for them, by whoever carries them out.
         given, beside_it, idle = (result["edits"], [], 0) if may_leave else _to_the_point(draft, findings, result["edits"], seen or {
             number: _listed_places(result, number) for number in range(1, len(findings) + 1)
-        })
+        }, last=tries > 1)
         if tries == 1:
             seen.update({number: _listed_places(result, number) for number in range(1, len(findings) + 1)})
         text, applied, problems = apply_edits(draft, given)

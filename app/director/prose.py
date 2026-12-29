@@ -114,6 +114,16 @@ def time_passed(scenes: list[dict[str, str]], number: int) -> str:
     )
 
 
+def told_so_far(project: dict[str, Any], chapter: dict[str, Any]) -> list[str]:
+    """The text of the chapters before this one, in their order."""
+    texts: list[str] = []
+    for item in project.get("chapters", []):
+        if item is chapter or item.get("id") == chapter.get("id"):
+            break
+        texts.append(str(item.get("content", "") or ""))
+    return texts
+
+
 def already_told(written: str) -> str:
     """A word on what the scenes before this one have said more than once."""
     runs = clauses_with(written, told_often(written))[:6]
@@ -994,7 +1004,7 @@ def install(ctx: DirectorContext) -> None:
         return await edit_chapter(
             str(chapter.get("title", "")), draft, audit,
             settings=project.get("settings", {}), completion=run_structured_completion,
-            contract=render_contract(chapter), spoiled=spoiled,
+            contract=render_contract(chapter), spoiled=spoiled, earlier=told_so_far(project, chapter),
         )
 
     async def _director_tighten(

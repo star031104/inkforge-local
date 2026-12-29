@@ -639,3 +639,62 @@ def test_a_secret_put_in_by_the_mending_is_taken_out_again():
     only = _edit("P2-S2", f"廖三信的是：{SECRET[2:]}。")
     mended, asked = _mend(_audit(_leak()), {"edits": [only]}, {"edits": [_edit("P2-S2", better)]}, draft=THOUGHT)
     assert len(asked) == 2 and "第 1 条说的是他还不知道这件事，P2-S2 却把它写了出来" in asked[1][-1]["content"] and better in mended.draft
+
+
+# --- a scene of an earlier chapter is what to go by, not what to write ---------------
+
+SLATE = """周水根念完，钟四娘跟着解了一结。
+
+第六行，又是半字。瘦高盐户凑过来，磕磕巴巴补念：“……顺，王二顺。”念完直起腰，等她动。"""
+CALLED = """“吴二狗。”第四结。
+
+“王二顺。”第五结。
+
+“赵大。”第六结。
+
+风从海面上推过来，草绳晃了晃。绳外站着六十二户的人，没有人出声，塘丁手里的炭条举在半空，半天没有落下去。"""
+AMISS = _finding(
+    "王二顺排在第五结，前文第2章写他是第六行，结序错位", "P2-S1", category="事实细节", checker="facts",
+    authority_evidence="第六行，又是半字。瘦高盐户凑过来，磕磕巴巴补念：“……顺，王二顺", suggestion="赵大改第五结，王二顺改第六结",
+)
+SWAPPED = [_edit("P2-S1", "“赵大。”第五结。"), _edit("P3-S1", "“王二顺。”第六结。")]
+LEANED_OVER = _edit("P3-S1", "第六结。瘦高盐户在绳外凑过来，磕磕巴巴补念：“……顺，王二顺。”")
+
+
+def test_the_editor_is_told_that_the_line_he_goes_by_is_a_scene_the_reader_has_had():
+    [row] = findings_to_mend(CALLED, _audit(AMISS), ["第一章没有这件事。", SLATE])
+    assert row["page"] == 2
+    shown = edit_messages("数结", CALLED, [row])[1]["content"]
+    assert "以此为准（第2章写过，读者看过了：只拿来对次序、名字、数目" in shown and "不把那时候的动作和话搬过来再演一遍" in shown
+    [bare] = findings_to_mend(CALLED, _audit(AMISS))
+    assert "page" not in bare and "以此为准：第六行" in edit_messages("数结", CALLED, [bare])[1]["content"]
+
+
+def test_what_a_card_says_is_no_scene():
+    card = _finding("他右手能握笔了", "P1-S1", authority_evidence="右手食指中指两指骨折，写不了字，左手抄写")
+    assert "page" not in findings_to_mend(CALLED, _audit(card), [SLATE])[0]
+    promise = _finding("约的是辰时", "P1-S1", authority_evidence="他说：“明日辰时，带着那两册账到闸口来，一个人来，不要带灯。”")
+    assert "page" not in findings_to_mend(CALLED, _audit(promise), ["他说：“明日辰时，带着那两册账到闸口来，一个人来，不要带灯。”"])[0], "his words may be quoted"
+
+
+def test_two_names_change_places_and_nobody_leans_over_the_slate_again():
+    """Told that 王二顺 was the sixth line, the editor let the tall man read him out letter by letter as eight chapters before."""
+    mended, asked = _mend(
+        _audit(AMISS), {"edits": [SWAPPED[0], LEANED_OVER]}, {"edits": SWAPPED}, draft=CALLED, earlier=["", SLATE],
+    )
+    assert len(asked) == 2 and "只要照第2章把错的那一点改对，P3-S1 却把那一章的“凑过来，磕磕巴巴补念：" in asked[1][-1]["content"]
+    assert mended.draft.startswith("“吴二狗。”第四结。\n\n“赵大。”第五结。\n\n“王二顺。”第六结。\n\n风从海面上")
+
+
+def test_the_second_answer_is_taken_as_it_is():
+    mended, asked = _mend(
+        _audit(AMISS), {"edits": [SWAPPED[0], LEANED_OVER]}, {"edits": [SWAPPED[0], LEANED_OVER]}, draft=CALLED, earlier=["", SLATE],
+    )
+    assert len(asked) == 2 and "第六结。瘦高盐户在绳外凑过来" in mended.draft, "the order is right in it, and that was the mistake"
+
+
+def test_what_already_stood_in_the_sentence_is_no_scene_played_over():
+    leaning = CALLED.replace("“赵大。”第六结。", "瘦高盐户凑过来，磕磕巴巴补念：“赵大。”第六结。")
+    renamed = _edit("P3-S1", "瘦高盐户凑过来，磕磕巴巴补念：“王二顺。”第六结。")
+    mended, asked = _mend(_audit(AMISS), {"edits": [SWAPPED[0], renamed]}, draft=leaning, earlier=["", SLATE])
+    assert len(asked) == 1 and "补念：“王二顺。”第六结。" in mended.draft
