@@ -98,6 +98,7 @@ from app.planning.volume_checks import (
     hold_notes,
     record_notes,
     revise_step,
+    silent_notes,
     unanswered_notes,
     undated_notes,
     volume_scope,
@@ -672,7 +673,7 @@ def create_director_planning_service(
             return [
                 *scope.notes(detail_texts(details)), *record_notes(points, "turning_points "),
                 *hold_notes([*detail_texts(details), *(details.get("character_arcs") or [])]),
-                *undated_notes(points, contracts[index].get("time_span")),
+                *undated_notes(points, contracts[index].get("time_span")), *silent_notes(points),
                 *(f"{doubt}。是同一件事，就照主线的日子写" for doubt in day_doubts((
                     (f"{key} 第{place}条", str(text)) for key in ("turning_points", "must_keep") for place, text in enumerate(details.get(key) or [], start=1)
                 ), bible.get("main_plot"))),

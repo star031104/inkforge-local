@@ -42,6 +42,16 @@ def _guard_real_data_directory():
 
 
 @pytest.fixture(autouse=True)
+def _no_scope_left_behind():
+    """Looking up a chapter outside a request says for whom the next calls are counted, and that would hold for every later test."""
+    from app.llm import telemetry
+
+    before = telemetry.current_scope()
+    yield
+    telemetry.bind_scope(*before)
+
+
+@pytest.fixture(autouse=True)
 def _no_reading_beside_the_steps(monkeypatch):
     """Every run of the director asks a real endpoint for the table of measures and reads cards and volumes over once more.
 

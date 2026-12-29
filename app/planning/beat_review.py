@@ -26,9 +26,10 @@ from app.planning.schedule import (
     fixed_day_of,
     make_room,
     settle_dates,
+    silence_problems,
     take_fixed_day,
 )
-from app.planning.stalemates import split_events, stalemates
+from app.planning.stalemates import same_table, split_events, stalemates
 from app.planning.validation import _chinese_bigrams
 from app.story.calendar import days_outside, parse_story_dates, runs_backwards
 from app.story.chapter_moves import SEATED_KINDS, about_records
@@ -310,7 +311,7 @@ def review_beats(
     undated = [str(item["number"]) for item in beats if not parse_story_dates(item["date"])]
     if undated and len(undated) < len(beats):
         problems.append(f"第 {'、'.join(undated)} 章没有写清日期")
-    problems += date_problems(beats, duties)
+    problems += date_problems(beats, duties) + silence_problems(beats)
     for position, item in enumerate(beats):
         twin = next(
             (other for other in beats[:position] if lexical_similarity(item["event"], other["event"]) >= SAME_IN_VOLUME),
@@ -337,7 +338,7 @@ def review_beats(
     problems += _withheld_answers(beats, duties)
     problems += _hollow_duties(beats, duties, set(names), finale) + _untold_turns(beats, duties, set(names), finale)
     problems += thin_work(beats, duties) + early_money(beats, duties)
-    problems += stalemates(beats, people) + split_events(beats, duties, set(names))
+    problems += stalemates(beats, people) + split_events(beats, duties, set(names)) + same_table(beats, scenes, people, set(names))
     problems += clock_problems(item["event"] for item in beats)
     start, end = span
     if finale:

@@ -111,6 +111,17 @@ def parse_story_dates(text: Any) -> list[StoryDate]:
     return [date for date, _start, _end in find_dates(re.sub(r"\s+", "", str(text or "")))]
 
 
+def span_text(text: Any) -> str:
+    """永宁六年腊月二十至永宁七年正月十五（紧接前卷腊月十九，共二十六天） without what is said of it in brackets."""
+    return re.sub(r"[（(][^）)]*[）)]", "", str(text or ""))
+
+
+def span_dates(text: Any) -> tuple[StoryDate, StoryDate] | None:
+    """The first and the last day of a stretch of time; ``None`` when it does not name two."""
+    dates = parse_story_dates(span_text(text))
+    return (dates[0], dates[-1]) if len(dates) > 1 else None
+
+
 def leading_date(text: Any) -> str:
     """The date a line opens with: ``八月初`` of 八月初，崔守拙开口; ``""`` when it opens otherwise."""
     source = str(text or "").strip()

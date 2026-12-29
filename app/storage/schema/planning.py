@@ -5,6 +5,7 @@ import re
 import uuid
 from typing import Any
 
+from app.core.schema_validation import whole_number
 from app.story.debate import has_debate, normalize_debate
 from app.story.history import parse_year
 
@@ -152,6 +153,9 @@ def normalize_core_facts(value: Any) -> list[dict[str, Any]]:
         if line:
             facts.append({
                 "line": line[:80], "wrong": str(item.get("wrong", "") or "").strip()[:60], "secret": item.get("secret") is True,
+                # The chapters between which it holds, for what the whole court comes to see (``planning/open_secret.py``).
+                **{key: chapter for key in ("from", "until") if (chapter := whole_number(item.get(key)))},
+                **({"rule": rule[:80]} if (rule := str(item.get("rule", "") or "").strip()) else {}),
             })
     return facts[:8]
 

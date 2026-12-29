@@ -91,6 +91,12 @@ def _kept_by_somebody(project: dict[str, Any], line: str) -> bool:
     )
 
 
+def is_over(item: dict[str, Any], number: int) -> bool:
+    """Whether a fact held only until an earlier chapter: 只有四个人知道 ends where the whole court has seen it."""
+    until = int(item.get("until") or 0)
+    return bool(until) and number >= until
+
+
 def is_hidden(project: dict[str, Any], item: dict[str, Any], number: int) -> bool:
     """Whether the reader may not know this fact yet in chapter ``number`` (0 while planning).
 
@@ -99,6 +105,8 @@ def is_hidden(project: dict[str, Any], item: dict[str, Any], number: int) -> boo
     mystery answers later or what somebody else keeps to himself; what the
     lead knows, the reader may know with him.
     """
+    if begins := int(item.get("from") or 0):
+        return number < begins
     if not item.get("secret"):
         return False
     answer = _answer_with(project, item)
@@ -116,6 +124,14 @@ def render_core_facts(project: dict[str, Any], number: int = 0) -> str:
     """
     lines = []
     for item in core_facts(project):
+        if is_over(item, number):
+            continue
+        if begins := int(item.get("from") or 0):
+            lines.append(f"- {fact_line(item)}" + (
+                f"｜第 {begins} 章才发生，在那以前谁也不能先明白" if number < begins
+                else "｜就在这一章当着众人发生：在场的人看见了什么、当场怎么样，要写出来，不用谁来讲明白" if number == begins else ""
+            ))
+            continue
         hidden = is_hidden(project, item, number)
         chapter = told_in(project, item) if item.get("secret") else 0
         if number and chapter == number:
@@ -126,13 +142,14 @@ def render_core_facts(project: dict[str, Any], number: int = 0) -> str:
             f"｜两边各说各的，当面说、当面争都可以；{until}谁也拿不出证据，不能写成已经证实" if hidden and both_claimed(authors_words(project), item["line"])
             else f"｜{until}读者和人物都不知道，只能照它埋线索，不能说破" if hidden else ""
         )
-        lines.append(f"- {fact_line(item)}{kept}")
+        ends = f"｜管到第 {item['until']} 章为止" if item.get("until") and not number else ""
+        lines.append(f"- {fact_line(item)}{kept}{ends}")
     return "\n".join(lines)
 
 
 def chapter_core_facts(project: dict[str, Any], text: str, number: int, limit: int = PER_CHAPTER) -> list[str]:
     """What the writer of chapter ``number`` must not turn around: the first ones, then those it touches."""
-    known = [item for item in core_facts(project) if not is_hidden(project, item, number)]
+    known = [item for item in core_facts(project) if not is_over(item, number) and not is_hidden(project, item, number)]
     extra = 1 if identity_fact(project) in known else 0
     others = known[ALWAYS + extra:]
     near = sorted(

@@ -5,6 +5,9 @@ again and again it becomes a volume in which she asks for her hand print to
 be cleared in six chapters and nobody moves.  The opposite fault is thrift:
 the answer to a riddle and the turning point it brings are one scene, laid out
 as two chapters, and the second has nothing left to tell.
+
+And one man may lay the same papers before her three chapters running, the last
+of one volume and the first two of the next, so that neither sheet shows it.
 """
 from __future__ import annotations
 
@@ -22,6 +25,11 @@ STANDING_CHAPTERS = 3
 CLOSE = 2
 # 廖三来收四十贯赌账 says enough to be known again; 大潮 does not, and may fill several chapters.
 APPOINTED, SAME_APPOINTMENT = 4, 0.4
+# So many chapters running with the same man over the same things, and so many words that all of them have for it.
+RUNNING, SAME_TABLE = 3, 4
+_SAYS_LITTLE = re.compile(
+    r"[年月日号初廿卅正冬腊零一二两三四五六七八九十百千几第回次]|自己|时候|起来|出来|下来|上来|过来|回来|出去|不是|没有|当面|当众|当场|命人|叫人"
+)
 _SENTENCES = re.compile(r"[^。；！？\n]+")
 _NUMERAL = re.compile(r"[零一二两三四五六七八九十百千万半]")
 _REFUSES = re.compile(r"仍|还是|依旧|不肯|不交|不说|不认|不松口|不答|拒|才肯|才谈|才交|才认|才说|先给|先交|先见|要先|为条件|说法")
@@ -60,6 +68,42 @@ def stalemates(beats: list[dict[str, Any]], people: Iterable[str]) -> list[str]:
             "头一回提出，中间条件变一次或有人先付出代价，最后谈成或者谈崩；其余的章换成别的事"
         )
     return problems
+
+
+def _words(common: set[str], text: str) -> list[str]:
+    """The pairs of characters as the words they stand for in ``text``: 记录 and 传话记录, not 话记."""
+    marked = [False] * len(text)
+    for place in range(len(text) - 1):
+        if text[place : place + 2] in common:
+            marked[place] = marked[place + 1] = True
+    runs = re.findall(r"[^\n]{2,}", "".join(char if mark else "\n" for char, mark in zip(text, marked, strict=True)))
+    return [run for run in dict.fromkeys(runs) if not any(run != other and run in other for other in runs)]
+
+
+def same_table(beats: list[dict[str, Any]], before: Iterable[tuple[int, str]], people: Iterable[str], names: set[str]) -> list[str]:
+    """The same man over the same things in one chapter after the other; ``before`` are the chapters of the volumes ahead.
+
+    查阅文书 stands on one of them as its method and 盘问对质 on the next, and to the reader it is one scene that is played three times.
+    """
+    laid = sorted(before)[1 - RUNNING :]
+    rows, settled = [*laid, *((int(item["number"]), str(item.get("event", "") or "")) for item in beats)], {number for number, _text in laid}
+    known, found = sorted((name for name in people if len(name) >= 2), key=len, reverse=True), []
+    names = names | _chinese_bigrams("\n".join(known))
+    for place in range(RUNNING, len(rows) + 1):
+        three = rows[place - RUNNING : place]
+        there = [name for name in known if all(name in text for _number, text in three)]
+        common = set.intersection(*(_chinese_bigrams(text) for _number, text in three)) - names
+        common = {word for word in common if not _SAYS_LITTLE.search(word)}
+        if there and len(common) >= SAME_TABLE and not (found and found[-1][0] >= three[0][0]):
+            who = max(there, key=lambda name: sum(text.count(name) for _number, text in three))
+            numbers = [str(number) for number, _text in three]
+            free = [str(number) for number, _text in three if number not in settled]
+            others = "只留最重的一回，另外两章" if len(free) == RUNNING else f"第 {'、'.join(free)} 章"
+            found.append((three[-1][0], (
+                f"第 {'、'.join(numbers)} 章接连三章都是{who}在“{'、'.join(_words(common, three[-1][1])[:5])}”上做文章，读者会觉得同一场演了三回："
+                f"{others}换别的人、别的事来推。他还在查，就只写他背着主角往前走了一步，主角看见了什么"
+            )))
+    return [problem for _number, problem in found]
 
 
 def split_events(beats: list[dict[str, Any]], duties: list[dict[str, str]], names: set[str]) -> list[str]:

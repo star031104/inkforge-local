@@ -61,7 +61,7 @@ from app.planning.schedule import Finale, ending_chapters, ending_parts, finale_
 from app.planning.turn_figures import follow_figures
 from app.planning.validation import _chinese_bigrams, _director_chapter_seed, character_name_bigrams
 from app.planning.written import standing, volume_text, written_events
-from app.story.calendar import StoryDate, gap_days, parse_story_dates, proper_days
+from app.story.calendar import StoryDate, gap_days, parse_story_dates, proper_days, span_dates
 from app.story.chapter_moves import move_kind
 from app.story.core_facts import CHOICE, authors_words, both_claimed
 from app.story.memory import lexical_similarity, terms
@@ -180,11 +180,13 @@ def numbered_volumes(expanded: list[dict[str, Any]], contracts: list[dict[str, A
 
 
 def _inside(date: StoryDate, volume: dict[str, Any], slack: int = 0) -> bool:
-    span = parse_story_dates(volume.get("time_span"))
-    if len(span) < 2:
+    if not (span := span_dates(volume.get("time_span"))):
         return False
-    after, before = gap_days(span[0], date), gap_days(date, span[-1])
-    return after is not None and before is not None and after >= -slack and before >= -slack
+    after, before, whole = gap_days(span[0], date), gap_days(date, span[1]), gap_days(*span)
+    if after is None or before is None or whole is None:
+        return False
+    # 正月十五 without a year comes after 腊月初一 and before 腊月十二, and yet not between them.
+    return after >= -slack and before >= -slack and after + before <= max(whole, 0) + 2 * slack
 
 
 def dates_in_volume(project: dict[str, Any], volume: dict[str, Any]) -> list[dict[str, str]]:
@@ -201,7 +203,7 @@ def dates_in_volume(project: dict[str, Any], volume: dict[str, Any]) -> list[dic
         if not dates or any(_inside(dates[0], other) for other in volumes[:index]):
             continue
         near = _inside(dates[0], volume, DAY_SLACK) and not any(_inside(dates[0], other) for other in volumes[index + 1:])
-        undated = index == total - 1 and len(parse_story_dates(volume.get("time_span"))) < 2
+        undated = index == total - 1 and not span_dates(volume.get("time_span"))
         if near or undated:
             inside.append(item)
     return inside

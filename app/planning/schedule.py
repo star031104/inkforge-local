@@ -16,7 +16,7 @@ from typing import Any
 
 from app.planning.retelling import retold
 from app.story.calendar import (
-    days_between, days_outside, exact_day, find_dates, gap_days, later_day, leading_date, parse_story_dates, runs_backwards,
+    days_between, days_outside, exact_day, find_dates, gap_days, later_day, leading_date, parse_story_dates, runs_backwards, span_dates, span_text,
 )
 from app.story.day_count import read_number
 
@@ -28,6 +28,8 @@ CLOSING_SHARE = 0.6
 TURN_SLACK = 2
 # Days that may lie between the last fixed day and the chapter right before it.
 EVE_DAYS = 5
+# So many days nobody tells, and more than this share of all of them, are a hole in the calendar.
+SILENT_DAYS, SILENT_SHARE = 10, 0.5
 # Chapters a book keeps for what its climax costs, and how many chapters lie between two rows of its calendar.
 AFTERMATH, ROW_CHAPTERS = 0.1, 5
 # Lines an ending is cut into when the steps before the beat sheet have to leave it alone.
@@ -107,7 +109,7 @@ def day_in_volume(time_span: Any, start: int, end: int, chapter: int, climax: tu
     before the flood of chapter twenty-seven, and a reading that went by that
     day had the culprit confess before anybody had drowned.
     """
-    text = str(time_span or "")
+    text = span_text(time_span)
     days = [text[first:last] for date, first, last in find_dates(text) if date.exact]
     if not start <= chapter <= end or len(days) < 2:
         return ""
@@ -124,9 +126,9 @@ def day_in_volume(time_span: Any, start: int, end: int, chapter: int, climax: tu
 
 def span_days(time_span: Any) -> str:
     """``定波七年五月初三至六月三十，前后 57 天``; ``""`` when the two ends cannot be read."""
-    dates = parse_story_dates(time_span)
-    days = gap_days(dates[0], dates[-1]) if len(dates) > 1 else None
-    if not days or days < 0:
+    dates = span_dates(time_span)
+    days = gap_days(*dates) if dates else None
+    if not dates or not days or days < 0:
         return ""
     return f"{str(time_span).strip().rstrip('。；')}，前后{'' if dates[0].exact and dates[-1].exact else '约'} {days} 天"
 
@@ -142,9 +144,8 @@ def plan_finale(fixed: list[dict[str, str]], time_span: Any, start: int, end: in
         gap = gap_days(last, date)
         if gap is not None and gap > 0:
             last, item = date, other
-    span = parse_story_dates(time_span)
-    if len(span) >= 2:
-        length, position = gap_days(span[0], span[-1]), gap_days(span[0], last)
+    if span := span_dates(time_span):
+        length, position = gap_days(*span), gap_days(span[0], last)
         if length and position is not None and position < length * CLOSING_SHARE:
             return None
     climax = end - kept
@@ -221,6 +222,31 @@ def finale_lines(finale: Finale, start: int, last_day: str) -> list[str]:
         "一章写一个人或一件事的后果，要有现场，不能再回到那一天，也不能一章全交代完"
     )
     return lines
+
+
+def long_silence(days: list[str]) -> tuple[int, int, int] | None:
+    """``(place, days, all days)`` of the hole behind the day at ``place``; ``None`` when there is none.
+
+    A book counts down forty-five days to the fifteenth of the first month.  Told that a chapter has to stand on the eve, the model
+    set one there and left the one before it on 腊月二十, twice in three plans: more than half of the time ran out unseen, the New
+    Year with it.
+    """
+    gaps = [(days_between(day, after) or 0, place) for place, (day, after) in enumerate(zip(days, days[1:]))]
+    longest, place = max(gaps, default=(0, 0), key=lambda gap: gap[0])
+    whole = sum(gap for gap, _place in gaps if gap > 0)
+    return (place, longest, whole) if longest >= SILENT_DAYS and longest > SILENT_SHARE * whole else None
+
+
+def silence_problems(beats: list[Beat]) -> list[str]:
+    dated = [item for item in beats if parse_story_dates(item["date"])]
+    if not (found := long_silence([item["date"] for item in dated])):
+        return []
+    place, days, whole = found
+    left, right = dated[place], dated[place + 1]
+    return [
+        f"第 {left['number']} 章（{left['date']}）到第 {right['number']} 章（{right['date']}）空着 {days} 天，这几章一共才 {whole} 天："
+        f"把挤在{left['date']}以前的章挪一两章进这段日子，写主角在这些天里自己动手做成或者做坏的一件事；这段日子里该有的节令、忙的活计照写"
+    ]
 
 
 def finale_problems(beats: list[Beat], finale: Finale) -> list[str]:

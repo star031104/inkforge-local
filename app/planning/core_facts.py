@@ -23,6 +23,7 @@ from app.planning.comparisons import SENTENCES, closing_words, stands_for, wante
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.danger import with_danger
 from app.planning.limits import keep_limits
+from app.planning.open_secret import settle_open_secrets
 from app.planning.opening import author_block
 from app.planning.planned_days import kept_day, planned_day
 from app.planning.prompts import DIRECTOR_BIBLE_CHECK_PROMPT, DIRECTOR_CORE_FACTS_PROMPT
@@ -266,6 +267,12 @@ async def hold_to_limits(project: dict[str, Any], bible: dict[str, Any], complet
     return rewrite_bible(bible, changes, project), notes
 
 
+async def hold_what_was_seen(project: dict[str, Any], bible: dict[str, Any], completion: Completion) -> tuple[dict[str, Any], list[str]]:
+    """``(bible, notes)`` in which whoever stood there in the last great scene knows afterwards what he has seen."""
+    changes, facts, notes = await settle_open_secrets(project, bible, completion, bible_rows(bible))
+    return {**rewrite_bible(bible, changes, project), **({"core_facts": facts} if facts else {})}, notes
+
+
 async def settle_bible(
     project: dict[str, Any], bible: dict[str, Any], completion: Completion, affair: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], list[str]]:
@@ -278,7 +285,8 @@ async def settle_bible(
     planning = project.get("planning", {})
     project = {**project, "planning": {**planning, "master": {**(planning.get("master") or {}), "core_facts": []}}}
     bible, notes = await settle_answers(project, bible, completion, affair)
-    for step in (hold_to_limits, settle_core_facts, agree_with_author):
+    # The author's sentence that four people know would take the last step back again: it comes after everything is held against him.
+    for step in (hold_to_limits, settle_core_facts, agree_with_author, hold_what_was_seen):
         bible, found = await step(project, bible, completion)
         notes = [*notes, *found]
     return bible, notes

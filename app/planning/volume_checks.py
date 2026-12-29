@@ -20,7 +20,8 @@ from app.planning.retelling import repeat_notes, retold, told_sentences
 from app.planning.reveals import known_words, leak_notes, leaks, split_answers
 from app.planning.validation import _chinese_bigrams, character_name_bigrams
 from app.llm.structured_output import PLAN
-from app.story.calendar import find_dates, parse_story_dates
+from app.planning.schedule import long_silence
+from app.story.calendar import find_dates, leading_date, parse_story_dates, span_text
 from app.story.chapter_moves import about_records
 from app.story.clock import clock_problems
 from app.story.core_facts import authors_words, both_claimed
@@ -114,13 +115,25 @@ def hold_notes(texts: Iterable[Any]) -> list[str]:
 
 def undated_notes(points: Iterable[Any], time_span: Any) -> list[str]:
     """Turning points that name no day, in a volume whose days are known: the chapters are laid out along them."""
-    if len([date for date in parse_story_dates(time_span) if date.exact]) < 2:
+    if len([date for date in parse_story_dates(span_text(time_span)) if date.exact]) < 2:
         return []
     bare = [text for point in points if (text := str(point).strip()) and not any(date.month for date, _start, _end in find_dates(text))]
     listed = "；".join(f"“{text[:40]}”" for text in bare)
     return [
         f"turning_points 里有 {len(bare)} 条没有写是哪一天：{listed}。每一条开头写明几月几日，都在{time_span}以内，按先后排"
     ] if bare else []
+
+
+def silent_notes(points: Iterable[Any]) -> list[str]:
+    """Turning points that all fall into the first days of a volume and the last ones, with nothing between them."""
+    days = [day for point in points if (day := leading_date(str(point).strip()))]
+    if not (found := long_silence(days)):
+        return []
+    place, gap, whole = found
+    return [
+        f"turning_points 从{days[place]}到{days[place + 1]}空着 {gap} 天，这几条前后一共才 {whole} 天：这段日子里至少要有一条。"
+        f"写主角自己动手做成或者做坏的一件事，别人因此变了主意；该有的节令照写。可以把挤在{days[place]}以前的一条挪过来，也可以另添一条"
+    ]
 
 
 def answer_told(text: Any, answer: dict[str, Any], names: set[str]) -> float:

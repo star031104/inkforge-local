@@ -30,6 +30,7 @@ from app.llm.structured_output import CHECK
 from app.llm.together import all_answers
 from app.story.cast import card_names, person_meant
 from app.story.clauses import pairs
+from app.story.core_facts import core_facts
 from app.story.day_count import read_number
 from app.story.evidence import verify_quote
 
@@ -40,6 +41,8 @@ Question = dict[str, str]
 MOST_RULES, MOST_BREAKS, OF_ONE_RULE = 6, 3, 2
 QUOTE = 40
 NOBODY = "没有人"
+# 知道, 不知道 and 只有 stand in every sentence about who alone knows; so many other pairs of characters make two of them one secret.
+KNOWING, OF_ONE_SECRET = pairs("知道") | pairs("不知道") | pairs("只有") | pairs("仍不知"), 3
 _PUNISHED = re.compile(
     r"斩|[杀砍]头|处[死决斩]|死罪|掉脑袋|杖|板子|刺配|流放|充军|下狱|坐牢|收监|[问论治定]罪|有罪|按律|革[职去差]|除名|开除|逐出|赶出|抄家|连坐|受罚|罚|戴枷|没收|反噬|折寿"
 )
@@ -114,6 +117,16 @@ def _alike(one: str, other: str) -> bool:
     """Whether two sentences say the same in nearly the same words."""
     left, right = pairs(one), pairs(other)
     return bool(left and right) and len(left & right) >= 0.5 * min(len(left), len(right))
+
+
+def of_one_secret(one: str, other: str) -> bool:
+    """Whether two sentences about who alone knows of something speak of one thing: they name the same people and the same matter."""
+    return len((pairs(one) & pairs(other)) - KNOWING) >= OF_ONE_SECRET
+
+
+def _known_from(project: dict[str, Any], rule: Rule) -> int:
+    """The chapter in which everybody comes to see what this rule keeps for a few (``open_secret``); 0 when there is none."""
+    return next((int(item["from"]) for item in core_facts(project) if item.get("from") and of_one_secret(rule.text, str(item.get("rule", "")))), 0)
 
 
 def _chapters(items: list[dict[str, Any]]) -> list[tuple[int, str]]:
@@ -243,8 +256,10 @@ async def rule_questions(
                 if number not in kept and answer["seen"] and NOBODY not in answer["seen"] and not answer["price"]
             ][:OF_ONE_RULE]
             continue
-        may, know = _AT_MOST.search(rule.text), []
+        may, know, until = _AT_MOST.search(rule.text), [], _known_from(project, rule)
         for number, answer in answers:
+            if until and number >= until:
+                break  # there everybody sees it, and the plan of the whole book says so
             new = [name for name in _outsiders(project, rule, answer["who"]) if name not in know]
             know += new
             if new and number not in kept and len(know) > (read_number(may["count"]) if may else 0):

@@ -13,7 +13,10 @@ answer keeps back for ten chapters more: both come out together.  Why he did
 it stays with the answer, or the man
 who had tried everything else first is left with 怕旧事翻出来.  A culprit the
 ending says nothing about gets a sentence in it, or nobody ever hears of him
-again.
+again.  And the day a book has counted down to answers one question.  A boy
+emperor who cannot speak lifted his hands before all the court at last, and the
+chapter turned on something else: a servant girl was found out to be deaf there,
+because that was where most people were looking.
 """
 from __future__ import annotations
 
@@ -25,9 +28,10 @@ from app.llm.json_schemas import object_schema
 from app.llm.structured_output import CHECK
 from app.planning.opening import author_block
 from app.planning.prompts import DIRECTOR_ANSWERS_PROMPT
-from app.planning.schedule import chapter_days, climax_chapter
+from app.planning.schedule import chapter_days, climax_chapter, last_fixed_day
 from app.planning.sides import cast_lines, cleared_lines, cleared_people, names_of
 from app.planning.validation import _chinese_bigrams
+from app.story.calendar import days_outside, find_dates
 from app.story.core_facts import CHOICE
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -67,6 +71,8 @@ SOON_AFTER = 2
 OF_THE_SIGN = 2
 # 六月三十上门那天 in the scene of an answer is wrong as soon as the answer moves to another chapter.
 _DAY = re.compile(r"[正一二三四五六七八九十冬腊]月[初十廿卅一二三四五六七八九]")
+# So many words of the last fixed day stand in the question that is asked about it.
+OF_THAT_DAY = 3
 # 死了多少人: what is counted, and the figures an answer has for it.
 _HOW_MANY, _FIGURE = re.compile(r"(?:多少|几)([^\s，。、？?！!的了]{1,2})"), "[一二两三四五六七八九十百千万零〇\\d]{2,}"
 
@@ -252,6 +258,46 @@ def figures_told_early(questions: list[str], texts: dict[int, str], chapters: di
     return found
 
 
+def _on_that_day(text: str, day: dict[str, str]) -> bool:
+    """Whether something happens there: 太庙上她跟着比 does, and 学到能读懂祭文，因为正月十五要他自己说 does not."""
+    places = {day["event"][at : at + 2] for at in range(len(day["event"]) - 1)}
+    return any(re.search(rf"{re.escape(word)}(?:上|里|中|当[天日场]|那[天日]|大?殿)", text) for word in places if _CHINESE.fullmatch(word)) or any(
+        re.search(rf"{re.escape(text[start:end])}(?:当?[天日]?[，、]|当[天日]|那[天日])", text) for date, start, end in find_dates(text)
+        if date.exact and days_outside(text[start:end], day["date"]) == 0
+    )
+
+
+def _asked_of_that_day(questions: list[str], chapters: dict[int, int], day: dict[str, str]) -> int:
+    """The number of the question that is about the last fixed day; 0 when none is."""
+    words = _chinese_bigrams(f"{day['date']}{day['event']}")
+    about = {number: len(words & _chinese_bigrams(questions[number - 1])) for number in chapters}
+    own = max(chapters, key=lambda number: (about[number], -number), default=0)
+    return own if own and about[own] >= OF_THAT_DAY else 0
+
+
+def great_day(project: dict[str, Any], answers: list[dict[str, Any]]) -> tuple[int, Callable[[str], bool]]:
+    """``(chapter, there)``: the chapter of the last great scene of the book, and whether a line tells of that day."""
+    total, day = _chapters(project), _last_day(project)
+    chapters = {number: chapter for number, item in enumerate(answers, start=1) if (chapter := int(item.get("reveal_chapter") or 0))}
+    own = _asked_of_that_day([str(item.get("question", "")) for item in answers], chapters, day) if day["date"] else 0
+    return chapters[own] if own else climax_chapter(total) if total else 0, lambda text: bool(day["date"]) and _on_that_day(text, day)
+
+
+def crowded_day(rows: dict[int, dict[str, Any]], questions: list[str], chapters: dict[int, int], total: int, day: dict[str, str]) -> tuple[int, list[int]]:
+    """``(answer, others)``: whose the book's last fixed day is, and which other answers come out on it as well; ``(0, [])`` when none do."""
+    if not day.get("date") or not total or not chapters:
+        return 0, []
+    words = _chinese_bigrams(f"{day['date']}{day['event']}")
+    told = {number: f"{rows.get(number, {}).get('truth', '')}{rows.get(number, {}).get('reveal', '')}" for number in chapters}
+    own = _asked_of_that_day(questions, chapters, day)
+    peak = chapters[own] if own else climax_chapter(total)
+    there = [number for number in chapters if chapters[number] == peak or chapters[number] > peak and _on_that_day(told[number], day)]
+    if len(there) < 2:
+        return 0, []
+    own = own if own in there else max(there, key=lambda number: (len(words & _chinese_bigrams(told[number])), -number))
+    return own, [number for number in there if number != own]
+
+
 def fates_of(people: Any, truth: str, aliases: dict[str, list[str]]) -> list[tuple[list[str], str]]:
     """``(names of one person, what becomes of them)`` for everybody who does harm in this answer."""
     rows = []
@@ -395,7 +441,7 @@ def _nothing_early(chapters: Iterable[int], total: int) -> str:
     )
 
 
-def _still_open(rows: dict[int, dict[str, Any]], answers: list[dict[str, Any]], total: int, signs: list[str]) -> str:
+def _still_open(rows: dict[int, dict[str, Any]], answers: list[dict[str, Any]], total: int, signs: list[str], day: dict[str, str]) -> str:
     """What the judge has to look at once more; ``""`` when his answers can stand."""
     parts, chapters = [], _chapters_of(rows, answers, total)
     if split := two_doers(rows):
@@ -403,13 +449,24 @@ def _still_open(rows: dict[int, dict[str, Any]], answers: list[dict[str, Any]], 
             "\n【上一次的结论里，同一件事写成了两个人做的】\n" + "\n".join(f"- {line}" for line in split)
             + "\n是同一件事，就定下一个人，每一条里都改成他；真是两件事，就各自写清楚是哪一件。"
         )
-    if early := told_by_another(rows, [str(item["question"]) for item in answers], chapters, signs):
+    early = told_by_another(rows, [str(item["question"]) for item in answers], chapters, signs)
+    if early:
         parts.append(
             "\n【上一次的结论里，一条先说破了另一条】\n" + "\n".join(
                 f"- 第 {one} 条（第 {chapters[one]} 章）一揭开，读者就知道第 {other} 条（第 {chapters[other]} 章）问的是{name}，"
                 "后面的人物却还得装作不知道" for one, other, name in early
             )
             + "\n两条放到同一章揭开；要早一点给读者东西，前面就只写到有人起疑，不写明是谁。reveal 也照新的那一章写。"
+        )
+    own, others = crowded_day(rows, [str(item["question"]) for item in answers], chapters, total, day)
+    # What has to come out together with it has just been said above.
+    if others := [number for number in others if not any({number, own} == {one, other} for one, other, _name in early)]:
+        parts.append(
+            f"\n【上一次的结论里，别的谜底也挤在{day['date']}那一天揭开】\n- 那一天是第 {own} 条的（{answers[own - 1]['question']}）\n" + "\n".join(
+                f"- 第 {number} 条（{answers[number - 1]['question']}）也写在那一天、那个地方" for number in others
+            )
+            + f"\n读者等那一天，等的是第 {own} 条，同一场里再揭开别的，两头都写不透。挤进来的换一天、换一个场面、换一件事揭开：早几章，成了主角那天那样选的一个缘故；"
+            f"或者晚一两章，写成那天的后果，那时主角还能替他做一件事。truth、reveal、chapter 一起改，写明在哪里、凭什么看出来，不再写在那一天。第 {own} 条的 truth 里也只留它自己。"
         )
     told = {number: f"{row.get('truth', '')}{row.get('reveal', '')}" for number, row in rows.items()}
     if figures := figures_told_early([str(item["question"]) for item in answers], told, chapters):
@@ -435,6 +492,13 @@ def _frame(project: dict[str, Any], bible: dict[str, Any]) -> str:
         length, f"章数和日子大约这样对应：{days}" if days else "",
         f"主线：{bible['main_plot']}" if bible.get("main_plot") else "", f"结局：{bible['ending_state']}" if bible.get("ending_state") else "",
     ) if part)
+
+
+def _last_day(project: dict[str, Any]) -> dict[str, str]:
+    """The last of the author's fixed days, ``{"date", "event"}``; empty strings when the book has none."""
+    fixed = project.get("planning", {}).get("fixed_dates", [])
+    date = last_fixed_day(fixed)
+    return {"date": date, "event": next((str(item.get("event", "") or "") for item in fixed if str(item.get("date", "")) == date), "")}
 
 
 def _chapters(project: dict[str, Any]) -> int:
@@ -497,7 +561,7 @@ async def settle_answers(
                 temperature=0.2, max_tokens=800 + 440 * len(answers), timeout_seconds=240, workload="planning",
                 schema=ANSWERS_SCHEMA, validate=check_answers(project, answers, cleared), think=CHECK,
             )
-            if attempt == TRIES or not (still_open := _still_open(by_number(result), answers, _chapters(project), signs)):
+            if attempt == TRIES or not (still_open := _still_open(by_number(result), answers, _chapters(project), signs, _last_day(project))):
                 break
             context += still_open
         except Exception as exc:  # noqa: BLE001 - the book can be planned on the first answers
