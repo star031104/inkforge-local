@@ -14,7 +14,7 @@ from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
     BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, TURNED_IN_PUBLIC, argued_in, contested, course_for, own_moves,
-    _his_alone, _not_yet, _without_cause, rounds_note, settle_rounds, turned_by,
+    _his_alone, _not_yet, _sent_by, _without_cause, rounds_note, settle_rounds, turned_by,
 )
 from app.storage.schema.project import ensure_project_defaults
 from app.story.cast import card_names
@@ -108,6 +108,19 @@ def test_nobody_tears_a_paper_over_a_question():
     assert fault.startswith("第 2 手里的“撕”没有来由，第 1 手书吏只是说话")
     assert after("一把攥住签角往回夺") == [] and after("伸手把签往柜里抽") == []
     assert after("问他凭什么", "把签递给巡使") == [] and after("问他凭什么", "当场把签撕了", "书吏") == [], "whoever stands in the way may begin it"
+
+
+def test_whoever_has_the_say_stands_in_the_way_and_not_his_clerk():
+    """知府命先录判词的吩咐 was all the clerk went by, and the judge, who was to say 功不抵罪, had not a word."""
+    scene = normalize_scenes([_scene("堂上", "重头戏", "牌归了官", want="韩敬斋要先收牌，孟川要留牌", obstacle="邬书手拦着不给看牌账")])[0]
+    sent = {"blocks": "邬书手", "moves": [{"who": "邬书手", "does": "说先收牌，别的往后放", "with": "牌账、韩敬斋先收牌的吩咐"}, MOVES[1]]}
+    assert _sent_by(sent, scene) == "韩敬斋"
+    assert _sent_by(sent, scene | {"want": "孟川要留牌", "obstacle": "邬书手照韩敬斋的吩咐拦着不给看牌账", "outcome": "牌先寄他处"}) == "", "he is not there, only his word is"
+    assert _sent_by(sent | {"blocks": "韩敬斋"}, scene) == "" and _sent_by(sent | {"moves": [sent["moves"][0] | {"with": "牌账"}]}, scene) == ""
+    clerk = [move | {"who": "邬书手", "with": "韩敬斋先收牌的吩咐"} if move["who"] == "韩敬斋" else move for move in MOVES]
+    plan = _plan([SCENES[0] | {"obstacle": "邬书手拦着不给看牌账", "want": "韩敬斋要先收牌，孟川要留牌"}, *SCENES[1:]], turning_point="")
+    settled, asked = _settle(plan, {"scenes": [SETTLED | {"blocks": "邬书手", "moves": clerk}]}, {"scenes": [SETTLED]})
+    assert "韩敬斋就在场，邬书手是照韩敬斋的话拦的：blocks 写韩敬斋" in asked[0]["fault"] and settled["rounds"] == [SETTLED]
 
 
 def test_the_main_scene_is_worked_out_and_another_only_when_nobody_stands_there():

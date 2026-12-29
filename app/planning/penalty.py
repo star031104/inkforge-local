@@ -9,6 +9,11 @@ a sentence of a result is written as one.
 So the program knows the rule, the chapters in which the reader has heard what it costs, and the scene that speaks of it now.  The
 model says first whether it is done to somebody there or only pronounced, in the words of the plan, and then works out how: what he
 has to put down before, what he holds on to while it lasts, who of those standing round moves, what he can no longer do after it.
+
+It is no part of the quarrel over it.  Planned once more, the same day had 孟川当堂受杖八十 among the costs of the scene in which the
+two sides are at each other: the last move of the exchange already took the eighty strokes, a rope was counted beside it, and the
+steps for the strokes began with the book he had pushed across the table four moves before.  So before the moves are settled the
+strokes get a scene behind that one (``struck_apart``), the moves end where it is pronounced, and no step does over what a move did.
 """
 from __future__ import annotations
 
@@ -21,11 +26,12 @@ from app.llm.structured_output import PLAN
 from app.planning.awaited import WAITED
 from app.planning.opening import author_block
 from app.planning.rule_breaks import rules_to_keep
-from app.planning.scenes import normalize_scenes, scene_beat
-from app.planning.steps import FEWEST, MOST, as_step, opening, step_faults, step_schema
+from app.planning.scenes import MAX_SCENES, ORDINARY, SCENE_KEYS, normalize_scenes, one_more, scene_beat
+from app.planning.steps import FEWEST, MOST, as_step, opening, share, step_faults, step_schema
 from app.story.authority_text import render_settled
 from app.story.cast import card_names, in_full, names_of, person_meant
 from app.story.chapter_contract import render_contract
+from app.story.clauses import CLAUSE
 from app.story.evidence import verify_quote
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -33,6 +39,8 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 # How often the reader is shown to have heard of it, and how much of each time.
 HEARD_BEFORE, LINE_CHARS = 4, 80
 HOLDS_CHARS = (4, 70)
+# So much of one clause in another one is the same deed; 右手裹布 in both is only the same hand.
+AGAIN = 0.7
 # Where a scene says that something is done; what somebody wants or fears is not done yet.
 _DONE = ("choice", "outcome", "cost", "by")
 _COUNT = r"[零一二两三四五六七八九十百千\d]+"
@@ -45,6 +53,11 @@ _DEED = re.compile(
     r"|革职|革去|除名|开除|逐出|赶出|废去|抄家|连坐|下狱|坐牢|收监|戴枷|示众|反噬|折寿)"
 )
 _INSTRUMENT = re.compile(r"[杖笞鞭板棍]")
+# What takes its time and is done to his body; a place is lost with the word that says so.  受杖八十 is under it, 判杖八十 is not yet.
+_BODILY = re.compile(rf"{_INSTRUMENT.pattern}|凌迟|斩|绞刑|砍头|杀头|处[死决]|枪[毙决]|戴枷|示众|反噬|折寿")
+_UNDER_IT = re.compile(r"[受挨领吃]|落[在到下]|[打行]完|毕|[行动]刑")
+_ONLY_SAID = re.compile(r"[判该应若要怕免愿]|将|按律|照律|问[成了]|定[成为了下]|[以之]前")
+_CLAUSES = re.compile(r"[^，；。：、]+[，；。：、]?")
 # What stands in every book at this point, and says nothing of this man.
 _ANYBODY = re.compile(r"一声(?:没|不)[吭响]|咬(?:紧|着|住)?牙|牙关|面不改色|眉头都?[没不]|昂[首着]|挺直|血肉模糊|皮开肉绽|鲜血淋漓|血肉横飞|惨叫")
 _SENTENCES = re.compile(r"[^。；！？\n]+[。；！？]?”?")
@@ -86,6 +99,17 @@ def _speaks(text: str, named: list[tuple[str, str]]) -> bool:
     return any(deed == other and (not count or not many or count == many) for deed, count in _deeds(text) for other, many in named)
 
 
+def undergone(text: str, named: list[tuple[str, str]]) -> str:
+    """The clause that has somebody under one of them, and not only sentenced to it; ``""`` without one."""
+    for clause in _CLAUSES.findall(text):
+        deeds = [found for found in _deeds(clause) if _BODILY.search(found[0])]
+        if _UNDER_IT.search(clause) and not _ONLY_SAID.search(clause) and any(
+            deed == other and (not count or not many or count == many) for deed, count in deeds for other, many in named
+        ):
+            return clause.strip("，；。：、")
+    return ""
+
+
 def comes_due(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[str, Any]:
     """``{"rule", "since", "scenes", "heard"}`` where a scene of the plan speaks of what the reader has long known it costs."""
     scenes, chapters = normalize_scenes(plan.get("scenes")), project.get("chapters") or []
@@ -102,6 +126,50 @@ def comes_due(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict
         if heard and index + 1 - heard[0][0] >= WAITED:
             return {"rule": rule.text, "since": heard[0][0], "scenes": there, "heard": heard}
     return {}
+
+
+def costs_of(due: dict[str, Any]) -> list[tuple[str, str]]:
+    """What the rule that has come due costs, for ``undergone``; nothing where none has."""
+    return _deeds(due["rule"]) if due else []
+
+
+def struck_in(due: dict[str, Any], scenes: list[dict[str, str]]) -> int:
+    """The scene in which he is under it by the plan's own words; 0 when it is only spoken of."""
+    named = costs_of(due)
+    return next((number for number in due.get("scenes") or [] if any(undergone(scenes[number - 1][key], named) for key in _DONE)), 0)
+
+
+def struck_apart(project: dict[str, Any], index: int, plan: dict[str, Any], number: int) -> dict[str, Any]:
+    """The plan in which he is under it in a scene of its own, behind scene ``number`` in which they are at each other over it."""
+    due, scenes = comes_due(project, index, plan), normalize_scenes(plan.get("scenes"))
+    if number not in (due.get("scenes") or []) or len(scenes) >= MAX_SCENES + 2:
+        return plan
+    scene, named = scenes[number - 1], costs_of(due)
+    struck = undergone(scene["outcome"], named)
+    at = scene["outcome"].index(struck) if struck else len(scene["outcome"])
+    stays, goes = (part.strip("，；。、 ") for part in (scene["outcome"][:at], scene["outcome"][at:]))
+    parts = {key: [part.strip() for part in re.split(r"[；。]", scene[key]) if part.strip()] for key in ("by", "cost", "tells")}
+    his = {key: "；".join(part for part in lines if undergone(part, named)) for key, lines in parts.items()}
+    if not goes:
+        goes, his["cost"] = his["cost"], ""
+    if not stays or not goes:
+        return plan
+    left = {key: "；".join(part for part in lines if not undergone(part, named)) for key, lines in parts.items()}
+    behind = {
+        **dict.fromkeys(SCENE_KEYS, ""), **his, "when": f"{scene['when']}，紧接着" if scene["when"] else "", "place": scene["place"],
+        "choice": goes, "outcome": goes, "size": ORDINARY,
+    }
+    return one_more({**plan, "scenes": [*scenes[: number - 1], {**scene, **left, "outcome": stays}, *scenes[number:]]}, number, behind)
+
+
+def _done_over(steps: list[dict[str, Any]], moves: list[dict[str, Any]]) -> list[str]:
+    """What a step has somebody do that the exchange has had him do: he pushes the book across the table once."""
+    made = [part for move in moves for part in re.split(r"[，。；：]", str(move.get("does", "") or "")) if len(part) >= CLAUSE]
+    return [
+        f"“{part}”两边争的那几手里已经做过了（“{same}”）：从那以后往下写，换他还放得下的一样"
+        for step in steps for part in re.split(r"[，。；：]", f"{step['does']}。{step['back']}") if len(part) >= CLAUSE
+        for same in [next((other for other in made if share(part, other) >= AGAIN), "")] if same
+    ]
 
 
 def _with_a_lame_hand(project: dict[str, Any], who: str, lines: list[str]) -> str:
@@ -134,7 +202,10 @@ async def settle_penalty(project: dict[str, Any], index: int, plan: dict[str, An
     scenes, names = normalize_scenes(plan.get("scenes")), card_names(project)
     beats = [scene_beat(scene) for scene in scenes]
     listed = "\n".join(f"第 {number} 场：{beat}" for number, beat in enumerate(beats, start=1))
-    row = next((row for row in plan.get("rounds") or [] if isinstance(row, dict) and row.get("moves") and row.get("scene") in due["scenes"]), {})
+    struck = struck_in(due, scenes)
+    # The quarrel over it is in the same scene, or in the one before.
+    near = {*due["scenes"], (struck or min(due["scenes"])) - 1}
+    row = next((row for row in plan.get("rounds") or [] if isinstance(row, dict) and row.get("moves") and row.get("scene") in near), {})
     moves = "\n".join(f"{place}. {move['who']}：{move['does']}" for place, move in enumerate(row.get("moves") or [], start=1))
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
     user = "\n\n".join(part for part in (
@@ -153,12 +224,12 @@ async def settle_penalty(project: dict[str, Any], index: int, plan: dict[str, An
         quote = str(result.get("quote", "") or "").strip()
         if not quote:
             return
-        place = next((number for number in due["scenes"] if verify_quote(beats[number - 1], quote)["verified"]), 0)
+        place = next((number for number in ([struck] if struck else due["scenes"]) if verify_quote(beats[number - 1], quote)["verified"]), 0)
         if not place or not _speaks(quote, named):
             raise ValueError(f"quote“{quote[:40]}”要从写到这个罚的那一场里逐字照抄，带上罚的是什么；计划里没有当场落下来，就留空")
         given = [item for item in result["steps"] if isinstance(item, dict)] if isinstance(result.get("steps"), list) else []
         steps, who, holds = [as_step(project, item) for item in given], str(result.get("who", "") or "").strip(), str(result.get("holds", "") or "").strip()
-        faults = step_faults(steps, user)
+        faults = [*step_faults(steps, user), *_done_over(steps, row.get("moves") or [])]
         if person_meant(names, who) not in names.values():
             faults.insert(0, f"who“{who[:12]}”不在人物名单里，写落到谁身上")
         if not HOLDS_CHARS[0] <= len(holds) <= HOLDS_CHARS[1]:

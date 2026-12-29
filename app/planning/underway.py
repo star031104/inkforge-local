@@ -19,7 +19,9 @@ its steps whoever does it.  And the steps she got said 第三结, 第七十结, 
 called out a name on that very spot eight chapters earlier.  The program looks up who of them has a name the reader has heard, and
 what was said of him; two of the steps have to call one of them.
 
-What is gone through one by one, and what one of the last two chapters has gone through already, ``counted`` tells.
+What is gone through one by one, and what one of the last two chapters has gone through already, ``counted`` tells.  Nor does the
+number have to stand there: 交绳重数并核旧契 had the hundred and eighteen knots counted again from the first to the last, in five
+steps, on the morning after.  Of such a deed what is not counting is left, and where nothing is left there are no steps.
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ from typing import Any
 
 from app.llm.json_schemas import object_schema
 from app.llm.structured_output import PLAN
-from app.planning.counted import NUMERALS, lately, one_by_one
+from app.planning.counted import NUMERALS, counts, gone_through, lately, one_by_one
 from app.planning.opening import author_block
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.steps import DOES_CHARS, FEWEST, MOST, SAME, as_step, opening, share, step_faults, step_schema
@@ -51,6 +53,7 @@ PAGE_CHARS = 1800
 FOR_LATER = 0.35
 _WANTS = re.compile(r"^(?:想要|想|打算|准备|决意|一心|定要|非要|得|要)+")
 _PARTS, _SENTENCES = re.compile(r"[；。！？\n]"), re.compile(r"[^。；！？\n]+")
+_AND = re.compile(r"[，、]|并且?|然后|(?<=[\u4e00-\u9fff]{2})[再又]")
 _HAN, _LITTLE = re.compile(r"[\u4e00-\u9fff]"), "不了的地得着过我你他她它这那从把被在是有也就再来去上下里外到个逼让叫给和与跟一二两三四五六七八九十百千零第"
 # So many of them are called by name, where the reader has heard that many; so many he is told of.
 CALLED, LISTED, SAID_CHARS = 2, 8, 60
@@ -99,6 +102,7 @@ def underway(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[
     scenes, names = normalize_scenes(plan.get("scenes")), card_names(project)
     if not row or not 0 < int(row.get("scene") or 0) <= len(scenes):
         return {}
+    gone = gone_through(project, index, plan)
     at_it, lead = Counter(person_meant(names, str(move.get("who", ""))) for move in row["moves"]), seen_by(project, plan, names)
     blocks = {person_meant(names, part) for part in re.split(r"[、，,]", str(row.get("blocks", ""))) if part}
     found = []
@@ -109,6 +113,8 @@ def underway(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[
         # They were gone through in the chapter before: that they tally is one sentence now.
         if counted and lately(project, index, counted):
             continue
+        if gone and not counted and counts(deed):
+            deed = "，".join(piece for piece in _AND.split(deed) if piece and not counts(piece))
         if who and who not in blocks and len(deed) >= DOES_CHARS[0] and (counted or at_it[who] <= (who != lead)):
             found.append((not counted, at_it[who], place, {"who": who, "deed": deed}))
     return min(found, key=lambda item: item[:3])[3] if found else {}
@@ -182,6 +188,7 @@ def _whole(value: Any) -> int:
 
 def _faults(
     steps: list[dict[str, Any]], row: dict[str, Any], known: str, page: str, own: dict[str, str], unknown: list[str], people: dict[str, str],
+    gone: dict[str, int],
 ) -> list[str]:
     """What keeps these from being steps of one thing that is done while the others argue."""
     faults, last = step_faults(steps, known, page), len(row["moves"]) + 1
@@ -192,6 +199,9 @@ def _faults(
         faults.insert(0, "两边争的时候它没有停：至少有一步接在当中的某一手后面")
     if len(called := _called(steps, people)) < (least := min(CALLED, len(people))):
         faults.insert(0, f"读者听过名字的有{'、'.join(people)}，步子里只叫出 {len(called)} 个：至少 {least} 个，最重的那一步也从里面挑")
+    if gone and len(again := [step for step in steps if counts(step["does"])]) > 1:
+        many, number = next(iter(gone.items()))
+        faults.insert(0, f"第{number}章刚把{many}一个一个过了一遍，“{opening(again[1])}”又在数：至多一步写数目对不对，别的几步写还没有写过的")
     for step in steps:
         if place := next((place for place, move in enumerate(row["moves"], start=1) if share(step["does"], move["does"]) >= SAME), 0):
             his = own["who"] in row["moves"][place - 1]["who"]
@@ -217,7 +227,9 @@ async def settle_underway(project: dict[str, Any], index: int, plan: dict[str, A
     row = next(row for row in plan["rounds"] if isinstance(row, dict) and row.get("moves"))
     listed = "\n".join(f"第 {number} 场：{scene_beat(scene)}" for number, scene in enumerate(normalize_scenes(plan.get("scenes")), start=1))
     (number, page), hidden = done_before(project, index, own["who"], own["deed"]), _untold(project, plan, own["who"])
-    people = called_by_name(project, index, number)
+    # Names are for a roll: a seal that is broken before everybody has none.
+    rolled = one_by_one(own["deed"])[0] or counts(own["deed"]) or "名" in own["deed"]
+    people = called_by_name(project, index, number) if rolled else {}
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
     moves = "\n".join(f"{place}. {move['who']}：{move['does']}" for place, move in enumerate(row["moves"], start=1))
     user = "\n\n".join(part for part in (
@@ -242,7 +254,7 @@ async def settle_underway(project: dict[str, Any], index: int, plan: dict[str, A
             return
         given = [item for item in result["steps"] if isinstance(item, dict)] if isinstance(result.get("steps"), list) else []
         steps = [{"after": _whole(item.get("after")), **as_step(project, item)} for item in given]
-        if faults := _faults(steps, row, user, page, own, unknown, people):
+        if faults := _faults(steps, row, user, page, own, unknown, people, gone_through(project, index, plan)):
             raise ValueError("；".join(faults[:5]))
         found.update(**own, before=str(result.get("before", "") or "").strip()[:80], steps=steps)
         if told := {name: people[name] for name in _called(steps, people) if people[name]}:

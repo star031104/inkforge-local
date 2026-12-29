@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.planning.counted import lately, one_by_one, told_once
+from app.planning.counted import counts, gone_through, lately, one_by_one, told_once
 from app.planning.underway import underway
 from tests.test_standoff import MOVES, SCENES, SETTLED, _plan
 from tests.test_underway import ROLL, _told
@@ -60,3 +60,27 @@ def test_it_is_not_given_steps_a_second_time():
     assert underway(book, 1, plan)["deed"] == ROLL, "the kitchen heard four of them"
     book["chapters"][0]["content"] = READ
     assert underway(book, 1, plan) == {}
+
+
+@pytest.mark.parametrize(("text", "there"), [
+    ("交绳重数并核旧契", True), ("把名单从头点一遍", True), ("当众点数", True), ("差役数到第三结", True), ("从第一户往下念", True), ("照册子逐户问过去", True),
+    ("把册子数完，合上", True), ("当场点头", False), ("再点一盏灯，照着看", True), ("再点灯照着看", False), ("当众数落他", False), ("把数目写在纸边", False),
+    ("从第一次见面说起", False), ("拆开三年前按过手印的封签", False),
+])
+def test_somebody_counts_whether_or_not_the_number_stands_there(text, there):
+    assert counts(text) == there
+
+
+def test_what_is_left_of_a_deed_that_only_counts_again_is_nothing():
+    """交绳重数并核旧契, the morning after: the knots were counted from the first to the last once more, in five steps."""
+    def beside(want: str, read: str = READ) -> str:
+        book = _told()
+        book["chapters"][0]["content"] = read
+        scene = SCENES[0] | {"want": f"邬书手要{want}", "outcome": "四十二户的欠数对上了"}
+        return underway(book, 1, _plan([scene, *SCENES[1:]], rounds=[SETTLED | {"moves": MOVES}])).get("deed", "")
+
+    assert beside("交册重数并核旧契") == "" and beside("交册重数，当众拆开三年前按过手印的封签") == "当众拆开三年前按过手印的封签"
+    assert beside("交册重数并核旧契", "他睡了一天。") == "交册重数并核旧契", "nobody has heard them yet"
+    book = _told()
+    book["chapters"][0]["content"] = READ
+    assert gone_through(book, 1, _plan([SCENES[0] | {"outcome": "四十二户的欠数对上了"}])) == {"四十二户": 1}

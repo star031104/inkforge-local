@@ -71,7 +71,7 @@ from app.planning.learned import look_up
 from app.planning.plan_facts import check_plan_facts, held_back, names_in_full, not_brought_out
 from app.planning.plan_review import improve_plan, picture_last
 from app.planning.read_through import read_routes
-from app.planning.penalty import settle_penalty
+from app.planning.penalty import settle_penalty, struck_apart
 from app.planning.price import render_owed
 from app.planning.reader_tasks import first_seen, first_told, known_before, recall_told_by, still_told
 from app.planning.route_validation import volume_beat
@@ -79,7 +79,7 @@ from app.planning.same_matter import kept_for_later, shown_early, spent_early
 from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.confided import settle_confidences
 from app.planning.found_out import settle_findings
-from app.planning.standoff import settle_rounds
+from app.planning.standoff import contested, settle_rounds
 from app.planning.things import keep_apart
 from app.planning.underway import settle_underway
 from app.planning.unspoken import meeting_note, unspoken_lines
@@ -434,6 +434,8 @@ def build_planning_handlers(
                 "reserved": reserved_notes(project, volume or {}, index + 1, stage_text),
             }
             if craft_setting(project, "standoffs", body.config):
+                for number in contested(plan)[:1]:
+                    plan = struck_apart(project, index, plan, number)
                 plan = await settle_confidences(project, index, plan, structured_completion)
                 plan = await settle_findings(project, index, plan, structured_completion, lesson)
                 plan = await settle_rounds(project, index, plan, structured_completion)

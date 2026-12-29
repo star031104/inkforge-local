@@ -23,6 +23,11 @@ _THROUGH = "数念读点喊唱背验核翻抄画刻解拆系补缝扎插拔搬�
 _BEFORE = re.compile(rf"(?:[{_THROUGH}][完遍了过清齐出到]?|[把将])(?:这|那|剩下的?|全部)?$")
 _EACH = re.compile(r"([一\u4e00-\u9fff])\1个|逐[个一户条]|一一|挨[个家户着]|从头|从第一|一([\u4e00-\u9fff])一\2")
 _NOT = re.compile("[不没未别莫免]")
+# 点头, 点灯, 数落 and 数目 are no counting.
+_COUNTS = re.compile(
+    r"(?:重新?|清|再|一起|当[堂众面场])(?:数(?![落说目十百千万])|点(?![头明破落着灯火香名]))|[数点](?:数|一遍|[完过齐清])|数[到下起]"
+    rf"|从头[^，。；]{{0,3}}[数点念]|从第一[^次回天眼步面场章]|第[{NUMERALS}]+[\u4e00-\u9fff][^，。；]{{0,3}}往下|逐[个一户条]|挨[个家户]"
+)
 # So many of them by their number, the last one among them, and the reader has been through it.
 SINGLE_ONES, LATELY = 4, 2
 
@@ -57,13 +62,23 @@ def lately(project: dict[str, Any], index: int, many: str) -> int:
     return 0
 
 
-def told_once(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[str, Any]:
-    """The plan with a line in ``must_avoid`` for what it takes up again and one of the last two chapters has gone through."""
+def gone_through(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[str, int]:
+    """What the plan takes up again and one of the last two chapters has gone through one by one, with the number of the chapter."""
     staged = [value for scene in normalize_scenes(plan.get("scenes")) for key, value in scene.items() if key != "tells"]
     said = "\n".join(str(line) for line in (*(plan.get(key) or "" for key in ("goal", "conflict", "turning_point", "ending_hook")), *(plan.get("must_keep") or []), *staged))
-    lines = {
-        many[0]: f"第{number}章刚把{many[0]}一个一个过了一遍，读者看过：这一章再用到，只写数目对不对、有了什么结果，一句话带过，不再从头一个一个来"
-        for many in _so_many(said) if (number := lately(project, index, many[0]))
-    }
+    return {many[0]: number for many in _so_many(said) if (number := lately(project, index, many[0]))}
+
+
+def told_once(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[str, Any]:
+    """The plan with a line in ``must_avoid`` for what it takes up again and one of the last two chapters has gone through."""
+    lines = [
+        f"第{number}章刚把{many}一个一个过了一遍，读者看过：这一章再用到，只写数目对不对、有了什么结果，一句话带过，不再从头一个一个来"
+        for many, number in gone_through(project, index, plan).items()
+    ]
     held = [str(line) for line in plan.get("must_avoid") or []]
-    return {**plan, "must_avoid": [*(line for line in lines.values() if line not in held), *held]} if lines else plan
+    return {**plan, "must_avoid": [*(line for line in lines if line not in held), *held]} if lines else plan
+
+
+def counts(text: str) -> bool:
+    """Whether somebody goes through a number of things in it, whatever they are and however many: 交绳重数, 把名单从头点一遍."""
+    return bool(_COUNTS.search(text))

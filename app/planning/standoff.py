@@ -64,6 +64,7 @@ from app.planning.amounts import figures
 from app.planning.confided import LENGTHS, confided_in, course_of, in_the_way, others_there, passed_on
 from app.planning.found_out import found_in, found_line
 from app.planning.opening import author_block
+from app.planning.penalty import comes_due, costs_of, struck_in, undergone
 from app.planning.price import main_scene, only_written_down
 from app.planning.scenes import PASSING, normalize_scenes, scene_beat, staged_text
 from app.planning.underway import own_steps, underway_note
@@ -175,6 +176,8 @@ _WORDS = re.compile(r"\W+")
 _AND_ALSO = re.compile(r"[；;]|，(?=还|又|也|另|并|且)")
 _LISTED = re.compile(r"\s*[、，,/／|]\s*")
 _CLAUSE_ENDS = re.compile(r"([，；。：])")
+# 知府命先录判词的吩咐: what stands in the way there is 知府, and the clerk writes.
+_AN_ORDER = re.compile(r"吩咐|之命|命令|差遣|手令|的意思")
 _BY_ORDER = re.compile(r"(?:照着?|按着?|奉了?|遵|依|凭)[^，。；：、]{1,8}?(?:之命|的?(?:命|令|吩咐|话|意思|手令|差遣))")
 # 今早仍去点香, 还打算接着量: no line of an earlier chapter can have told anybody of it.
 _NOT_LONG_AGO = re.compile(r"今[早晨天日晚夜]|昨[天日晚夜]|明[早晨天日晚夜]|刚才|方才|仍|还[在要想打]|接着|打算")
@@ -199,7 +202,7 @@ KNOWN_SCHEMA = object_schema({"items": {"type": "array", "items": object_schema(
 )}}, ["items"])
 
 STANDOFF_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计划，正文还没有写。程序挑出了有人拦在前面的一场，请你把两边怎么一手一手压下去排好，正文由别人照着写。
-先写 blocks：这一场是谁拦着，写名字；没有人拦、只是事情难办，写“{NOBODY}”，别的留空，再排输入里说的另一场。
+先写 blocks：这一场是谁拦着，写名字；几个人都拦着，写当场说了算的那一个，照他的话去记、去传、去动手的人放进他那几手里；没有人拦、只是事情难办，写“{NOBODY}”，别的留空，再排输入里说的另一场。
 再写 unsaid：这一场里谁有话不能当着谁说。四样各想一遍，没有的不写；一条只写一件事，同一样里有两件就写成两条：
 - 身份来历：他瞒着的是谁、从哪里来；
 - 背着人做的事：他这阵子没有得到准许、说出来就等于认下的事，包括他还打算接着做的；
@@ -396,6 +399,21 @@ def _one_by_one(row: dict[str, str]) -> list[dict[str, str]]:
     """A line that keeps two things back, as two lines."""
     parts = [part.strip(" ，、。") for part in _AND_ALSO.split(row["what"])]
     return [{**row, "what": part} for part in parts] if min(map(len, parts)) >= UNSAID_CHARS[0] else [row]
+
+
+def _sent_by(row: dict[str, Any], scene: dict[str, str]) -> str:
+    """Who stands there himself while somebody he has told to is put in the way; ``""`` where nobody does.
+
+    功不抵罪 was for the judge to say, and the plan has him say it.  With the clerk in the way, who goes by 知府命先录判词的吩咐,
+    the judge had not a word in the scene in which he judges.
+    """
+    there = _BY_ORDER.sub("", f"{staged_text(scene)}。{scene['by']}")
+    orders = [
+        clause for move in row["moves"] if _one_of(move["who"], row["blocks"])
+        for clause in re.split(r"[、，；。]", move["with"]) if _AN_ORDER.search(clause)
+    ]
+    who = next((clause[:size] for clause in orders for size in (4, 3, 2) if clause[:size] in there), "")
+    return "" if _one_of(who, row["blocks"]) else who
 
 
 def _his_alone(moves: list[dict[str, str]], blocks: str) -> list[dict[str, str]]:
@@ -636,6 +654,8 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         course, instead, numbers, turn = OUT_WITH_IT, "", numbers[:1], {}
     today, contract = _lines_of_today(project, index, plan), render_contract(chapter)
     unknown = {name: kept_past(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) for name in names_of(card)}
+    due = comes_due(project, index, plan)
+    falls, costs = struck_in(due, scenes), costs_of(due)
     user = "\n\n".join(part for part in (
         author_block(project, author, 3000, 600, number=index + 1),
         render_settled(project, listed, index),
@@ -650,6 +670,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         "【走法】\n" + "\n".join(f"第 {place} 手，{line}。" for place, line in enumerate(steps, start=1)),
         f"【转折】这一章翻过来，靠的是{turn['who']}：{turn['does']}。这一下单独占一手，就是第 {TURN} 手，who 写{turn['who']}，不由别人代做；"
         "前面几手把局面逼到他非动不可，后面几手对着它来。" if turn else "",
+        f"【另外排的】罚怎样落到他身上，{f'在第 {falls} 场里' if falls > numbers[0] else ''}另外排：这一场的末一手停在判下来、认下来，还没有落下来。" if falls >= numbers[0] else "",
         f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
     ) if part)
     settled: dict[int, dict[str, Any]] = {}
@@ -692,6 +713,12 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
             broken = _faults(row, user, names, pov, len(steps))
             slight = _blemishes(row, scenes, table, day, told_there, unknown, found_in(plan, number), names)
             slight += [*(_not_argued(plan, row) if argued else []), *_not_turned(row, turn, names)]
+            slight += [
+                f"“{move['does'][:24]}”里的“{under}”另外排了：这一手停在判下来、认下来"
+                for move in row["moves"] if (under := undergone(move["does"], costs))
+            ]
+            if not argued and not holder and (sender := _sent_by(row, scenes[number - 1])):
+                slight.append(f"{sender}就在场，{blocks}是照{sender}的话拦的：blocks 写{sender}，那几手归{sender}，{blocks}只在里面替{sender}记、传、动手")
             if broken or slight:
                 faults += [f"第 {number} 场：{fault}" for fault in (*broken, *slight)]
                 if not broken:

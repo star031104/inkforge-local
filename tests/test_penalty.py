@@ -9,10 +9,11 @@ import pytest
 
 from app.director.prose import scene_instruction
 from app.llm.structured_output import PLAN
-from app.planning.penalty import PENALTY_SYSTEM, comes_down, comes_due, penalty_note, settle_penalty
+from app.planning.penalty import PENALTY_SYSTEM, comes_down, comes_due, costs_of, penalty_note, settle_penalty, struck_apart, struck_in, undergone
 from app.planning.plan_facts import held_back
 from app.planning.reader_tasks import STEPS_ROOM, scene_lengths
-from app.planning.scenes import normalize_scenes
+from app.planning.scenes import normalize_scenes, one_more
+from app.planning.standoff import contested, settle_rounds
 from app.story.chapter_contract import STEP_BY_STEP, build_contract
 
 RULE = "驿站里谁私拆军报，查实鞭四十，逐出驿站。"
@@ -151,6 +152,102 @@ def test_what_a_later_chapter_is_to_bring_out_is_taken_out_of_the_steps():
     settled, _asked = _settle(ANSWER)
     plan = held_back(settled, [])
     assert plan["penalty"] == settled["penalty"]
+
+
+QUARREL = {
+    "when": "巳时", "place": "马棚前", "want": "曹驿丞要问出还有谁看过军报", "obstacle": "曹驿丞拦着陆七问，文书只管往下记", "choice": "陆七认下是自己拆的，别的不说",
+    "outcome": "曹驿丞判陆七鞭四十、逐出驿站；军报重新封好", "by": "陆七听见曹驿丞念木牌上的字", "starts": "曹驿丞",
+    "cost": "陆七当众挨了四十鞭，肩上的刀伤裂开；老葛赔了一匹马", "size": "重头戏", "tells": "",
+}
+MOVES = [
+    {"who": "曹驿丞", "does": "把拆开的军报搁在槽沿上，问还有谁看过", "with": "拆开的军报"},
+    {"who": "陆七", "does": "把号牌推到槽沿那一头，说只有自己", "with": "号牌"},
+    {"who": "曹驿丞", "does": "说号牌上有两个人的油印，叫他往下说", "with": "号牌上的油印"},
+    {"who": "陆七", "does": "说油印是喂马时蹭上去的，转头去看那匹马", "with": "天天喂马"},
+    {"who": "曹驿丞", "does": "指着墙上的木牌，叫他把那一行字自己念出来", "with": "墙上的木牌"},
+    {"who": "陆七", "does": "把那一行字念完，说自己认，别的没有了", "with": "木牌上的字"},
+]
+
+
+def _quarrel(**last) -> dict:
+    return _project(scenes=[SCENES[0], QUARREL, SCENES[0] | {"when": "午时"}], **last)
+
+
+@pytest.mark.parametrize(("text", "clause"), [
+    ("罪名坐实，陆七当众挨了四十鞭，被架走", "陆七当众挨了四十鞭"),
+    ("当堂受鞭四十、逐出驿站并判永不叙用", "当堂受鞭四十"),
+    ("鞭四十毕，两个人把他架走", "鞭四十毕"),
+    ("曹驿丞判陆七鞭四十、逐出驿站", ""),  # pronounced
+    ("曹驿丞要他领鞭四十，挨完才开门", ""),  # he is to
+    ("陆七挨了二十鞭", ""),
+    ("陆七接过逐出驿站的文书", ""),  # over with the word that says so
+])
+def test_he_is_under_it_or_only_sentenced_to_it(text, clause):
+    assert undergone(text, costs_of({"rule": RULE})) == clause
+
+
+def test_it_is_no_part_of_the_quarrel_over_it():
+    """杖八十 among the costs of the scene in which the two are at each other: the last move took them, and nobody saw it."""
+    project = _quarrel(arrival={"scene": 3}, found={"scene": 1}, confided=[{"scene": 3}, {"scene": 2}], answer_scene=3)
+    plan = project["chapters"][8]["plan"]
+    apart = struck_apart(project, 8, plan, 2)
+    assert [scene["outcome"] for scene in apart["scenes"]][1:3] == ["曹驿丞判陆七鞭四十、逐出驿站；军报重新封好", "陆七当众挨了四十鞭，肩上的刀伤裂开"]
+    assert [scene["cost"] for scene in apart["scenes"]][1:3] == ["老葛赔了一匹马", ""] and apart["scenes"][2]["when"] == "巳时，紧接着"
+    assert len(apart["scenes"]) == len(apart["scene_beats"]) == 4
+    assert contested({key: value for key, value in apart.items() if key != "answer_scene"})[0] == 2, "what they quarrel over is still there"
+    assert (apart["arrival"], apart["found"], apart["confided"], apart["answer_scene"]) == ({"scene": 4}, {"scene": 1}, [{"scene": 4}, {"scene": 2}], 4)
+    assert len(plan["scenes"]) == 3 and plan["arrival"] == {"scene": 3}, "the plan it was given stays as it is"
+    due = comes_due({**project, "chapters": [*project["chapters"][:8], {**project["chapters"][8], "plan": apart}]}, 8, apart)
+    assert due["scenes"] == [2, 3] and struck_in(due, apart["scenes"]) == 3
+    assert struck_apart(project, 8, apart, 2) == apart, "and it stands there once"
+
+
+def test_what_the_scene_comes_to_after_it_goes_with_it():
+    project = _quarrel()
+    plan = project["chapters"][8]["plan"]
+    plan["scenes"][1] = QUARREL | {"cost": "", "outcome": "陆七认下私拆军报，当众挨了四十鞭，站不起来；老葛把他扶到草堆上"}
+    apart = struck_apart(project, 8, plan, 2)["scenes"]
+    assert (apart[1]["outcome"], apart[2]["outcome"]) == ("陆七认下私拆军报", "当众挨了四十鞭，站不起来；老葛把他扶到草堆上")
+    plan["scenes"][1] = QUARREL | {"cost": "", "outcome": "陆七当众挨了四十鞭；老葛把他扶到草堆上"}
+    assert struck_apart(project, 8, plan, 2) is plan, "the scene is nothing else"
+    plan["scenes"][1] = QUARREL | {"cost": ""}
+    assert struck_apart(project, 8, plan, 2) is plan and struck_apart(project, 8, plan, 1) is plan, "it is only spoken of"
+
+
+def test_a_scene_more_is_counted_by_whatever_names_a_later_one():
+    plan = {"scenes": normalize_scenes([QUARREL, QUARREL]), "rounds": [{"scene": 1}, {"scene": 2}], "penalty": {"scene": 2}, "found": {}, "goal": "离开"}
+    more = one_more(plan, 1, {"choice": "他走了", "outcome": "他走了"})
+    assert [scene["outcome"] for scene in more["scenes"]][1] == "他走了" and "他走了" in more["scene_beats"][1]
+    assert (more["rounds"], more["penalty"], more["found"], more["goal"]) == ([{"scene": 1}, {"scene": 3}], {"scene": 3}, {}, "离开")
+
+
+def test_the_moves_end_where_it_is_pronounced():
+    """孟川画押受杖八十 was the sixth of six moves, and in the steps for it he pushed the same book across the table again."""
+    project, asked = _quarrel(), []
+    plan = struck_apart(project, 8, project["chapters"][8]["plan"], 2)
+    row = {"scene": 2, "blocks": "曹驿丞", "unsaid": [], "moves": MOVES, "yields": "上头三天后就要来查驿站，他要一个认罪的人，也要这件事到此为止"}
+    left = [[*MOVES[:5], MOVES[5] | {"does": "把那一行字念完，当众挨了四十鞭"}], MOVES]
+
+    async def completion(_settings, messages, *, validate=None, **_options):
+        asked.append({"user": messages[1]["content"]})
+        while left:
+            try:
+                validate(answer := {"scenes": [row | {"moves": left.pop(0)}]})
+                return answer, []
+            except ValueError as exc:
+                asked[-1]["fault"] = str(exc)
+        raise ValueError("没有回答")
+
+    settled = asyncio.run(settle_rounds(project, 8, plan, completion))
+    assert "“当众挨了四十鞭”另外排了：这一手停在判下来、认下来" in asked[0]["fault"]
+    assert "【另外排的】罚怎样落到他身上，在第 3 场里另外排" in asked[0]["user"] and settled["rounds"][0]["moves"] == MOVES
+    project["chapters"][8]["plan"] = settled
+    again = [STEPS[0] | {"does": "他把号牌推到槽沿那一头，左手在衣摆上蹭了蹭"}, *STEPS[1:]]
+    kept, told = _settle({**ANSWER, "steps": again}, ANSWER, project=project)
+    assert "“他把号牌推到槽沿那一头”两边争的那几手里已经做过了（“把号牌推到槽沿那一头”）" in told[0]["fault"]
+    assert "【第 2 场里两边的几手，已经定了】" in told[0]["user"] and (kept["penalty"]["scene"], kept["penalty"]["steps"]) == (3, STEPS)
+    _kept, told = _settle({**ANSWER, "quote": "曹驿丞判陆七鞭四十"}, ANSWER, project=project)
+    assert "要从写到这个罚的那一场里逐字照抄" in told[0]["fault"], "there it is only pronounced"
 
 
 def test_the_question_names_nothing_of_any_book():

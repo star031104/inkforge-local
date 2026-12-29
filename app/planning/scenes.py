@@ -50,3 +50,18 @@ def staged_text(scene: dict[str, Any]) -> str:
 def scene_capacity(target_words: int) -> int:
     """How many scenes fit without turning each into a summary."""
     return max(2, min(MAX_SCENES, round(target_words / CHARS_PER_SCENE)))
+
+
+def one_more(plan: dict[str, Any], number: int, scene: dict[str, str]) -> dict[str, Any]:
+    """The plan with ``scene`` behind the one of this number; whatever names a later scene names it by its new number."""
+    def moved(row: Any) -> Any:
+        return {**row, "scene": row["scene"] + 1} if isinstance(row, dict) and isinstance(row.get("scene"), int) and row["scene"] > number else row
+
+    scenes = normalize_scenes(plan.get("scenes"))
+    scenes = [*scenes[:number], {key: str(scene.get(key, "") or "") for key in SCENE_KEYS}, *scenes[number:]]
+    plan = {**plan, "scenes": scenes, "scene_beats": list(map(scene_beat, scenes))}
+    plan |= {key: moved(plan[key]) for key in ("arrival", "found", "penalty") if key in plan}
+    plan |= {key: list(map(moved, plan[key])) for key in ("confided", "rounds") if isinstance(plan.get(key), list)}
+    if isinstance(plan.get("answer_scene"), int) and plan["answer_scene"] > number:
+        plan["answer_scene"] += 1
+    return plan
