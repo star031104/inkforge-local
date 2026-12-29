@@ -20,6 +20,7 @@ function lookUpCard(note) {
   const whose = note.by === "author" ? "你问的" : place >= 0 ? `写第 ${place + 1} 章前查的` : "自动查的";
   return `<article class="entry-card" data-note="${escapeAttr(note.id)}">
     <b>${escapeHtml(note.question)}</b> <span class="badge">${whose}</span>${off ? ' <span class="badge">不用</span>' : ""}
+    ${facts.length && note.answered === false ? '<p class="warning-text">没有查到直接的答案，下面只是相关的资料。</p>' : ""}
     ${facts.length ? `<ul>${facts.map(lookUpFact).join("")}</ul>` : clashes.length ? "" : '<p class="muted">没有找到靠得住的资料。</p>'}
     ${clashes.length ? `<p class="warning-text">和本书设定不一样，没有给写手：</p><ul>${clashes.map(item => `<li>${escapeHtml(item.text)}<br><small class="muted">本书：${escapeHtml(item.with)}</small></li>`).join("")}</ul>` : ""}
     <div class="tool-actions">${facts.length ? `<button type="button" class="ghost" data-act="toggle">${off ? "重新用上" : "先不用"}</button>` : ""}<button type="button" class="ghost" data-act="drop">删除</button></div>

@@ -3,7 +3,7 @@
 A look-up is one question with the few facts that answer it, each in our own
 words and with the pages it stands on::
 
-    {"id", "question", "query", "chapter_id", "by": "auto"|"author", "enabled",
+    {"id", "question", "query", "chapter_id", "by": "auto"|"author", "enabled", "answered",
      "facts": [{"text", "sure", "differs", "sources": [{"title", "url", "site", "date"}]}],
      "clashes": [{"text", "with"}], "created_at"}
 
@@ -92,7 +92,9 @@ def render_facts(project: dict[str, Any], index: int, text: str, limit: int = SH
             block.append(line)
             size, count = size + len(line), count + 1
         if block:
-            lines += [f"〔{str(note.get('question', '')).strip()}〕", *block]
+            # An old note does not say; only one that says no is marked.
+            open_still = "（问的这件事没有查到，下面只是相关的；没查到的那一点写得含糊些）" if note.get("answered") is False else ""
+            lines += [f"〔{str(note.get('question', '')).strip()}〕{open_still}", *block]
     return "\n".join(lines)
 
 

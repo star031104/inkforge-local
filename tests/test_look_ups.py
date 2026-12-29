@@ -129,10 +129,24 @@ def test_a_copied_article_is_one_voice_and_a_trusted_site_answers_for_itself(mon
     quotes = ((1, "先用温水洗净尸身"), (2, "先用温水洗净尸身"))
     _found(monkeypatch, [_row(1, WASH), _row(2, WASH, "b.com")])
     assert not _look(_project(), _model(ASK, _answers(_fact("先洗净尸身", *quotes)))).notes[0]["facts"][0]["sure"]
+    _found(monkeypatch, [_row(1, WASH, "auction-test.artron.net", 4)])
+    assert not _look(_project(), _model(ASK, _answers(_fact("先洗净尸身", quotes[0])))).notes[0]["facts"][0]["sure"]
     _found(monkeypatch, [_row(1, WASH, authority=3)])
+    assert not _look(_project(), _model(ASK, _answers(_fact("先洗净尸身", quotes[0])))).notes[0]["facts"][0]["sure"]
+    _found(monkeypatch, [_row(1, WASH, authority=4)])
     assert _look(_project(), _model(ASK, _answers(_fact("先洗净尸身", quotes[0])))).notes[0]["facts"][0]["sure"]
     disputed = _fact("先洗净尸身", quotes[0], differs="有的说先验后洗")
     assert not _look(_project(), _model(ASK, _answers(disputed))).notes[0]["facts"][0]["sure"]
+
+
+def test_what_only_touches_the_question_is_said_to(monkeypatch):
+    _found(monkeypatch, [_row(1, WASH)])
+    project, facts = _project(), [_fact("先洗净尸身", (1, "先用温水洗净尸身"))]
+    beside = _look(project, _model(ASK, {"items": [{"n": 1, "answered": False, "facts": facts}]}))
+    assert "没有查到直接的答案" in beside.said[0]
+    assert "问的这件事没有查到" in render_look_ups({**project, "research": beside.research}, 0, "")
+    answered = _look(project, _model(ASK, {"items": [{"n": 1, "answered": True, "facts": facts}]}))
+    assert "没有查到" not in answered.said[0] + render_look_ups({**project, "research": answered.research}, 0, "")
 
 
 def test_what_contradicts_the_book_is_kept_for_the_author_alone(monkeypatch):

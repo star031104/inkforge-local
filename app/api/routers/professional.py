@@ -115,7 +115,8 @@ def create_professional_router(store_provider: Callable[[], ProjectStore], compl
     @router.post("/api/research/search")
     async def research_search(body: SearchRequest) -> dict[str, Any]:
         try:
-            results = await search_sources(body.project.get("settings", {}), body.query, body.limit)
+            with usage_scope(body.project.get("id")):
+                results = await search_sources(body.project.get("settings", {}), body.query, body.limit)
         except (ValueError, httpx.HTTPError) as exc:
             raise HTTPException(502, f"联网检索失败：{exc}") from exc
         return {"query": body.query, "results": results, "service": search_provider(body.project.get("settings", {})), "source_tiers": SOURCE_TIERS}
