@@ -45,6 +45,11 @@ _PARTS = tuple((re.compile(words), start * 60, end * 60) for words, start, end i
 _ROUGHLY = 60
 
 
+def light_at(minute: int) -> str:
+    """What the sky looks like at this minute of the day."""
+    return _LIGHT[clock_label(minute % DAY)[0]]
+
+
 def _day(project: dict[str, Any], index: int, scene: dict[str, str]) -> str:
     """The day the scene names itself, or the chapter's."""
     own = scene.get("when", "")

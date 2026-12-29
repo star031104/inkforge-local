@@ -302,7 +302,7 @@ def test_the_plan_check_is_told_which_scene_misses_its_hour(monkeypatch):
     monkeypatch.setattr("app.planning.plan_facts.missed_hours", lambda *_args: ["第2场写在“入夜后”，碰不上"])
     asyncio.run(check_plan_facts(_facts_project(), 4, _plan(), completion))
     asyncio.run(check_plan_facts(_facts_project(), 0, _plan(), completion))
-    block = "【钟点（程序照尺度表算的）】\n第2场写在“入夜后”，碰不上"
+    block = "【钟点（程序照尺度表和设定算的）】\n第2场写在“入夜后”，碰不上"
     assert [block in text for text in sent] == [False, True, True], "in the first chapter as well"
 
 

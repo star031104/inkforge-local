@@ -7,7 +7,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.planning.another_hour import HOUR_SCHEMA, HOUR_SYSTEM, against_the_hour, out_of_hours
+from app.planning.another_hour import HOUR_SCHEMA, HOUR_SYSTEM, against_the_hour, elsewhen, out_of_hours, ways
 from app.planning.plan_facts import PLAN_FACTS_SYSTEM, check_plan_facts, plan_facts_events
 
 RULE = "白天渡口摇铃：开船三响，靠岸一响。入夜不摇铃，改点风灯：开船点绿灯，靠岸点黄灯。"
@@ -51,7 +51,7 @@ GONE = {"conflicts": [
     {"code": "ending_hook", "quote": "渡口那盏黄灯还亮着", "fact": RULE, "rewrite": "船走远了，渡口那盏黄灯挂着，没有点"},
     {"code": "scene2.outcome", "quote": "小满把黄灯挂上了木桩", "fact": RULE, "rewrite": "小满在木桩边摇了一响铃"},
 ], "figures": []}
-MOVED = {"why": "", "scenes": [{"scene": 1, "when": "九月初三傍晚"}, {"scene": 2, "when": "同日入夜"}], "lines": [
+MOVED = {"only": "", "scenes": [{"scene": 1, "when": "九月初三傍晚"}, {"scene": 2, "when": "同日入夜"}], "lines": [
     {"code": "time_location", "text": "九月初三傍晚至入夜，渡口"}, {"code": "opening_beat", "text": "天快黑了，小满就等在渡口"},
     {"code": "goal", "text": "小满没有来"}, {"code": "scene1.when", "text": "九月初四"}, {"code": "nothing", "text": "没有这一行"},
 ]}
@@ -115,12 +115,36 @@ def test_another_hour_has_to_be_one_at_which_it_is_there(answer, fault):
     assert fault in asked[2] and [scene["when"] for scene in plan["scenes"]] == ["九月初三傍晚", "同日入夜"]
 
 
-def test_where_nothing_can_be_moved_the_plan_is_put_right_as_before():
-    stuck = {"why": "船家天黑以后不开船", "scenes": [], "lines": []}
-    plan, asked = _check([GONE, stuck])
+def test_who_says_it_cannot_be_moved_shows_the_line_that_forbids_it():
+    forbids = _book(rule=f"{RULE}天黑以后渡口不开船。")
+    stuck = {"only": "天黑以后渡口不开船", "scenes": [], "lines": []}
+    plan, asked = _check([GONE, stuck], project=forbids)
     assert len(asked) == 2 and plan["ending_hook"] == "船走远了，渡口那盏黄灯挂着，没有点" and plan["scenes"][1]["when"] == "同日近午"
+    for excuse in ("天黑以后渡口不开船", "", "老周眼睛不好，只能白天上船"):
+        plan, asked = _check([GONE, {**stuck, "only": excuse}, MOVED])
+        assert "设定里没有哪一句写着" in asked[2] and plan["ending_hook"] == PLAN["ending_hook"], "nothing in the setting says so"
     never, asked = _check([GONE, {**MOVED, "scenes": MOVED["scenes"][:1]}, {**MOVED, "scenes": MOVED["scenes"][:1]}])
-    assert never["ending_hook"] == plan["ending_hook"] and len(asked) == 3
+    assert never["ending_hook"] == "船走远了，渡口那盏黄灯挂着，没有点" and len(asked) == 3, "without an answer it is put right as before"
+
+
+def test_the_whole_chapter_goes_and_the_program_says_where():
+    item = {"code": "ending_hook", "label": "章末结果", "before": PLAN["ending_hook"], "after": "灯灭了", "fact": RULE, "quote": ""}
+    assert ways(PLAN, [item]) == "- 往前挪：第 2 场落在寅时六刻前后（天亮以前），前面几场跟着一起提前\n- 往后挪：第 2 场落在戌时两刻前后（天黑以后），前面几场跟着一起推后"
+    fair = {**item, "fact": "正午集市才开，黄灯那时候卖。"}
+    night = {"scenes": [{"when": "九月初三夜里"}]}
+    assert ways(night, [fair]) == "- 往前挪：第 1 场落在午时六刻前后（中午）"
+    _plan, asked = _check([GONE, {**MOVED, "scenes": [{"scene": 1, "when": "九月初三清早"}, {"scene": 2, "when": "同日入夜"}]}, MOVED])
+    assert "【挪法】\n- 往前挪：第 2 场落在" in asked[1] and "中间空了大半天" in asked[2], "nobody waits at the ferry from morning till night"
+
+
+def test_the_program_sees_it_when_the_reader_of_the_plan_does_not():
+    lore = f"【渡口】{RULE}"
+    note, = elsewhen(PLAN, lore)
+    assert note.startswith("第2场排在“同日近午”，写着“风灯、黄灯”；照设定，这个时候没有：“白天渡口摇铃") and "只是说起它、约定往后的，不用管" in note
+    _plan, asked = _check([{"conflicts": [], "figures": []}])
+    assert note in asked[0]
+    night = {**PLAN, "scenes": [{**scene, "when": "九月初三亥时"} for scene in PLAN["scenes"]]}
+    assert elsewhen(night, lore) == [] == elsewhen(PLAN, "【尺度（全书照此换算）】黄灯：子时点") == elsewhen(PLAN, "【老周】撑船的，提一盏黄灯。")
 
 
 def test_what_only_the_planner_put_there_gives_way():
@@ -157,6 +181,7 @@ def test_what_the_chapter_is_named_for_is_not_taken_out():
     assert [item["label"] for item in checked["review"]["facts_title"]] == ["章末结果", "第2场结果"] and checked["scenes"][0]["want"].startswith("雨停了")
     assert any("标题里写的东西改没" in said and level == "warning" for said, level in plan_facts_events(checked["review"], 3))
     answer["conflicts"][0]["rewrite"] = "船走远了，小满站住脚，黄灯还挂在第七根木桩的钩子上"
+    answer["conflicts"][1]["rewrite"] = "小满把黄灯挂上了木桩顶上的钩子"
     checked, _asked = _check([answer], plan=plan, project=project)
     assert checked["ending_hook"].endswith("钩子上") and checked["review"]["facts_title"] == []
 

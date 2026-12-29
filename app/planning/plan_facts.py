@@ -22,7 +22,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK
-from app.planning.another_hour import against_the_hour, at_another_hour
+from app.planning.another_hour import against_the_hour, at_another_hour, elsewhen
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.hours import missed_hours
 from app.planning.opening import author_block
@@ -40,7 +40,7 @@ from app.story.evidence import verify_quote
 from app.story.chapter_contract import still_to_learn
 from app.story.fact_slips import slip_lines
 from app.story.matters import chapter_day, yesterday_line
-from app.story.own_plan import names_in_wish
+from app.story.own_plan import names_in_wish, naming_chars
 from app.story.scene_days import names_in_scenes
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -64,8 +64,8 @@ TAKEN_OUT = 3
 # So many characters in a row are what the route has asked for: 午时初刻私记.
 ROUTE_RUN, _HAN = 6, re.compile(r"[\u3400-\u9fff]+")
 MAX_FIGURES = 4
-# Of so many pairs of characters the title shares with a line, this share has to be left in it.
-TITLE_PAIRS, TITLE_LEFT = 3, 0.5
+# With so many pairs of characters in common a line says what the title says.
+TITLE_PAIRS = 3
 LORE_CHARS = 2400
 _TEXT = {"type": "string"}
 PLAN_FACTS_SCHEMA = object_schema({
@@ -332,11 +332,11 @@ def _word_for_word(project: dict[str, Any], index: int, conflicts: list[dict[str
 def _title_gone(title: str, item: dict[str, str]) -> bool:
     """Whether a correction takes out what the chapter is named for.
 
-    白灯还亮在第四十一级 was to end with the lamp there, and the check hung it "on the bar at the top": the same place, and
-    nothing left of the title.  All five such corrections in a hundred and seventy were mistaken.
+    白灯还亮在第四十一级 was to end with the lamp there, and the check hung it "on the bar at the top", the same place, or put
+    it out; nothing was left of the title.  Of a hundred and thirty-eight real corrections one did so, and it was mistaken.
     """
     named = _chinese_bigrams(title) & _chinese_bigrams(item["before"])
-    return len(named) >= TITLE_PAIRS and len(named & _chinese_bigrams(item["after"])) < TITLE_LEFT * len(named)
+    return len(named) >= TITLE_PAIRS and bool(naming_chars("".join(named)) - set(item["after"]))
 
 
 def _groundless(result: Any, rows: list[tuple[str, str, str]]) -> list[dict[str, str]]:
@@ -453,7 +453,8 @@ async def check_plan_facts(
     counted = [*(review.get("facts") or []), *counted]
     listed = "\n".join(f"[{code}] {label}：{text}" for code, label, text in rows)
     slips = slip_lines(project, index, listed)
-    hours = missed_hours(project, index, plan)
+    lore = render_lore(project, listed, index, LORE_CHARS)
+    hours = [*missed_hours(project, index, plan), *elsewhen(plan, lore)]
     if not rows or (index == 0 and not later and not slips and not hours):
         return {**plan, "review": {**review, "facts": counted}} if counted else plan
     settings = project.get("settings", {})
@@ -462,7 +463,7 @@ async def check_plan_facts(
     if slips:
         settled += "\n【程序算出来的（计划里写错了，逐行改正）】\n" + "\n".join(slips)
     if hours:
-        settled += "\n【钟点（程序照尺度表算的）】\n" + "\n".join(hours)
+        settled += "\n【钟点（程序照尺度表和设定算的）】\n" + "\n".join(hours)
     if called := yesterday_rows(project, index, plan, rows):
         settled += f"\n【说“昨天、昨夜、前夜”的几行（逐行看说的是哪一天的事；照程序算的日子叫错了的，改成对的叫法，叫对了的不动）】\n{called}"
     if later:
@@ -496,11 +497,11 @@ async def check_plan_facts(
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
     title = str(project["chapters"][index].get("title", "") or "")
-    late, elsewhen = [] if moved else against_the_hour(plan, conflicts, f"{author}\n{render_lore(project, listed, index, LORE_CHARS)}"), {}
+    late, other_hours = [] if moved else against_the_hour(plan, conflicts, f"{author}\n{lore}"), {}
     # What only the planner put there may give way; what the chapter is there for has its hour moved.
     if any(route_field(item["code"]) or _title_gone(title, item) or names_in_wish(wish, item["before"], item["after"]) for item in late):
-        elsewhen = await at_another_hour(project, index, plan, rows, late, completion, wish)
-    if elsewhen:
+        other_hours = await at_another_hour(project, index, plan, rows, late, completion, settled, wish)
+    if other_hours:
         conflicts = [item for item in conflicts if item["fact"] not in {other["fact"] for other in late}]
     kept = [item for item in conflicts if route_stands(project, index, item["code"])]
     # What was changed for the same reason in the other lines goes with it.
@@ -519,11 +520,11 @@ async def check_plan_facts(
     now = {code: (label, text) for code, label, text in plan_rows(plan)}
     applied += [
         {"code": code, "label": now[code][0], "before": now[code][1], "after": line, "fact": late[0]["fact"], "quote": now[code][1]}
-        for code, line in elsewhen.items()
+        for code, line in other_hours.items()
     ]
     before = review if moved else {}
     checked = {
-        **rewritten(plan, elsewhen), "figures": [line for line, _how in figures],
+        **rewritten(plan, other_hours), "figures": [line for line, _how in figures],
         "review": {
             **review, "facts": [*counted, *applied], "facts_needed": sorted({*(before.get("facts_needed") or []), *needed}),
             **{key: [*(before.get(key) or []), *(item for item in found if item not in (before.get(key) or []))] for key, found in (
@@ -533,7 +534,7 @@ async def check_plan_facts(
             "figures": [f"{line}（{how}）" for line, how in figures],
         },
     }
-    return await check_plan_facts(project, index, checked, completion, later, early, wish, moved=True) if elsewhen else checked
+    return await check_plan_facts(project, index, checked, completion, later, early, wish, moved=True) if other_hours else checked
 
 
 def route_changes(plan: dict[str, Any]) -> dict[str, dict[str, Any]]:

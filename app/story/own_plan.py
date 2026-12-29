@@ -88,6 +88,11 @@ def naming_pairs(text: str) -> set[str]:
     }
 
 
+def naming_chars(text: str) -> set[str]:
+    """The characters of ``text`` that are neither a number nor say where and how."""
+    return set(re.findall(r"[\u3400-\u9fff]", str(text or ""))) - _PLAIN
+
+
 def names_in_wish(wish: str, before: str, after: str) -> set[str]:
     """What the author has asked for by name and a rewritten line no longer has.
 
