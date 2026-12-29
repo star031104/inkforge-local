@@ -375,7 +375,22 @@ def test_manuscript_export_api(client):
     exported = test_client.post(f"/api/projects/{pid}/export/manuscript", json={"format": "epub"}).json()
     assert exported["filename"].endswith(".epub")
     assert zipfile.ZipFile(io.BytesIO(base64.b64decode(exported["content_base64"]))).testzip() is None
-    assert test_client.post(f"/api/projects/{pid}/export/manuscript", json={"format": "pdf"}).status_code == 422
+    assert test_client.post(f"/api/projects/{pid}/export/manuscript", json={"format": "rtf"}).status_code == 422
+
+
+def test_txt_from_the_api_opens_in_notepad(client):
+    test_client, store, _ = client
+    project = store.create("记事本")
+    project["chapters"] = publish_project()["chapters"]
+    project = store.save(project["id"], project)
+    url = f"/api/projects/{project['id']}/export/manuscript"
+    raw = base64.b64decode(test_client.post(url, json={"format": "txt"}).json()["content_base64"])
+    assert raw.startswith(b"\xef\xbb\xbf") and b"\n" not in raw.replace(b"\r\n", b"")
+    assert "　　林晚推开门。" in raw.decode("utf-8-sig")
+    pdf = test_client.post(url, json={"format": "pdf", "options": {"page_size": "a5"}}).json()
+    assert base64.b64decode(pdf["content_base64"]).startswith(b"%PDF-")
+    empty = store.create("空")["id"]
+    assert test_client.post(f"/api/projects/{empty}/export/manuscript", json={"format": "pdf"}).status_code == 422
 
 
 def test_removed_publishing_and_reader_endpoints_are_gone(client):

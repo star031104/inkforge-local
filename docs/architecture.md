@@ -49,7 +49,7 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 | `app/review` | 审计提示词、本地质检、全稿质量分析、分项审校、评分校准、整卷回顾、审校门禁与精修策略、编辑工作流（接纳、修复队列、锁定）、硬契约、模型经验库、证据绑定的章节记忆结算 | `prompts` `local_quality` `manuscript_quality` `focused_critics` `calibration` `volume_review` `editorial_policy` `editorial_workflow` `contracts` `experience_bank` `memory_settlement` `small_issues` `audit_votes` `judge_samples` `second_look` `chapter_edits` `repair_list` `side_by_side` `tightening` |
 | `app/evaluation` | 候选稿机械评测与提示词回归、长篇评测指标、终局窗口、机器味信号与成对盲评 | `candidates` `longform` `flow_trial` |
 | `app/director` | 自动导演运行时，见下文“自动导演模块” | `service` `runtime` `chapters` … |
-| `app/io` | 旧稿导入、参考与旧稿文件解析、TXT / EPUB / DOCX 正文导出、导出前清理、GitHub 私人仓库备份 | `manuscript_import` `file_parsing` `export_formats` `export_cleanup` `github_backup` `github_backup_layout` `github_client` `adaptation` |
+| `app/io` | 旧稿导入、参考与旧稿文件解析、Word / PDF / Markdown / TXT / EPUB 导出（`book_document` 把作品整理成同一种书，各格式只管写文件）、导出前清理、GitHub 私人仓库备份 | `manuscript_import` `file_parsing` `export_formats` `export_cleanup` `github_backup` `github_backup_layout` `github_client` `adaptation` |
 | `app/api` | `container`（进程单例、`structured_completion` 门面、章节查找 / 受管保存 / 检索附加 / 上下文快照等跨路由回调、导演接线）、`schemas`（HTTP 请求契约）、`routers/*`（每个产品区域一个 `create_*_router` 工厂） | `container` `schemas` `routers/` |
 | `app/main.py` | 应用工厂：生命周期（实例锁、导演租约清理、定时备份）、静态资源挂载与按固定顺序注册路由 | — |
 | `app/entrypoints` | 统一服务进程、日志和浏览器健康检查入口；Windows 桌面端窗口与托盘图标 | `server` `desktop` |
@@ -118,7 +118,7 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 | `static/js/features/story/` | `resources.js` 资料 / Canon / 知识图谱 / 人物卡 / 世界书、`memory.js` 故事记忆、`story-graph.js` 关系图与时间线、`history-debate.js` 交锋与时代称谓 |
 | `static/js/features/review/` | `editorial.js` 审校 / 修订 / 接纳、`governance.js` 契约 / 权威 / 专业工作台 / 项目体检、`calibration.js` 评分校准、`volume-review.js` 整卷回顾 |
 | `static/js/features/director/` | `director.js` 自动导演、自动精修与灵感孵化 |
-| `static/js/features/io/` | `export-panel.js` 导出面板、`manuscript-export.js` 正文导出、`export-cleanup.js` 导出前检查、`manuscript-import.js` 旧稿导入、`github-backup.js` GitHub 备份 |
+| `static/js/features/io/` | `export-panel.js` 导出面板、`manuscript-export.js` 作品导出、`export-cleanup.js` 导出前检查、`manuscript-import.js` 旧稿导入、`github-backup.js` GitHub 备份 |
 | `static/js/features/storage/` | `versions-backups.js` 版本历史与备份恢复中心 |
 | `static/js/features/evaluation/` | `evaluation.js` 质量评测面板 |
 | `static/js/features/home/` | `home.js` 书房首页、封面、目录与页面切换（`Inkforge.home.showView`） |

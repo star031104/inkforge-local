@@ -79,6 +79,8 @@ Windows 便携版和安装包通过 `scripts/build_windows.ps1` 构建。依赖�
 - 候选稿 `#draft` 紧跟在正文 `#editor` 后面，由 `static/js/features/writing/manuscript.js` 观察显示；生成、修订、接纳的代码不关心布局。
 - 毛笔字和宋体随软件附带（`static/fonts/`，SIL OFL，裁剪到 GB2312），生僻字回退到系统字体。
 
+- PDF 用的宋体是 `app/io/fonts/*.ttf`：思源宋体（Noto Serif SC，SIL OFL）裁剪到《通用规范汉字表》8105 字、GB2312 和常用繁体字，并改了字体名（两个字重同名时 reportlab 会混用）。缺的字先找 Windows 自带字体，再不行用 □ 代替并提示作者。
+
 - 所有颜色只在 `static/css/base/tokens.css` 中定义：浅色“白水”与深色“墨夜”两套语义令牌（`--paper`、`--surface`、`--line`、`--text-*`、`--accent*`、`--gold*`、`--green*`、`--blue*` 等）。
 - 功能样式表与 JS 内联样式只能引用令牌（`var(--…)`，透明度用 `color-mix`），不得写十六进制或 `rgb()` 颜色；`tests/test_architecture.py` 会检查。SVG 需要颜色时用 `style="fill:var(--…)"`，因为 SVG 展示属性不支持 CSS 变量。
 - `static/css/base/components.css` 是统一视觉层：加载在工作区功能样式之后、较新的功能样式之前（顺序见 `static/index.html` 注释），统一按钮、表单、标签页、对话框、正文排版等组件外观。

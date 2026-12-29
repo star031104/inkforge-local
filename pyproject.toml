@@ -14,6 +14,7 @@ dependencies = [
     "httpx==0.28.1",
     "pydantic==2.11.7",
     "pypdf==6.0.0",
+    "reportlab==4.4.4",
     "pywebview==6.2.1; sys_platform == 'win32'",
 ]
 
@@ -26,6 +27,9 @@ inkforge = "app.entrypoints.server:main"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.io" = ["fonts/*.ttf"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

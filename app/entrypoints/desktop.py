@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 import hashlib
 import http.client
@@ -247,6 +248,63 @@ def create_shortcut() -> None:
         raise RuntimeError(result.stderr.decode("utf-8", errors="replace").strip())
 
 
+class FileBridge:
+    """页面用 ``window.pywebview.api`` 调用：选位置、存文件、打开所在文件夹。
+
+    没有下划线的方法都会暴露给页面，所以这里只放这两个。
+    """
+
+    def __init__(self) -> None:
+        self._window: Any = None
+        self._folder = ""
+        self._saved: set[str] = set()
+
+    def save_file(self, filename: str, content_base64: str, kind: str = "文件") -> dict[str, str]:
+        try:
+            chosen = self._ask(Path(filename).name, kind)
+            if chosen is None:
+                return {"status": "cancelled"}
+            chosen.write_bytes(base64.b64decode(content_base64))
+        except PermissionError:
+            return {"status": "error", "message": "没能保存：同名文件正被别的程序打开，或这个文件夹不允许写入。请关掉它，或换个位置再试。"}
+        except (OSError, ValueError) as exc:
+            logger.exception("saving an export failed")
+            return {"status": "error", "message": f"没能保存：{exc}"}
+        self._folder = str(chosen.parent)
+        self._saved.add(str(chosen))
+        return {"status": "saved", "path": str(chosen)}
+
+    def show_in_folder(self, path: str) -> bool:
+        if path not in self._saved or not os.path.isfile(path):
+            return False
+        subprocess.Popen(f'explorer.exe /select,"{path}"')
+        return True
+
+    def _ask(self, filename: str, kind: str) -> Path | None:
+        import webview
+
+        suffix = Path(filename).suffix
+        downloads = Path.home() / "Downloads"
+        answer = self._window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            directory=self._folder or str(downloads if downloads.is_dir() else Path.home()),
+            save_filename=filename,
+            file_types=(f"{kind} (*{suffix})",),
+        )
+        if not answer:
+            return None
+        chosen = Path(answer if isinstance(answer, str) else answer[0])
+        if chosen.suffix.lower() == suffix.lower():
+            return chosen
+        # 对话框没替作者补上扩展名：补上，但不悄悄盖掉已有的文件。
+        named = chosen.with_name(chosen.name + suffix)
+        count = 2
+        while named.exists():
+            named = chosen.with_name(f"{chosen.name} ({count}){suffix}")
+            count += 1
+        return named
+
+
 class DesktopApp:
     def __init__(self, server: LocalServer, instance: SingleInstance, log_path: Path) -> None:
         self.server = server
@@ -264,15 +322,18 @@ class DesktopApp:
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("InkForge.Desktop")
         webview.settings["ALLOW_DOWNLOADS"] = True
+        files = FileBridge()
         self._window = webview.create_window(
             TITLE,
             html=SPLASH,
+            js_api=files,
             width=1360,
             height=860,
             min_size=(480, 480),
             text_select=True,
             zoomable=True,
         )
+        files._window = self._window
         # 自动深浅色、灵感草稿等存在 localStorage 里，所以不能用无痕模式。
         webview.start(
             self._after_window_opens,

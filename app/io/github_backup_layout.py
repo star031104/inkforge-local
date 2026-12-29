@@ -534,6 +534,15 @@ def book_readme(project: dict[str, Any], last_sync: str) -> bytes:
     )
 
 
+def material_files(project: dict[str, Any]) -> dict[str, bytes]:
+    """The author's notes without the prose: settings, world, people, plans and memory."""
+    clean = strip_secrets(project)
+    return {
+        **_settings_files(clean), **_planning_files(clean), **_character_files(clean),
+        **_world_files(clean), **_memory_files(clean),
+    }
+
+
 def render_book(
     project: dict[str, Any], *, include_binary_exports: bool = False
 ) -> tuple[dict[str, bytes], dict[str, bytes]]:

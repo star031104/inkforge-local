@@ -1,9 +1,12 @@
 """桌面端没有命令框，所以每种启动失败都必须变成看得懂的提示。"""
 from __future__ import annotations
 
+import base64
 import hashlib
 import logging
 import socket
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -72,3 +75,51 @@ def test_start_scripts_open_the_desktop_app_and_ship_its_icon():
     for text in (script, shortcut):
         assert "pythonw.exe" in text and "app.entrypoints.desktop" in text
     assert desktop.ICON.read_bytes()[:4] == b"\x00\x00\x01\x00"
+
+
+@pytest.fixture
+def bridge(monkeypatch, tmp_path):
+    fake = types.SimpleNamespace(FileDialog=types.SimpleNamespace(SAVE=30))
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    files = desktop.FileBridge()
+    asked = {}
+
+    def answer_with(answer):
+        def dialog(kind, **options):
+            asked.update(options, kind=kind)
+            return answer
+        files._window = types.SimpleNamespace(create_file_dialog=dialog)
+    return files, answer_with, asked
+
+
+def test_saving_an_export_reports_where_it_went(bridge, tmp_path):
+    files, answer_with, asked = bridge
+    target = tmp_path / "渡口灯.docx"
+    answer_with((str(target),))
+    content = base64.b64encode(b"word").decode()
+    assert files.save_file("渡口灯.docx", content, "Word") == {"status": "saved", "path": str(target)}
+    assert target.read_bytes() == b"word"
+    assert asked["save_filename"] == "渡口灯.docx" and asked["file_types"] == ("Word (*.docx)",)
+    assert not files.show_in_folder(str(tmp_path / "别的.docx"))
+    answer_with(None)
+    assert files.save_file("渡口灯.docx", content) == {"status": "cancelled"}
+
+
+def test_missing_extension_is_added_without_overwriting(bridge, tmp_path):
+    files, answer_with, _ = bridge
+    (tmp_path / "我的书.pdf").write_bytes(b"old")
+    answer_with(str(tmp_path / "我的书"))
+    assert files.save_file("a.pdf", base64.b64encode(b"new").decode())["path"] == str(tmp_path / "我的书 (2).pdf")
+    assert (tmp_path / "我的书.pdf").read_bytes() == b"old"
+
+
+def test_a_file_open_in_word_gives_a_readable_reason(bridge, monkeypatch, tmp_path):
+    files, answer_with, _ = bridge
+    answer_with((str(tmp_path / "a.docx"),))
+
+    def locked(*_args):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(Path, "write_bytes", locked)
+    result = files.save_file("a.docx", "")
+    assert result["status"] == "error" and "正被别的程序打开" in result["message"]
