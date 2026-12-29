@@ -63,6 +63,7 @@ from app.llm.together import all_answers
 from app.planning.amounts import figures
 from app.planning.confided import LENGTHS, confided_in, course_of, in_the_way, others_there, passed_on
 from app.planning.found_out import found_in, found_line
+from app.planning.granted import granted_before
 from app.planning.opening import author_block
 from app.planning.penalty import comes_due, costs_of, struck_in, undergone
 from app.planning.price import main_scene, only_written_down
@@ -505,6 +506,11 @@ def _blemishes(
     for move in moves:
         if seen := _seen_in(move["does"], scenes, row["scene"]):
             faults.append(f"“{move['does'][:24]}”第 {seen} 场已经演过了，读者刚看过：从那一场停下的地方往下走，换一样还没有问过、没有拿出来过的")
+    results, persons = [scene["outcome"] for scene in scenes[: row["scene"] - 1]], [*names, *(move["who"] for move in moves)]
+    for move in his:
+        held, place, given = granted_before(move["does"], results, persons)
+        if held:
+            faults.append(f"“{move['does'][:24]}”拿“{held}”来拦，第 {place} 场的结果已经是“{given}”：从那里往下走，换一样还没有办成的")
     for place, move in enumerate(his):
         if any(_same(move["does"], other["does"]) for other in his[:place]):
             faults.append(f"“{move['does'][:24]}”是{blocks}前面那一手又来一遍，换一样凭的")
