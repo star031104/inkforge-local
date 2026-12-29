@@ -7,7 +7,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.planning.another_hour import HOUR_SCHEMA, HOUR_SYSTEM, against_the_hour, elsewhen, out_of_hours, ways
+from app.planning.another_hour import HOUR_SCHEMA, HOUR_SYSTEM, against_the_hour, elsewhen, out_of_hours, settled_hours, ways
 from app.planning.plan_facts import PLAN_FACTS_SYSTEM, check_plan_facts, plan_facts_events
 
 RULE = "白天渡口摇铃：开船三响，靠岸一响。入夜不摇铃，改点风灯：开船点绿灯，靠岸点黄灯。"
@@ -128,13 +128,51 @@ def test_who_says_it_cannot_be_moved_shows_the_line_that_forbids_it():
 
 
 def test_the_whole_chapter_goes_and_the_program_says_where():
-    item = {"code": "ending_hook", "label": "章末结果", "before": PLAN["ending_hook"], "after": "灯灭了", "fact": RULE, "quote": ""}
+    item = {"code": "ending_hook", "label": "章末结果", "before": PLAN["ending_hook"], "after": "灯灭了", "fact": RULE, "rule": RULE, "quote": ""}
     assert ways(PLAN, [item]) == "- 往前挪：第 2 场落在寅时六刻前后（天亮以前），前面几场跟着一起提前\n- 往后挪：第 2 场落在戌时两刻前后（天黑以后），前面几场跟着一起推后"
-    fair = {**item, "fact": "正午集市才开，黄灯那时候卖。"}
+    fair = {**item, "rule": "正午集市才开，黄灯那时候卖。"}
     night = {"scenes": [{"when": "九月初三夜里"}]}
     assert ways(night, [fair]) == "- 往前挪：第 1 场落在午时六刻前后（中午）"
     _plan, asked = _check([GONE, {**MOVED, "scenes": [{"scene": 1, "when": "九月初三清早"}, {"scene": 2, "when": "同日入夜"}]}, MOVED])
     assert "【挪法】\n- 往前挪：第 2 场落在" in asked[1] and "中间空了大半天" in asked[2], "nobody waits at the ferry from morning till night"
+
+
+def _agreed(text: str = "老周明日一早上船，小满去送") -> dict:
+    book = _book()
+    book["memory"] = {"facts": [{"id": "f1", "text": text, "valid_from_chapter": 2, "active": True}]}
+    return book
+
+
+def test_what_was_settled_for_this_day_keeps_its_hour():
+    """He was to be sent off early the next morning, and the guards stood about with him until it was dark."""
+    assert [clause for _stretch, clause in settled_hours(_agreed(), 2, PLAN)] == ["老周明日一早上船"]
+    for other in ("老周一早上了船", "老周明日上船", "明日一早衙门开印"):  # today, at no hour, about something else
+        assert settled_hours(_agreed(other), 2, PLAN) == []
+    dawn = {**MOVED, "scenes": [{"scene": 1, "when": "九月初三寅时初，天还黑着"}, {"scene": 2, "when": "九月初三寅时末，天还没亮"}], "lines": []}
+    plan, asked = _check([GONE, MOVED, dawn], project=_agreed())
+    assert "往前挪：第 2 场落在寅时六刻" in asked[1] and "往后挪" not in asked[1] and "前面说定的：“老周明日一早上船”" in asked[1]
+    assert "只能照【挪法】往前挪" in asked[2] and plan["scenes"][1]["when"] == "九月初三寅时末，天还没亮" and plan["ending_hook"] == PLAN["ending_hook"]
+
+
+def test_half_of_a_rule_is_read_with_the_other_half():
+    half = {"conflicts": [{**item, "fact": "白天渡口摇铃：开船三响，靠岸一响。"} for item in GONE["conflicts"]], "figures": []}
+    plan, asked = _check([half, MOVED])
+    assert "入夜不摇铃，改点风灯" in asked[1] and plan["ending_hook"] == PLAN["ending_hook"]
+
+
+def test_a_scene_the_check_has_moved_by_itself_takes_the_others_along():
+    alone = {"conflicts": [{"code": "scene2.when", "quote": "同日近午", "fact": RULE, "rewrite": "同日亥时"}], "figures": []}
+    plan, asked = _check([alone, MOVED])
+    assert len(asked) == 3 and [scene["when"] for scene in plan["scenes"]] == ["九月初三傍晚", "同日入夜"]
+    both = {"conflicts": [*alone["conflicts"], {"code": "scene1.when", "quote": "九月初三清早", "fact": RULE, "rewrite": "九月初三酉时"}], "figures": []}
+    plan, asked = _check([both])
+    assert len(asked) == 1 and [scene["when"] for scene in plan["scenes"]] == ["九月初三酉时", "同日亥时"], "they still follow on each other"
+
+
+def test_the_second_look_puts_no_scene_back():
+    back = {"conflicts": [{"code": "scene1.when", "quote": "九月初三傍晚", "fact": RULE, "rewrite": "九月初三清早"}], "figures": []}
+    plan, asked = _check([GONE, MOVED, back])
+    assert len(asked) == 3 and [scene["when"] for scene in plan["scenes"]] == ["九月初三傍晚", "同日入夜"]
 
 
 def test_no_earlier_than_the_chapter_before_leaves_off():

@@ -22,7 +22,7 @@ from typing import Any
 from app.llm.json_schemas import object_schema
 from app.llm.providers import is_local_endpoint
 from app.llm.structured_output import CHECK
-from app.planning.another_hour import against_the_hour, at_another_hour, elsewhen
+from app.planning.another_hour import against_the_hour, at_another_hour, elsewhen, moved_alone, stopped_at
 from app.planning.conflicts import CONFLICT_SCHEMA, accepted_conflicts
 from app.planning.hours import missed_hours
 from app.planning.opening import author_block
@@ -497,9 +497,16 @@ async def check_plan_facts(
     needed = _without_cause(project, conflicts)
     conflicts = [item for item in conflicts if not any(item in lines for lines in needed.values())]
     title = str(project["chapters"][index].get("title", "") or "")
-    late, other_hours = [] if moved else against_the_hour(plan, conflicts, f"{author}\n{lore}"), {}
+    rules, other_hours = f"{author}\n{lore}", {}
+    late, alone = ([], []) if moved else (
+        against_the_hour(plan, conflicts, rules), moved_alone(plan, conflicts, rules, stopped_at(project, index)),
+    )
+    if moved:
+        # The scenes have just been laid at hours that go together; one of them put back would tear them apart again.
+        conflicts = [item for item in conflicts if not item["code"].endswith(".when")]
     # What only the planner put there may give way; what the chapter is there for has its hour moved.
-    if any(route_field(item["code"]) or _title_gone(title, item) or names_in_wish(wish, item["before"], item["after"]) for item in late):
+    if alone or any(route_field(item["code"]) or _title_gone(title, item) or names_in_wish(wish, item["before"], item["after"]) for item in late):
+        late = [*late, *alone]
         other_hours = await at_another_hour(project, index, plan, rows, late, completion, settled, wish)
     if other_hours:
         conflicts = [item for item in conflicts if item["fact"] not in {other["fact"] for other in late}]

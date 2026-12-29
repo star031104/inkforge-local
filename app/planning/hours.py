@@ -30,7 +30,7 @@ _LIGHT = {
 
 # What a scene calls its time of the day, and from which hour to which that can be; a night ends on the next day.
 _PARTS = tuple((re.compile(words), start * 60, end * 60) for words, start, end in (
-    (r"凌晨|拂晓|黎明|天[没不]亮|天亮[之以]?前|后半夜|[四五]更", 0, 7),
+    (r"凌晨|拂晓|黎明|天[没不未]亮|天亮[之以]?前|后半夜|[四五]更", 0, 7),
     (r"清早|清晨|早晨|早上|[大一]早|天[刚蒙一]*亮(?![之以]?前)", 4, 10),
     (r"白天|白日|日间", 5, 19),
     (r"上午|午前|近午", 7, 13),

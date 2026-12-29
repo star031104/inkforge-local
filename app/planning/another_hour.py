@@ -11,6 +11,10 @@ night has to carry the lamp by day, and the men who come for the lead come in th
 The fourth time the last scene went into the evening by itself, and two men stood beside a prisoner from morning till then.
 So the program works out the two ways there are, the whole chapter goes, and whoever says it cannot has to show the line
 that forbids it.
+
+Offered both, it took the evening eight times out of ten, although 明日一早起解 had been read out in the chapter before, and
+made up why the guards should have waited all day.  What was settled for this day keeps its hour, and only the way that
+leaves it there is offered.  And where the check moved the one scene by itself, the others are asked for with it.
 """
 from __future__ import annotations
 
@@ -23,7 +27,7 @@ from app.llm.structured_output import CHECK
 from app.planning.conflicts import bare_line
 from app.planning.hours import light_at, stretch_of
 from app.planning.validation import _chinese_bigrams
-from app.story.calendar import parse_story_dates
+from app.story.calendar import days_between, parse_story_dates
 from app.story.clock import clock_times
 from app.story.daily import DAY, clock_label, hours_on
 from app.story.matters import chapter_day
@@ -34,16 +38,21 @@ Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
 # Where one time of the day ends in a rule and another begins: 白天敲鼓……。夜里不敲鼓，改挂灯……
 _TIME = re.compile(
-    r"(?:白天|白日|日间|大?清早|清晨|早晨|早上|天[没不]?亮|凌晨|拂晓|黎明|上午|近午|正午|中午|晌午|午前|午后|下午|傍晚|黄昏|日[出落]|掌灯|上灯|入夜|天[一刚]?黑"
+    r"(?:白天|白日|日间|大?清早|清晨|早晨|早上|[一大]早|天[没不未]?亮|凌晨|拂晓|黎明|上午|近午|正午|中午|晌午|午前|午后|下午|傍晚|黄昏|日[出落]|掌灯|上灯|入夜|天[一刚]?黑"
     r"|后?半夜|深夜|子夜|夜[里间晚]|晚上|晚间|[初一二三四五]更|[子丑寅卯辰巳午未申酉戌亥](?:时|初|正))(?:[以之]?[前后]|起)?"
 )
 _ONWARD, _UNTIL = re.compile(r"[以之]后$|亮后$|黑后$|落后$|出后$|起$|^(?:入夜|掌灯|上灯|天[一刚]?黑)$"), re.compile(r"[以之]前$|亮前$|黑前$|落前$|出前$")
 _SCENE = re.compile(r"scene(\d+)\.")
+_CLAUSE = re.compile(r"[，。；、！？：\s“”‘’]+")
+# The day a chapter calls tomorrow, and the one it calls today.
+_NEXT_DAY, _SAME_DAY = re.compile(r"明[日天早晨晚夜]|次日|翌日|第二[天日]"), re.compile(r"今[日天早晨晚夜]|当[日天晚夜]|稍后")
 # Another day, said without its date.
 _OTHER_DAY = re.compile(r"[次翌隔昨明][天日早晚夜]|第[二三]天|前[一]?[天日夜晚]")
 LONGEST_WHEN, MOST_SCENES, KEEPS = 30, 8, 0.7
 # Well inside the time a rule names; and what may lie empty between two scenes that followed each other before.
 INSIDE, EMPTY = 90, 240
+# So far from the hour that was settled for something is no longer at that hour.
+NEAR = 180
 FEWEST_CHARS, MOST_HINTS = 6, 3
 
 _TEXT = {"type": "string"}
@@ -54,7 +63,8 @@ HOUR_SCHEMA = object_schema({
 })
 HOUR_SYSTEM = """你给一章还没有动笔的小说排时候。这一章有一件定下来要写的事，照设定，在它现在排的那个时候没有。事情、地点、人物、场次的先后都不动，只挪时候。
 程序照那条规矩算出了能挪到哪里，列在【挪法】里。挑一种：看上一章停在什么时候，看这几场的事放在哪一头更顺。
-- 几场本来一场紧接一场的，一起挪：那一场提前了多少，前面几场也跟着提前多少；推后也一样。不能把一场单独甩出去，中间空着大半天。
+- 几场本来一场紧接一场的，一起挪，先后和松紧照旧，放不下就排得紧些。不能把一场单独甩出去，中间空着大半天。
+- 前面说定了这一天什么时候办的事，时候不许改。
 - 还是同一天。钟点、天色要和当天算好的那几个时刻合得上，不能早过上一章停下来的那一刻。
 - 计划里别的行写着的早晚，是照原来那个时候写的，不算拦着：该改的写进 lines。人物的毛病、习惯也不算。
 - 只有设定里明明白白写着，那一场里的另一件事只能在现在这个时候办，才不挪：把设定里的那一句逐字抄进 only，scenes 给空数组。不是这样，only 写空字符串。
@@ -98,6 +108,16 @@ def out_of_hours(rule: str, line: str, when: str, place: str = "") -> bool:
     return bool(_late_words(rule, line, when, place))
 
 
+def _whole(fact: str, setting: str) -> str:
+    """The rule a quoted piece belongs to: 白天敲鼓 by itself says nothing of the night, the sentence after it does."""
+    for line in setting.splitlines():
+        said = [part for part in re.split(r"(?<=[。；！？])", line.partition("】")[2] or line) if part.strip()]
+        held = [at for at, part in enumerate(said) if fact in part or len(part.strip()) >= FEWEST_CHARS and part.strip() in fact]
+        if fact and fact in line and held:
+            return "".join(said[max(0, held[0] - 1):held[-1] + 2]).strip()
+    return fact
+
+
 def _clocks(line: str) -> list[int]:
     return [time.start for time, _start, _end in clock_times(line)]
 
@@ -138,15 +158,39 @@ def _place(item: dict[str, str], plan: dict[str, Any]) -> int:
 
 
 def against_the_hour(plan: dict[str, Any], conflicts: list[dict[str, str]], setting: str) -> list[dict[str, str]]:
-    """Corrections that take a thing out because the setting has it at another time of the day than its scene is laid."""
-    whens, places = _whens(plan), _places(plan)
-    return [
-        item for item in conflicts
-        if item["fact"] in setting and not item["code"].endswith(".when") and 0 < (number := _place(item, plan)) <= len(whens)
-        and out_of_hours(item["fact"], item["before"], whens[number - 1], places[number - 1])
+    """Corrections that take a thing out because the setting has it at another time of the day than its scene is laid.
+
+    Each comes with the whole ``rule`` its reason was quoted from.
+    """
+    whens, places, found = _whens(plan), _places(plan), []
+    for item in conflicts:
+        number = _place(item, plan)
+        if item["fact"] not in setting or item["code"].endswith(".when") or not 0 < number <= len(whens):
+            continue
+        rule = _whole(item["fact"], setting)
         # A line whose own hour was wrong got the right one.
-        and _clocks(item["before"]) in ([], _clocks(item["after"]))
-    ]
+        if out_of_hours(rule, item["before"], whens[number - 1], places[number - 1]) and _clocks(item["before"]) in ([], _clocks(item["after"])):
+            found.append({**item, "rule": rule})
+    return found
+
+
+def moved_alone(plan: dict[str, Any], conflicts: list[dict[str, str]], setting: str, stopped: int = 0) -> list[dict[str, str]]:
+    """The lines whose scene the check has put at another hour by itself, so that it no longer follows on the others."""
+    given = {item["code"]: item for item in conflicts if item["code"].endswith(".when") and item["fact"] in setting}
+    whens, places, found = _whens(plan), _places(plan), []
+    after = {number: given[code]["after"] if (code := f"scene{number}.when") in given else when for number, when in enumerate(whens, start=1)}
+    for code, item in given.items():
+        number, rule = _place(item, plan), _whole(item["fact"], setting)
+        if not 0 < number <= len(whens):
+            continue
+        scene = plan["scenes"][number - 1]
+        shown = [(f"scene{number}.{key}", str(scene.get(key, "") or "")) for key in ("outcome", "choice", "want", "by")]
+        shown += [("ending_hook", str(plan.get("ending_hook", "") or ""))] if number == len(whens) else []
+        found += [
+            {**item, "code": where, "label": f"第{number}场" if where != "ending_hook" else "章末结果", "before": line, "after": line, "rule": rule}
+            for where, line in shown if out_of_hours(rule, line, whens[number - 1], places[number - 1])
+        ][:2]
+    return found if found and _faults(plan, after, found, stopped) else []
 
 
 def _middle(when: str) -> float | None:
@@ -162,7 +206,7 @@ def _apart(one: str, two: str) -> float:
     return after - before + (DAY if after - before < -DAY / 2 else 0)
 
 
-def _stopped(project: dict[str, Any], index: int) -> int:
+def stopped_at(project: dict[str, Any], index: int) -> int:
     """The minute of the day at which the chapter before leaves off, where it is the same day; 0 otherwise."""
     days = [[(date.month, date.day) for date in parse_story_dates(chapter_day(project, at))][:1] for at in (index - 1, index)] if index else [[], []]
     if not days[1] or days[0] != days[1]:
@@ -172,27 +216,52 @@ def _stopped(project: dict[str, Any], index: int) -> int:
     return int(_middle(whens[-1]) or 0) if whens else 0
 
 
-def ways(plan: dict[str, Any], late: list[dict[str, str]], stopped: int = 0) -> str:
+def settled_hours(project: dict[str, Any], index: int, plan: dict[str, Any]) -> list[tuple[tuple[int, int], str]]:
+    """What the chapter before settled for this day and this chapter is about, with its hour: 明日一早起解."""
+    if not index:
+        return []
+    last, apart = project["chapters"][index - 1], days_between(chapter_day(project, index - 1), chapter_day(project, index))
+    words, settled = {0: _SAME_DAY, 1: _NEXT_DAY}.get(apart), last.get("settlement") if isinstance(last.get("settlement"), dict) else {}
+    if words is None:
+        return []
+    facts = [fact for fact in project.get("memory", {}).get("facts") or [] if isinstance(fact, dict)]
+    said = [str(fact.get("text", "")) for fact in facts if fact.get("valid_from_chapter") == index and fact.get("active", True)]
+    said += [str(line) for line in settled.get("open_questions") or []]
+    about = _chinese_bigrams("。".join(str(value) for key in ("goal", "time_location", "opening_beat", "scenes") for value in (plan.get(key),)))
+    found = {}
+    for clause in (part for line in said for part in _CLAUSE.split(line)):
+        named = _chinese_bigrams(_TIME.sub("", words.sub("", clause)))
+        if words.search(clause) and (stretch := stretch_of(clause)) and named & about:
+            found.setdefault(clause, stretch)
+    return [(stretch, clause) for clause, stretch in found.items()]
+
+
+def _off(minute: int, stretch: tuple[int, int]) -> int:
+    return max(0, stretch[0] - minute, minute - stretch[1])
+
+
+def ways(plan: dict[str, Any], late: list[dict[str, str]], stopped: int = 0, settled: list[tuple[tuple[int, int], str]] | None = None) -> str:
     """Where the chapter could go, so that its scene falls into the time the rule names: earlier that day, or later.
 
-    Not earlier than ``stopped``, the minute at which the chapter before leaves off.
+    Not earlier than ``stopped``, the minute at which the chapter before leaves off, and not away from what was ``settled``
+    for this day, where the other way leaves it standing.
     """
     whens = _whens(plan)
     item = max(late, key=lambda item: _place(item, plan))
     number = _place(item, plan)
-    now, named = stretch_of(whens[number - 1]) or (0, 0), _late_words(item["fact"], item["before"], whens[number - 1], _places(plan)[number - 1])
-    spans = [stretch for stretch, said in _parts(item["fact"]) if said & named and not _overlap(now, stretch)]
+    now, named = stretch_of(whens[number - 1]) or (0, 0), _late_words(item["rule"], item["before"], whens[number - 1], _places(plan)[number - 1])
+    spans = [stretch for stretch, said in _parts(item["rule"]) if said & named and not _overlap(now, stretch)]
     ends = [end + turn - INSIDE for _start, end in spans for turn in (-DAY, 0) if stopped < end + turn - INSIDE < now[1]]
     starts = [start + INSIDE for start, _end in spans if now[0] < start + INSIDE < DAY]
-    front = "，前面几场跟着一起" if number > 1 else ""
-    found = [
-        *([f"往前挪：第 {number} 场落在{clock_label(max(ends))}前后（{light_at(max(ends))}）{front}{'提前' if front else ''}"] if ends else []),
-        *([f"往后挪：第 {number} 场落在{clock_label(min(starts))}前后（{light_at(min(starts))}）{front}{'推后' if front else ''}"] if starts else []),
-    ]
-    return "\n".join(f"- {way}" for way in found)
+    found = [*([("往前挪", "提前", max(ends))] if ends else []), *([("往后挪", "推后", min(starts))] if starts else [])]
+    fit = [way for way in found if all(_off(way[2], stretch) <= NEAR for stretch, _clause in settled or [])]
+    return "\n".join(
+        f"- {way}：第 {number} 场落在{clock_label(minute)}前后（{light_at(minute)}）{f'，前面几场跟着一起{verb}' if number > 1 else ''}"
+        for way, verb, minute in fit or found
+    )
 
 
-def _faults(plan: dict[str, Any], whens: dict[int, str], late: list[dict[str, str]], stopped: int = 0) -> list[str]:
+def _faults(plan: dict[str, Any], whens: dict[int, str], late: list[dict[str, str]], stopped: int = 0, where: str = "") -> list[str]:
     before, faults = _whens(plan), []
     if missing := [number for number in range(1, len(before) + 1) if not whens.get(number)]:
         return [f"scenes 里少了第 {'、'.join(map(str, missing))} 场：每一场都要有一条，没有挪的照抄"]
@@ -209,8 +278,12 @@ def _faults(plan: dict[str, Any], whens: dict[int, str], late: list[dict[str, st
             faults.append(f"第 {number} 场的时候写长了，不超过20字")
     for item in late:
         number = _place(item, plan)
-        if out_of_hours(item["fact"], item["before"], whens[number], _places(plan)[number - 1]):
-            faults.append(f"第 {number} 场排在“{whens[number]}”，照“{item['fact'][:40]}”，那件事这时候还是没有")
+        if out_of_hours(item["rule"], item["before"], whens[number], _places(plan)[number - 1]):
+            faults.append(f"第 {number} 场排在“{whens[number]}”，照“{item['rule'][:60]}”，那件事这时候还是没有")
+            break
+        way = (_middle(whens[number]) or 0) - (_middle(before[number - 1]) or 0)
+        if where and (way > 0 and "往后挪" not in where or way < 0 and "往前挪" not in where):
+            faults.append(f"第 {number} 场只能照【挪法】{where.removeprefix('- ')[:3]}")
             break
     if stopped and whens[1] != before[0] and (first := stretch_of(whens[1])) and first[1] <= stopped:
         faults.append(f"第 1 场“{whens[1]}”比上一章停下来的{clock_label(stopped)}还早")
@@ -246,12 +319,15 @@ async def at_another_hour(
 
     An hour the author has named himself is not touched.  ``known`` is what a line that forbids it has to stand in.
     """
-    before, found, stopped = _whens(plan), {}, _stopped(project, index)
-    where = ways(plan, late, stopped)
+    before, found, stopped, agreed = _whens(plan), {}, stopped_at(project, index), settled_hours(project, index, plan)
+    where = ways(plan, late, stopped, agreed)
     if not where or any(word in wish for item in late for word in _TIME.findall(before[_place(item, plan) - 1])):
         return {}
     texts = {code: (label, text) for code, label, text in rows}
-    rules, day = "\n".join(dict.fromkeys(f"- {item['fact']}" for item in late)), _hours_of(project, index)
+    rules = "\n".join(dict.fromkeys(f"- {item['rule']}" for item in late))
+    day = "\n".join(part for part in (
+        _hours_of(project, index), f"前面说定的：{'；'.join(f'“{clause}”' for _stretch, clause in agreed)}" if agreed else "",
+    ) if part)
     user = "\n\n".join(part for part in (
         f"【设定里的规矩】\n{rules}",
         f"【挪法】\n{where}",
@@ -272,7 +348,7 @@ async def at_another_hour(
             int(number): bare_line(item.get("when"), "时候") for item in given
             if (number := str(item.get("scene", "")).strip()).isdigit() and 0 < int(number) <= len(before)
         }
-        if faults := _faults(plan, whens, late, stopped):
+        if faults := _faults(plan, whens, late, stopped, where):
             raise ValueError("；".join(faults[:4]))
         found.update({f"scene{number}.when": when for number, when in whens.items() if when != before[number - 1]})
         for item in result.get("lines") or [] if isinstance(result.get("lines"), list) else []:
