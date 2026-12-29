@@ -7,6 +7,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.core.clock import utc_now
+from app.core.schema_validation import whole_number
 from app.review.editorial_workflow import incomplete_memory_stages, sync_memory_repair
 from app.story.as_it_stood import RELATIONS, THREADS, update_of
 from app.story.cast import card_name, card_names, cast_names, names_of, use_card_names
@@ -31,10 +32,7 @@ def _memory_key(value: Any) -> str:
 
 
 def _memory_int(value: Any) -> int:
-    try:
-        return max(0, int(value or 0))
-    except (TypeError, ValueError):
-        return 0
+    return max(0, whole_number(value))
 
 
 def _chapter_number(project: dict[str, Any], chapter: dict[str, Any]) -> int:
@@ -365,7 +363,7 @@ def _apply_director_memory(
                 5,
                 max(
                     int(fact_map[key].get("importance", 3)),
-                    int(item.get("importance", 3)),
+                    _memory_int(item.get("importance", 3)),
                     1,
                 ),
             )
@@ -390,7 +388,7 @@ def _apply_director_memory(
             added = {
                 "id": str(uuid.uuid4()), "text": str(item["text"]),
                 "tags": _string_list(item.get("tags"), 16),
-                "importance": min(5, max(1, int(item.get("importance", 3)))), "active": True,
+                "importance": min(5, _memory_int(item.get("importance", 3)) or 3), "active": True,
                 "chapter_id": chapter["id"], "source_chapter_id": chapter["id"],
                 "source_chapter_title": chapter.get("title", ""),
                 "valid_from_chapter": number, "valid_until_chapter": 0,

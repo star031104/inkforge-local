@@ -74,6 +74,17 @@ class ModelContentFilteredError(ValueError):
     """The provider ended generation after applying its content filter."""
 
 
+def _body_of(response: httpx.Response) -> dict[str, Any]:
+    """What the service says; a page of a gateway in between is no answer, and Python's words for that tell nobody anything."""
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise ValueError("模型服务返回的不是约定的格式，多半是中间的网关出了错，请稍后重试") from exc
+    if not isinstance(body, dict):
+        raise ValueError("模型服务返回的不是约定的格式，请稍后重试")
+    return body
+
+
 def _raise_if_content_filtered(payload: str | dict[str, Any]) -> None:
     try:
         body = json.loads(payload) if isinstance(payload, str) else payload
@@ -229,7 +240,7 @@ def _explain_http_error(response: httpx.Response) -> ModelEndpointError:
     status = response.status_code
     detail = ""
     try:
-        body = response.json()
+        body = _body_of(response)
         error = body.get("error") if isinstance(body, dict) else None
         detail = str((error or {}).get("message") if isinstance(error, dict) else error or body.get("message") or "")[:160]
     except (ValueError, TypeError, AttributeError):
@@ -469,7 +480,7 @@ async def _chat_once(
                 break
             await asyncio.sleep(_retry_delay_seconds(settings, response, attempt))
         _raise_for_status(response)
-        body = response.json()
+        body = _body_of(response)
         observe(body)
         _raise_if_content_filtered(body)
         outcome = StreamOutcome()
@@ -477,7 +488,7 @@ async def _chat_once(
         if outcome.truncated:
             raise ModelOutputTruncatedError("模型达到单次输出上限，结果尚未完整；请缩小本批任务或增加可用输出预算。")
         try:
-            return str(body["choices"][0]["message"].get("content", ""))
+            return str(body["choices"][0]["message"].get("content") or "")
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError("模型返回缺少 choices[0].message.content") from exc
 
@@ -608,10 +619,11 @@ async def chat_with_tools(
                 f"{profile.base_url}/chat/completions", json=payload, headers=auth_headers(settings)
             )
             _raise_for_status(response)
-            body = response.json()
+            body = _body_of(response)
         observe(body)
         _raise_if_content_filtered(body)
-        message = body["choices"][0]["message"]
+        first = (body.get("choices") or [None])[0]
+        message = first.get("message") if isinstance(first, dict) else None
         if not isinstance(message, dict):
             raise ValueError("模型返回缺少 choices[0].message")
         call.output = str(message.get("content") or "")

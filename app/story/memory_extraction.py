@@ -21,6 +21,7 @@ import asyncio
 import json
 import re
 import time
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -29,6 +30,7 @@ from functools import partial
 from typing import Any
 
 from app.llm.budget import ContextBudgetError
+from app.core.schema_validation import into_shape
 from app.core.text import bounded_excerpt
 from app.story.cast import who_is_who
 from app.story.chapter_contract import plan_itself
@@ -37,6 +39,7 @@ from app.story.core_facts import render_core_facts
 from app.story.continuity_state import render_continuity_state
 from app.llm.json_schemas import memory_stage_schema
 from app.llm.client import ModelContentFilteredError
+from app.llm.structured_output import shape_shown
 from app.llm.together import all_answers
 from app.story.matters import chapter_day, render_matters, unchanged
 from app.story.memory import normalize_thread_status
@@ -225,7 +228,13 @@ def _halved(caps: dict[str, int]) -> dict[str, int]:
 
 
 def _stage_validator(stage: MemoryStage) -> Callable[[dict[str, Any]], None]:
+    # Read off the example the prompt gives: the schema of the call names no more than the lists.
+    shape = shape_shown(stage.schema.format_map(defaultdict(int)))
+
     def validate(result: dict[str, Any]) -> None:
+        shaped = into_shape(result, shape)
+        result.clear()
+        result.update(shaped)
         if stage.required:
             for key in ("summary", "story_so_far"):
                 if not str(result.get(key, "")).strip():

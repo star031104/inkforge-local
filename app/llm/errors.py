@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from contextvars import ContextVar
 
@@ -22,6 +23,8 @@ _NO_MONEY = re.compile(
     r"|account is in good standing|out of credits",
     re.IGNORECASE,
 )
+# What Python says when an answer has another shape than the code took for granted; nobody wrote these for a reader.
+_NOT_FORESEEN = (TypeError, AttributeError, LookupError, ArithmeticError, NameError, AssertionError, RecursionError)
 # True inside a run of the director, and in whatever that run starts.
 _IN_A_RUN: ContextVar[bool] = ContextVar("a_refused_account_ends_the_run", default=False)
 
@@ -102,6 +105,9 @@ def planning_exception_detail(exc: BaseException) -> str:
             + (f"：{detail}" if detail else "")
         )
     text = str(exc).strip()
+    if isinstance(exc, _NOT_FORESEEN):
+        logging.getLogger(__name__).error("a model answer the program could not handle", exc_info=exc)
+        return f"模型这一次的回答不是约定的样子，程序没能处理（{type(exc).__name__}：{text[:80]}），再试一次多半就好；日志里有详细记录"
     return text or exc.__class__.__name__
 
 

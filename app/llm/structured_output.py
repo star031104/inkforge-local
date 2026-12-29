@@ -10,6 +10,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import replace
+from functools import lru_cache
 from typing import Any
 
 import httpx
@@ -20,7 +21,7 @@ from app.llm.completion import ModelOutputTruncatedError
 from app.llm import telemetry as model_telemetry
 from app.llm.providers import PayloadOptions, context_window, resolve_capabilities, settings_for_workload
 from app.core.effort import plain_chapter
-from app.core.schema_validation import Validator, require_fields, require_schema
+from app.core.schema_validation import Validator, into_shape, require_fields, require_schema, shape_of
 
 __all__ = [
     "parse_json_response",
@@ -184,6 +185,31 @@ def _asked_again(messages: list[dict[str, str]], error: Exception, answer: dict[
     ]
 
 
+@lru_cache(maxsize=256)
+def shape_shown(prompt: str) -> dict[str, Any]:
+    """The shape of the example a prompt gives of its answer; nothing where it gives none that can be read."""
+    try:
+        return shape_of(parse_json_response(prompt))
+    except ValueError:
+        return {}
+
+
+def _hold_against(answer: dict[str, Any], validate: Validator | None) -> None:
+    """Run the check of the caller; an answer it stumbles over has a fault like any other.
+
+    A list where a number was asked for ended the run of a whole book with the
+    words of Python, because only what a check had thought of was asked again.
+    """
+    if validate is None:
+        return
+    try:
+        validate(answer)
+    except (TypeError, AttributeError, LookupError, ArithmeticError) as exc:
+        raise ValueError(
+            f"有的字段缺了，或者写成了别的类型（{type(exc).__name__}：{str(exc)[:80]}），每个字段都要照约定的结构写"
+        ) from exc
+
+
 async def structured_completion(
     settings: dict[str, Any],
     messages: list[dict[str, str]],
@@ -282,6 +308,11 @@ async def structured_completion(
             space = fit_output_tokens(routed, reminded, max_tokens + room)
             return await ask(reminded, temperature=temperature, max_tokens=space)
 
+    shape = schema or shape_shown(str(messages[0].get("content", "")) if messages else "")
+
+    def answered(raw: str) -> dict[str, Any]:
+        return into_shape(parse_json_response(raw), shape)
+
     if max_tokens < requested_tokens:
         warnings.append(f"保留全部输入，按剩余上下文将本批输出预算调整为 {max_tokens} tokens")
     given: dict[str, Any] | None = None
@@ -297,15 +328,14 @@ async def structured_completion(
             warnings.append("思考太久没有写出答案，已改为直接回答")
             max_tokens = outright
             raw = await ask(messages, temperature=temperature, max_tokens=max_tokens)
-        given = result = parse_json_response(raw)
-        if validate:
-            validate(result)
+        given = result = answered(raw)
+        _hold_against(result, validate)
         return result, warnings
     except (ContextBudgetError, ModelContentFilteredError):
         # Neither changing JSON wording nor replaying the same request can
         # repair a fixed input overflow or a provider content filter.
         raise
-    except (ValueError, json.JSONDecodeError, KeyError, TypeError) as first_error:
+    except (ValueError, KeyError, TypeError) as first_error:
         quality_failure = any(
             marker in str(first_error)
             for marker in ("至少需要", "过短", "高度重复", "标题重复", "章数合计")
@@ -329,7 +359,6 @@ async def structured_completion(
             temperature=max(0.48, temperature) if quality_failure else min(0.15, temperature),
             max_tokens=retry_tokens,
         )
-        result = parse_json_response(raw)
-        if validate:
-            validate(result)
+        result = answered(raw)
+        _hold_against(result, validate)
         return result, warnings + [f"首次结构化输出未通过检查，系统已自动重试并恢复：{error_detail(first_error)}"]
