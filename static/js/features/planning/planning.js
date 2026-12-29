@@ -125,12 +125,12 @@ function planningModal(){
     </div>
     <div class="planning-note"><b>导演规则</b>：AI 先决定全书各阶段“为什么变化”，再拆当前卷“每章发生什么”，写作时才决定“场景怎么写”。已写正文始终高于旧计划。</div>
     ${planningStatusHtml()}
-    ${routes?`<section class="planning-next-action ${routesReady?"ready":"waiting"}"><div><span class="eyebrow">NEXT STEP</span><h3>${routesReady?"章节路线已就绪，可以让 AI 接着写":"先补齐尚未拆解的分卷"}</h3><p>${routesReady?`系统会先建立/同步 ${routes} 章，再从第一章没有正文的章节开始，依次完成单章细化、正文生成、审校修订和记忆回灌。已有正文会保留并自动跳过。`:`当前已有 ${routes} 条路线，${volumes.length-completeVolumes.length} 卷尚不完整。请在下方点击对应分卷的“AI 拆解本卷”。`}</p></div>${routesReady?`<div class="planning-next-buttons"><button type="button" class="ghost" id="buildAllChaptersBtn">只批量建立 ${routes} 章</button><button type="button" id="writePlannedBookBtn">✦ 批量建章并让 AI 连续写全书</button></div>`:""}</section>`:""}
+    ${routes?`<section class="planning-next-action ${routesReady?"ready":"waiting"}"><div><span class="eyebrow">下一步</span><h3>${routesReady?"章节路线已就绪，可以让 AI 接着写":"先补齐尚未拆解的分卷"}</h3><p>${routesReady?`系统会先建立/同步 ${routes} 章，再从第一章没有正文的章节开始，依次完成单章细化、正文生成、审校修订和记忆回灌。已有正文会保留并自动跳过。`:`当前已有 ${routes} 条路线，${volumes.length-completeVolumes.length} 卷尚不完整。请在下方点击对应分卷的“AI 拆解本卷”。`}</p></div>${routesReady?`<div class="planning-next-buttons"><button type="button" class="ghost" id="buildAllChaptersBtn">只批量建立 ${routes} 章</button><button type="button" id="writePlannedBookBtn">批量建章并让 AI 连续写全书</button></div>`:""}</section>`:""}
     ${Inkforge.preflight?.sectionHtml?.()||""}
     ${project.planning.fallback?`<div class="planning-status warning">当前全书规划是<b>备用结构</b>：模型没有完成详细规划，各卷缺少转折、人物弧和支线，章节路线会很空泛。建议点击“重新生成全书大规划”。</div>`:""}
     <label>分卷数（留空则按大纲中的“卷一、卷二…”或补充里的“共N卷”自动判断）<input id="planningVolumeCount" type="number" min="1" max="24" placeholder="自动" value="${+project.narrative?.volume_count||""}"></label>
     <label>本次给规划 AI 的补充（可留空）<textarea id="planningInstruction" rows="3" placeholder="例如：前20章重点写思想碰撞，不要过早进入大规模战争。">${escapeHtml(planningInstructionDraft)}</textarea></label>
-    <button type="button" class="wide ${volumes.length?"ghost":""}" id="generateMasterBtn" ${planningStatus.kind==="working"?"disabled":""}>${planningStatus.kind==="working"?"模型生成中，请等待…":volumes.length?"重新生成全书大规划":"✦ AI 生成全书大规划"}</button>
+    <button type="button" class="wide ${volumes.length?"ghost":""}" id="generateMasterBtn" ${planningStatus.kind==="working"?"disabled":""}>${planningStatus.kind==="working"?"模型生成中，请等待…":volumes.length?"重新生成全书大规划":"AI 生成全书大规划"}</button>
     ${planningStatus.kind==="working"?'<button type="button" class="wide ghost" id="cancelPlanningBtn">停止当前规划任务</button>':""}
     ${volumes.length?planningTabsHtml(volumes,activeTab):""}
     ${volumes.length?`<section class="master-plan-card plan-pane ${activeTab==="master"?"":"hidden"}" id="planPane-master" role="tabpanel" aria-labelledby="planTab-master" data-plan-pane="master">
@@ -160,7 +160,7 @@ function planningModal(){
         <div class="form-grid"><label>本卷必须保持<textarea class="volume-field" placeholder="AI 未填写" data-key="must_keep" data-list="1" rows="3">${escapeHtml(asArray(v.must_keep).join("\n"))}</textarea></label><label>本卷必须避免<textarea class="volume-field" placeholder="AI 未填写" data-key="must_avoid" data-list="1" rows="3">${escapeHtml(asArray(v.must_avoid).join("\n"))}</textarea></label></div>
         <label>卷末状态<textarea class="volume-field" placeholder="AI 未填写" data-key="ending_state" rows="2">${escapeHtml(v.ending_state||"")}</textarea></label>
         <label>如何直接触发下一卷<textarea class="volume-field" placeholder="AI 未填写" data-key="bridge_to_next" rows="2">${escapeHtml(v.bridge_to_next||"")}</textarea></label>
-        <div class="planning-actions"><button type="button" class="ghost split-volume" data-vi="${vi}" ${planningStatus.kind==="working"?"disabled":""}>✦ ${v.chapters.length?"重新拆解本卷":"AI 拆解本卷"}</button>${complete?`<button type="button" class="apply-volume" data-vi="${vi}" ${planningStatus.kind==="working"?"disabled":""}>批量建立/同步 ${expected} 章</button>`:""}<button type="button" class="ghost volume-review-btn" data-volume-id="${escapeAttr(v.id)}">整卷回顾${project.volume_reviews?.[v.id]?" · 查看报告":""}</button></div>
+        <div class="planning-actions"><button type="button" class="ghost split-volume" data-vi="${vi}" ${planningStatus.kind==="working"?"disabled":""}>${v.chapters.length?"重新拆解本卷":"AI 拆解本卷"}</button>${complete?`<button type="button" class="apply-volume" data-vi="${vi}" ${planningStatus.kind==="working"?"disabled":""}>批量建立/同步 ${expected} 章</button>`:""}<button type="button" class="ghost volume-review-btn" data-volume-id="${escapeAttr(v.id)}">整卷回顾${project.volume_reviews?.[v.id]?" · 查看报告":""}</button></div>
         ${volumeBeatsBox(v)}
         ${v.chapters.length?`<details class="route-list"><summary>审核与编辑逐章路线</summary>${v.chapters.map((r,ri)=>`<details class="route-edit" data-ri="${ri}"><summary><b>第${r.number}章 ${escapeHtml(r.title)}</b> · ${escapeHtml(r.goal||"")}</summary><label>章名<input data-route-key="title" value="${escapeHtml(r.title||"")}"></label><label>章末变化<textarea data-route-key="goal" rows="2">${escapeHtml(r.goal||"")}</textarea></label><label>冲突与选择<textarea data-route-key="conflict" rows="2">${escapeHtml(r.conflict||"")}</textarea></label><div class="form-grid"><label>转折<textarea data-route-key="turning_point" rows="2">${escapeHtml(r.turning_point||"")}</textarea></label><label>结尾推动力<textarea data-route-key="ending_hook" rows="2">${escapeHtml(r.ending_hook||"")}</textarea></label></div><div class="form-grid"><label>必须保持<textarea data-route-key="must_keep" data-list="1" rows="3">${escapeHtml(asArray(r.must_keep).join("\n"))}</textarea></label><label>必须避免<textarea data-route-key="must_avoid" data-list="1" rows="3">${escapeHtml(asArray(r.must_avoid).join("\n"))}</textarea></label></div></details>`).join("")}</details>`:""}
       </section>`}).join("")}</div>
@@ -183,7 +183,7 @@ function syncDetailedOutline(){
   collectPlanningModal();
   const detailed=String(project.planning.master.full_outline||"").trim();
   if(!detailed)return toast("AI详细全书大纲还是空的");
-  if(String(project.outline||"").trim()&&!confirm("这会用AI详细总纲替换左侧现有“全书大纲”。版本历史仍可恢复，继续吗？"))return;
+  if(String(project.outline||"").trim()&&!confirm("这会用AI详细总纲替换现有的“全书大纲”。版本历史仍可恢复，继续吗？"))return;
   project.outline=detailed;$("#outlineInput").value=detailed;editVersion+=1;save("sync-ai-detailed-outline");
   toast(`已将 ${detailed.length.toLocaleString()} 字AI详细总纲同步到作品大纲`,5000);
 }
@@ -262,7 +262,7 @@ async function applyAllPlannedVolumes(startWriting,options={}){
     $("#modal").close();$('.tabs button[data-tab="chapters"]')?.click();
     toast(`已批量建立 ${routes} 章。当前已打开第一章，可点击“AI 自动规划并写本章”。`,7000);
   }catch(e){
-    if(button){button.disabled=false;button.textContent=startWriting?"✦ 批量建章并让 AI 连续写全书":`只批量建立 ${routes} 章`}
+    if(button){button.disabled=false;button.textContent=startWriting?"批量建章并让 AI 连续写全书":`只批量建立 ${routes} 章`}
     if(startWriting&&Inkforge.preflight?.handleWritePlannedBlocked?.(e))return;
     toast(e.message,7000);
   }

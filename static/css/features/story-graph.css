@@ -27,7 +27,7 @@
 .sg-node.selected circle{stroke:var(--ink);stroke-width:3}
 .sg-node-label{font-size:12px;text-anchor:middle;fill:var(--ink);paint-order:stroke;stroke:var(--ext-surface);stroke-width:3px;pointer-events:none}
 .sg-detail{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--paper);max-height:460px;overflow:auto;font-size:12px}
-.sg-detail h4{margin:0 0 4px;font:600 16px serif}
+.sg-detail h4{margin:0 0 4px;font:600 16px var(--font-serif)}
 .sg-tag{font-size:10px;color:var(--ext-negative);border:1px solid currentColor;border-radius:999px;padding:0 6px;font-family:sans-serif}
 .sg-relation{border-left:3px solid var(--ext-neutral);padding:6px 8px;margin:8px 0;background:var(--ext-surface);border-radius:0 8px 8px 0}
 .sg-relation.positive{border-color:var(--ext-positive)}

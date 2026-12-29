@@ -71,9 +71,14 @@ Windows 便携版和安装包通过 `scripts/build_windows.ps1` 构建。依赖�
 - 调整正文提示词时必须提升或确认 `PROSE_PROMPT_VERSION`，并更新 `prompt_cases.json`；上下文快照会记录实际提示词版本。
 - 调整候选稿流程时，正文只能在作者明确插入或接纳后改变。
 
-## 界面主题（温润书房）
+## 界面主题（墨火）
 
-- 所有颜色只在 `static/css/base/tokens.css` 中定义：浅色“宣纸”与深色“墨夜”两套语义令牌（`--paper`、`--surface`、`--line`、`--text-*`、`--accent*`、`--gold*`、`--green*`、`--blue*` 等）。
+- 墨是作者的，火是 AI 的：正文和主要按钮用墨色；余烬色只用在 AI 刚写的字、当前所在的位置和需要处理的问题上。
+- 页面由 `body[data-view]` 决定（`home`、`chapters`、`planning`、`resources`、`review`），切换统一用 `Inkforge.home.showView(name)`。应用外壳样式在 `static/css/base/shell.css`，弹窗样式在最后加载的 `static/css/base/sheet.css`。
+- 候选稿 `#draft` 紧跟在正文 `#editor` 后面，由 `static/js/features/writing/manuscript.js` 观察显示；生成、修订、接纳的代码不关心布局。
+- 毛笔字和宋体随软件附带（`static/fonts/`，SIL OFL，裁剪到 GB2312；600 字重只含一级字），生僻字回退到系统字体。
+
+- 所有颜色只在 `static/css/base/tokens.css` 中定义：浅色“白水”与深色“墨夜”两套语义令牌（`--paper`、`--surface`、`--line`、`--text-*`、`--accent*`、`--gold*`、`--green*`、`--blue*` 等）。
 - 功能样式表与 JS 内联样式只能引用令牌（`var(--…)`，透明度用 `color-mix`），不得写十六进制或 `rgb()` 颜色；`tests/test_architecture.py` 会检查。SVG 需要颜色时用 `style="fill:var(--…)"`，因为 SVG 展示属性不支持 CSS 变量。
 - `static/css/base/components.css` 是统一视觉层：加载在工作区功能样式之后、较新的功能样式之前（顺序见 `static/index.html` 注释），统一按钮、表单、标签页、对话框、正文排版等组件外观。
 - 主题选择由 `static/js/core/theme.js` 在 `<head>` 中同步应用：未设置时跟随系统，`html[data-theme]` 强制浅色或深色，偏好保存在 `localStorage`（读写失败时退回跟随系统）。

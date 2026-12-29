@@ -2,7 +2,7 @@
    selective diff. */
 .draft-compare{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .draft-compare section{min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px}
-.draft-compare h3{margin:0 0 10px;font:700 18px serif}
+.draft-compare h3{margin:0 0 10px;font:700 18px var(--font-serif)}
 .draft-compare pre{margin:0;max-height:58vh;overflow:auto;white-space:pre-wrap;font:14px/1.8 "Microsoft YaHei",sans-serif}
 @media(max-width:760px){.draft-compare{grid-template-columns:1fr}}
 .workspace-intro{line-height:1.8;color:var(--muted,var(--text-muted));margin:0 0 20px}

@@ -28,7 +28,7 @@ function wizardProjectHasWork(target){
 function newBookEntryModal(){
   $("#modalTitle").textContent="新建作品";
   $("#modalBody").innerHTML=`<div class="wizard-choice">
-    <button type="button" class="wizard-choice-card recommended" id="wizardChooseGuided"><span class="eyebrow">推荐</span><b>✦ 使用新书向导</b><small>选题材、写下核心构想，自动生成人物骨架、世界书条目、硬规则与禁用词建议。三步完成，每项都可取消。</small></button>
+    <button type="button" class="wizard-choice-card recommended" id="wizardChooseGuided"><span class="eyebrow">推荐</span><b>使用新书向导</b><small>选题材、写下核心构想，自动生成人物骨架、世界书条目、硬规则与禁用词建议。三步完成，每项都可取消。</small></button>
     <button type="button" class="wizard-choice-card" id="wizardChooseBlank"><span class="eyebrow">自由</span><b>空白作品</b><small>只建一个空作品，所有设定自己填写。</small></button>
   </div>`;
   if(!$("#modal").open)$("#modal").showModal();
@@ -55,7 +55,7 @@ function wizardStepsHtml(){
 }
 function wizardNavHtml(){
   const last=wizardState.step===WIZARD_STEPS.length;
-  return `<div class="planning-actions wizard-nav">${wizardState.step>1?'<button type="button" class="ghost" id="wizardBack">上一步</button>':'<button type="button" class="ghost" id="wizardCancel">取消</button>'}${last?'<button type="button" id="wizardCreate">✦ 创建作品</button>':'<button type="button" id="wizardNext">下一步</button>'}</div>`;
+  return `<div class="planning-actions wizard-nav">${wizardState.step>1?'<button type="button" class="ghost" id="wizardBack">上一步</button>':'<button type="button" class="ghost" id="wizardCancel">取消</button>'}${last?'<button type="button" id="wizardCreate">创建作品</button>':'<button type="button" id="wizardNext">下一步</button>'}</div>`;
 }
 function wizardInput(id,label,value,attrs=""){return `<label>${label}<input id="${id}" value="${escapeAttr(String(value??""))}" ${attrs}></label>`}
 function wizardArea(id,label,value,rows=2,placeholder=""){return `<label>${label}<textarea id="${id}" rows="${rows}" placeholder="${escapeAttr(placeholder)}">${escapeHtml(String(value??""))}</textarea></label>`}
@@ -167,7 +167,7 @@ async function wizardCreate(){
     wizardDone(result.summary,useCurrent);
   }catch(e){
     toast(e.message,7000);
-    if(button.isConnected){button.disabled=false;button.textContent="✦ 创建作品"}
+    if(button.isConnected){button.disabled=false;button.textContent="创建作品"}
   }
 }
 function wizardDone(summary,useCurrent){
@@ -179,7 +179,7 @@ function wizardDone(summary,useCurrent){
     <div class="wizard-next">
       <button type="button" class="ghost" id="wizardOpenWorld">填写世界书</button>
       <button type="button" class="ghost" id="wizardOpenCast">填写人物卡</button>
-      <button type="button" id="wizardOpenPlanning">✦ 打开 AI 分层规划</button>
+      <button type="button" id="wizardOpenPlanning">打开 AI 分层规划</button>
     </div>
     <p class="muted">“让 AI 补全人物与世界书”暂未接入：可在规划页使用“灵感孵化”，或在人物卡/世界书中逐条让 AI 协助。</p></div>`;
   const bind=(id,fn)=>{const el=$(id);if(el)el.onclick=fn};
@@ -196,7 +196,7 @@ function renderWizardEmptyState(){
   box.classList.toggle("hidden",!show);
   if(!show||box.dataset.ready==="1")return;
   box.dataset.ready="1";
-  box.innerHTML=`<b>这本书还是空白的</b><small>用新书向导三步生成人物骨架、世界书条目、硬规则和禁用词建议，不必逐项手填。</small><button type="button" class="wide" id="wizardEmptyStart">✦ 使用新书向导</button>`;
+  box.innerHTML=`<b>这本书还是空白的</b><small>用新书向导三步生成人物骨架、世界书条目、硬规则和禁用词建议，不必逐项手填。</small><button type="button" class="wide" id="wizardEmptyStart">使用新书向导</button>`;
   $("#wizardEmptyStart").onclick=()=>newBookWizard({useCurrent:true});
 }
 

@@ -1,73 +1,86 @@
-/* 砚火 · 温润书房 design tokens.
-   Loaded first; it owns all colour decisions.  Every other stylesheet only
-   references the semantic tokens below (tests/test_architecture.py: no
-   hardcoded colours outside this file).
+/* 砚火 · 墨火 design tokens.
+   Loaded first; it owns all colour decisions and the bundled typefaces.  Every
+   other stylesheet only references the semantic tokens below
+   (tests/test_architecture.py: no hardcoded colours outside this file).
 
-   Light  = 宣纸书房 — rice-paper surfaces, ink text, cinnabar seal accent.
-   Dark   = 墨夜     — warm ink-stone surfaces, parchment text.
-   Theme selection: html[data-theme="light|dark"] forces a theme; without the
-   attribute the OS preference decides. */
+   Ink in clear water, with fire inside it.  Ink is the author's: text and
+   primary actions.  Ember is only for what the AI just wrote, where you are,
+   and what needs fixing.
+   Light = 白水, dark = 墨夜.  html[data-theme="light|dark"] forces a theme;
+   without the attribute the OS preference decides. */
+
+/* Bundled so the app looks the same offline (SIL OFL, licences in static/fonts). */
+@font-face{font-family:"InkForge Brush";src:url("/assets/fonts/zhi-mang-xing.woff2") format("woff2");font-weight:400;font-display:swap;unicode-range:U+3400-9FFF}
+@font-face{font-family:"InkForge Song";src:url("/assets/fonts/noto-serif-sc-400.woff2") format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"InkForge Song";src:url("/assets/fonts/noto-serif-sc-600.woff2") format("woff2");font-weight:600 700;font-display:swap}
 
 :root{
   color-scheme:light;
-  /* surfaces */
-  --bg:#f2ede3;
-  --surface:#f8f4ec;
-  --paper:#fffcf6;
-  --surface-sunken:#efe9de;
-  --surface-hover:#ebe4d7;
-  --line-soft:#ece5d9;
-  --line:#e1d8c8;
-  --line-strong:#cdbfa8;
-  /* text */
-  --text:#2a241d;
-  --text-secondary:#4f463b;
-  --text-muted:#7a6f60;
-  --text-faint:#a39782;
-  --ink-solid:#2f2721;
-  --on-accent:#fffaf2;
-  /* 朱砂 cinnabar */
-  --accent-bg:#f7e9e3;
-  --accent-border:#e6bcae;
-  --accent:#a63a28;
-  --accent-strong:#7c2a1c;
-  --accent-solid:#a63a28;
-  --accent-solid-hover:#8d2f20;
-  /* 赭金 ochre / gold */
-  --gold-bg:#f6edda;
-  --gold-border:#e0c48f;
-  --gold:#97702a;
-  --gold-strong:#6c4f18;
-  --gold-solid:#a77a2c;
-  /* 青瓷 celadon */
-  --green-bg:#e8f0e9;
-  --green-border:#b6cfbd;
-  --green:#4a7f61;
-  --green-strong:#2e5842;
-  --green-solid:#3f7055;
-  /* 黛蓝 indigo-slate */
-  --blue-bg:#e7eef1;
-  --blue-border:#abc2cc;
-  --blue:#3c6a7f;
-  --blue-strong:#264959;
-  --blue-solid:#3a5f74;
+  /* surfaces: clear water */
+  --bg:#f6f7f8;
+  --surface:#f0f1f3;
+  --paper:#fcfdfd;
+  --surface-sunken:#e9ebee;
+  --surface-hover:#e8eaed;
+  --line-soft:#e4e7ea;
+  --line:#d8dce0;
+  --line-strong:#aab0b7;
+  /* ink */
+  --text:#0e0f11;
+  --text-secondary:#33373c;
+  --text-muted:#5c6066;
+  --text-faint:#7b8087;
+  --ink-solid:#121315;
+  --on-accent:#ffffff;
+  /* primary action: solid ink */
+  --action:#0e0f11;
+  --action-hover:#2b2e33;
+  --on-action:#ffffff;
+  /* 火 ember: the AI's fresh words, the current place, things to fix */
+  --accent-bg:#fbece4;
+  --accent-border:#eab79f;
+  --accent:#b83a08;
+  --accent-strong:#8c2a04;
+  --accent-solid:#c2410c;
+  --accent-solid-hover:#a03407;
+  --ember-core:#ff7a2a;
+  --ember-deep:#7a1e02;
+  /* 赭 ochre: needs attention */
+  --gold-bg:#f7f0dc;
+  --gold-border:#ddc587;
+  --gold:#80600f;
+  --gold-strong:#5f4709;
+  --gold-solid:#a77f1c;
+  /* 松 pine: settled */
+  --green-bg:#e6efea;
+  --green-border:#a9c8b8;
+  --green:#2f6b4e;
+  --green-strong:#1f4d37;
+  --green-solid:#2f6b4e;
+  /* 黛 slate */
+  --blue-bg:#e6edf2;
+  --blue-border:#a9c0cd;
+  --blue:#2f6079;
+  --blue-strong:#1f4457;
+  --blue-solid:#335f77;
   /* effects */
   --highlight:#ffffff;
-  --shadow-ink:#3b2c1c;
+  --shadow-ink:#14181d;
   --shadow-xs:0 1px 2px color-mix(in srgb,var(--shadow-ink) 6%,transparent);
   --shadow-sm:0 1px 2px color-mix(in srgb,var(--shadow-ink) 5%,transparent),0 4px 14px color-mix(in srgb,var(--shadow-ink) 6%,transparent);
   --shadow-md:0 2px 6px color-mix(in srgb,var(--shadow-ink) 6%,transparent),0 14px 36px color-mix(in srgb,var(--shadow-ink) 9%,transparent);
   --shadow-lg:0 8px 24px color-mix(in srgb,var(--shadow-ink) 10%,transparent),0 32px 80px color-mix(in srgb,var(--shadow-ink) 16%,transparent);
   --focus-ring:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent);
-  --backdrop:color-mix(in srgb,#2b2118 38%,transparent);
+  --backdrop:color-mix(in srgb,#14181d 34%,transparent);
   --selection:color-mix(in srgb,var(--accent) 18%,transparent);
-  --paper-grain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .27 0 0 0 0 .18 0 0 0 .045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --plume:url("/assets/img/plume-light.webp");
   /* typography */
   --font-ui:"PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Hiragino Sans GB",system-ui,-apple-system,"Segoe UI",sans-serif;
-  --font-serif:"Noto Serif SC","Noto Serif CJK SC","Source Han Serif SC","Source Han Serif CN","思源宋体","Songti SC","STSong","SimSun","宋体",serif;
+  --font-serif:"InkForge Song","Noto Serif SC","Noto Serif CJK SC","Source Han Serif SC","Source Han Serif CN","思源宋体","Songti SC","STSong","SimSun","宋体",serif;
+  --font-brush:"InkForge Brush","InkForge Song","STXingkai","华文行楷","KaiTi","楷体",cursive;
   --font-mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",Menlo,monospace;
   /* shape & rhythm */
-  --radius-xs:6px;--radius-sm:8px;--radius:10px;--radius-lg:14px;--radius-xl:18px;--radius-pill:999px;
+  --radius-xs:3px;--radius-sm:4px;--radius:6px;--radius-lg:8px;--radius-xl:10px;--radius-pill:999px;
   --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:20px;--space-6:24px;--space-8:32px;
   --ease:cubic-bezier(.2,.7,.2,1);
 
@@ -93,30 +106,34 @@
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
     color-scheme:dark;
-    --bg:#151311;--surface:#1b1815;--paper:#221f1b;--surface-sunken:#2a2621;--surface-hover:#322d27;
-    --line-soft:#2b2722;--line:#39332c;--line-strong:#4f473d;
-    --text:#ece3d3;--text-secondary:#cfc4b1;--text-muted:#a29580;--text-faint:#7b705f;--ink-solid:#2c251f;--on-accent:#fff8ee;
-    --accent-bg:#3a221c;--accent-border:#71392c;--accent:#ec8b72;--accent-strong:#f5ae98;--accent-solid:#b44a31;--accent-solid-hover:#c6573c;
-    --gold-bg:#30271a;--gold-border:#6a5428;--gold:#dcb265;--gold-strong:#efcd8f;--gold-solid:#9c7428;
-    --green-bg:#1a2921;--green-border:#3b5a47;--green:#86c29e;--green-strong:#aedabe;--green-solid:#3d6e53;
-    --blue-bg:#192630;--blue-border:#39535f;--blue:#8ab8cc;--blue-strong:#b2d3e1;--blue-solid:#3d637a;
-    --highlight:#fff3e0;--shadow-ink:#000000;
-    --backdrop:color-mix(in srgb,#000 55%,transparent);
-    --selection:color-mix(in srgb,var(--accent) 30%,transparent);
-    --paper-grain:none;
+    --bg:#111215;--surface:#17181c;--paper:#1a1c20;--surface-sunken:#22252a;--surface-hover:#282b31;
+    --line-soft:#23262b;--line:#32363d;--line-strong:#5b616b;
+    --text:#e9ebee;--text-secondary:#c6cad0;--text-muted:#9ba1aa;--text-faint:#7d838d;--ink-solid:#1d2025;--on-accent:#ffffff;
+    --action:#eceef1;--action-hover:#ffffff;--on-action:#111215;
+    --accent-bg:#33190e;--accent-border:#7c3a1c;--accent:#ff9257;--accent-strong:#ffb78f;--accent-solid:#c2410c;--accent-solid-hover:#d9510f;
+    --ember-core:#ff8a3d;--ember-deep:#8f2603;
+    --gold-bg:#2b2412;--gold-border:#665420;--gold:#dcb95c;--gold-strong:#eccf86;--gold-solid:#a77f1c;
+    --green-bg:#16261e;--green-border:#345a46;--green:#7fc4a0;--green-strong:#a8dabf;--green-solid:#2f6b4e;
+    --blue-bg:#17242d;--blue-border:#365464;--blue:#86b7d0;--blue-strong:#b0d2e3;--blue-solid:#335f77;
+    --highlight:#ffffff;--shadow-ink:#000000;
+    --backdrop:color-mix(in srgb,#000 62%,transparent);
+    --selection:color-mix(in srgb,var(--accent) 32%,transparent);
+    --plume:url("/assets/img/plume-dark.webp");
   }
 }
 :root[data-theme="dark"]{
   color-scheme:dark;
-  --bg:#151311;--surface:#1b1815;--paper:#221f1b;--surface-sunken:#2a2621;--surface-hover:#322d27;
-  --line-soft:#2b2722;--line:#39332c;--line-strong:#4f473d;
-  --text:#ece3d3;--text-secondary:#cfc4b1;--text-muted:#a29580;--text-faint:#7b705f;--ink-solid:#2c251f;--on-accent:#fff8ee;
-  --accent-bg:#3a221c;--accent-border:#71392c;--accent:#ec8b72;--accent-strong:#f5ae98;--accent-solid:#b44a31;--accent-solid-hover:#c6573c;
-  --gold-bg:#30271a;--gold-border:#6a5428;--gold:#dcb265;--gold-strong:#efcd8f;--gold-solid:#9c7428;
-  --green-bg:#1a2921;--green-border:#3b5a47;--green:#86c29e;--green-strong:#aedabe;--green-solid:#3d6e53;
-  --blue-bg:#192630;--blue-border:#39535f;--blue:#8ab8cc;--blue-strong:#b2d3e1;--blue-solid:#3d637a;
-  --highlight:#fff3e0;--shadow-ink:#000000;
-  --backdrop:color-mix(in srgb,#000 55%,transparent);
-  --selection:color-mix(in srgb,var(--accent) 30%,transparent);
-  --paper-grain:none;
+  --bg:#111215;--surface:#17181c;--paper:#1a1c20;--surface-sunken:#22252a;--surface-hover:#282b31;
+    --line-soft:#23262b;--line:#32363d;--line-strong:#5b616b;
+    --text:#e9ebee;--text-secondary:#c6cad0;--text-muted:#9ba1aa;--text-faint:#7d838d;--ink-solid:#1d2025;--on-accent:#ffffff;
+    --action:#eceef1;--action-hover:#ffffff;--on-action:#111215;
+    --accent-bg:#33190e;--accent-border:#7c3a1c;--accent:#ff9257;--accent-strong:#ffb78f;--accent-solid:#c2410c;--accent-solid-hover:#d9510f;
+    --ember-core:#ff8a3d;--ember-deep:#8f2603;
+    --gold-bg:#2b2412;--gold-border:#665420;--gold:#dcb95c;--gold-strong:#eccf86;--gold-solid:#a77f1c;
+    --green-bg:#16261e;--green-border:#345a46;--green:#7fc4a0;--green-strong:#a8dabf;--green-solid:#2f6b4e;
+    --blue-bg:#17242d;--blue-border:#365464;--blue:#86b7d0;--blue-strong:#b0d2e3;--blue-solid:#335f77;
+    --highlight:#ffffff;--shadow-ink:#000000;
+    --backdrop:color-mix(in srgb,#000 62%,transparent);
+    --selection:color-mix(in srgb,var(--accent) 32%,transparent);
+    --plume:url("/assets/img/plume-dark.webp");
 }

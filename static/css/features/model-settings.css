@@ -6,7 +6,7 @@
 .model-step-head b,.model-step-head small{display:block}
 .model-step-head b{font-size:15px}
 .model-step-head small{margin-top:2px;color:var(--muted);font-size:12px}
-.model-step-no{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--red);color:var(--on-accent);font:700 13px/1 Georgia,serif}
+.model-step-no{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--action);color:var(--on-action);font:700 13px/1 Georgia,var(--font-serif)}
 .field-hint{margin-left:6px;color:var(--muted);font-size:11px;font-weight:400}
 .model-step select+input{margin-top:6px}
 .model-test-row{display:flex;align-items:center;gap:12px;margin-top:4px}
@@ -40,8 +40,7 @@
 .key-clear input{width:auto;margin:0;accent-color:var(--red)}
 @media(max-width:620px){.model-test-row{flex-direction:column;align-items:stretch}.span-two{grid-column:auto}}
 .incubator-intro,.incubator-progress-hero{position:relative;overflow:hidden;padding:21px 23px;margin-bottom:16px;border:1px solid var(--blue);border-radius:16px;background:radial-gradient(circle at 92% 0,color-mix(in srgb,var(--green-border) 17%,transparent),transparent 36%),linear-gradient(145deg,var(--blue-solid),var(--blue-solid) 58%,var(--blue-solid));color:var(--on-accent);box-shadow:0 12px 28px color-mix(in srgb,var(--blue) 13%,transparent)}
-.incubator-intro:after,.incubator-progress-hero:after{content:"✦";position:absolute;right:34px;top:10px;font-size:92px;color:color-mix(in srgb,var(--highlight) 4.5%,transparent)}
-.incubator-intro .eyebrow,.incubator-progress-hero .eyebrow{color:var(--on-accent)}
+.incubator-intro:after,.incubator-intro .eyebrow,.incubator-progress-hero .eyebrow{color:var(--on-accent)}
 .incubator-intro h3,.incubator-progress-hero h3{margin:4px 0 7px;font-size:24px}
 .incubator-intro p,.incubator-progress-hero p{position:relative;z-index:1;margin:0;max-width:720px;color:var(--green)}
 .incubator-launch{min-height:50px;background:linear-gradient(135deg,var(--green-solid),var(--blue-solid));border:0;box-shadow:0 9px 22px color-mix(in srgb,var(--blue) 22%,transparent)}

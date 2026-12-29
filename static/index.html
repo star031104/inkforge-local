@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#a63a28">
+  <meta name="theme-color" content="#f6f7f8">
   <title>砚火 · 本地小说工坊</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%238f3d32'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='36' fill='white'%3E%E7%A0%9A%3C/text%3E%3C/svg%3E">
-  <!-- Styles: base/tokens → base/layout → workspace feature layouts → base/components (shared visual layer) → later feature styles. -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23121315'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='36' fill='white'%3E%E7%A0%9A%3C/text%3E%3C/svg%3E">
+  <!-- Styles: base/tokens → base/layout → workspace feature layouts → base/components (shared visual layer) → base/shell (header, writing page, rooms) → later feature styles. -->
   <link rel="stylesheet" href="/assets/css/base/tokens.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/base/layout.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/planning.css?v=0.38.1">
@@ -22,6 +22,8 @@
   <link rel="stylesheet" href="/assets/css/features/manuscript-import.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/export.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/base/components.css?v=0.38.1">
+  <link rel="stylesheet" href="/assets/css/base/shell.css?v=0.38.1">
+  <link rel="stylesheet" href="/assets/css/features/home.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/history-debate.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/wizard.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/calibration-review.css?v=0.38.1">
@@ -29,200 +31,272 @@
   <link rel="stylesheet" href="/assets/css/features/export-cleanup.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/onboarding.css?v=0.38.1">
   <link rel="stylesheet" href="/assets/css/features/preflight.css?v=0.38.1">
+  <link rel="stylesheet" href="/assets/css/base/sheet.css?v=0.38.1">
   <script src="/assets/js/core/namespace.js?v=0.38.1"></script>
   <script src="/assets/js/core/events.js?v=0.38.1"></script>
   <script src="/assets/js/core/theme.js?v=0.38.1"></script>
 </head>
-<body>
+<body data-view="home">
+  <div class="plume" aria-hidden="true"></div>
   <header>
-    <div class="brand"><span class="brand-mark">砚</span><div><b>砚火</b><small>本地小说工坊</small></div></div>
+    <button type="button" class="brand" id="homeBtn" aria-label="回到首页" title="回到首页">砚火</button>
+    <nav class="tabs" aria-label="主导航">
+      <button type="button" data-tab="chapters">写作</button>
+      <button type="button" data-tab="planning">规划</button>
+      <button type="button" data-tab="resources">资料</button>
+      <button type="button" data-tab="review">审校</button>
+    </nav>
     <div class="header-actions">
-      <div class="project-state"><span id="projectStage" class="stage-pill">准备创作</span><span id="saveState" class="muted">尚未保存</span></div>
-      <button class="status-button hidden" id="directorStatusBtn">自动导演</button>
-      <button class="header-link hidden" id="githubBackupIndicator" type="button" aria-label="GitHub 自动备份已开启">☁ 自动备份</button>
-      <div class="utility-actions">
-        <details class="tool-menu" id="toolMenu">
-          <summary class="header-link">工具<span aria-hidden="true" class="caret">▾</span></summary>
-          <div class="tool-menu-pop" role="menu">
-            <button class="menu-item" id="onboardingGuideBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">☰</span><span><b>上手指南</b><small>快速上手五步清单与演示作品</small></span></button>
-            <button class="menu-item" id="healthBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">✚</span><span><b>项目体检</b><small>重复、线索债务与记忆来源</small></span></button>
-            <button class="menu-item" id="previewBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">⌘</span><span><b>提示词预览</b><small>查看本次上下文与预算裁剪</small></span></button>
-            <button class="menu-item" id="contextReportBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">◎</span><span><b>上下文查看器</b><small>每章实际发给模型的内容</small></span></button>
-            <button class="menu-item" id="evaluationBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">⇄</span><span><b>候选评测</b><small>并排比较两份稿件</small></span></button>
-            <button class="menu-item" id="telemetryBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">≋</span><span><b>调用记录</b><small>模型调用、耗时与截断率</small></span></button>
-            <button class="menu-item" id="githubBackupBtn" role="menuitem"><span class="mi-icon" aria-hidden="true">☁</span><span><b>GitHub 备份</b><small>按书分类备份到私人仓库</small></span></button>
-          </div>
-        </details>
-        <button class="header-link" id="exportBtn">导出</button>
-        <button class="header-link" id="settingsBtn">模型设置</button>
-      </div>
+      <span id="projectStage" class="stage-pill">准备创作</span>
+      <button class="status-button hidden" id="directorStatusBtn" type="button">自动导演</button>
+      <button class="header-link hidden" id="githubBackupIndicator" type="button" aria-label="GitHub 自动备份已开启">自动备份</button>
+      <span id="saveState" class="save-state" role="status">尚未保存</span>
+      <button id="saveBtn" class="header-link" type="button">保存</button>
+      <button class="header-link" id="exportBtn" type="button">导出</button>
+      <button class="header-link" id="settingsBtn" type="button">模型设置</button>
+      <details class="tool-menu" id="toolMenu">
+        <summary class="header-link">工具</summary>
+        <div class="tool-menu-pop" role="menu">
+            <button class="menu-item" id="onboardingGuideBtn" type="button" role="menuitem"><b>上手指南</b><small>快速上手五步清单与演示作品</small></button>
+            <button class="menu-item" id="healthBtn" type="button" role="menuitem"><b>项目体检</b><small>重复、线索债务与记忆来源</small></button>
+            <button class="menu-item" id="previewBtn" type="button" role="menuitem"><b>提示词预览</b><small>查看本次上下文与预算裁剪</small></button>
+            <button class="menu-item" id="contextReportBtn" type="button" role="menuitem"><b>上下文查看器</b><small>每章实际发给模型的内容</small></button>
+            <button class="menu-item" id="evaluationBtn" type="button" role="menuitem"><b>候选评测</b><small>并排比较两份稿件</small></button>
+            <button class="menu-item" id="telemetryBtn" type="button" role="menuitem"><b>调用记录</b><small>模型调用、耗时与截断率</small></button>
+            <button class="menu-item" id="githubBackupBtn" type="button" role="menuitem"><b>GitHub 备份</b><small>按书分类备份到私人仓库</small></button>
+        </div>
+      </details>
       <button class="icon theme-toggle" id="themeToggleBtn" type="button" aria-label="切换界面主题" title="切换界面主题">◐</button>
-      <button id="saveBtn" class="save-button">保存</button>
     </div>
   </header>
 
+  <section class="home" id="home" aria-label="首页">
+    <div class="home-book">
+      <h1 id="homeTitle" class="home-title"></h1>
+      <p id="homeProgress" class="home-progress"></p>
+      <div class="home-actions" id="homeActions"></div>
+    </div>
+    <div class="home-foot">
+      <nav id="homeBooks" class="home-books" aria-label="其他作品"></nav>
+      <form id="homeIdeaForm" class="ink-line">
+        <input id="homeIdea" data-ui-only maxlength="2000" aria-label="写下一句灵感，开一本新书" placeholder="写下一句灵感，开一本新书">
+        <button type="submit">开书</button>
+      </form>
+    </div>
+  </section>
+
   <main>
-    <aside class="left-panel">
-      <div class="panel-title"><span>作品</span><div class="project-actions">
-        <button class="icon" id="renameProjectBtn" type="button" aria-label="重命名作品" title="重命名作品">✎</button>
-        <button class="icon danger-icon" id="deleteProjectBtn" type="button" aria-label="删除作品" title="删除作品">⌫</button>
-        <button class="icon" id="importManuscriptBtn" type="button" aria-label="导入旧稿续写" title="导入旧稿续写">⇪</button>
-        <button class="icon" id="seriesBtn" type="button" aria-label="系列与续作" title="系列与续作">⧉</button>
-        <button class="icon" id="newProjectBtn" type="button" aria-label="新建作品" title="新建作品">＋</button>
-      </div></div>
-      <select id="projectSelect"></select>
-      <div class="meta-fields">
-        <label>书名<input id="titleInput" placeholder="给故事一个名字"></label>
-        <label>类型<input id="genreInput" placeholder="幻想、悬疑、科幻……"></label>
+    <aside class="left-panel" aria-label="作品与章节">
+      <div class="book-head">
+        <textarea id="titleInput" class="book-title" rows="1" aria-label="书名" placeholder="给故事一个名字"></textarea>
+        <details class="tool-menu book-menu" id="bookMenu">
+          <summary class="header-link" aria-label="作品菜单">换书</summary>
+          <div class="tool-menu-pop" role="menu">
+            <label>打开的作品<select id="projectSelect"></select></label>
+            <button class="menu-item" id="newProjectBtn" type="button" role="menuitem"><b>新建作品</b></button>
+            <button class="menu-item" id="importManuscriptBtn" type="button" role="menuitem"><b>导入旧稿续写</b></button>
+            <button class="menu-item" id="seriesBtn" type="button" role="menuitem"><b>系列与续作</b></button>
+            <button class="menu-item" id="renameProjectBtn" type="button" role="menuitem"><b>重命名作品</b></button>
+            <button class="menu-item danger-item" id="deleteProjectBtn" type="button" role="menuitem"><b>删除作品</b></button>
+          </div>
+        </details>
+      </div>
+      <div class="chapter-tools">
+        <input id="chapterSearch" data-ui-only type="search" placeholder="搜索章节" aria-label="搜索章节">
+        <select id="chapterFilter" data-ui-only aria-label="筛选章节">
+          <option value="all">全部章节</option>
+          <option value="review">待精修</option>
+          <option value="passed">已通过</option>
+          <option value="overlong">篇幅异常</option>
+        </select>
+      </div>
+      <div id="chapterListSummary" class="chapter-list-summary"></div>
+      <div id="chapterList" class="chapter-list"></div>
+      <div class="chapter-list-actions">
+        <button class="quiet" id="addChapterBtn" type="button">新建章节</button>
+        <button class="quiet" id="deleteChapterBtn" type="button">删除当前章节</button>
       </div>
       <section id="onboardingChecklist" class="onboarding-checklist hidden" aria-label="快速上手"></section>
-      <nav class="tabs">
-        <button class="active" data-tab="chapters">写作</button>
-        <button data-tab="planning">规划</button>
-        <button data-tab="resources">资料</button>
-        <button data-tab="review">审校</button>
-      </nav>
-      <section class="tab-page active" id="tab-chapters">
-        <div class="chapter-tools">
-          <div class="chapter-search"><span aria-hidden="true">⌕</span><input id="chapterSearch" data-ui-only type="search" placeholder="搜索章节" aria-label="搜索章节"></div>
-          <select id="chapterFilter" data-ui-only aria-label="筛选章节">
-            <option value="all">全部章节</option>
-            <option value="review">待精修</option>
-            <option value="passed">已通过</option>
-            <option value="overlong">篇幅异常</option>
-          </select>
-        </div>
-        <div id="chapterListSummary" class="chapter-list-summary"></div>
-        <div id="chapterList" class="chapter-list"></div>
-        <button class="wide ghost" id="addChapterBtn">＋ 新建章节</button>
-        <button class="wide subtle-danger" id="deleteChapterBtn">删除当前章节</button>
-      </section>
-      <section class="tab-page" id="tab-planning">
-        <div id="wizardEmptyState" class="wizard-empty hidden" role="region" aria-label="新书向导"></div>
-        <button class="wide director-launch" id="fullBookDirectorBtn">✦ 一键创作全文 · 从灵感到完稿</button>
-        <p class="muted compact-help">无人值守依次完成开书、全书规划、分卷拆章、逐章正文、审计修订和故事记忆回灌；可随时暂停并从检查点继续。</p>
-        <button class="wide planning-launch" id="incubatorBtn">✦ 灵感孵化 · AI 自动导演开书</button>
-        <p class="muted compact-help">只给一句灵感也可以。AI 会扩展为两套作品定位、人物、世界规则和完整大纲，采用后可继续自动生成全书规划。</p>
-        <div class="form-grid compact-grid">
-          <label>作品形态<select id="storyMode"><option value="long">长篇/连载</option><option value="short">短篇/中短篇</option></select></label>
-          <label>计划章节数<input id="targetChapters" type="number" min="1" max="2000" value="30"></label>
-        </div>
-        <button type="button" class="wide ghost" id="writingMethodsBtn">叙事策略与作者偏好</button>
-        <label>创作自由度<select id="creativeFreedom"><option value="balanced">平衡：可补充低风险细节</option><option value="strict">严格：只依照已有设定</option><option value="exploratory">探索：允许可撤回的新线索</option></select></label>
-        <p class="muted compact-help">始终保护权威事实和人物知情边界；该选项只决定 AI 能否补充尚未定稿的场景细节。</p>
-        <label>核心构想<textarea id="premiseInput" rows="4" placeholder="一句话梗概、主题与核心冲突"></textarea></label>
-        <label>全书大纲<textarea id="outlineInput" rows="8" placeholder="主线、阶段目标、结局方向"></textarea></label>
-        <label>长期作者意图<textarea id="authorIntent" rows="4" placeholder="这本书最终想成为什么；不可因单章灵感轻易改变"></textarea></label>
-        <label>近期焦点<textarea id="currentFocus" rows="3" placeholder="未来 1–3 章应推进的矛盾、人物或伏笔"></textarea></label>
-        <label>本书硬规则<textarea id="bookRules" rows="4" placeholder="角色底线、力量上限、叙事禁令、不可修改的设定"></textarea></label>
-        <label>核心问题<textarea id="centralQuestion" rows="2" placeholder="故事最终要回答的价值或人物问题"></textarea></label>
-        <label>当前故事弧<input id="currentArc" placeholder="例如：白塔调查篇 / 关系破裂阶段"></label>
-        <label>结局方向<textarea id="endingDirection" rows="2" placeholder="只写收束方向和代价，不必写死细节"></textarea></label>
-        <div class="form-grid compact-grid">
-          <label>叙事视角<select id="narrativePov"><option value="auto">从原文识别</option><option value="first">第一人称</option><option value="third_limited">第三人称限知</option><option value="omniscient">全知视角</option></select></label>
-          <label>时态<select id="narrativeTense"><option value="auto">从原文识别</option><option value="past">过去/叙事时</option><option value="present">现在时</option></select></label>
-        </div>
-        <label>总体气质<input id="narrativeTone" placeholder="冷峻、轻盈、压抑、黑色幽默……"></label>
-        <button class="wide" id="bookIdeasBtn">✦ AI 推荐主题与核心冲突</button>
-        <button class="wide planning-launch" id="planningBtn">✦ AI 分层规划 <span id="planningCount">尚未规划</span></button>
-        <button class="wide ghost" id="plotPathsBtn">剧情推演 · 比较接下来几章的走法</button>
-      </section>
-      <section class="tab-page" id="tab-resources">
-        <p class="workspace-intro">集中维护会影响写作的角色、世界和语言资料。</p>
-        <button class="wide ghost" id="charactersBtn">人物卡 <span id="characterCount">0</span></button>
-        <button class="wide ghost" id="fanficBtn">同人正典锁 <span id="fanficCount">0</span></button>
-        <button class="wide ghost" id="referencesBtn">参考资料库 <span id="referenceCount">0</span></button>
-        <button class="wide ghost" id="worldBtn">世界书 <span id="worldCount">0</span></button>
-        <button class="wide ghost" id="knowledgeBtn">知识图谱 <span id="knowledgeCount">0</span></button>
-        <button class="wide ghost" id="storyGraphBtn">人物关系图与时间线</button>
-        <button class="wide ghost" id="skillsBtn">写作 Skills <span id="skillCount">0</span></button>
-        <div class="workspace-divider">文风资料</div>
-        <label>临时样文<textarea id="styleSample" rows="8" placeholder="可直接粘贴样文；更推荐用“参考资料库”上传多篇 TXT/MD/DOCX/EPUB/PDF"></textarea></label>
-        <button class="wide ghost" id="styleFilesBtn">＋ 上传/管理多篇文风样文</button>
-        <button class="wide" id="analyzeStyleBtn">分析并学习文风</button>
-        <button class="wide ghost" id="craftStudyBtn">拆书与写法</button>
-        <label>文风卡<textarea id="styleProfile" rows="9" placeholder="分析结果会出现在这里，也可以手动修改"></textarea></label>
-        <p class="muted compact-help">文风资料只用于提炼句法、节奏、对话与描写密度；系统会额外检查与样文的长句复用，避免把参考原文直接抄进正文。</p>
-      </section>
-      <section class="tab-page" id="tab-review">
-        <p class="workspace-intro">检查连续性、待修问题和设定变化造成的影响。</p>
-        <button class="wide auto-refine-launch" id="autoRefineBtn">✦ AI 自动精修</button>
-        <p class="muted compact-help">自动收集问题、逐章审校和修订；通过后锁定正文并更新记忆。</p>
-        <button class="wide ghost" id="memoryBtn">故事记忆 <span id="memoryCount">0</span></button>
-        <button class="wide ghost" id="threadBoardBtn">伏笔面板</button>
-        <button class="wide ghost" id="contractsBtn">硬契约与门禁 <span id="contractCount">0</span></button>
-        <button class="wide ghost" id="repairsBtn">精修任务队列 <span id="repairCount">0</span></button>
-        <button class="wide ghost" id="smallIssuesBtn">质量债清单</button>
-        <button class="wide ghost" id="impactBtn">设定变更影响 <span id="impactCount">0</span></button>
-        <button class="wide ghost" id="professionalBtn">专业工作台 <span id="professionalCount">0</span></button>
-        <button class="wide ghost" id="qualityEvalBtn">质量评测</button>
-        <button class="wide ghost" id="calibrationBtn">评分校准</button>
-        <button class="wide ghost" id="versionsBtn">历史版本</button>
-      </section>
     </aside>
 
-    <section class="editor-panel">
+    <section class="editor-panel" id="manuscript" aria-label="正文">
       <div class="chapter-head">
-        <div class="chapter-heading"><input id="chapterTitle" class="chapter-title" value="第一章"><div class="chapter-meta"><span id="chapterQualityBadge" class="quality-pill neutral">未审计</span><span id="wordCount" class="muted">0 字</span><span class="story-date-group" title="故事内时间：用于历史时间线检查"><input id="chapterStoryDate" class="chapter-story-date" placeholder="故事内时间，如 秦王政元年秋" maxlength="60" aria-label="故事内时间"><input id="chapterStoryYear" class="chapter-story-year" type="number" step="1" placeholder="年份(前为负)" aria-label="故事年份，公元前写负数"><button type="button" class="ghost compact era-terms-btn" id="eraTermsBtn" title="设置称谓与官制的有效年代">称谓年代</button><button type="button" class="ghost compact era-terms-btn" id="powerSystemBtn" title="网文等级体系与爽点节奏检查">等级体系</button></span></div></div>
-        <div class="editor-nav">
-          <button class="icon compact" id="prevChapterBtn" type="button" aria-label="上一章" title="上一章">‹</button>
-          <button class="icon compact" id="nextChapterBtn" type="button" aria-label="下一章" title="下一章">›</button>
-          <button class="ghost focus-toggle" id="focusModeBtn" type="button">专注写作</button>
+        <textarea id="chapterTitle" class="chapter-title" rows="1" aria-label="章节标题">第一章</textarea>
+        <div class="chapter-meta">
+          <span id="wordCount">0 字</span>
+          <span id="chapterQualityBadge" class="quality-pill neutral">未审计</span>
+          <div class="editor-nav">
+            <button class="quiet" id="prevChapterBtn" type="button">上一章</button>
+            <button class="quiet" id="nextChapterBtn" type="button">下一章</button>
+            <button class="quiet" id="focusModeBtn" type="button">专注写作</button>
+          </div>
         </div>
       </div>
-      <input id="sceneGoal" class="scene-goal" placeholder="本章/本场景目标：人物想要什么？冲突如何推进？">
-      <input id="chapterSummary" class="chapter-summary" placeholder="本章摘要：写完后用几句话记录关键事件，供后续章节保持记忆">
-      <div id="planStrip" class="plan-strip"><span>本章尚未规划</span><button class="ghost" id="showPlanBtn">查看计划</button></div>
-      <button type="button" class="ghost scene-workspace-launch" id="sceneWorkspaceBtn">场景工作台 · 计划与单场改写</button>
-      <button type="button" class="ghost scene-workspace-launch" id="debateWorkbenchBtn">交锋场景 · 辩题、对手最强论点与代价</button>
-      <button type="button" class="ghost scene-workspace-launch" id="branchTrialBtn">分支试写 · 同一章试 2–3 种剧情走向再定稿</button>
-      <textarea id="editor" spellcheck="false" placeholder="从这里开始写。选中一段文字后，可以让模型重写或扩写……"></textarea>
-      <div class="author-note">
-        <span>本章作者注（可留空）</span>
-        <input id="authorNote" placeholder="只约束当前章，例如：压低情绪，本章不要揭示凶手">
-      </div>
+      <details class="chapter-notes" id="chapterNotes">
+        <summary>本章计划与备注</summary>
+        <div class="chapter-notes-body">
+          <div id="planStrip" class="plan-strip"><span>本章尚未规划</span><button class="ghost" id="showPlanBtn" type="button">查看计划</button></div>
+          <label>场景目标<input id="sceneGoal" class="scene-goal" placeholder="人物想要什么？冲突如何推进？"></label>
+          <label>本章摘要<input id="chapterSummary" class="chapter-summary" placeholder="写完后用几句话记下关键事件，供后面的章节保持记忆"></label>
+          <label>本章作者注（可留空）<input id="authorNote" placeholder="只约束这一章，例如：压低情绪，不要揭示凶手"></label>
+          <div class="story-date-group" title="故事内时间：用于历史时间线检查"><input id="chapterStoryDate" class="chapter-story-date" placeholder="故事内时间，如 秦王政元年秋" maxlength="60" aria-label="故事内时间"><input id="chapterStoryYear" class="chapter-story-year" type="number" step="1" placeholder="年份(前为负)" aria-label="故事年份，公元前写负数"><button type="button" class="ghost compact era-terms-btn" id="eraTermsBtn" title="设置称谓与官制的有效年代">称谓年代</button><button type="button" class="ghost compact era-terms-btn" id="powerSystemBtn" title="网文等级体系与爽点节奏检查">等级体系</button></div>
+          <div class="chapter-benches">
+            <button type="button" class="ghost" id="sceneWorkspaceBtn" title="计划与单场改写">场景工作台</button>
+            <button type="button" class="ghost" id="debateWorkbenchBtn" title="辩题、对手最强论点与代价">交锋场景</button>
+            <button type="button" class="ghost" id="branchTrialBtn" title="同一章试 2–3 种剧情走向再定稿">分支试写</button>
+          </div>
+        </div>
+      </details>
+      <textarea id="editor" spellcheck="false" rows="1" aria-label="正文" placeholder="从这里开始写。"></textarea>
+      <div id="draft" class="draft" contenteditable="true" role="textbox" aria-multiline="true" aria-label="AI 刚写的草稿"></div>
     </section>
 
-    <aside class="ai-panel">
-      <div class="ai-title"><div class="spark">✦</div><div><b>创作副驾</b><small id="modelStatus">等待连接本地模型</small></div></div>
-      <div class="model-setup-hint hidden" id="modelSetupHint" role="status"><span class="dot" aria-hidden="true"></span><b id="modelSetupHintText">还没连接模型</b><button type="button" class="ghost compact" id="modelSetupHintBtn">去设置</button></div>
-      <div class="next-action-card" id="nextActionCard"><div><small>建议下一步</small><b id="nextActionText">完善本章计划</b></div><button type="button" class="ghost" id="nextActionBtn">去处理</button></div>
-      <div class="mode-grid">
-        <button class="mode active" data-mode="continue">续写</button>
-        <button class="mode" data-mode="instruction">按要求写</button>
-        <button class="mode" data-mode="rewrite">重写选中</button>
-        <button class="mode" data-mode="expand">扩写选中</button>
-      </div>
-      <p class="muted compact-help" id="modeHelp">空白新章可直接使用“AI 自动规划并写本章”；已有正文时，“续写”会从最后一句自然接下去。</p>
-      <label>这次想怎么写？<textarea id="instruction" rows="6" placeholder="例如：写 800 字。雨夜里，两人第一次坦白，但都隐瞒了最重要的事实。"></textarea></label>
-      <div class="inline-field"><label>目标字数<input id="targetWords" type="number" min="100" max="10000" value="1200"></label><button class="ghost" id="planBtn">AI 细化本章</button></div>
-      <button class="wide ghost" id="autoChapterBtn" title="若本章尚未细化，AI 会先生成执行计划，再直接写出候选草稿">✦ AI 自动规划并写本章</button>
-      <button class="wide ghost" id="ideasBtn" title="当现有章节路线不满意、剧情卡住或想比较其他走向时使用">卡住时：推荐下一步主题与冲突</button>
-      <button id="generateBtn" class="generate">✦ 开始创作</button>
-      <button id="stopBtn" class="wide danger hidden">停止生成</button>
-      <div class="context-card">
-        <div><b>本次上下文</b><span id="tokenEstimate">—</span></div>
+    <aside class="ai-panel" aria-label="AI 写作">
+      <section class="draft-card" id="draftCard">
+        <h2 id="draftHeadline"></h2>
+        <p id="draftState" role="status">尚未生成</p>
+        <div class="draft-actions hidden" id="draftActions">
+          <button id="insertBtn" type="button">留下</button>
+          <button class="ghost" id="acceptMemoryBtn" type="button">留下并更新记忆</button>
+          <button class="quiet" id="discardBtn" type="button">不要</button>
+          <div class="draft-more">
+            <button class="quiet" id="auditBtn" type="button">连续性审计</button>
+            <button class="quiet" id="canonAuditBtn" type="button">同人/OOC审校</button>
+            <button class="quiet" id="compareDraftBtn" type="button">对比原文</button>
+            <button class="quiet" id="selectiveDiffBtn" type="button">逐项选改</button>
+          </div>
+        </div>
+      </section>
+      <div class="audit-card hidden" id="auditCard"></div>
+      <div class="model-setup-hint hidden" id="modelSetupHint" role="status"><b id="modelSetupHintText">还没连接模型</b><button type="button" class="ghost compact" id="modelSetupHintBtn">去设置</button></div>
+      <section class="ask" aria-label="让 AI 写">
+        <div class="mode-grid" role="group" aria-label="写法">
+          <button class="mode active" type="button" data-mode="continue">续写</button>
+          <button class="mode" type="button" data-mode="instruction">按要求写</button>
+          <button class="mode" type="button" data-mode="rewrite">重写选中</button>
+          <button class="mode" type="button" data-mode="expand">扩写选中</button>
+        </div>
+        <textarea id="instruction" rows="3" aria-label="接下来怎么写" placeholder="接下来怎么写？可以留空"></textarea>
+        <div class="ask-go">
+          <button id="generateBtn" class="generate" type="button">开始写</button>
+          <button id="stopBtn" class="danger hidden" type="button">停笔</button>
+          <label>约<input id="targetWords" type="number" min="100" max="10000" value="1200" aria-label="目标字数">字</label>
+        </div>
+        <p class="compact-help" id="modeHelp">空白新章可直接使用“AI 自动规划并写本章”；已有正文时，“续写”会从最后一句自然接下去。</p>
+        <button class="room-row" id="autoChapterBtn" type="button" title="若本章尚未细化，AI 会先生成执行计划，再直接写出候选草稿"><b>AI 自动规划并写本章</b></button>
+        <button class="room-row" id="planBtn" type="button"><b>AI 细化本章</b></button>
+        <button class="room-row" id="ideasBtn" type="button" title="对章节路线不满意、剧情卡住或想比较其他走向时使用"><b>卡住了，给我几个方向</b></button>
+      </section>
+      <div class="next-action-card" id="nextActionCard"><b id="nextActionText">完善本章计划</b><button type="button" class="quiet" id="nextActionBtn">去处理</button></div>
+      <details class="context-card">
+        <summary>这次会带上的资料 <span id="tokenEstimate"></span></summary>
         <div id="loreBadges" class="badges"><span class="muted">世界书条目会按正文关键词自动激活</span></div>
         <div id="memoryBadges" class="badges"></div>
         <div id="skillBadges" class="badges"></div>
         <div id="budgetWarnings" class="warning-text"></div>
-      </div>
-      <div class="draft-card">
-        <div class="draft-head"><b>生成草稿</b><span id="draftState" class="muted">尚未生成</span></div>
-        <div id="draft" class="draft" contenteditable="true"></div>
-        <div class="draft-actions hidden" id="draftActions">
-          <button class="ghost" id="discardBtn">丢弃</button>
-          <button class="ghost" id="selectiveDiffBtn">逐项选改</button>
-          <button class="ghost" id="compareDraftBtn">对比原文</button>
-          <button class="ghost" id="auditBtn">连续性审计</button>
-          <button class="ghost" id="canonAuditBtn">同人/OOC审校</button>
-          <button id="insertBtn">插入正文</button>
-          <button id="acceptMemoryBtn">插入并更新记忆</button>
-        </div>
-      </div>
-      <div class="audit-card hidden" id="auditCard"></div>
+      </details>
+      <small id="modelStatus" class="model-status">等待连接本地模型</small>
     </aside>
   </main>
+
+  <div class="rooms">
+    <section class="tab-page" id="tab-planning" aria-label="规划">
+      <div class="room-side">
+        <h1>规划</h1>
+        <div id="wizardEmptyState" class="wizard-empty hidden" role="region" aria-label="新书向导"></div>
+        <div class="room-rows">
+          <button class="room-row strong" id="fullBookDirectorBtn" type="button"><b>一键创作全文</b><small>从灵感到完稿，无人值守；随时可以暂停，再从检查点继续</small></button>
+          <button class="room-row" id="incubatorBtn" type="button"><b>灵感孵化</b><small>一句灵感就够，AI 给出两套可以开写的方案</small></button>
+          <button class="room-row" id="planningBtn" type="button"><b>AI 分层规划</b><small id="planningCount">尚未规划</small></button>
+          <button class="room-row" id="bookIdeasBtn" type="button"><b>推荐主题与核心冲突</b><small>结合已有设定给出几个不同方向</small></button>
+          <button class="room-row" id="plotPathsBtn" type="button"><b>剧情推演</b><small>比较接下来几章的走法</small></button>
+          <button class="room-row" id="writingMethodsBtn" type="button"><b>叙事策略与作者偏好</b><small>决定节奏和结构，不改动事实</small></button>
+        </div>
+      </div>
+      <div class="room-main">
+        <section><h2>故事</h2>
+          <label>核心构想<textarea id="premiseInput" rows="4" placeholder="一句话梗概、主题与核心冲突"></textarea></label>
+          <label>全书大纲<textarea id="outlineInput" rows="10" placeholder="主线、阶段目标、结局方向"></textarea></label>
+          <label>核心问题<textarea id="centralQuestion" rows="2" placeholder="故事最终要回答的价值或人物问题"></textarea></label>
+          <label>结局方向<textarea id="endingDirection" rows="2" placeholder="只写收束方向和代价，不必写死细节"></textarea></label>
+        </section>
+        <section><h2>接下来几章</h2>
+          <label>当前故事弧<input id="currentArc" placeholder="例如：白塔调查篇 / 关系破裂阶段"></label>
+          <label>近期焦点<textarea id="currentFocus" rows="3" placeholder="未来 1–3 章应推进的矛盾、人物或伏笔"></textarea></label>
+        </section>
+        <section><h2>不能变的事</h2>
+          <label>长期作者意图<textarea id="authorIntent" rows="4" placeholder="这本书最终想成为什么；不可因单章灵感轻易改变"></textarea></label>
+          <label>本书硬规则<textarea id="bookRules" rows="4" placeholder="角色底线、力量上限、叙事禁令、不可修改的设定"></textarea></label>
+        </section>
+        <section><h2>写法</h2>
+          <div class="form-grid">
+            <label>类型<input id="genreInput" placeholder="幻想、悬疑、科幻……"></label>
+            <label>总体气质<input id="narrativeTone" placeholder="冷峻、轻盈、压抑、黑色幽默……"></label>
+            <label>作品形态<select id="storyMode"><option value="long">长篇/连载</option><option value="short">短篇/中短篇</option></select></label>
+            <label>计划章节数<input id="targetChapters" type="number" min="1" max="2000" value="30"></label>
+            <label>叙事视角<select id="narrativePov"><option value="auto">从原文识别</option><option value="first">第一人称</option><option value="third_limited">第三人称限知</option><option value="omniscient">全知视角</option></select></label>
+            <label>时态<select id="narrativeTense"><option value="auto">从原文识别</option><option value="past">过去/叙事时</option><option value="present">现在时</option></select></label>
+          </div>
+          <label>创作自由度<select id="creativeFreedom"><option value="balanced">平衡：可补充低风险细节</option><option value="strict">严格：只依照已有设定</option><option value="exploratory">探索：允许可撤回的新线索</option></select></label>
+          <p class="compact-help">只决定 AI 能不能补充还没定稿的场景细节；权威事实和人物知情边界始终受保护。</p>
+        </section>
+      </div>
+    </section>
+    <section class="tab-page" id="tab-resources" aria-label="资料">
+      <div class="room-side">
+        <h1>资料</h1>
+        <div class="room-rows">
+          <button class="room-row" id="charactersBtn" type="button"><b>人物卡</b><small>性格、目标、秘密和说话方式</small><span id="characterCount">0</span></button>
+          <button class="room-row" id="worldBtn" type="button"><b>世界书</b><small>地点、规则、器物，写到时自动带上</small><span id="worldCount">0</span></button>
+          <button class="room-row" id="storyGraphBtn" type="button"><b>关系图与时间线</b><small>谁和谁，什么时候</small></button>
+          <button class="room-row" id="knowledgeBtn" type="button"><b>知识图谱</b><small>已确认的事实和关系</small><span id="knowledgeCount">0</span></button>
+          <button class="room-row" id="referencesBtn" type="button"><b>参考资料库</b><small>背景资料与样文</small><span id="referenceCount">0</span></button>
+          <button class="room-row" id="fanficBtn" type="button"><b>同人正典锁</b><small>原作人物不走样</small><span id="fanficCount">0</span></button>
+          <button class="room-row" id="skillsBtn" type="button"><b>写作 Skills</b><small>可以反复使用的写法</small><span id="skillCount">0</span></button>
+        </div>
+      </div>
+      <div class="room-main">
+        <section><h2>文风</h2>
+          <p class="compact-help">只学句法、节奏、对话和描写的疏密，并检查有没有照抄样文的长句。</p>
+          <label>临时样文<textarea id="styleSample" rows="9" placeholder="直接粘贴样文，至少 100 字；篇幅多时请上传文件"></textarea></label>
+          <div class="room-buttons">
+            <button id="analyzeStyleBtn" type="button">分析并学习文风</button>
+            <button class="ghost" id="styleFilesBtn" type="button">上传/管理多篇样文</button>
+            <button class="ghost" id="craftStudyBtn" type="button">拆书与写法</button>
+          </div>
+          <label>文风卡<textarea id="styleProfile" rows="10" placeholder="分析结果会出现在这里，也可以手动修改"></textarea></label>
+        </section>
+      </div>
+    </section>
+    <section class="tab-page" id="tab-review" aria-label="审校">
+      <div class="room-side">
+        <h1>审校</h1>
+        <div class="room-rows">
+          <button class="room-row strong" id="autoRefineBtn" type="button"><b>AI 自动精修</b><small>逐章审校和修订，通过后锁定正文并更新记忆</small></button>
+          <button class="room-row" id="repairsBtn" type="button"><b>精修任务队列</b><small>等着改的地方</small><span id="repairCount">0</span></button>
+          <button class="room-row" id="smallIssuesBtn" type="button"><b>质量债清单</b><small>不急，但别忘了</small></button>
+          <button class="room-row" id="versionsBtn" type="button"><b>历史版本</b><small>找回以前的稿子</small></button>
+        </div>
+      </div>
+      <div class="room-main">
+        <section><h2>记忆与伏笔</h2>
+          <div class="room-rows">
+          <button class="room-row" id="memoryBtn" type="button"><b>故事记忆</b><small>事实、线索、时间线</small><span id="memoryCount">0</span></button>
+          <button class="room-row" id="threadBoardBtn" type="button"><b>伏笔面板</b><small>埋下的和该收的</small></button>
+          <button class="room-row" id="impactBtn" type="button"><b>设定变更影响</b><small>改了设定，哪些章节要跟着改</small><span id="impactCount">0</span></button>
+          </div>
+        </section>
+        <section><h2>标准</h2>
+          <div class="room-rows">
+          <button class="room-row" id="contractsBtn" type="button"><b>硬契约与门禁</b><small>不满足就不放行</small><span id="contractCount">0</span></button>
+          <button class="room-row" id="qualityEvalBtn" type="button"><b>质量评测</b><small>整本书的写作质量</small></button>
+          <button class="room-row" id="calibrationBtn" type="button"><b>评分校准</b><small>让 AI 的分数贴近你的判断</small></button>
+          <button class="room-row" id="professionalBtn" type="button"><b>专业工作台</b><small>考据、人物声音与定稿记录</small><span id="professionalCount">0</span></button>
+          </div>
+        </section>
+      </div>
+    </section>
+  </div>
 
   <dialog id="modal"><form method="dialog"><div class="modal-head"><h2 id="modalTitle"></h2><button class="icon" id="modalClose" type="button" aria-label="关闭弹窗">×</button></div><div id="modalBody"></div></form></dialog>
   <button type="button" id="directorChip" class="director-chip hidden" aria-label="打开自动导演进度"></button>
@@ -259,6 +333,8 @@
   <script src="/assets/js/features/io/github-backup.js?v=0.38.1"></script>
   <script src="/assets/js/features/onboarding/onboarding.js?v=0.38.1"></script>
   <script src="/assets/js/features/writing/workspace.js?v=0.38.1"></script>
+  <script src="/assets/js/features/writing/manuscript.js?v=0.38.1"></script>
+  <script src="/assets/js/features/home/home.js?v=0.38.1"></script>
   <script src="/assets/js/features/series/series.js?v=0.38.1"></script>
   <script src="/assets/js/features/story/thread-board.js?v=0.38.1"></script>
   <script src="/assets/js/features/planning/plot-paths.js?v=0.38.1"></script>

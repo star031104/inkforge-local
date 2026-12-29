@@ -1,0 +1,42 @@
+/* 砚火 · dialogs as sheets of the same paper.  Loaded last: feature stylesheets
+   lay their dialogs out as boxes in boxes; here the outer boxes become ruled
+   sections, so a dialog reads like a page instead of a control panel. */
+dialog{width:min(1040px,94vw);border:0;background:var(--bg)}
+.modal-head{background:var(--bg);padding:30px 44px 12px}
+.modal-head h2{font-size:46px}
+#modalBody{padding:10px 44px 44px;font-size:14px}
+#modalBody label{font-size:13px}
+#modalBody input:not([type=checkbox]):not([type=radio]):not([type=range]),#modalBody textarea,#modalBody select{font-size:15px}
+#modalBody textarea{line-height:1.75}
+.eyebrow{letter-spacing:0;text-transform:none;font-size:13px;font-weight:500}
+
+#modalBody :is(.model-step,.quality-group,.entry-card,.card,.pub-card,.planning-next-action,.preflight-card,.director-group,.master-plan-card,.volume-plan-card,.incubator-assurance){
+  padding-left:0;padding-right:0;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;box-shadow:none;
+}
+#modalBody .model-step{padding-top:24px;padding-bottom:24px}
+#modalBody .model-step-head b{font:600 20px/1.4 var(--font-serif)}
+#modalBody .entry-card{margin:0;padding-top:20px;padding-bottom:20px}
+#modalBody :is(.scene-grid,.branch-grid) .entry-card{margin:0}
+
+/* notices: tinted, no side stripe */
+#modalBody :is(.planning-note,.route-source,.release-gate,.repair-card.high,.repair-card.medium,.idea-card){border-left-width:0}
+#modalBody :is(.planning-note,.route-source){padding:12px 16px;border-radius:var(--radius);line-height:1.8;font-size:13px}
+
+/* figures on one line, large */
+#modalBody :is(.health-summary,.director-summary,.workspace-metrics){gap:0;border-top:2px solid var(--text);border-bottom:1px solid var(--line)}
+#modalBody :is(.health-summary,.director-summary)>div,#modalBody .workspace-metrics article{padding:14px 12px 14px 0;border:0;border-radius:0;background:transparent;text-align:left}
+#modalBody :is(.health-summary,.director-summary,.workspace-metrics) b{font:400 34px/1.2 var(--font-serif)}
+
+/* starting points */
+#modalBody .wizard-choice-card{border:0;border-top:2px solid var(--text);border-radius:0;background:transparent;box-shadow:none;padding:20px 12px 24px 0;white-space:normal}
+#modalBody .wizard-choice-card:hover{background:transparent;border-color:var(--accent);color:var(--accent)}
+#modalBody .wizard-choice-card.recommended{border-color:var(--accent)}
+#modalBody .wizard-choice-card b{font:600 22px/1.5 var(--font-serif)}
+#modalBody .welcome-grid,#modalBody .wizard-choice{gap:20px 36px}
+
+/* progress is a drop travelling along a line */
+#modalBody .director-progress{position:relative;height:3px;overflow:visible;background:var(--line);margin:22px 0 18px}
+#modalBody .director-progress>span{position:relative;background:var(--text)}
+#modalBody .director-progress>span:after{content:"";position:absolute;right:-9px;top:-8px;width:19px;height:19px;border-radius:50%;background:radial-gradient(circle at 62% 38%,var(--ember-core),var(--ember-deep) 48%,var(--ink-solid) 76%)}
+
+@media (max-width:860px){.modal-head{padding:18px 20px 8px}.modal-head h2{font-size:34px}#modalBody{padding:8px 20px 28px}}

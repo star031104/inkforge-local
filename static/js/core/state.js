@@ -211,6 +211,6 @@ function updateNextAction(){
   if(hasDraft){text.textContent="对比并审阅候选草稿";button.textContent="查看对比";button.onclick=()=>draftComparisonModal(false);return}
   if(!String(c.content||"").trim()&&!chapterPlanReady(c)){text.textContent="先明确本章目标与事件节拍";button.textContent="细化本章";button.onclick=planChapter;return}
   if(!String(c.content||"").trim()){text.textContent="计划已就绪，可以生成初稿";button.textContent="生成本章";button.onclick=autoPlanAndWriteChapter;return}
-  if(!String(c.summary||"").trim()){text.textContent="记录本章关键变化，供后文检索";button.textContent="填写摘要";button.onclick=()=>$("#chapterSummary").focus();return}
+  if(!String(c.summary||"").trim()){text.textContent="记录本章关键变化，供后文检索";button.textContent="填写摘要";button.onclick=()=>{const notes=$("#chapterNotes");if(notes)notes.open=true;$("#chapterSummary").focus()};return}
   text.textContent="继续当前场景或开始下一章";button.textContent="继续写作";button.onclick=()=>{$("#instruction").focus();};
 }

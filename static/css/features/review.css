@@ -7,7 +7,7 @@
 .audit-actions{display:flex;justify-content:flex-end;gap:7px;flex-wrap:wrap;margin-top:10px}
 .health-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}
 .health-summary>div{border:1px solid var(--line);border-radius:8px;padding:12px;text-align:center;background:var(--surface)}
-.health-summary b{display:block;font-size:24px;color:var(--red)}
+.health-summary b{display:block;font-size:24px;color:var(--text)}
 .health-summary small{display:block;color:var(--muted);margin-top:3px}
 .health-summary{overflow:auto}
 @media(max-width:720px){.health-summary{grid-template-columns:repeat(2,1fr)}}

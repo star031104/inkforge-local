@@ -21,7 +21,6 @@ async function analyzeStyle(){
 }
 $$("input:not([data-ui-only]),textarea:not([data-ui-only]),select:not(#projectSelect):not([data-ui-only])").forEach(el=>el.addEventListener("input",dirty));
 $("#editor").addEventListener("input",()=>{const c=chapter();if(c&&c.authority_state==="locked"){c.authority_state="candidate";c.locked_content_hash="";c.memory_status="stale_after_edit";renderChapters();const q=chapterQuality(c),badge=$("#chapterQualityBadge");badge.textContent=q.label;badge.className=`quality-pill ${q.tone}`;}});
-$$(".tabs button").forEach(b=>b.onclick=()=>{$$(".tabs button").forEach(x=>x.classList.remove("active"));$$(".tab-page").forEach(x=>x.classList.remove("active"));b.classList.add("active");$(`#tab-${b.dataset.tab}`).classList.add("active")});
 $$(".mode").forEach(b=>b.onclick=()=>{$$(".mode").forEach(x=>x.classList.remove("active"));b.classList.add("active");activeMode=b.dataset.mode;updateModeHelp()});
 $("#projectSelect").onchange=async()=>{const nextId=$("#projectSelect").value;if(saveTimer)await save("switch-project");await loadProject(nextId)};
 $("#newProjectBtn").onclick=()=>typeof newBookEntryModal==="function"?newBookEntryModal():newProjectModal();$("#renameProjectBtn").onclick=renameProjectModal;$("#deleteProjectBtn").onclick=deleteProjectModal;

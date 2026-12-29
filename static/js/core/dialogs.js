@@ -1,7 +1,7 @@
 /* Project and chapter dialogs: create, rename and the destructive-action confirmations. */
 function newProjectModal(){
   $("#modalTitle").textContent="新建作品";
-  $("#modalBody").innerHTML=`<label>作品名称<input id="newProjectName" maxlength="120" value="未命名故事" placeholder="例如：诸子山河"></label><p class="muted">创建后仍可通过作品栏的铅笔按钮或“书名”文本框修改。</p><button type="button" class="wide" id="createProjectConfirm">创建并打开</button>`;
+  $("#modalBody").innerHTML=`<label>作品名称<input id="newProjectName" maxlength="120" value="未命名故事" placeholder="例如：诸子山河"></label><p class="muted">创建后仍可通过写作页左上角的书名修改。</p><button type="button" class="wide" id="createProjectConfirm">创建并打开</button>`;
   $("#modal").showModal();
   const input=$("#newProjectName"),button=$("#createProjectConfirm");
   input.select();

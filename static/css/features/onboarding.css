@@ -1,5 +1,5 @@
 /* 上手体验：欢迎页、快速上手清单、未连接模型提示。
-   Colours come only from theme.css tokens, so 温润书房 and 墨夜 both work. */
+   Colours come only from theme.css tokens, so 白水 and 墨夜 both work. */
 
 /* ---------- welcome modal ---------- */
 .welcome-lead{margin:0 0 14px;color:var(--text-secondary);line-height:1.7}
@@ -22,11 +22,10 @@
 .onboarding-bar{height:3px;margin:8px 0 2px;border-radius:var(--radius-pill);background:var(--surface-sunken);overflow:hidden}
 .onboarding-bar span{display:block;height:100%;background:var(--green-solid);transition:width .4s var(--ease)}
 .onboarding-steps{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
-.onboarding-steps li{display:flex;align-items:center;gap:8px;padding:6px 4px;border-radius:var(--radius-sm)}
-.onboarding-steps li.current{background:var(--accent-bg)}
+.onboarding-steps li{display:flex;align-items:center;gap:10px;padding:6px 0}
 .onboarding-mark{flex:0 0 auto;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--line-strong);color:var(--text-muted);font-size:11px;font-weight:700}
 .onboarding-steps li.done .onboarding-mark{background:var(--green-bg);border-color:var(--green-border);color:var(--green-strong)}
-.onboarding-steps li.current .onboarding-mark{border-color:var(--accent-border);color:var(--accent-strong)}
+.onboarding-steps li.current .onboarding-mark{border-color:var(--accent);color:var(--accent)}
 .onboarding-text{display:flex;flex-direction:column;min-width:0;flex:1}
 .onboarding-text b{font-size:12.5px;color:var(--text)}
 .onboarding-steps li.done .onboarding-text b{color:var(--text-muted);text-decoration:line-through;text-decoration-color:var(--line-strong)}

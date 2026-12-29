@@ -18,9 +18,9 @@
 .director-summary b{display:block;font-size:18px}
 .director-running .header-actions button:not(#directorStatusBtn){pointer-events:none;opacity:.5}
 .director-hero{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:22px 24px;border-radius:16px;background:linear-gradient(135deg,var(--ink-solid),var(--accent-solid));color:var(--on-accent);margin-bottom:14px;overflow:hidden;position:relative}
-.director-hero:after{content:"砚";position:absolute;right:130px;top:-40px;font:160px serif;color:color-mix(in srgb,var(--highlight) 3.5%,transparent)}
+.director-hero:after{content:"砚";position:absolute;right:130px;top:-40px;font:160px var(--font-serif);color:color-mix(in srgb,var(--highlight) 3.5%,transparent)}
 .director-hero.ready{background:linear-gradient(135deg,var(--green-solid),var(--green-solid))}
-.director-hero h3{font:700 27px/1.25 serif;margin:4px 0 8px}
+.director-hero h3{font:700 27px/1.25 var(--font-serif);margin:4px 0 8px}
 .director-hero p{margin:0;color:color-mix(in srgb,var(--on-accent) 75%,transparent);max-width:610px}
 .director-hero .eyebrow{color:var(--on-accent)}
 .readiness-ring{--value:calc(var(--score)*1%);width:104px;height:104px;flex:0 0 104px;border-radius:50%;display:grid;place-items:center;align-content:center;background:radial-gradient(circle at center,var(--ink-solid) 0 58%,transparent 59%),conic-gradient(var(--gold-border) var(--value),color-mix(in srgb,var(--highlight) 13%,transparent) 0)}

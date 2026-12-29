@@ -1,0 +1,28 @@
+/* 首页: the book you are writing, in brush script, beside its ink. */
+.home{display:flex;flex-direction:column;justify-content:space-between;gap:32px;padding:0 58px 34px 72px;overflow:auto}
+.home-book{margin:auto 0;max-width:62vw}
+.home-title{
+  margin:0 0 0 -8px;font-family:var(--font-brush);font-weight:400;line-height:1;letter-spacing:-.05em;color:var(--text);
+  font-size:clamp(64px,min(calc(50vw/var(--len,3)),calc(40vh/var(--lines,1))),250px);
+}
+.home-title span{display:block;white-space:nowrap}
+.home-title span+span{padding-left:.55em}
+.home-progress{max-width:30em;margin:36px 0 28px;font:400 20px/1.95 var(--font-serif);color:var(--text)}
+.home-progress q{quotes:none;color:var(--text-secondary)}
+.home-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+button.primary{min-height:58px;padding:0 38px;font-size:18px}
+.home-actions .quiet{min-height:58px;padding:0 20px;color:var(--text);font-size:17px}
+.home-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:48px}
+.home-books{display:flex;align-items:baseline;gap:28px;min-width:0}
+button.home-other{max-width:260px;min-height:52px;padding:0 4px;border:0;border-radius:0;background:transparent;color:var(--text);font:400 38px/1.2 var(--font-brush);letter-spacing:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.home-other:hover{background:transparent;color:var(--accent)}
+.home-books .quiet:only-child{margin-left:-10px}
+.home-books .quiet{flex:none;color:var(--text-muted)}
+.ink-line{display:flex;align-items:center;flex:0 1 520px;min-width:300px;border-bottom:2px solid var(--text);background:color-mix(in srgb,var(--bg) 82%,transparent)}
+.ink-line:focus-within{border-color:var(--accent)}
+.ink-line input,.ink-line input:focus{min-height:54px;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;outline:none;font:400 18px/1.5 var(--font-serif)}
+.ink-line input::placeholder{color:var(--text-muted)}
+.ink-line button{flex:none;border:0;background:transparent;color:var(--text);font-weight:700}
+.ink-line button:hover{background:transparent;color:var(--accent)}
+@media (max-width:1040px){.home{padding:0 28px 24px 32px}.home-foot{gap:24px}button.home-other{max-width:170px;font-size:30px}.home-books{gap:16px}}
+@media (max-width:860px){.home-book{max-width:none;margin:12vh 0}.home-foot{flex-direction:column;align-items:stretch}.home-books{flex-wrap:wrap}.ink-line{flex:none;min-width:0}}

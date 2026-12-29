@@ -18,7 +18,7 @@
 .branch-col.adopted{border-color:var(--green-border);background:var(--green-bg)}
 .branch-col.discarded{opacity:.7}
 .branch-col header{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.branch-col h3{margin:0;font:17px serif;color:var(--text)}
+.branch-col h3{margin:0;font:17px var(--font-serif);color:var(--text)}
 .branch-col h4{margin:0 0 3px;font-size:12px;color:var(--text-muted);font-weight:600}
 .branch-col section p,.branch-col section ul{margin:0;font-size:13px;color:var(--text-secondary);line-height:1.6}
 .branch-col section ul{padding-left:18px}

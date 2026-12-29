@@ -3,7 +3,7 @@
 (function(){
   const KEY = 'inkforge.theme';
   const ORDER = ['auto', 'light', 'dark'];
-  const LABELS = {auto: '跟随系统', light: '宣纸（浅色）', dark: '墨夜（深色）'};
+  const LABELS = {auto: '跟随系统', light: '白水（浅色）', dark: '墨夜（深色）'};
   const ICONS = {auto: '◐', light: '☀', dark: '☾'};
 
   function read(){
@@ -24,7 +24,7 @@
     else root.setAttribute('data-theme', pref);
     root.dataset.themePref = pref;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if(meta) meta.setAttribute('content', effective(pref) === 'dark' ? '#1b1815' : '#a63a28');
+    if(meta) meta.setAttribute('content', effective(pref) === 'dark' ? '#111215' : '#f6f7f8');
     const button = document.getElementById('themeToggleBtn');
     if(button){
       button.textContent = ICONS[pref];

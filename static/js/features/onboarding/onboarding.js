@@ -63,6 +63,7 @@ function renderOnboardingChecklist(){
 function openOnboardingGuide(){
   onboardingWrite(ONBOARDING_KEYS.dismissed,null);
   onboardingWrite(ONBOARDING_KEYS.collapsed,null);
+  if(typeof showView==="function")showView("chapters");
   renderOnboardingChecklist();
   const box=$("#onboardingChecklist");
   box?.scrollIntoView({block:"nearest",behavior:"smooth"});
@@ -121,11 +122,11 @@ function welcomeModal({manual=false}={}){
     ${manual?"":`<p class="welcome-lead">砚火是在本机运行的长篇小说工坊：分层规划、逐章写作、审校精修，作品只保存在这台电脑上。先选一个起点。</p>`}
     <div class="welcome-grid">
       <button type="button" class="wizard-choice-card recommended" id="welcomeDemo"><span class="eyebrow">先看看</span><b>打开演示作品《${escapeHtml(onboardingDemoTitle)}》</b><small>一部写了三章的历史穿越短篇：规划路线、人物卡、世界书、交锋场景与审校评分都已填好，不连模型也能浏览。</small></button>
-      <button type="button" class="wizard-choice-card" id="welcomeWizard"><span class="eyebrow">写新书</span><b>✦ 新书向导</b><small>选题材、写下核心构想，三步生成人物骨架、世界书与硬规则。</small></button>
+      <button type="button" class="wizard-choice-card" id="welcomeWizard"><span class="eyebrow">写新书</span><b>新书向导</b><small>选题材、写下核心构想，三步生成人物骨架、世界书与硬规则。</small></button>
       <button type="button" class="wizard-choice-card" id="welcomeImport"><span class="eyebrow">续写</span><b>导入旧稿</b><small>导入已有的 TXT / DOCX 稿件，拆章后接着写。</small></button>
       <button type="button" class="wizard-choice-card" id="welcomeModel"><span class="eyebrow">${onboardingModelReady()?"已配置":"建议先做"}</span><b>先配置模型</b><small>本地 llama.cpp、Ollama 或任意 OpenAI 兼容云服务。没有模型时 AI 功能不可用。</small></button>
     </div>
-    ${manual?"":'<p class="muted welcome-foot">关闭后可从左侧“快速上手”清单或“工具 → 上手指南”回到这里。</p>'}
+    ${manual?"":'<p class="muted welcome-foot">关闭后可从写作页左侧的“快速上手”清单或“工具 → 上手指南”回到这里。</p>'}
   </div>`;
   if(!$("#modal").open)$("#modal").showModal();
   const seen=()=>onboardingWrite(ONBOARDING_KEYS.welcome,"1");

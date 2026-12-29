@@ -117,7 +117,7 @@ function fullBookDirectorModal(forceNew=false){
     <label>偏好、必须保留和禁区<textarea id="directorPreferences" rows="5" placeholder="例如：现代思想与诸子百家正面碰撞；古人不能降智；不要系统、修仙和超时代工业外挂。"></textarea></label>
     <div class="form-grid compact-grid"><label>作品形态<select id="directorMode"><option value="long">长篇/连载</option><option value="short">短篇/中短篇</option></select></label><label>计划章节数<input id="directorChapters" type="number" min="3" max="300" value="${+project.narrative?.target_chapters||30}"></label><label>每章目标字数<input id="directorWords" type="number" min="300" max="5000" value="${+project.settings?.target_words||1200}"></label><label>审计通过分数<input id="directorThreshold" type="number" min="50" max="100" value="78"></label><label>本次审校预算<select id="directorCriticBudget"><option value="">跟随作品设置</option><option value="auto">自动（按风险）</option><option value="full">全量（5 项分审）</option><option value="light">轻量（合并一次）</option></select></label></div>
     <label class="safe-option"><input id="directorContinueDebt" type="checkbox" checked> <span><b>无人值守模式</b><small>普通低分会进入精修队列并继续；模型解释、多稿拼接、截断和极端超长仍会被安全门拦截，不写入正文。</small></span></label>
-    <button type="button" class="wide director-launch" id="directorStart">✦ 创建新作品并开始全文创作</button>
+    <button type="button" class="wide director-launch" id="directorStart">创建新作品并开始全文创作</button>
     <p class="muted">本地 8–12B 模型串行创作长篇可能需要数小时或更久。可以关闭浏览器，但不要关闭砚火和模型服务；若进程中断，重启后可从最后检查点恢复。</p>`;
   $("#directorMode").value=project.story_mode||"long";$("#modal").showModal();
   $("#directorStart").onclick=startFullBookDirector;
@@ -129,11 +129,11 @@ function autoRefineModal(chapterIds=[]){
   const written=project.chapters.filter(x=>String(x.content||"").trim().length>=100);
   const currentOnly=chapterIds.length>0;
   $("#modalTitle").textContent="AI 自动精修";
-  $("#modalBody").innerHTML=`<div class="refine-hero"><span class="eyebrow">AI EDITOR</span><h3>${currentOnly?(new Set(chapterIds).size>1?`精修清单上的 ${new Set(chapterIds).size} 章`:"精修当前章节"):"让 AI 接手重复的精修工作"}</h3><p>先照待修清单一条一条改，改完逐条核对，做到了才打勾；再审校 → 修订 → 复审 → 锁定 → 记忆更新。任何未通过安全门的修订稿都不会覆盖原正文。</p></div>
+  $("#modalBody").innerHTML=`<div class="refine-hero"><h3>${currentOnly?(new Set(chapterIds).size>1?`精修清单上的 ${new Set(chapterIds).size} 章`:"精修当前章节"):"让 AI 接手重复的精修工作"}</h3><p>先照待修清单一条一条改，改完逐条核对，做到了才打勾；再审校 → 修订 → 复审 → 锁定 → 记忆更新。任何未通过安全门的修订稿都不会覆盖原正文。</p></div>
     ${currentOnly?`<div class="workflow-note">目标章节：${escapeHtml(chapterById(chapterIds[0])?.title||"当前章节")}${chapterIds.length>1?` 等 ${new Set(chapterIds).size} 章`:""}；清单上有 ${pending.filter(x=>chapterIds.includes(x.chapter_id)).length} 条要改</div>`:`<div class="refine-scope"><label><input type="radio" name="refineScope" value="repairs" ${pending.length?"checked":""}><span><b>只处理待精修章节</b><small>${pending.length} 条待办，速度更快</small></span></label><label><input type="radio" name="refineScope" value="all" ${pending.length?"":"checked"}><span><b>检查全部已有正文</b><small>${written.length} 章，适合完稿前总检</small></span></label></div>`}
     <label>额外要求（可留空）<textarea id="refineInstruction" rows="3" placeholder="例如：减少解释性句子，保留冷峻克制的叙事节奏。选中的每一章都会照着改；只和某一章有关的，写进精修清单更准"></textarea></label>
     <div class="form-grid compact-grid"><label>目标质量分<input id="refineThreshold" type="number" min="60" max="95" value="82"></label><label>每章最多修订次数<select id="refineAttempts"><option value="2">2 次 · 更快</option><option value="3" selected>3 次 · 推荐</option><option value="4">4 次 · 更严格</option></select></label></div>
-    <button type="button" class="wide auto-refine-launch" id="refineStart">✦ 开始 AI 自动精修</button>
+    <button type="button" class="wide auto-refine-launch" id="refineStart">开始 AI 自动精修</button>
     <p class="muted">任务在后台运行，可以关闭弹窗或浏览器；重新打开砚火后仍能查看进度并从检查点继续。</p>`;
   $("#modal").showModal();
   $("#refineStart").onclick=()=>startAutoRefine(chapterIds);
@@ -152,7 +152,7 @@ async function startAutoRefine(chapterIds=[],force=false,preset=null){
     project=normalizeProject(result.project);setDirectorTask(result.task);renderDirectorProgress(result.task);scheduleDirectorPoll(result.task.id);
   }catch(e){
     if(e.status===409&&/无法继续收敛/.test(e.message)){renderNeedsAuthor({reason:"上次自动精修已判定无法继续收敛，作品之后没有人工修改",unresolved:needsAuthorReasons(e.message)},chapterIds,options);return}
-    toast(e.message,7000);if(button){button.disabled=false;button.textContent="✦ 开始 AI 自动精修"}
+    toast(e.message,7000);if(button){button.disabled=false;button.textContent="开始 AI 自动精修"}
   }
 }
 function needsAuthorReasons(message){
@@ -184,7 +184,7 @@ async function startFullBookDirector(){
     await save("before-full-book-director");
     const result=await api("/api/director/start",{method:"POST",body:JSON.stringify({source_project:JSON.parse(JSON.stringify(project)),seed,preferences:$("#directorPreferences").value.trim(),story_mode:$("#directorMode").value,target_chapters:+$("#directorChapters").value||30,target_words:+$("#directorWords").value||1200,quality_threshold:+$("#directorThreshold").value||78,max_revision_attempts:2,continue_on_quality_debt:$("#directorContinueDebt").checked,...($("#directorCriticBudget")?.value?{critic_budget:$("#directorCriticBudget").value}:{})})});
     activeDirectorTask=result.task;await loadProjects(result.project.id);setDirectorTask(result.task);renderDirectorProgress(result.task);scheduleDirectorPoll(result.task.id);
-  }catch(e){toast(e.message,7000);button.disabled=false;button.textContent="✦ 创建新作品并开始全文创作"}
+  }catch(e){toast(e.message,7000);button.disabled=false;button.textContent="创建新作品并开始全文创作"}
 }
 function directorRiskNote(risk){
   const r=asObject(risk);
@@ -268,11 +268,11 @@ function incubatorModal(forceNew=false){
   if(!forceNew&&activeDirectorTask?.task_type==="incubation"&&activeDirectorTask.project_id===project.id)return renderIncubatorTask(activeDirectorTask);
   let draft={};try{draft=JSON.parse(localStorage.getItem(incubatorDraftKey())||"{}")||{}}catch{}
   $("#modalTitle").textContent="灵感孵化 · AI 自动导演开书";
-  $("#modalBody").innerHTML=`<div class="incubator-intro"><span class="eyebrow">IDEA LAB</span><h3>从一句灵感，发展成两套可开写的作品方案</h3><p>提交后会转为后台任务。你可以关闭弹窗或浏览器，重新打开后输入、进度和已完成方案都会保留。</p></div>
+  $("#modalBody").innerHTML=`<div class="incubator-intro"><h3>从一句灵感，发展成两套可开写的作品方案</h3><p>提交后会转为后台任务。你可以关闭弹窗或浏览器，重新打开后输入、进度和已完成方案都会保留。</p></div>
     <label>我的灵感、片段或人物想法<textarea id="incubatorSeed" rows="7" placeholder="例如：一个现代公共政策研究者穿越到战国，没有工业外挂，只能用统计、公开程序和现代政治伦理帮助秦王统一，但每次提高国家效率都会让权力更强。">${escapeHtml(draft.seed||"")}</textarea></label>
     <label>偏好、必须保留和不要出现的内容（可留空）<textarea id="incubatorPrefs" rows="5" placeholder="例如：重点写现代思想与诸子百家的碰撞；古人不能降智；不使用系统、修仙和超时代黑科技。">${escapeHtml(draft.preferences||"")}</textarea></label>
     <div class="form-grid compact-grid"><label>作品形态<select id="incubatorMode"><option value="long">长篇/连载</option><option value="short">短篇/中短篇</option></select></label><label>计划章节数<input id="incubatorChapters" type="number" min="3" max="300" value="${+draft.targetChapters||+project.narrative?.target_chapters||30}"></label></div>
-    <button type="button" class="wide incubator-launch" id="incubatorGenerate">✦ 保存灵感并开始后台孵化</button>
+    <button type="button" class="wide incubator-launch" id="incubatorGenerate">保存灵感并开始后台孵化</button>
     <div class="incubator-assurance"><b>生成过程可恢复</b><span>先构思两个方向，再分别补齐人物与世界设定；每完成一步就保存一次。</span></div>`;
   $("#incubatorMode").value=draft.storyMode||project.story_mode||"long";
   $("#modal").showModal();
@@ -286,12 +286,12 @@ async function generateIncubatorOptions(){
   const btn=$("#incubatorGenerate");btn.disabled=true;btn.textContent="正在保存灵感并建立任务…";
   try{
     if(!await save("before-incubation")){
-      btn.disabled=false;btn.textContent="✦ 保存灵感并开始后台孵化";
+      btn.disabled=false;btn.textContent="保存灵感并开始后台孵化";
       return;
     }
     const result=await api("/api/incubator/start",{method:"POST",body:JSON.stringify({project:JSON.parse(JSON.stringify(project)),seed,preferences,story_mode:storyMode,target_chapters:targetChapters})});
     localStorage.removeItem(incubatorDraftKey());setDirectorTask(result.task);renderIncubatorTask(result.task);scheduleDirectorPoll(result.task.id);
-  }catch(e){toast(e.message,7000);btn.disabled=false;btn.textContent="✦ 保存灵感并开始后台孵化"}
+  }catch(e){toast(e.message,7000);btn.disabled=false;btn.textContent="保存灵感并开始后台孵化"}
 }
 function renderIncubatorTask(task){
   activeDirectorTask=task;setDirectorTask(task);$("#modalTitle").textContent="灵感孵化 · AI 自动导演开书";
@@ -302,7 +302,7 @@ function renderIncubatorTask(task){
   const steps=labels.map((label,i)=>`<div class="director-step ${i<stepIndex?"done":i===stepIndex&&task.status!=="paused"?"active":""}">${label}</div>`).join("");
   const events=asArray(task.events).slice(-20).reverse().map(x=>`<div class="director-event ${escapeHtml(x.kind||"")}"><b>${escapeHtml(x.kind==="error"?"异常":x.kind==="warning"?"注意":x.kind==="success"?"完成":"进度")}</b><span>${escapeHtml(x.message||"")}</span></div>`).join("");
   const partial=options.map((x,i)=>`<div class="incubator-partial"><span>已保存</span><b>${i+1}. ${escapeHtml(x.title||"未命名方案")}</b><small>${escapeHtml(x.positioning||x.premise||"")}</small></div>`).join("");
-  $("#modalBody").innerHTML=`<div id="incubatorWorkspace"><section class="incubator-progress-hero"><div><span class="eyebrow">IDEA LAB · BACKGROUND TASK</span><h3>${task.status==="paused"?"孵化已暂停":"AI 正在把灵感发展成完整方案"}</h3><p>原始灵感已保存到项目任务中。关闭弹窗或重新打开页面不会丢失进度。</p></div><div class="readiness-ring" style="--score:${progress}"><b>${progress}%</b><small>孵化进度</small></div></section>
+  $("#modalBody").innerHTML=`<div id="incubatorWorkspace"><section class="incubator-progress-hero"><div><span class="eyebrow">后台进行中</span><h3>${task.status==="paused"?"孵化已暂停":"AI 正在把灵感发展成完整方案"}</h3><p>原始灵感已保存到项目任务中。关闭弹窗或重新打开页面不会丢失进度。</p></div><div class="readiness-ring" style="--score:${progress}"><b>${progress}%</b><small>孵化进度</small></div></section>
     <div class="incubator-source"><span>灵感原文</span><p>${escapeHtml(source.seed)}</p><small>${source.storyMode==="short"?"短篇/中短篇":"长篇/连载"} · 计划 ${source.targetChapters} 章${source.preferences?` · 已保存创作偏好`:""}</small></div>
     <div class="director-progress"><span style="width:${progress}%"></span></div><div class="director-steps incubator-steps">${steps}</div>
     <div class="planning-status ${task.status==="paused"?"warning":task.error?"error":"working"}">${escapeHtml(task.message||"等待 AI 开始")}</div>${partial?`<div class="incubator-partials">${partial}</div>`:""}
@@ -317,7 +317,7 @@ function renderIncubatorOptions(options,source,task=null){
   if(!options.length)return toast("模型没有返回完整作品方案");
   const useCurrent=!incubatorProjectHasWork(project);
   $("#modalTitle").textContent="灵感孵化完成 · 选择作品方向";
-  $("#modalBody").innerHTML=`<div id="incubatorWorkspace"><section class="incubator-progress-hero complete"><div><span class="eyebrow">2 DIRECTIONS READY</span><h3>两套完整作品方案已经保存</h3><p>${useCurrent?"选择后直接在当前空白作品中继续创作。":"当前作品已有内容；选择后会新建作品并直接打开，保留现有手稿。"}</p></div><div class="readiness-ring" style="--score:100"><b>2/2</b><small>方案完成</small></div></section>${options.map((x,i)=>`<section class="entry-card idea-card incubation-option">
+  $("#modalBody").innerHTML=`<div id="incubatorWorkspace"><section class="incubator-progress-hero complete"><div><span class="eyebrow">两套方案已备好</span><h3>两套完整作品方案已经保存</h3><p>${useCurrent?"选择后直接在当前空白作品中继续创作。":"当前作品已有内容；选择后会新建作品并直接打开，保留现有手稿。"}</p></div><div class="readiness-ring" style="--score:100"><b>2/2</b><small>方案完成</small></div></section>${options.map((x,i)=>`<section class="entry-card idea-card incubation-option">
     <h3>${i+1}. ${escapeHtml(x.title||"未命名方案")}</h3><p><b>${escapeHtml(x.genre||"")}</b></p>
     <p>${escapeHtml(x.positioning||"")}</p><p><b>核心构想：</b>${escapeHtml(x.premise||"")}</p>
     <p><b>贯穿冲突：</b>${escapeHtml(x.central_conflict||"")}</p><p><b>故事驱动器：</b>${escapeHtml(x.story_engine||"")}</p>

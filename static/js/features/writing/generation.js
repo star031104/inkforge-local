@@ -175,7 +175,7 @@ function insertDraft() {
   else { const prefix=e.value && !e.value.endsWith("\n")?"\n\n":""; e.setRangeText(prefix+text,e.value.length,e.value.length,"end"); }
   const inserted={text,projectId:draftTarget.projectId,chapterId:draftTarget.chapterId};
   const target=chapter();if(target){target.authority_state="candidate";target.locked_content_hash="";if(target.memory_status==="committed")target.memory_status="stale_after_edit";}
-  $("#draft").textContent="";$("#draftActions").classList.add("hidden");draftTarget=null;draftRevisionBackup=null;dirty();toast("已插入正文");
+  $("#draft").textContent="";$("#draftActions").classList.add("hidden");draftTarget=null;draftRevisionBackup=null;dirty();toast("已留下");
   updateNextAction();
   return inserted;
 }
