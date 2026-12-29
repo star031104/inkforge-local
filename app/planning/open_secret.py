@@ -50,6 +50,9 @@ _UNAWARE = re.compile(
     r"|(?:知道|晓得|明白|清楚)[^，。；]{0,16}的?(?:仍旧?|还是?|始终|依旧|依然)[^，。；]{0,4}只有"
 )
 _IGNORANT = re.compile(r"(?:不|未|没有?)(?:知道?|晓得|明白|看出|查出|认出)|只有[^，。；]{1,24}(?:知道|晓得|清楚)|(?:知道|晓得|清楚)[^，。；]{0,16}只有")
+# 装作不知 is what somebody does who knows.
+_PRETENDS = re.compile(r"(?:装作?|佯装|假装|只当|权当|推说|只说)[^，。；]{0,3}(?:不知道?|不晓得|没看[出见]|不明白)")
+_KNOWS = re.compile(r"明白|知道|心知|知晓|晓得|清楚|看出|看穿|看破|懂|有数")
 _PIECES = re.compile(r"[^，。；！？→\n]+")
 _SOMEBODY = re.compile(r"^(?:从那天起)?(?:他们?|她们?|其|此人)")
 _TEXT, _NUMBER = {"type": "string"}, {"type": "integer"}
@@ -153,8 +156,11 @@ async def _look(project: dict[str, Any], rules: list[Rule], scene: str, rows: li
             if row.get("of") not in seen or AWAY in str(row.get("there", "")):
                 continue
             after = str(row.get("after", "") or "").strip().strip("“”").rstrip("。；，")
-            if not after or len(after) > HALF_SENTENCE or _IGNORANT.search(after):
+            said = _PRETENDS.sub("", after)
+            if not after or len(after) > HALF_SENTENCE or _IGNORANT.search(said):
                 raise ValueError(f"lines 第 {number} 条“{line.clause}”要换成他明白了以后怎么办，30 字以内，不再写他不知道")
+            if not _KNOWS.search(said):
+                raise ValueError(f"lines 第 {number} 条的 after 只写了他怎么办，没有写他明白了什么：“{after}”")
             if line.whole and _SOMEBODY.search(after):
                 raise ValueError(f"lines 第 {number} 条是整句，前面没有说是谁，after 里写出名字，或者“在场的人”")
             changed[line] = after

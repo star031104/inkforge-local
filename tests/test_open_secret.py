@@ -109,6 +109,15 @@ def test_an_answer_that_leaves_them_in_the_dark_must_say_what_they_believe(wrong
     assert any(asks in text for text in asked) and "仍不知皇帝失声" not in bible["ending_state"]
 
 
+@pytest.mark.parametrize(("after", "taken"), [
+    ("心里明白皇帝失声，装作不知", True), ("从那天起心知皇帝开不了口，只当没看见", True), ("压下不表", False), ("装作不知，暗里压下", False), ("明白皇帝仍有话说，只是不知道他哑了", False),
+])
+def test_whoever_pretends_knows(after, taken):
+    completion, asked = _judge(_with(lines=[{"n": 1, "of": 1, "there": told.THERE, "after": after}, *YES["lines"][1:]]))
+    bible, _notes = asyncio.run(hold_what_was_seen(_project(), BIBLE, completion))
+    assert (after in bible["ending_state"]) is taken and (len(asked) == 1) is taken
+
+
 def test_a_whole_sentence_says_who_it_is():
     bible = {**BIBLE, "ending_state": "拾儿仍在搓衣。知道皇帝真哑的仍只有皇帝、太后、冯安、阿蘅四人。", "major_character_arcs": []}
     lines = [{"n": 1, "of": 1, "there": told.THERE, "after": "他从那天起心里明白了皇帝真哑，压下不提"}]
