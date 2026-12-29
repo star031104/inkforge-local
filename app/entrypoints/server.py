@@ -40,14 +40,17 @@ def _open_when_ready(url: str, timeout_seconds: float = 45.0) -> None:
             time.sleep(0.25)
 
 
-def serve(*, host: str, port: int, open_browser: bool, verbose: bool = False) -> None:
-    log_path = Path(
+def log_file() -> Path:
+    return Path(
         os.environ.get(
             "INKFORGE_LOG_PATH",
             str(settings.database_path.parent / "logs" / "inkforge.log"),
         )
     ).resolve()
-    configure_logging(log_path, verbose=verbose)
+
+
+def serve(*, host: str, port: int, open_browser: bool, verbose: bool = False) -> None:
+    configure_logging(log_file(), verbose=verbose)
     url = f"http://{host}:{port}/"
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()

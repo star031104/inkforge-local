@@ -8,6 +8,7 @@ data/backups/
 data/schema-backups/
 data/upgrade-backups/
 data/logs/
+data/webview/
 data/production/
 data/*.log
 data/*.db-shm

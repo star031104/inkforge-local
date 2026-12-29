@@ -9,10 +9,11 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 ```
 
-运行服务：
+运行桌面端，或只运行网页服务：
 
 ```powershell
 .\run.ps1
+.\run.ps1 -Web
 ```
 
 如需与作者作品完全隔离，可先设置独立数据库：

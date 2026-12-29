@@ -1,3 +1,6 @@
+# Opens the desktop app. Use -Web to run only the web server in this console.
+param([switch]$Web)
+
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $env:PYTHONUTF8 = "1"
@@ -29,7 +32,14 @@ $installedHash = if (Test-Path $requirementsMarker) {
 if ($installedHash -ne $requirementsHash) {
     Write-Host "Installing or updating project dependencies..."
     & ".venv\Scripts\python.exe" -m pip install -r requirements.txt
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installing dependencies failed. Check the network connection and try again."
+    }
     Set-Content -Path $requirementsMarker -Value $requirementsHash -Encoding ASCII
+}
+if (-not $Web) {
+    Start-Process -FilePath ".venv\Scripts\pythonw.exe" -ArgumentList "-m", "app.entrypoints.desktop"
+    exit 0
 }
 Write-Host "InkForge Local: http://127.0.0.1:7860"
 Write-Host "Press Ctrl+C to stop the application."

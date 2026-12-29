@@ -289,7 +289,15 @@ cd inkforge-local
 .\run.bat
 ```
 
-访问 **http://127.0.0.1:7860**。首次启动会自动创建虚拟环境并安装依赖。`run.bat` 只对本次子进程使用 PowerShell `ExecutionPolicy Bypass`，不会永久修改系统执行策略。
+首次启动会自动创建虚拟环境并安装依赖，然后打开砚火自己的窗口，命令框随即关闭。任务栏右下角的“砚”图标在，就说明砚火正在运行：
+
+- 点图标打开窗口；关掉窗口只是收起来，自动创作会继续。
+- 右键图标可以用浏览器打开、创建桌面快捷方式、查看日志或退出。
+- 创建快捷方式后，双击桌面上的“砚火”即可启动，不会出现命令框。
+
+桌面端运行时，网页端 **http://127.0.0.1:7860** 照常可用。只想要网页端时运行 `.\run.bat -Web`，此时命令框会一直开着。桌面端需要 Windows 自带的 WebView2，缺少时会自动改用浏览器。
+
+`run.bat` 只对本次子进程使用 PowerShell `ExecutionPolicy Bypass`，不会永久修改系统执行策略。
 
 ### 2. 配置模型接口
 
@@ -385,7 +393,7 @@ inkforge-local/
 ├─ data/                      本地数据库与自动备份（不入库）
 ├─ requirements.txt
 ├─ pyproject.toml             项目元数据、依赖、命令入口和工具配置
-├─ run.bat                    Windows 源码启动入口
+├─ run.bat                    Windows 桌面端启动入口（加 -Web 只开网页端）
 └─ run.ps1                    PowerShell 启动脚本
 ```
 

@@ -34,7 +34,7 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 - 只有 `app/api` 与 `app/main.py` 可以导入 `app.api`；FastAPI / Starlette 只出现在这两处。
 - `app/` 根目录只保留 `__init__.py`、`__main__.py`、`main.py`；每个包的 `__init__.py` 用文档字符串说明职责；禁止相对导入。
 
-进程入口位于 `app/entrypoints`。源码启动（`python -m app`、`run.bat` / `run.ps1`）、PyInstaller 便携版和自动部署启动器最终都进入同一个 server 入口，以 `app.main:app` 启动。
+进程入口位于 `app/entrypoints`。源码启动（`python -m app`、`run.bat` / `run.ps1`）、PyInstaller 便携版和自动部署启动器最终都进入同一个 server 入口，以 `app.main:app` 启动。`run.bat` / `run.ps1` 默认打开桌面端 `app.entrypoints.desktop`：同一个进程里跑本地服务、pywebview（WebView2）窗口和托盘图标，界面就是网页端；加 `-Web` 才只启动 server 入口。
 
 ## 后端包
 
@@ -52,7 +52,7 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 | `app/io` | 旧稿导入、参考与旧稿文件解析、TXT / EPUB / DOCX 正文导出、导出前清理、GitHub 私人仓库备份 | `manuscript_import` `file_parsing` `export_formats` `export_cleanup` `github_backup` `github_backup_layout` `github_client` `adaptation` |
 | `app/api` | `container`（进程单例、`structured_completion` 门面、章节查找 / 受管保存 / 检索附加 / 上下文快照等跨路由回调、导演接线）、`schemas`（HTTP 请求契约）、`routers/*`（每个产品区域一个 `create_*_router` 工厂） | `container` `schemas` `routers/` |
 | `app/main.py` | 应用工厂：生命周期（实例锁、导演租约清理、定时备份）、静态资源挂载与按固定顺序注册路由 | — |
-| `app/entrypoints` | 统一服务进程、日志和浏览器健康检查入口 | `server` |
+| `app/entrypoints` | 统一服务进程、日志和浏览器健康检查入口；Windows 桌面端窗口与托盘图标 | `server` `desktop` |
 | `app/demo` | 首启演示作品《渡口灯》 | — |
 
 项目文档中规划、评分校准样本和写作 Skills 三部分的**数据形状**（默认值与归一化）放在 `app/storage/schema/`，功能模块从那里导入，从而保证存储层不依赖功能层。归一化只补默认值、清理已知字段，旧版本或新版本写入的未知键原样保留。
