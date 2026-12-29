@@ -162,14 +162,27 @@ def _apart(one: str, two: str) -> float:
     return after - before + (DAY if after - before < -DAY / 2 else 0)
 
 
-def ways(plan: dict[str, Any], late: list[dict[str, str]]) -> str:
-    """Where the chapter could go, so that its scene falls into the time the rule names: earlier that day, or later."""
+def _stopped(project: dict[str, Any], index: int) -> int:
+    """The minute of the day at which the chapter before leaves off, where it is the same day; 0 otherwise."""
+    days = [[(date.month, date.day) for date in parse_story_dates(chapter_day(project, at))][:1] for at in (index - 1, index)] if index else [[], []]
+    if not days[1] or days[0] != days[1]:
+        return 0
+    plan = project["chapters"][index - 1].get("plan")
+    whens = _whens(plan) if isinstance(plan, dict) else []
+    return int(_middle(whens[-1]) or 0) if whens else 0
+
+
+def ways(plan: dict[str, Any], late: list[dict[str, str]], stopped: int = 0) -> str:
+    """Where the chapter could go, so that its scene falls into the time the rule names: earlier that day, or later.
+
+    Not earlier than ``stopped``, the minute at which the chapter before leaves off.
+    """
     whens = _whens(plan)
     item = max(late, key=lambda item: _place(item, plan))
     number = _place(item, plan)
     now, named = stretch_of(whens[number - 1]) or (0, 0), _late_words(item["fact"], item["before"], whens[number - 1], _places(plan)[number - 1])
     spans = [stretch for stretch, said in _parts(item["fact"]) if said & named and not _overlap(now, stretch)]
-    ends = [end + turn - INSIDE for _start, end in spans for turn in (-DAY, 0) if 0 < end + turn - INSIDE < now[1]]
+    ends = [end + turn - INSIDE for _start, end in spans for turn in (-DAY, 0) if stopped < end + turn - INSIDE < now[1]]
     starts = [start + INSIDE for start, _end in spans if now[0] < start + INSIDE < DAY]
     front = "，前面几场跟着一起" if number > 1 else ""
     found = [
@@ -179,7 +192,7 @@ def ways(plan: dict[str, Any], late: list[dict[str, str]]) -> str:
     return "\n".join(f"- {way}" for way in found)
 
 
-def _faults(plan: dict[str, Any], whens: dict[int, str], late: list[dict[str, str]]) -> list[str]:
+def _faults(plan: dict[str, Any], whens: dict[int, str], late: list[dict[str, str]], stopped: int = 0) -> list[str]:
     before, faults = _whens(plan), []
     if missing := [number for number in range(1, len(before) + 1) if not whens.get(number)]:
         return [f"scenes 里少了第 {'、'.join(map(str, missing))} 场：每一场都要有一条，没有挪的照抄"]
@@ -199,6 +212,8 @@ def _faults(plan: dict[str, Any], whens: dict[int, str], late: list[dict[str, st
         if out_of_hours(item["fact"], item["before"], whens[number], _places(plan)[number - 1]):
             faults.append(f"第 {number} 场排在“{whens[number]}”，照“{item['fact'][:40]}”，那件事这时候还是没有")
             break
+    if stopped and whens[1] != before[0] and (first := stretch_of(whens[1])) and first[1] <= stopped:
+        faults.append(f"第 1 场“{whens[1]}”比上一章停下来的{clock_label(stopped)}还早")
     for number in range(2, len(before) + 1):
         one, two = whens[number - 1], whens[number]
         gap, was = _apart(one, two), _apart(before[number - 2], before[number - 1])
@@ -231,8 +246,8 @@ async def at_another_hour(
 
     An hour the author has named himself is not touched.  ``known`` is what a line that forbids it has to stand in.
     """
-    before, found = _whens(plan), {}
-    where = ways(plan, late)
+    before, found, stopped = _whens(plan), {}, _stopped(project, index)
+    where = ways(plan, late, stopped)
     if not where or any(word in wish for item in late for word in _TIME.findall(before[_place(item, plan) - 1])):
         return {}
     texts = {code: (label, text) for code, label, text in rows}
@@ -257,7 +272,7 @@ async def at_another_hour(
             int(number): bare_line(item.get("when"), "时候") for item in given
             if (number := str(item.get("scene", "")).strip()).isdigit() and 0 < int(number) <= len(before)
         }
-        if faults := _faults(plan, whens, late):
+        if faults := _faults(plan, whens, late, stopped):
             raise ValueError("；".join(faults[:4]))
         found.update({f"scene{number}.when": when for number, when in whens.items() if when != before[number - 1]})
         for item in result.get("lines") or [] if isinstance(result.get("lines"), list) else []:

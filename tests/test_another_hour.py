@@ -137,6 +137,16 @@ def test_the_whole_chapter_goes_and_the_program_says_where():
     assert "【挪法】\n- 往前挪：第 2 场落在" in asked[1] and "中间空了大半天" in asked[2], "nobody waits at the ferry from morning till night"
 
 
+def test_no_earlier_than_the_chapter_before_leaves_off():
+    """Two chapters on one day, and the first ends in the morning: there is only the evening left."""
+    book = _book()
+    book["chapters"][1].update(story_date="九月初三", plan={"scenes": [{"when": "九月初三清早"}, {"when": "同日巳时"}]})
+    dawn = {**MOVED, "scenes": [{"scene": 1, "when": "九月初三丑时"}, {"scene": 2, "when": "九月初三寅时"}]}
+    plan, asked = _check([GONE, dawn, MOVED], project=book)
+    assert "往前挪" not in asked[1] and "往后挪：第 2 场落在戌时两刻" in asked[1]
+    assert "比上一章停下来的巳时正刻还早" in asked[2] and plan["scenes"][1]["when"] == "同日入夜"
+
+
 def test_the_program_sees_it_when_the_reader_of_the_plan_does_not():
     lore = f"【渡口】{RULE}"
     note, = elsewhen(PLAN, lore)
