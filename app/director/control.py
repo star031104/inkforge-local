@@ -390,6 +390,7 @@ def install(ctx: DirectorContext) -> None:
         task.pop("error", None)
         task.pop("failure_kind", None)
         task.pop("failure_project_updated_at", None)
+        task.pop("again", None)
         task["checkpoint_message"] = ""
         task = _save_director_task(task, "任务已进入恢复队列")
         _launch_director(task_id)

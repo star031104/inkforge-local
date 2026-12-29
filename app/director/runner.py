@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import suppress
+from typing import Any
 
+from app.core.routing import ServiceError
+from app.director import again
 from app.llm.client import ModelContentFilteredError
 from app.llm.telemetry import bind_scope
 from app.llm.errors import AccountRefused, planning_exception_detail, stop_when_refused
@@ -22,6 +26,89 @@ def install(ctx: DirectorContext) -> None:
     _run_master_phase = ctx._run_master_phase
     _run_volumes_phase = ctx._run_volumes_phase
     _run_chapters_phase = ctx._run_chapters_phase
+
+    async def _run_phases(task_id: str, opening: str) -> None:
+        task = store.get_director_task(task_id)
+        task["status"] = "running"
+        task = _save_director_task(task, opening)
+        config = task["config"]
+        project = store.get(task["project_id"])
+        if not project:
+            raise ServiceError(404, "自动导演作品已被删除")
+
+        if task.get("task_type") == "incubation":
+            await _run_incubation_task(task, project)
+            return
+
+        if task.get("phase") == "refinement":
+            await _run_auto_refinement(task, project)
+            return
+
+        if task.get("phase") == "incubator":
+            task = await _run_incubator_phase(task, project, config)
+
+        if task.get("phase") == "master":
+            task = await _run_master_phase(task, config)
+
+        if task.get("phase") == "volumes":
+            task = await _run_volumes_phase(task, config)
+
+        if task.get("phase") == "chapters":
+            await _run_chapters_phase(task, config)
+
+    async def _run_from_checkpoint(task_id: str, opening: str, started: float) -> str:
+        """Run until the end, a pause or a failure; the words to go on with when the run tries again by itself."""
+        try:
+            await _run_phases(task_id, opening)
+            return ""
+        except asyncio.CancelledError:
+            _paused_by_hand(task_id)
+            raise
+        except (Exception, AccountRefused) as exc:
+            latest = store.get_director_task(task_id)
+            if not latest:
+                return ""
+            what = planning_exception_detail(exc)
+            wait = again.seconds_to_wait(exc, latest, time.monotonic() - started) if latest.get("status") == "running" else None
+            if wait is None:
+                _stopped_by(exc, latest, what)
+                return ""
+            _save_director_task(
+                latest,
+                f"{what.rstrip('。')}。不用管它，{again.in_words(wait)}后自己从检查点接着写（第 {again.tries_so_far(exc, latest) + 1} 次）",
+                "warning",
+            )
+        try:
+            await again.rest(wait)
+        except asyncio.CancelledError:
+            _paused_by_hand(task_id)
+            raise
+        return "从检查点接着写"
+
+    def _paused_by_hand(task_id: str) -> None:
+        latest = store.get_director_task(task_id)
+        if latest and latest.get("status") not in {"completed", "failed"}:
+            latest["status"] = "paused"
+            _save_director_task(latest, "自动导演已暂停，可从当前检查点继续", "warning")
+
+    def _stopped_by(exc: BaseException, latest: dict[str, Any], what: str) -> None:
+        latest["status"] = "paused"
+        latest["failure_kind"] = (
+            "content_filtered" if isinstance(exc, ModelContentFilteredError)
+            else "account" if isinstance(exc, AccountRefused) else "hard"
+        )
+        if isinstance(exc, ModelContentFilteredError):
+            current_project = store.get(latest["project_id"])
+            latest["failure_project_updated_at"] = (
+                current_project.get("updated_at", "") if current_project else ""
+            )
+        latest["error"] = what
+        tried = again.tries_so_far(exc, latest)
+        kept = (
+            "；写好的都在检查点里，不会重来" if isinstance(exc, AccountRefused)
+            else f"（自己接着试过 {tried} 次，还是不行）" if tried else ""
+        )
+        _save_director_task(latest, f"自动导演已暂停：{latest['error']}{kept}", "error")
 
     async def _run_auto_director(task_id: str) -> None:
         task = store.get_director_task(task_id)
@@ -42,58 +129,11 @@ def install(ctx: DirectorContext) -> None:
                     return
 
         lease_heartbeat = asyncio.create_task(keep_lease_alive())
+        started = time.monotonic()
         try:
-            task["status"] = "running"
-            task = _save_director_task(task, "自动导演已启动")
-            config = task["config"]
-            project = store.get(task["project_id"])
-            if not project:
-                raise ValueError("自动导演作品已被删除")
-
-            if task.get("task_type") == "incubation":
-                await _run_incubation_task(task, project)
-                return
-
-            if task.get("phase") == "refinement":
-                await _run_auto_refinement(task, project)
-                return
-
-            if task.get("phase") == "incubator":
-                task = await _run_incubator_phase(task, project, config)
-
-            if task.get("phase") == "master":
-                task = await _run_master_phase(task, config)
-
-            if task.get("phase") == "volumes":
-                task = await _run_volumes_phase(task, config)
-
-            if task.get("phase") == "chapters":
-                await _run_chapters_phase(task, config)
-        except asyncio.CancelledError:
-            latest = store.get_director_task(task_id)
-            if latest and latest.get("status") not in {"completed", "failed"}:
-                latest["status"] = "paused"
-                _save_director_task(latest, "自动导演已暂停，可从当前检查点继续", "warning")
-            raise
-        except (Exception, AccountRefused) as exc:
-            latest = store.get_director_task(task_id) or task
-            latest["status"] = "paused"
-            latest["failure_kind"] = (
-                "content_filtered" if isinstance(exc, ModelContentFilteredError)
-                else "account" if isinstance(exc, AccountRefused) else "hard"
-            )
-            if isinstance(exc, ModelContentFilteredError):
-                current_project = store.get(latest["project_id"])
-                latest["failure_project_updated_at"] = (
-                    current_project.get("updated_at", "") if current_project else ""
-                )
-            latest["error"] = planning_exception_detail(exc)
-            kept = "；写好的都在检查点里，不会重来" if isinstance(exc, AccountRefused) else ""
-            _save_director_task(
-                latest,
-                f"自动导演已暂停：{latest['error']}{kept}",
-                "error",
-            )
+            opening = "自动导演已启动"
+            while opening:
+                opening = await _run_from_checkpoint(task_id, opening, started)
         finally:
             lease_heartbeat.cancel()
             with suppress(asyncio.CancelledError):
