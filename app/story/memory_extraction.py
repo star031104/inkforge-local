@@ -204,9 +204,10 @@ minor_people 最多{people}项。只记“已有角色”名单以外、有名�
 2. 同一个后来又写了一遍，样子换了的，后来那个另写一条，what 前面加“后来的”。做到一半改了的，记改对以后的样子。
 3. 只说做了、念了，没有写出样子的，不写。人人都会的动作（点头、拱手、敲门）、平常东西的样子、谁的习惯、只用这一回的，不写。“前面定下的”里已经有、样子没有变的，不写。
 没有就返回空数组，最多{marks}项。""",
-        caps={"marks": 12},
+        # One lesson had seventeen of them; with room for twelve, five others were missing every time.
+        caps={"marks": 24},
         state_keys=("marks",),
-        max_tokens=1600,
+        max_tokens=2800,
         when=(
             r"暗号|暗语|暗记|口令|口诀|切口|记号|手势|手诀|手语|法诀|咒语|念咒|招式|剑招|拳谱|剑谱|阵法|阵图|阵眼|符文|符箓|密语|旗语|信号"
             r"|比(?:出|划|完|着|“|了[一两三几]?[下遍个])|所比"

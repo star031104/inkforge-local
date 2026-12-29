@@ -43,7 +43,7 @@ def test_a_chapter_that_shows_a_sign_is_asked_how_it_goes():
     assert blocks["marks"].endswith("暂无记录")
     result, calls = _asked(shared, {"marks": [KNOCK]})
     asked = calls["书里自己定的记号"]
-    assert asked["think"] == CHECK and "一个一条，不合并" in asked["said"] and "最多12项" in asked["said"]
+    assert asked["think"] == CHECK and "一个一条，不合并" in asked["said"] and "最多24项" in asked["said"]
     assert [item["text"] for item in result["facts"]] == [KEPT, "老周在茶铺当伙计"] and "marks" not in result
     assert result["facts"][0]["importance"] == 4 and result["facts"][0]["evidence"] in TEXT and not result["failed_stages"]
 
