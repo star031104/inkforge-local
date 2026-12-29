@@ -13,6 +13,7 @@ function settingsModal() {
         <label class="span-two">API Key<input id="mKey" type="password" value="" placeholder="${savedKey?"已保存；输入新 Key 可替换":"本地服务可留空"}" autocomplete="new-password">${savedKey?'<span class="key-clear"><input id="mClearKey" type="checkbox">清除已保存 Key</span>':""}</label>
       </div>
       <div class="model-test-row"><button type="button" class="ghost" id="mTest">测试连通</button><button type="button" class="ghost" id="mPreset" title="按接口类型（本地 / DeepSeek / 其他云端）推荐上下文、输出与审校参数">应用推荐参数</button><div class="model-test-state" id="mTestState" data-state="idle"><span class="dot"></span><div><b>尚未测试</b><small>测试会读取服务的模型列表并识别服务类型</small></div></div></div>
+      <button type="button" class="wide hidden" id="mSaveNow">保存设置</button>
       <div class="model-caps" id="mCaps"></div>
       <div class="model-preset hidden" id="mPresetBox"></div>
     </section>
@@ -131,7 +132,12 @@ function settingsModal() {
       const result=await api("/api/models/test",{method:"POST",body:JSON.stringify({base_url:base,api_key:currentKey()})});
       probe=result;tested=!!result.ok;
       if(result.base_url&&result.base_url!==base)$("#mBase").value=result.base_url;
-      if(result.ok){setState("ok",`连通成功 · ${result.latency_ms} ms`,result.message||"");refreshSelects();suggestPreset()}
+      if(result.ok){
+        // 测试只看 Key 能不能用；以为测过就算存好，关掉窗口 Key 就没了。
+        const unsaved=!!$("#mKey").value.trim()||$("#mBase").value.trim().replace(/\/+$/,"")!==String(s.base_url||"").replace(/\/+$/,"");
+        setState("ok",unsaved?`连通成功，还没有保存 · ${result.latency_ms} ms`:`连通成功 · ${result.latency_ms} ms`,unsaved?"请点下面的“保存设置”，不保存关掉窗口就没了":result.message||"");
+        $("#mSaveNow").classList.toggle("hidden",!unsaved);
+        refreshSelects();suggestPreset()}
       else setState("error","连接失败",result.message||"未知错误");
       renderCaps();
     }catch(error){setState("error","连接失败",error.message||String(error))}
@@ -202,6 +208,7 @@ function settingsModal() {
   const usageSection=$("#usageSection");
   usageSection.ontoggle=()=>{if(usageSection.open&&window.inkforgeUsage)window.inkforgeUsage.renderSummary($("#usageBody"),project?.id)};
   $("#mClearAllKeys").onclick=()=>{clearAllRequested=true;$("#mKey").value="";$("#mBraveKey").value="";if($("#mClearKey"))$("#mClearKey").checked=true;if($("#mClearBraveKey"))$("#mClearBraveKey").checked=true;toast("已标记全部 Key；点击保存后生效",4500)};
+  $("#mSaveNow").onclick=()=>$("#mSave").click();
   $("#mSave").onclick=async()=>{
     const base=$("#mBase").value.trim(),model=readModel($("#mModelSelect"),$("#mModelManual"));
     const planning=$("#mSplit").checked?readModel($("#mPlanningSelect"),$("#mPlanningManual")):"";
