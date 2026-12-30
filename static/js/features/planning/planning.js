@@ -279,7 +279,7 @@ async function applyVolume(vi){
 function renderPlanStrip(){
   const c=chapter(),p=c?.plan||{},route=c?.route, ready=!!(p.goal||p.conflict||p.ending_hook);
   $("#planStrip").classList.toggle("ready",ready);
-  $("#planStrip span").textContent=ready?`执行计划：${p.goal||p.conflict||p.ending_hook}`:route?`章节路线：${route.goal||route.conflict||route.title} · 建议先由 AI 细化`:"本章尚无路线，可先使用“AI 分层规划”";
+  $("#planStrip span").textContent=ready?(p.goal&&p.goal===c.scene_goal?"这一章的计划已经排好":`执行计划：${p.goal||p.conflict||p.ending_hook}`):route?`章节路线：${route.goal||route.conflict||route.title} · 建议先由 AI 细化`:"本章尚无路线，可先使用“AI 分层规划”";
 }
 /* Lines of the plan that contradicted earlier chapters and were corrected before writing. */
 function planFactsNotice(p){

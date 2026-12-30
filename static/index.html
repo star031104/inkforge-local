@@ -142,14 +142,19 @@
         <summary>本章计划与备注</summary>
         <div class="chapter-notes-body">
           <div id="planStrip" class="plan-strip"><span>本章尚未规划</span><button class="ghost" id="showPlanBtn" type="button">查看计划</button></div>
-          <label>场景目标<input id="sceneGoal" class="scene-goal" placeholder="人物想要什么？冲突如何推进？"></label>
-          <label>本章摘要<input id="chapterSummary" class="chapter-summary" placeholder="写完后用几句话记下关键事件，供后面的章节保持记忆"></label>
-          <label>本章作者注（可留空）<input id="authorNote" placeholder="只约束这一章，例如：压低情绪，不要揭示凶手"></label>
-          <div class="story-date-group" title="故事内时间：用于历史时间线检查"><input id="chapterStoryDate" class="chapter-story-date" placeholder="故事内时间，如 秦王政元年秋" maxlength="60" aria-label="故事内时间"><input id="chapterStoryYear" class="chapter-story-year" type="number" step="1" placeholder="年份(前为负)" aria-label="故事年份，公元前写负数"><button type="button" class="ghost compact era-terms-btn" id="eraTermsBtn" title="设置称谓与官制的有效年代">称谓年代</button><button type="button" class="ghost compact era-terms-btn" id="powerSystemBtn" title="网文等级体系与爽点节奏检查">等级体系</button></div>
-          <div class="chapter-benches">
-            <button type="button" class="ghost" id="sceneWorkspaceBtn" title="计划与单场改写">场景工作台</button>
-            <button type="button" class="ghost" id="debateWorkbenchBtn" title="辩题、对手最强论点与代价">交锋场景</button>
-            <button type="button" class="ghost" id="branchTrialBtn" title="同一章试 2–3 种剧情走向再定稿">分支试写</button>
+          <label>场景目标<textarea id="sceneGoal" class="scene-goal" rows="1" placeholder="人物想要什么？冲突如何推进？"></textarea></label>
+          <label>本章摘要<textarea id="chapterSummary" class="chapter-summary" rows="1" placeholder="写完后用几句话记下关键事件，供后面的章节保持记忆"></textarea></label>
+          <label>作者注，只管这一章<textarea id="authorNote" rows="1" placeholder="可以留空，例如：压低情绪，不要揭示凶手"></textarea></label>
+          <div class="story-date-group" title="故事内时间：用于历史时间线检查">
+            <label>故事内时间<input id="chapterStoryDate" class="chapter-story-date" placeholder="如 秦王政元年秋" maxlength="60"></label>
+            <label>公历年份<input id="chapterStoryYear" class="chapter-story-year" type="number" step="1" placeholder="公元前写负数"></label>
+          </div>
+          <div class="tiles chapter-benches">
+            <button type="button" class="tile" data-mark="幕" id="sceneWorkspaceBtn" title="计划与单场改写"><b>场景工作台</b><small>一场一场地改</small></button>
+            <button type="button" class="tile" data-mark="辩" id="debateWorkbenchBtn" title="辩题、对手最强论点与代价"><b>交锋场景</b><small>让对手也有理</small></button>
+            <button type="button" class="tile" data-mark="岔" id="branchTrialBtn" title="同一章试 2–3 种剧情走向再定稿"><b>分支试写</b><small>试几种走向</small></button>
+            <button type="button" class="tile" data-mark="称" id="eraTermsBtn" title="设置称谓与官制的有效年代"><b>称谓年代</b><small>官名用对朝代</small></button>
+            <button type="button" class="tile" data-mark="阶" id="powerSystemBtn" title="网文等级体系与爽点节奏检查"><b>等级体系</b><small>境界与爽点节奏</small></button>
           </div>
         </div>
       </details>
@@ -317,6 +322,7 @@
   <button type="button" id="directorChip" class="director-chip hidden" aria-label="打开自动导演进度"></button>
   <div id="toast"></div>
   <!-- Scripts: core → features/<area>/ → the bootstrap script (DOM bindings and start-up) last. -->
+  <script src="/assets/js/core/splitters.js?v=0.38.1"></script>
   <script src="/assets/js/core/state.js?v=0.38.1"></script>
   <script src="/assets/js/core/project.js?v=0.38.1"></script>
   <script src="/assets/js/core/stream.js?v=0.38.1"></script>
