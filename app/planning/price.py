@@ -20,6 +20,7 @@ from app.planning.scenes import MAIN, PASSING, staged_text
 from app.planning.validation import _chinese_bigrams
 from app.story.cast import names_of
 from app.story.lead_names import lead_of, told_by_him
+from app.story.obstacles import by_somebody
 
 # Chapters back whose debts can still be called in, and how many of them are shown.
 OWED_BACK, OWED_LINES = 3, 6
@@ -151,10 +152,11 @@ def price_findings(project: dict[str, Any], index: int, plan: dict[str, Any], sc
     if not any(scene.get("cost") or scene.get("starts") for scene in scenes):
         return []  # a plan from before these fields, or the author's own
     found = []
-    paid = [scene for scene in scenes if price(scene)]
-    if len(paid) * 2 < len(scenes):
+    # A price was asked of every other scene, whatever it was about, and so every other scene got somebody to exact one.
+    held = [number for number, scene in enumerate(scenes, start=1) if by_somebody(scene.get("obstacle"))]
+    if held and not any(price(scenes[number - 1]) for number in held):
         found.append(("太顺", (
-            f"{len(scenes)} 场里只有 {len(paid)} 场写得出他付了什么。挑阻力最硬的一两场，让挡他的人多拦一步再让，"
+            f"第 {'、'.join(map(str, held))} 场有人拦着他，写不出他付了什么。挑拦得最硬的那一场，让挡他的人多拦一步再让，"
             "或者干脆没有让；写明换走了什么、落下什么把柄（写进 cost），不动后面各章还要用的东西"
         )))
     if noted := _always_noted(project, index, plan, scenes):

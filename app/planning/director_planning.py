@@ -90,6 +90,7 @@ from app.planning.sides import names_of
 from app.planning.voices import set_voices
 from app.planning.written import standing, volume_text
 from app.story.lead_names import lead_of
+from app.story.obstacles import another_trouble
 from app.story.scales import SOURCE as SCALES, render_scales
 from app.planning.volume_agree import agree_volumes
 from app.planning.volume_checks import (
@@ -804,6 +805,8 @@ def create_director_planning_service(
             for item in project.get("characters", [])[:16]
         ]
         varied = "" if final and last_volume else ending_wish(comparison_routes)
+        # What else a chapter may be hard for, once the last ones have all been hard for the same reason.
+        trouble = another_trouble((int(item.get("number", 0) or 0), item.get("conflict", "")) for item in comparison_routes)
         context = f"""{author_block(project, project.get('production_spec', ''), 4000, 900)}
     【全书方向】
     核心主题：{bounded_excerpt(master.get('theme', ''), 260)}
@@ -831,6 +834,7 @@ def create_director_planning_service(
     {json.dumps(current_volume_chain, ensure_ascii=False) if current_volume_chain else '本章是本卷开篇，尚无前章路线'}
     必须直接承接最后一条 ending_hook；不得把本卷已经发生的事件重新开场。must_keep 与 must_avoid 各只选本章直接相关的 1-3 条，不得复制整卷清单。
     {varied}
+    {trouble}
     【本次唯一任务】
     只规划第 {chapter_number} 章，这是本卷第 {position + 1}/{count} 章。
     作者指定章种子：{chapter_seed or '未指定；只按本章岗位设计局部事件'}

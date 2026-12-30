@@ -11,7 +11,9 @@ STAGED_KEYS = ("when", "place", "want", "obstacle", "choice", "outcome")
 SCENE_KEYS = (*STAGED_KEYS, "by", "starts", "cost", "size", "tells")
 MAIN, ORDINARY, PASSING = "重头戏", "普通", "过场"
 MAX_SCENES = 6
-CHARS_PER_SCENE = 600
+# Three scenes to 2600 characters, each with a want, an obstacle, a choice, a price and something to understand: the plan was a
+# third as long as the chapter, and the chapter read like one.  So many characters let a scene breathe, and with so many it is tight.
+ROOMY, CHARS_PER_SCENE = 1400, 1000
 SCENE_SCHEMA = object_schema({key: {"type": "string"} for key in SCENE_KEYS}, ["choice", "outcome"])
 
 
@@ -50,6 +52,13 @@ def staged_text(scene: dict[str, Any]) -> str:
 def scene_capacity(target_words: int) -> int:
     """How many scenes fit without turning each into a summary."""
     return max(2, min(MAX_SCENES, round(target_words / CHARS_PER_SCENE)))
+
+
+def room_note(target_words: int) -> str:
+    """For whoever plans the chapter: how long it will be, and how many scenes that is."""
+    usual, most = max(2, min(MAX_SCENES, round(target_words / ROOMY))), scene_capacity(target_words)
+    more = f"，最多 {most} 场，多出来的只能是过场" if most > usual else ""
+    return f"约 {target_words} 字：写 {usual} 场{more}。一场里只有一件事分出结果，来由、心思、说话都要有地方写；装不下的写进 may_defer"
 
 
 def one_more(plan: dict[str, Any], number: int, scene: dict[str, str]) -> dict[str, Any]:

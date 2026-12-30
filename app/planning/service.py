@@ -77,7 +77,7 @@ from app.planning.price import render_owed
 from app.planning.reader_tasks import first_seen, first_told, known_before, recall_told_by, still_told
 from app.planning.route_validation import volume_beat
 from app.planning.same_matter import kept_for_later, shown_early, spent_early
-from app.planning.scenes import normalize_scenes, scene_beat
+from app.planning.scenes import normalize_scenes, room_note, scene_beat
 from app.planning.confided import settle_confidences
 from app.planning.found_out import settle_findings
 from app.planning.standoff import contested, settle_rounds
@@ -196,6 +196,7 @@ def build_planning_handlers(
         volume, route = find_planning_for_chapter(project, index)
         beat = volume_beat(volume or {}, index + 1)
         local = is_local_endpoint(project.get("settings", {}))
+        target_words = int(body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200)
         focus = active_guidance(project.get("current_focus", ""), index + 1)
         # Whoever the route, the beat or the author names is on stage here, and
         # what they are about decides which memories, threads and facts matter.
@@ -309,6 +310,8 @@ def build_planning_handlers(
     【路线层级说明】
     当前章路线卡已经人工核对。goal、conflict、must_keep、must_avoid、turning_point、ending_hook
     只能原样服从，不得缩小、改写或用你生成的 exit_state 覆盖；你只补充视角、开篇动作和场景表现。
+    【篇幅】
+    {room_note(target_words)}
     【作者本次要求】
     {body.instruction or '依据本章路线和近期焦点规划这一章，不抢写后续剧情。'}"""
         try:
@@ -400,9 +403,6 @@ def build_planning_handlers(
                 "；".join(still_to_learn(route, plan)),
             )
             if craft_setting(project, "plan_review", body.config):
-                target_words = int(
-                    body.config.get("target_words") or project.get("settings", {}).get("target_words", 1200) or 1200
-                )
                 plan = await improve_plan(project, index, plan, target_words, structured_completion)
             if craft_setting(project, "standoffs", body.config):
                 plan = await settle_arrival(project, index, plan, structured_completion)

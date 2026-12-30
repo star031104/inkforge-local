@@ -123,12 +123,13 @@ def test_whoever_has_the_say_stands_in_the_way_and_not_his_clerk():
     assert "韩敬斋就在场，邬书手是照韩敬斋的话拦的：blocks 写韩敬斋" in asked[0]["fault"] and settled["rounds"] == [SETTLED]
 
 
-def test_the_main_scene_is_worked_out_and_another_only_when_nobody_stands_there():
-    assert contested(_plan()) == [1, 2]
-    assert contested(_plan([SCENES[2], SCENES[1], SCENES[0]])) == [3, 2]
-    four = [SCENES[1] | {"cost": ""}, SCENES[0], SCENES[1], SCENES[1] | {"obstacle": ""}]
-    assert contested(_plan(four)) == [2, 3], "the one that costs something, and only where something is in the way"
-    assert contested(_plan(debate={"topic": "牌归谁管"})) == [1, 2], "without a word of what the other side has to say it is a quarrel like any other"
+def test_the_main_scene_is_worked_out_and_no_other_in_its_stead():
+    assert contested(_plan()) == [1]
+    assert contested(_plan([SCENES[2], SCENES[1], SCENES[0]])) == [3]
+    talk = [SCENES[1], SCENES[0] | {"obstacle": ""}]
+    assert contested(_plan(talk)) == [], "nothing is in the way where the chapter matters, and the man at the door gets no six moves for it"
+    assert contested(_plan([scene | {"size": ""} for scene in SCENES])) == [3], "without sizes it is a scene that costs something, where somebody stands"
+    assert contested(_plan(debate={"topic": "牌归谁管"})) == [1], "without a word of what the other side has to say it is a quarrel like any other"
     bare = [{key: value for key, value in scene.items() if key not in {"starts", "cost", "size"}} for scene in SCENES]
     assert contested(_plan(bare)) == [], "a plan from before these fields is the author's own"
 
@@ -137,12 +138,10 @@ def test_the_exchange_is_kept_with_the_plan():
     plan, asked = _settle(_plan(), {"scenes": [SETTLED, {**SETTLED, "scene": 2}]})
     assert plan["rounds"] == [SETTLED], "one of them, or no scene of the chapter is the main one"
     system, user = (message["content"] for message in asked[0]["messages"])
-    assert system == STANDOFF_SYSTEM and user.endswith("【要排的】第 1 场，正好 6 手。这一场要是没有人拦在前面，就改排第 2 场")
+    assert system == STANDOFF_SYSTEM and user.endswith("【要排的】第 1 场，正好 6 手")
     assert "第 3 场：" in user and "牌账三年没有销" in user and "结果" in user
-    other, asked = _settle(_plan(), {"scenes": [{"scene": 1, **FREE}]}, {"scenes": [{**SETTLED, "scene": 2}]})
-    assert "还差第 2 场" in asked[0]["fault"] and [row["scene"] for row in other["rounds"]] == [2]
-    nobody, _asked = _settle(_plan(), {"scenes": [{"scene": 1, **FREE}, {"scene": 2, **FREE}]})
-    assert nobody["rounds"] == [] and not nobody.get("warnings")
+    nobody, asked = _settle(_plan(), {"scenes": [{"scene": 1, **FREE}]})
+    assert nobody["rounds"] == [] and not nobody.get("warnings") and not asked[0].get("fault"), "it is only hard, and nobody's doing"
 
 
 @pytest.mark.parametrize("change, fault", [

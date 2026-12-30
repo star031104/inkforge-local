@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.story.obstacles import another_trouble
+
 MOVE_LABELS = {
     "scene": "场景", "obstacle": "阻力", "means": "手段", "new_info": "新信息", "result": "结果",
 }
@@ -105,6 +107,14 @@ def overused_means(project: dict[str, Any], index: int) -> dict[str, list[int]]:
     return {name: numbers for name, numbers in used.items() if len(numbers) >= REPEAT_COUNT}
 
 
+def what_stopped_him(project: dict[str, Any], index: int) -> list[tuple[int, str]]:
+    """What made the last chapters hard, as ``(chapter, line)``: the route's own words, or what the settlement found."""
+    return [
+        (number, str((chapter.get("route") or {}).get("conflict") or (chapter.get("plan") or {}).get("conflict") or chapter_moves(chapter).get("obstacle", "") or ""))
+        for number, chapter in recent_chapters(project, index)
+    ]
+
+
 def repeated_ending(project: dict[str, Any], index: int) -> str:
     """The ending type shared by the last three chapters, or ``""``."""
     kinds = [
@@ -132,11 +142,11 @@ def render_recent_moves(project: dict[str, Any], index: int) -> str:
     endings = repeated_ending(project, index)
     if endings:
         lines.append(f"- 提醒：最近三章都以“{endings}”收尾，本章换一种结尾。")
-    if not lines:
-        return ""
     for name, numbers in sorted(overused_means(project, index).items()):
         lines.append(
             f"- 提醒：第{'、'.join(str(number) for number in numbers)}章都靠“{name}”推进，"
             "本章优先换一种推进手段；确需沿用时，结果必须明显不同。"
         )
+    if again := another_trouble(what_stopped_him(project, index), settled=True):
+        lines.append(f"- 提醒：{again}。")
     return "\n".join(lines)

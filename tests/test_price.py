@@ -20,9 +20,9 @@ def _scene(outcome: str, **extra) -> dict:
 
 
 SCENES = [
-    _scene("箭杆慢了半道", starts="小陈", size="过场"),
+    _scene("箭杆慢了半道", starts="小陈", size="过场", obstacle="漏壶冻住了"),
     _scene("廖三收下欠条", starts="廖三", size="重头戏", cost="四十贯当着同僚认下，周书办记住了他的左手印"),
-    _scene("名册对过", starts="周有德", size="普通", cost="无"),
+    _scene("名册对过", starts="周有德", size="普通", cost="无", obstacle="名册缺了两页"),
 ]
 
 
@@ -39,9 +39,12 @@ def _kinds(plan: dict, project: dict | None = None) -> set[str]:
 
 
 def test_a_chapter_that_costs_nothing_and_only_answers_is_staged_again():
-    assert {"太顺", "一直在应付"} <= _kinds(_plan()), "one price among three scenes, and nobody but others moves first"
-    better = [SCENES[0] | {"starts": "宋九", "cost": "换漏的事被老吴听见"}, *SCENES[1:]]
-    assert not {"太顺", "一直在应付"} & _kinds(_plan(better))
+    free = [SCENES[0], SCENES[1] | {"cost": "无"}, SCENES[2]]
+    assert {"太顺", "一直在应付"} <= _kinds(_plan(free)), "somebody is in the way and gets nothing for it, and nobody but others moves first"
+    better = [SCENES[0] | {"starts": "宋九"}, *SCENES[1:]]
+    assert not {"太顺", "一直在应付"} & _kinds(_plan(better)), "he pays where it matters, and not in every other scene"
+    windy = [scene | {"obstacle": "风大，香点不着", "starts": "宋九"} for scene in free]
+    assert "太顺" not in _kinds(_plan(windy)), "the wind takes nothing for letting him pass"
     assert "一直在应付" not in _kinds(_plan(pov_character="廖三")), "through the eyes of another he need not move first"
     bare = [{key: value for key, value in scene.items() if key not in {"starts", "cost", "size"}} for scene in SCENES]
     assert not {"太顺", "一直在应付"} & _kinds(_plan(bare)), "a plan without these fields is the author's own"

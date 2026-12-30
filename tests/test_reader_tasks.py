@@ -68,7 +68,7 @@ def test_a_plan_that_leaves_it_out_is_asked_again():
     assert not [item for item in review_plan(project, 3, {**plan, "scenes": []}, 1500) if item["kind"] == "读者不明白"]
 
 
-def _improved(plan: dict, answer: dict, lesson: str = f"{CRIME}；{DEBT}。", words: int = 2000) -> dict:
+def _improved(plan: dict, answer: dict, lesson: str = f"{CRIME}；{DEBT}。", words: int = 3000) -> dict:
     async def completion(_settings, _messages, **_options):
         return answer, []
 
@@ -140,7 +140,7 @@ def test_the_scene_that_tells_it_again_lets_go_and_one_too_many_is_dropped():
     better = _improved(_plan(scenes=scenes, key_choice="认下日子"), {"changes": [{"problem": 1, "code": "3.tells", "rewrite": "无"}]}, past)
     assert [scene["tells"] for scene in better["scenes"]] == [past, "", ""] and better["review"]["findings"] == []
     crowded = _plan(scenes=[*SCENES, dict(SCENES[1], outcome="他一个人回去")], key_choice="认下日子")
-    fewer = _improved(crowded, {"changes": [], "drop": [4], "may_defer": ["老吴的疑心"]}, "", 1800)
+    fewer = _improved(crowded, {"changes": [], "drop": [4], "may_defer": ["老吴的疑心"]}, "", 3000)
     assert fewer["scenes"] == normalize_scenes(SCENES) and len(fewer["scene_beats"]) == 3 and fewer["may_defer"] == ["老吴的疑心"]
 
 

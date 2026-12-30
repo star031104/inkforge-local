@@ -81,6 +81,7 @@ from app.story.gap_slips import gap_slips, gaps_note
 from app.story.lead_names import lead_of, seen_by
 from app.story.matters import chapter_day
 from app.story.memory import nearness
+from app.story.obstacles import by_somebody
 from app.story.scales import render_scales
 from app.story.time_words import MODERN
 
@@ -203,7 +204,7 @@ KNOWN_SCHEMA = object_schema({"items": {"type": "array", "items": object_schema(
 )}}, ["items"])
 
 STANDOFF_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计划，正文还没有写。程序挑出了有人拦在前面的一场，请你把两边怎么一手一手压下去排好，正文由别人照着写。
-先写 blocks：这一场是谁拦着，写名字；几个人都拦着，写当场说了算的那一个，照他的话去记、去传、去动手的人放进他那几手里；没有人拦、只是事情难办，写“{NOBODY}”，别的留空，再排输入里说的另一场。
+先写 blocks：这一场是谁拦着，写名字；几个人都拦着，写当场说了算的那一个，照他的话去记、去传、去动手的人放进他那几手里；没有人拦、只是事情难办，写“{NOBODY}”，别的留空。
 再写 unsaid：这一场里谁有话不能当着谁说。四样各想一遍，没有的不写；一条只写一件事，同一样里有两件就写成两条：
 - 身份来历：他瞒着的是谁、从哪里来；
 - 背着人做的事：他这阵子没有得到准许、说出来就等于认下的事，包括他还打算接着做的；
@@ -243,18 +244,21 @@ def argued_in(plan: dict[str, Any], scenes: list[dict[str, str]]) -> int:
 
 
 def contested(plan: dict[str, Any]) -> list[int]:
-    """The numbers of the scenes to work out: the main one first, and the one to take when nobody stands in the way there."""
+    """The number of the scene to work out, in a list: the one that matters, when there is anything in the way there.
+
+    Another one used to be taken when nobody stood in the way in that.  Where a chapter turns on the weather, or on what he
+    cannot make up his mind about, there are no two sides to it, and the man at the gate two scenes earlier got six moves
+    and half the room instead.
+    """
     scenes = normalize_scenes(plan.get("scenes"))
     if not any(scene["size"] or scene["cost"] for scene in scenes):
         return []  # a plan without these fields is from before them, or the author's
     if number := argued_in(plan, scenes):
         return [number]
-    main = main_scene(scenes, plan)
-    held = [
-        number for number, scene in enumerate(scenes, start=1)
-        if scene["obstacle"] and (number == main or PASSING not in scene["size"])
-    ]
-    return sorted(held, key=lambda number: (number != main, not scenes[number - 1]["cost"], -number))[:2]
+    if main := main_scene(scenes, plan):
+        return [main] if scenes[main - 1]["obstacle"] or confided_in(plan, main) else []
+    held = [number for number, scene in enumerate(scenes, start=1) if by_somebody(scene["obstacle"])]
+    return [max(held, key=lambda number: (bool(scenes[number - 1]["cost"]), number))] if held else []
 
 
 def _pairs(text: str) -> set[str]:
@@ -641,13 +645,12 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     scenes = normalize_scenes(plan.get("scenes"))
     listed = "\n".join(f"第 {number} 场：{scene_beat(scene)}" for number, scene in enumerate(scenes, start=1))
     author = str(project.get("production_spec", "") or project.get("premise", "") or "")
-    instead = f"。这一场要是没有人拦在前面，就改排第 {numbers[1]} 场" if len(numbers) > 1 else ""
     names, course = card_names(project), course_for(project, index, [scenes[number - 1] for number in numbers])
     pov, table, day = seen_by(project, plan, names), render_scales(project), chapter_day(project, index)
     argued, holder = numbers == [argued_in(plan, scenes)], ""
     turn = turned_by(project, plan, scenes, numbers[0])
     if turn:
-        course, instead, numbers = BY_ANOTHER, "", numbers[:1]
+        course = BY_ANOTHER
     steps = COURSES[course]
     if argued:
         course, steps = IN_PUBLIC, IN_PUBLIC_COURSE if not turn else (*IN_PUBLIC_COURSE[:TURN - 1], TURNED_IN_PUBLIC, *IN_PUBLIC_COURSE[TURN:])
@@ -657,7 +660,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
     if told_there:
         there = scenes[numbers[0] - 1]
         steps, holder = course_of(told_there, there["obstacle"], pov, others_there(project, scenes, numbers[0], told_there)), in_the_way(told_there, there["obstacle"], pov)
-        course, instead, numbers, turn = OUT_WITH_IT, "", numbers[:1], {}
+        course, turn = OUT_WITH_IT, {}
     today, contract = _lines_of_today(project, index, plan), render_contract(chapter)
     unknown = {name: kept_past(card, index + 1) for card in project.get("characters") or [] if isinstance(card, dict) for name in names_of(card)}
     due = comes_due(project, index, plan)
@@ -677,7 +680,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
         f"【转折】这一章翻过来，靠的是{turn['who']}：{turn['does']}。这一下单独占一手，就是第 {TURN} 手，who 写{turn['who']}，不由别人代做；"
         "前面几手把局面逼到他非动不可，后面几手对着它来。" if turn else "",
         f"【另外排的】罚怎样落到他身上，{f'在第 {falls} 场里' if falls > numbers[0] else ''}另外排：这一场的末一手停在判下来、认下来，还没有落下来。" if falls >= numbers[0] else "",
-        f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手{instead}",
+        f"【要排的】第 {numbers[0]} 场，正好 {len(steps)} 手",
     ) if part)
     settled: dict[int, dict[str, Any]] = {}
     nearly: list[tuple[int, dict[str, Any]]] = []  # an exchange that holds, with a blemish or two

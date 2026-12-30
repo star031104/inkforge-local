@@ -22,6 +22,7 @@ from app.story.clock import clock_problems
 from app.story.day_count import day_slips
 from app.story.deadlines import countdown_doubts, unanswered
 from app.story.names_apart import later_people
+from app.story.obstacles import OTHERWISE, runs_of_it
 from app.story.season import season_slips
 
 Row = tuple[str, str, str]
@@ -203,6 +204,15 @@ def _same_endings(rows: Iterable[Row], names: set[str]) -> list[str]:
     ][:3]
 
 
+def _same_trouble(rows: Iterable[Row]) -> list[str]:
+    """Chapters in a row that are all hard for one reason: somebody stands in his way."""
+    return [
+        f"第 {'、'.join(map(str, run))} 章的“阻力”都是有人守着、拦着、逼着他，读者会觉得章章一样：非和谁当面争不可的那几章不动，隔一章换掉一章的“阻力”，"
+        f"写那一章的事自己带着的难处（{OTHERWISE}），目标、转折、章末照旧"
+        for run in runs_of_it((chapter_of(code), text) for code, _label, text in rows if code.endswith(".conflict"))
+    ][:2]
+
+
 def _like_titles(rows: Iterable[Row], names: set[str]) -> list[str]:
     doubts: list[str] = []
     titles: list[tuple[int, str]] = []
@@ -281,7 +291,7 @@ def program_doubts(
     doubts += unearned(chapters) + out_of_custody(chapters, people)
     doubts += _crowded(rows)
     doubts += _firsts(chapters, names) + _handed_around(chapters, names) + _worn_out(rows, names)
-    doubts += _same_endings(rows, names)
+    doubts += _same_endings(rows, names) + _same_trouble(rows)
     doubts += told_twice([(chapter_of(code), text) for code, _label, text in rows if code.endswith(_HAPPENS)], names)
     doubts += [
         f"第 {number} 章里{'、'.join(found)}，说的是不是这个人" for number, text in chapters.items()
