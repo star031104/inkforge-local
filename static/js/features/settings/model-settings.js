@@ -10,7 +10,7 @@ function settingsModal() {
     <section class="model-step"><div class="model-step-head"><span class="model-step-no">1</span><div><b>模型接口</b><small>填写任意 OpenAI 兼容服务的地址：本地 llama.cpp、vLLM、Ollama 或云端服务均可</small></div></div>
       <div class="form-grid compact-grid">
         <label class="span-two">Base URL<input id="mBase" value="${escapeHtml(s.base_url||"")}" placeholder="例如 http://127.0.0.1:8080/v1 或 https://api.example.com/v1" spellcheck="false" autocomplete="off"></label>
-        <label class="span-two">API Key<input id="mKey" type="password" value="" placeholder="${savedKey?"已保存；输入新 Key 可替换":"本地服务可留空"}" autocomplete="new-password">${savedKey?'<span class="key-clear"><input id="mClearKey" type="checkbox">清除已保存 Key</span>':""}</label>
+        <label class="span-two">API Key<input id="mKey" type="password" value="" placeholder="${savedKey?"已保存，所有书共用；输入新 Key 可替换":"本地服务可留空"}" autocomplete="new-password">${savedKey?'<span class="key-clear"><input id="mClearKey" type="checkbox">清除已保存 Key（所有书都不能再用）</span>':""}</label>
       </div>
       <div class="model-test-row"><button type="button" class="ghost" id="mTest">测试连通</button><button type="button" class="ghost" id="mPreset" title="按接口类型（本地 / DeepSeek / 其他云端）推荐上下文、输出与审校参数">应用推荐参数</button><div class="model-test-state" id="mTestState" data-state="idle"><span class="dot"></span><div><b>尚未测试</b><small>测试会读取服务的模型列表并识别服务类型</small></div></div></div>
       <button type="button" class="wide hidden" id="mSaveNow">保存设置</button>
@@ -79,7 +79,7 @@ function settingsModal() {
     </div></section>
   </div></details>
   <details class="settings-section" id="usageSection"><summary>用量与成本 <small class="field-hint">本作品的调用次数、缓存命中率与费用</small></summary><div id="usageBody"></div></details>
-  <p class="credential-note">Key 会在本机加密保存，不会写入作品、历史版本、备份或导出文件；也可以通过环境变量 INKFORGE_API_KEY 提供。</p><div class="settings-actions"><button class="ghost" id="mClearAllKeys" type="button">清除所有已保存 Key</button><button class="model-save" id="mSave" type="button">保存设置</button></div>`;
+  <p class="credential-note">Key 存一次，用同一个接口地址的书都能用，新开的书也不用再填。Key 会在本机加密保存，不会写入作品、历史版本、备份或导出文件；也可以通过环境变量 INKFORGE_API_KEY 提供。</p><div class="settings-actions"><button class="ghost" id="mClearAllKeys" type="button">清除所有已保存 Key</button><button class="model-save" id="mSave" type="button">保存设置</button></div>`;
   $("#modal").showModal();
   inkforgeEffort.bind();
   let clearAllRequested=false;
@@ -195,7 +195,7 @@ function settingsModal() {
   };
   const usageSection=$("#usageSection");
   usageSection.ontoggle=()=>{if(usageSection.open&&window.inkforgeUsage)window.inkforgeUsage.renderSummary($("#usageBody"),project?.id)};
-  $("#mClearAllKeys").onclick=()=>{clearAllRequested=true;$("#mKey").value="";if($("#mClearKey"))$("#mClearKey").checked=true;toast("已标记全部 Key；点击保存后生效",4500)};
+  $("#mClearAllKeys").onclick=()=>{clearAllRequested=true;$("#mKey").value="";if($("#mClearKey"))$("#mClearKey").checked=true;toast("已标记所有书的 Key；点击保存后生效",4500)};
   $("#mSaveNow").onclick=()=>$("#mSave").click();
   $("#mSave").onclick=async()=>{
     const base=$("#mBase").value.trim(),model=readModel($("#mModelSelect"),$("#mModelManual"));
@@ -212,7 +212,7 @@ function settingsModal() {
     project.governance.term_allowlist=$("#qTermAllow").value.split(/[,，、\n]/).map(x=>x.trim()).filter(Boolean);
     {const pov=document.querySelector('input[name="qPovModern"]:checked')?.value||"auto";if(pov==="auto")delete project.governance.pov_modern_allowed;else project.governance.pov_modern_allowed=pov==="yes";}
     if(clearAllRequested&&s.research?.brave_api_key)s.research.brave_api_key="";
-    await save("model-settings");$("#modal").close();
+    await save(clearAllRequested&&!$("#mKey").value.trim()?"clear-all-keys":"model-settings");$("#modal").close();
     if(clearAllRequested)toast("全部已保存 Key 已清除",5000);
     await checkModel();
   };

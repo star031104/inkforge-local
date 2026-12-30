@@ -6,6 +6,7 @@ import ctypes
 from ctypes import wintypes
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
@@ -14,6 +15,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlparse
 
 
 # ``reasoning_api_key`` / ``prose_api_key`` only exist in pre-0.34 projects;
@@ -208,6 +210,24 @@ def apply_project_secrets(
     return project
 
 
+# What belongs to no single book: the key of each address, and the model last chosen.
+SHARED_SCOPE = "shared-model-settings"
+_ENDPOINT, _LAST_MODEL, _TAKEN_OVER = "endpoint:", "last-model", "taken-over"
+MODEL_FIELDS = ("provider", "base_url", "model", "planning_model", "capabilities")
+
+
+def endpoint_of(base_url: Any) -> str:
+    """The server an address belongs to; a key is only ever handed on to the very same one."""
+    try:
+        parsed = urlparse(str(base_url or "").strip())
+        port = parsed.port
+    except ValueError:
+        return ""
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return ""
+    return f"{parsed.scheme}://{parsed.hostname.lower()}:{port or (443 if parsed.scheme == 'https' else 80)}"
+
+
 class ProjectSecretStore:
     """Small isolated SQLite store intentionally excluded from project backups."""
 
@@ -292,6 +312,57 @@ class ProjectSecretStore:
                     for key, value in clean.items()
                 ],
             )
+
+    def remove(self, project_id: str, name: str) -> None:
+        with self.lock, self._connect() as db:
+            db.execute("DELETE FROM project_secrets WHERE project_id = ? AND name = ?", (project_id, name))
+
+    # A key is typed once and serves every book that writes at the same address.
+
+    def _shared(self) -> dict[str, str]:
+        """What is shared.  Unreadable here (another Windows account) must not lock the author out of every book."""
+        try:
+            return self.get(SHARED_SCOPE)
+        except SecretProtectionError:
+            return {}
+
+    def share(self, settings: dict[str, Any]) -> None:
+        """Keep the key and the model of ``settings`` for all books."""
+        endpoint, key = endpoint_of(settings.get("base_url")), str(settings.get("api_key") or "").strip()
+        values = {_ENDPOINT + endpoint: key} if endpoint and key and key != "no-key" else {}
+        if endpoint and settings.get("model"):
+            values[_LAST_MODEL] = json.dumps({field: settings.get(field) for field in MODEL_FIELDS}, ensure_ascii=False)
+        self.merge(SHARED_SCOPE, values)
+
+    def shared_key(self, base_url: Any, shared: dict[str, str] | None = None) -> str:
+        endpoint = endpoint_of(base_url)
+        return (self._shared() if shared is None else shared).get(_ENDPOINT + endpoint, "") if endpoint else ""
+
+    def unshare(self, base_url: Any) -> None:
+        self.remove(SHARED_SCOPE, _ENDPOINT + endpoint_of(base_url))
+
+    def clear_model_keys(self) -> None:
+        """Every model key of every book and address; other credentials stay."""
+        with self.lock, self._connect() as db:
+            db.execute(
+                "DELETE FROM project_secrets WHERE name = 'settings.api_key' "
+                "OR (project_id = ? AND name LIKE ?)", (SHARED_SCOPE, _ENDPOINT + "%"),
+            )
+
+    def apply_shared(self, settings: dict[str, Any]) -> None:
+        """Fill in what all books share: a book without a model gets the last one, and every book the key of its address."""
+        shared = self._shared()
+        if not str(settings.get("base_url") or "").strip() and not str(settings.get("api_key") or "").strip():
+            settings.update({key: value for key, value in json.loads(shared.get(_LAST_MODEL) or "{}").items() if value is not None})
+        if key := self.shared_key(settings.get("base_url"), shared):
+            settings["api_key"] = key
+
+    def taken_over(self) -> bool:
+        """Whether the keys older versions kept with each book have been shared; marks it done."""
+        if _TAKEN_OVER in self._shared():
+            return True
+        self.merge(SHARED_SCOPE, {_TAKEN_OVER: "1"})
+        return False
 
     def delete(self, project_id: str) -> None:
         with self.lock, self._connect() as db:

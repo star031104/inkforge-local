@@ -20,6 +20,8 @@ from app.story.temporal_context import invalidate_changed_manuscript
 from app.storage.secret_store import (
     ProjectSecretStore,
     apply_project_secrets,
+    endpoint_of,
+    SecretProtectionError,
     extract_project_secrets,
     strip_project_secrets,
 )
@@ -32,6 +34,11 @@ from app.storage.project_search import ProjectSearchMixin
 from app.storage.semantic_index import SemanticIndexMixin
 from app.storage.snapshots import ContextSnapshotStoreMixin
 from app.storage.sqlite_schema import SqliteSchemaMixin
+
+
+# The reason the settings page saves with.
+MODEL_SETTINGS = "model-settings"
+CLEAR_ALL_KEYS = "clear-all-keys"
 
 
 def _revision_title(payload: Any) -> str:
@@ -62,6 +69,7 @@ class ProjectStore(
         self.instance_id = str(uuid.uuid4())
         self._backup_before_schema_upgrade()
         self._init()
+        self._share_older_keys()
 
 
     def _for_storage(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -74,7 +82,56 @@ class ProjectStore(
     def _with_secrets(
         self, project_id: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
-        return apply_project_secrets(payload, self.secret_store.get(project_id))
+        project = apply_project_secrets(payload, self.secret_store.get(project_id))
+        if isinstance(project.get("settings"), dict):
+            self.secret_store.apply_shared(project["settings"])
+        return project
+
+    def _share_older_keys(self) -> None:
+        """Once: the keys kept with single books, the most recent book's last so that it wins."""
+        if self.secret_store.taken_over():
+            return
+        with self._connect() as db:
+            rows = db.execute("SELECT id, payload FROM projects ORDER BY updated_at").fetchall()
+        for row in rows:
+            settings = ensure_project_defaults(json.loads(row["payload"]))["settings"]
+            try:
+                key = self.secret_store.get(row["id"]).get("settings.api_key")
+            except SecretProtectionError:
+                continue
+            if key:
+                self.secret_store.share({**settings, "api_key": key})
+
+    def _keep_secrets(self, project_id: str, project: dict[str, Any], submitted: dict[str, str], existing: dict[str, Any], reason: str) -> None:
+        """Store the credentials of a save.
+
+        Only the settings page speaks for all books.  Any other save carries
+        whatever key was loaded with the book, which may be an old one by now.
+        """
+        self.secret_store.replace(project_id, submitted)
+        if reason == CLEAR_ALL_KEYS:
+            self.secret_store.clear_model_keys()
+        if reason != MODEL_SETTINGS:
+            return
+        settings, before = project["settings"], existing["settings"]
+        address, key = settings.get("base_url"), submitted.get("settings.api_key", "")
+        moved = endpoint_of(address) != endpoint_of(before.get("base_url"))
+        if key and moved and key == before.get("api_key") and self.secret_store.shared_key(address):
+            # Another address and no new key: the field still held the key of the address before.
+            self.secret_store.share({**settings, "api_key": ""})
+        else:
+            if before.get("api_key") and not key:
+                self._forget_key(before.get("base_url"))
+            self.secret_store.share({**settings, "api_key": key})
+
+    def _forget_key(self, address: Any) -> None:
+        """The author cleared the key: no book at this address keeps it."""
+        self.secret_store.unshare(address)
+        with self._connect() as db:
+            rows = db.execute("SELECT id, payload FROM projects").fetchall()
+        for row in rows:
+            if endpoint_of(json.loads(row["payload"]).get("settings", {}).get("base_url")) == endpoint_of(address):
+                self.secret_store.remove(row["id"], "settings.api_key")
 
     def list(self) -> list[dict[str, Any]]:
         with self._connect() as db:
@@ -204,7 +261,7 @@ class ProjectStore(
                         "UPDATE projects SET payload = ? WHERE id = ?",
                         (migrated_json, project_id),
                     )
-                self.secret_store.replace(project_id, submitted_secrets)
+                self._keep_secrets(project_id, clean, submitted_secrets, existing, reason)
                 return self._with_secrets(project_id, existing_stored)
             if previous_json != new_json:
                 db.execute(
@@ -282,7 +339,7 @@ class ProjectStore(
                 """,
                 (project_id, project_id),
             )
-        self.secret_store.replace(project_id, submitted_secrets)
+        self._keep_secrets(project_id, clean, submitted_secrets, existing, reason)
         return self._with_secrets(project_id, clean_stored)
 
     def delete(self, project_id: str) -> bool:
