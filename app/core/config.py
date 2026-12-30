@@ -8,7 +8,7 @@ import sys
 
 
 APP_VERSION = "0.38.1"
-API_SCHEMA_VERSION = 60
+API_SCHEMA_VERSION = 61
 
 
 @dataclass(frozen=True, slots=True)

@@ -41,7 +41,8 @@ class Side(NamedTuple):
     @property
     def told(self) -> str:
         """The way a planner and a writer get it."""
-        return f"{THIS_TIME}：{self.what}" + (f"（{self.when}的时候）" if self.when else "")
+        when = self.when if self.when.endswith("时") else f"{self.when}的时候"
+        return f"{THIS_TIME}：{self.what}" + (f"（{when}）" if self.when else "")
 
 
 def old_days(lead: dict[str, Any]) -> list[Side]:

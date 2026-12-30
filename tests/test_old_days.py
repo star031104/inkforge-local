@@ -49,6 +49,7 @@ def test_a_line_on_the_card_is_a_thing_and_when_it_comes_to_him():
     mug, coat, own = old_days(lead)
     assert mug == Side(EVERY_DAY, "值班室窗台上那只搪瓷杯，杯口磕掉一块瓷，他总避着那一边喝", "喝水") and mug.line == MUG.removesuffix("的时候）") + "）"
     assert coat.of == OLD_MATTER and coat.told == "这一回想起的是：老梁把雨衣递给他，说你先记数，我去看看缆绳（下大雨的时候）"
+    assert Side(EVERY_DAY, "师傅敲两下铁勺", "听见铁勺碰锅沿时").told == "这一回想起的是：师傅敲两下铁勺（听见铁勺碰锅沿时）"
     # The author's own line needs no label and no occasion.
     assert own == Side(EVERY_DAY, "食堂的包子只在星期三有肉") and own.told.endswith("星期三有肉")
     assert old_days({}) == [] and side_in(lead, f"他想起从前，{coat.told}") == coat and side_in(lead, "老梁把雨衣递给他") is None

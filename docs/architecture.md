@@ -43,10 +43,10 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 | `app/core` | 配置、版本与运行路径、日志、文本与类型转换、时钟、通用 JSON Schema 校验 | `config` `logging` `text` `coercion` `clock` `schema_validation` |
 | `app/llm` | 单一 OpenAI 兼容接口与能力门控、HTTP/SSE 客户端、结构化输出与有界修复、调用记录与用量、模型错误分类、请求预算、完成回执、约束解码 Schema | `providers` `client` `structured_output` `telemetry` `errors` `budget` `completion` `json_schemas` |
 | `app/storage` | SQLite 仓储（`ProjectStore` 及其混入：结构迁移、导演任务、快照与会话、全文检索、数据库备份）、项目文档 Schema 与兼容迁移、凭据、检索文档编译、附属记录、自动备份、备份位置、实例锁 | `project_store` `sqlite_schema` `director_tasks` `snapshots` `project_search` `database_backup` `schema/` `secret_store` `search_index` `extension_store` `automatic_backup` `backup_location` `instance_lock` `project_service` |
-| `app/story` | 故事事实层：长期记忆与完整性、分阶段记忆提取、知识层、世界书、同人 Canon、参考资料、章节时间边界、道具伤势状态机、人物知情边界、权威版本与考据、钩子账本、关系图投影、交锋结构、历史时间与称谓、故事内日期换算、时辰换算与官职核对、给规划和审校看的设定原文、读者提醒、审校证据定位 | `memory` `memory_integrity` `memory_extraction` `knowledge` `lore` `canon` `references` `temporal_context` `continuity_state` `epistemics` `story_systems` `hook_ledger` `story_graph` `debate` `history` `evidence` `thread_board` `authority_text` `calendar` `clock` `fact_slips` `anchors` `chapter_contract` `chapter_moves` |
+| `app/story` | 故事事实层：长期记忆与完整性、分阶段记忆提取、知识层、世界书、同人 Canon、参考资料、章节时间边界、道具伤势状态机、人物知情边界、权威版本与考据、钩子账本、关系图投影、交锋结构、历史时间与称谓、故事内日期换算、时辰换算与官职核对、给规划和审校看的设定原文、读者提醒、审校证据定位 | `memory` `memory_integrity` `memory_extraction` `knowledge` `lore` `canon` `references` `temporal_context` `continuity_state` `epistemics` `story_systems` `hook_ledger` `story_graph` `debate` `history` `evidence` `thread_board` `authority_text` `calendar` `clock` `fact_slips` `anchors` `chapter_contract` `chapter_moves` `obstacles` `heard_before` `unexplained` `on_paper` `read_before` |
 | `app/planning` | 规划提示词、规划模型与本地降级规划、作者原话整理与开书步骤、现场事件、带日期的分卷节拍表、谜底揭开时机与重复情节检查、写前核对、题材画像与新书模板、叙事策略、规划与路线校验、开写前设定预检、滚动重规划、导演开书规划、本地灵感方向 | `prompts` `model` `genre_profiles` `genre_templates` `narrative_policy` `validation` `route_validation` `preflight` `rolling_replan` `director_planning` `ideas` `plot_paths` `author_facts` `opening` `incidents` `beats` `reveals` `retelling` `volume_checks` `plan_facts` `plan_review` `scenes` `reader_tasks` `price` `standoff` `things` `old_days` |
-| `app/writing` | 正文提示词与分层上下文编排、任务提示策略、章节会话、正文规则与续补恢复、去套话、对白演出、多候选选稿、分支试写、文风引擎、写作 Skills、场景卡与作者偏好、写作开关、章节动作参数 | `prompts` `context_builder` `prompt_policy` `chapter_session` `prose` `prose_recovery` `antislop` `dialogue_rehearsal` `candidate_selection` `branch_trials` `style_engine` `skills` `workspace` `craft_settings` `requests` `context_report` `craft_study` `worn_words` |
-| `app/review` | 审计提示词、本地质检、全稿质量分析、分项审校、评分校准、整卷回顾、审校门禁与精修策略、编辑工作流（接纳、修复队列、锁定）、硬契约、模型经验库、证据绑定的章节记忆结算 | `prompts` `local_quality` `manuscript_quality` `focused_critics` `calibration` `volume_review` `editorial_policy` `editorial_workflow` `contracts` `experience_bank` `memory_settlement` `small_issues` `audit_votes` `judge_samples` `second_look` `chapter_edits` `repair_list` `side_by_side` `tightening` |
+| `app/writing` | 正文提示词与分层上下文编排、任务提示策略、章节会话、正文规则与续补恢复、去套话、对白演出、多候选选稿、分支试写、文风引擎、写作 Skills、场景卡与作者偏好、写作开关、章节动作参数 | `prompts` `context_builder` `prompt_policy` `chapter_session` `prose` `prose_recovery` `antislop` `dialogue_rehearsal` `candidate_selection` `branch_trials` `style_engine` `skills` `workspace` `craft_settings` `requests` `context_report` `craft_study` `worn_words` `measure` |
+| `app/review` | 审计提示词、本地质检、全稿质量分析、分项审校、评分校准、整卷回顾、审校门禁与精修策略、编辑工作流（接纳、修复队列、锁定）、硬契约、模型经验库、证据绑定的章节记忆结算 | `prompts` `local_quality` `manuscript_quality` `focused_critics` `calibration` `volume_review` `editorial_policy` `editorial_workflow` `contracts` `experience_bank` `memory_settlement` `small_issues` `audit_votes` `judge_samples` `second_look` `chapter_edits` `repair_list` `side_by_side` `tightening` `stumps` `look_again` |
 | `app/evaluation` | 候选稿机械评测与提示词回归、长篇评测指标、终局窗口、机器味信号与成对盲评 | `candidates` `longform` `flow_trial` |
 | `app/director` | 自动导演运行时，见下文“自动导演模块” | `service` `runtime` `chapters` … |
 | `app/io` | 旧稿导入、参考与旧稿文件解析、Word / PDF / Markdown / TXT / EPUB 导出（`book_document` 把作品整理成同一种书，各格式只管写文件）、导出前清理、GitHub 私人仓库备份 | `manuscript_import` `file_parsing` `export_formats` `export_cleanup` `github_backup` `github_backup_layout` `github_client` `adaptation` |
@@ -116,7 +116,7 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 | `static/js/features/planning/` | `planning.js` 全书 / 分卷 / 单章规划、`preflight.js` 开写前设定预检、`wizard.js` 新书向导 |
 | `static/js/features/writing/` | `generation.js` 提示词预览与正文生成、`workspace.js` 场景与作者偏好、调用统计、候选评测、`branches.js` 分支试写、`prose-field.js` 按段排版的正文编辑、`manuscript.js` 正文页与候选稿的显示 |
 | `static/js/features/story/` | `resources.js` 资料 / Canon / 知识图谱 / 人物卡 / 世界书、`memory.js` 故事记忆、`story-graph.js` 关系图与时间线、`history-debate.js` 交锋与时代称谓 |
-| `static/js/features/review/` | `editorial.js` 审校 / 修订 / 接纳、`governance.js` 契约 / 权威 / 专业工作台 / 项目体检、`calibration.js` 评分校准、`volume-review.js` 整卷回顾 |
+| `static/js/features/review/` | `editorial.js` 审校 / 修订 / 接纳、`governance.js` 契约 / 权威 / 专业工作台 / 项目体检、`calibration.js` 评分校准、`volume-review.js` 整卷回顾、`look-again.js` 写好的章从头再查一遍 |
 | `static/js/features/director/` | `director.js` 自动导演、自动精修与灵感孵化 |
 | `static/js/features/io/` | `export-panel.js` 导出面板、`manuscript-export.js` 作品导出、`export-cleanup.js` 导出前检查、`manuscript-import.js` 旧稿导入、`github-backup.js` GitHub 备份 |
 | `static/js/features/storage/` | `versions-backups.js` 版本历史与备份恢复中心 |
@@ -238,7 +238,7 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 89. 卷目标要落在某一章（`app/planning/milestones.py`）：每卷的目标和卷末状态里写明要做成、转折里却没有一条提到的事，由程序挑出来当作必排事项，写明在哪一天、怎么做成；排了却没在事件里写到的，退回重写。那一章写作时，“非卷末章不得提前兑现卷目标”不再拦着它。
 90. 因果通读（`app/planning/causes.py`）：节拍表排好以后，和场记同时多读一遍，逐章写出“这一章变了什么，后面哪一章有人因为它做了本来不会做的事”。没有下文的章、秘密说破以后没人动、两个人忽然从提防变成信任、卷目标没有落地，四种断处当场接上。谁很久没有露面由程序数出来。
 91. 读者弄明白的事也只告诉一次：节拍里 `reader_learns` 那一行和事件一起通读，前面几章已经让读者知道的，换成这一章真正的新消息，并且带进这一章的路线。
-92. 书写长了照样先想再写（`app/llm/structured_output.py::with_space_to_think`）：“上下文预算”只管一次给模型看多少材料。材料每写一章都会多一点，原来思考的长度也从同一个预算里扣，写到二三十章就越想越短，最后一点不剩；现在模型本身装得下多少有文档可查的（DeepSeek：100 万 tokens），思考另算，不占预算。查不到的服务照旧。
+92. 书写长了照样先想再写（`app/llm/budget.py::room_to_read`）：“上下文预算”只管一次给模型看多少材料。材料每写一章都会多一点，原来思考的长度也从同一个预算里扣，写到二三十章就越想越短，最后一点不剩；现在模型本身装得下多少有文档可查的（DeepSeek：100 万 tokens），思考另算，不占预算。查不到的服务照旧。写出来的正文也另算，见第 506 条。
 93. 滚动调整一章一章地过校验（`app/planning/rolling_replan.py`、`route_validation.py::route_issues`）：每写完一章，后三章的路线照已经写成的样子调整。程序自己加进“必须保持”的那一行（“这一章还要写到……”）不算模型写的三条，不会再让整卷判成不合格；每条调整单独校验，不合格的只退回那一条，写明原因，其余照用。
 94. 主角有两个名字时，叙述里一直用同一个（`app/story/lead_names.py`）：前面各章旁白叫他什么，后面就叫什么；写作提示里写明，写出来又换了名字的，由程序照前文改回，对白、“原来的某某”和专门说到这个名字的地方不动。第一人称、别人视角的章，或者作者自己写明了叫法的，不管。
 95. 占了别人身份的主角，认得原来那个人的都认得他：从作者原文看得出“醒来成了某某”“原来的某某”时，这一条自动列进“不能写反的底”的第二条，规划、写作、审校都看得到。
@@ -641,6 +641,19 @@ static UI ──HTTP/SSE──→ app/main.py ──→ app/api（routers + cont
 491. 测试连通不等于保存（`model-settings.js`）：测试成功以后关掉窗口，填的 Key 就没了，作者一天里碰上两回。现在测试成功而有没保存的 Key 或地址，就写明“还没有保存”，旁边直接放保存按钮。
 492. Key 存一次，所有书共用（`secret_store.py`）：Key 原来跟着单本书存，旧书要一本本重填，删掉那本书 Key 也没了。现在设置页保存时按接口地址另存一份，不属于任何书；打开书时按它自己的地址取，地址不同绝不借用；还没配过模型的书直接用上次选的接口和模型。只有设置页能改共用的 Key，普通保存带的可能是旧 Key，不算数。清除就对所有书生效。以前存在单本书里的 Key，更新后第一次启动时自动转成共用。
 493. 换了服务不带旧 Key（`model-settings.js::serverOf`）：原来改了接口地址又没填新 Key，测试和保存都会把上一家的 Key 发给新地址。现在协议、主机、端口有一样不同就不带；那个地址以前存过 Key 的，测试时由后端按地址取出来用（`use_saved`）。改地址不算清除，换回去旧 Key 还在；恢复到地址不同的旧版本时也不带。
+494. 数整类写法，不数单个用旧的词（`app/writing/measure.py`）：三十章测试书里“按”“压”两个字写了三百多次，“左手”却比旧版少了六成。点名哪个词用多了，模型就换旁边那个，动作一个没少。现在每章数四样：手上的小动作、写心里想什么的话、句子长短、三十个字以上的对白，和《骆驼祥子》《啼笑因缘续集》里数出来的比（小动作每千字 26 处对 2 到 4 处，心里话 1 处对 10 到 14 处）。差出好几倍的，写下一章时告诉写手缺什么。根子在提示词：“判断后立刻用动作落地”一类的要求散在六处，都改掉了。不扣分。
+495. 难处不只是有人拦（`app/story/obstacles.py`、`scenes.py::room_note`）：测试书三十章里有二十六章都是有人挡路或者有人逼他，读者说中段章章一个样。用的办法每章都不同，所以原来的比对看不出来；而路线和计划的提示词又写着“具体人物采取什么行动阻止”。现在难处可以是天气、活计、钱和工夫不够、两头只能顾一头、自己人误会、自己拿不定主意；前四章里有三章都是被人拦，就要求这一章换一种。排计划时还会告诉它这一章多长，三千字排两场，最多三场，不再把事情挤成一句一件。
+496. 让步以前，先有一样东西他答不上来（`standoff.py` 的 `undone`）：对手一条一条驳了五回，第六回忽然认了，因为计划里写的缘故是四条道理凑在一起，三条刚被他说过不算数。现在要写明是哪一样，它得在交锋的某一手里真的出现过，他先前没有驳倒过它，缘故也只留对着它的那一条；写手拿到的提示要求松口以前给这一刻单独一小段。
+497. 谁早就听说过（`app/story/heard_before.py`）：主角八月十六就当面报过数，十八那天当众再报，在场的人都像头一回听见，读者问他为什么拖到今天。那一章的原文其实就在规划手里。现在程序按同一个数、同一个时辰、同样的字眼去翻前六章，把谁在哪天听谁说过单独列出来，要求写明听过的人这几天拿它怎么办了、说的人为什么今天又说。
+498. 读者会问的，书里要有人讲（`app/story/unexplained.py`、`long_quiet.py::asked_aloud`、`own_questions.py::once_before`）：“为什么一向没有人说破”写在设定里，每一章的写手都看得到，都照着做，却没有一个人讲给读者听。现在程序查正文里有没有讲过，没有就交给一章，由天天碰得到它的人用自己的口气说三五句；最多请两回，讲过就不再提。书里自己问出口的问题记着没有回答的，到了写同一件事的那一章要给答案。排大纲时多问一句：从前也有过的那几回是怎么过来的。
+499. 纸上写着的字，再拿出来还是那些字（`app/story/on_paper.py`）：第 12 章残页第四行是半个“陈”字，第 19 章念出来成了完整的“吴二狗”。现在计划里要再拿出来的纸，先从前面的正文里翻出哪一行写着什么、缺哪一处，交给规划和写手；写完以后逐行对一遍，同一行前后不一样就报出来，两章的原句并排。
+500. 删完了，看看剩下什么（`app/review/stumps.py`）：删重复时把一段的后半截删了，剩下“他在海边测潮测了十四年。”孤零零夹在两个人的对话中间。原来只核对删掉的，不看留下的。现在一段删到只剩一句，而且和前后文没有一个共同的字眼，当场退回去；已经写好的章也查，只认解释某人来历、却没头没尾的那种句子，三十章里只报出这一处。
+501. 前面的章写过的话（`app/story/read_before.py`、`said_again.py::read_again`）：测试书三十章有四十二句旁白在更早的章里差不多原样写过，人写的两本小说加起来五句。每章单看都没有毛病，所以逐章审校看不见。现在写完一章就和前四十章的旁白比，十二个字以上、六成相同的列给只许删字的那位编辑，附上前面那一章的原话。人物说的话不算，第二次说往往正是要紧处；名字、日子、数目也不算。
+502. 旧事一回比一回隔得久（`anchors.py`）：主角心里那件旧事，原来每隔两章就请规划再想一回，三十章里七章提了同一件，句子也差不多。现在第一次以后隔四章，再隔六章、八章、十章；写手会看到前面用过的原句，不许照搬；这一章没有安排他想起来的，编辑可以删，原来“这是人物的心事，不许删”的保护不再管它。
+503. 从前那一行要派上用场（`own_questions.py::other_life`、`anchors.py::his_own_eyes`）：穿越来的主角除了第一章，没有一处情节用得上他从前的本事。现在排大纲时要答两句：他从前会的在哪里帮了忙，又在哪里行不通或者害了他；写每一章时要有一处心里话是只有他这样的人才会那么想的。写普通故事、没有前后两种人生的，不问。
+504. 写好的章免费从头再查一遍（`app/review/look_again.py`、`POST /api/project/repairs/found`）：审校只在写完那天看一次，后来新添的检查管不到旧章。第 11 章的引号错乱，查它的那条规则比那一章晚了三天。现在打开“项目体检”，程序把全书从头查一遍，不调用模型，三十章半秒，查出引号错乱、孤零零的一句、同一行字前后不一样各一处，正是读者挑出来的那三处，没有误报；另外列出前面写过的句子、书里问过没有回答的问题，还有第 494 条的四个数。勾上的进精修清单，不勾就什么也不动。
+505. 写满小动作的句子，一句一句摆出来（`measure.py::busiest`、`tightening.py::_busy_hands`）：只在写之前说“少写动作”，拿不掉已经写在纸上的。现在一章的小动作超过人写的好几倍时，挑最满的八句列给编辑：局面没有因为它变样的整句删，几个动作连着的只留变了样的那一个；东西到了谁手里、放在哪里，后文用得上的留着。
+506. 写出来的不占材料的地方（`budget.py::room_to_read`）：拿三十章逐章重排一遍提示词，到第 25、28 章材料放不下了，最先裁掉的是前两章的原文和近几章的摘要，因为 6.4 万的预算里先扣了八千给正文。模型装得下多少有文档可查的，现在正文也另算，三十章没有一处再被裁。看材料的上限还是作者定的那个数；临时补进来的几句（提醒、退回的答案、已经写出的半页）允许超出四分之一，不再因为差几个字整章报错。
 
 ## 发布形态
 
