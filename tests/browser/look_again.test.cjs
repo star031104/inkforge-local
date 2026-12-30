@@ -23,6 +23,7 @@ test('what is wrong is ticked, what was only read before waits for the author', 
   assert.match(page, /value="k2"  data-ui-only/);
   assert.match(page, /查出 2 处。这一步不花钱/);
   assert.match(page, /第 1 章写的是：“从前”/);
+  assert.ok(page.includes('原文：“照旧。') && !page.includes('原文：现在'));
   assert.match(page, /第 3、7 章：是不是年年如此？/);
   assert.match(page, /<td>5%<\/td><td>12%<\/td><td>16–31%<\/td>/);
 });

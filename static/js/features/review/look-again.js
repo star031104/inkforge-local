@@ -12,7 +12,8 @@
 
   function card(item, ticked) {
     const beside = list(item.beside).map(row => `<br><small class="muted">第 ${+row.chapter} 章写的是：“${safe(row.quote)}”</small>`).join("");
-    const where = beside ? "" : list(item.evidence).map(row => `<br><small class="muted">“${safe(row.quote)}”</small>`).join("");
+    const unsaid = list(item.evidence).filter(row => !String(item.message).includes(row.quote));
+    const where = beside ? "" : unsaid.map(row => `<br><small class="muted">原文：${safe(row.quote)}</small>`).join("");
     return `<label class="audit-choice"><input type="checkbox" class="look-pick" value="${safe(item.key)}" ${ticked ? "checked" : ""} data-ui-only>`
       + `<span><b>第 ${+item.number} 章 · ${safe(item.category)}</b><br>${safe(item.message)}${where}${beside}</span></label>`;
   }
@@ -36,7 +37,7 @@
       ${again.length ? `<details><summary><b>前面的章写过，又写了一遍 · ${again.length} 章</b></summary>
         <label class="audit-choice"><input type="checkbox" id="lookAll" data-ui-only><span>全选这些章</span></label>${again.map(item => card(item, false)).join("")}</details>` : ""}
       ${rows.length ? `<button type="button" class="wide" id="lookToList">把勾上的放进精修清单</button><p class="muted">放进清单还不花钱。什么时候让 AI 照着改，到“精修任务队列”里由你来点，一章算一次精修。</p>` : ""}
-      ${asked.length ? `<details><summary><b>书里自己问过、还没有回答的 · ${asked.length} 个</b></summary>${asked.map(item => `<p>第 ${list(item.chapters).map(Number).join("、")} 章：${safe(item.question)}</p>`).join("")}
+      ${asked.length ? `<details><summary><b>书里自己问过、程序没有找到回答的 · ${asked.length} 个</b></summary>${asked.map(item => `<p>第 ${list(item.chapters).map(Number).join("、")} 章：${safe(item.question)}</p>`).join("")}
         <p class="muted">后面还有章要写的，排计划时会提醒它答；已经写完的，可以在“精修任务队列”里写一条，指定哪一章补上。</p></details>` : ""}
       ${prose(look.prose)}</div>`;
   }
