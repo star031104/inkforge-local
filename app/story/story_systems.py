@@ -1,19 +1,12 @@
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import re
-import socket
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
-from html import unescape
 from typing import Any
-from urllib.parse import quote_plus, urlparse
-from xml.etree import ElementTree
-
-import httpx
 
 
 SOURCE_TIERS = {
@@ -367,85 +360,3 @@ def finalize_editorial(project: dict[str, Any], draft_id: str, revision_id: str 
     chapter["content"] = content
     draft["status"] = "finalized"
     return finalization
-
-
-def _public_url(url: str) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("只允许公开的 http/https 资料地址")
-    if parsed.username or parsed.password:
-        raise ValueError("资料地址不能包含账号或密码")
-    if parsed.hostname.lower() in {"localhost", "localhost.localdomain"}:
-        raise ValueError("不允许访问本机地址")
-    try:
-        addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
-        for address in addresses:
-            ip = ipaddress.ip_address(address[4][0])
-            if not ip.is_global:
-                raise ValueError("不允许访问内网或保留地址")
-    except socket.gaierror as exc:
-        raise ValueError("资料地址无法解析") from exc
-
-
-def html_text(raw: str) -> str:
-    value = re.sub(r"(?is)<(script|style|noscript).*?>.*?</\1>", " ", raw)
-    value = re.sub(r"(?s)<[^>]+>", " ", value)
-    return re.sub(r"\s+", " ", unescape(value)).strip()
-
-
-async def search_sources(settings: dict[str, Any], query: str, limit: int = 8) -> list[dict[str, Any]]:
-    research = settings.get("research", {}) if isinstance(settings.get("research"), dict) else {}
-    provider = str(research.get("provider", "bing_rss")).lower()
-    timeout = httpx.Timeout(20.0)
-    async with httpx.AsyncClient(
-        timeout=timeout,
-        follow_redirects=True,
-        headers={"User-Agent": "InkForge-Research/0.23 (+local novel research workspace)"},
-    ) as client:
-        if provider == "searxng":
-            endpoint = str(research.get("searxng_url", "")).rstrip("/")
-            _public_url(endpoint)
-            response = await client.get(f"{endpoint}/search", params={"q": query, "format": "json"})
-            response.raise_for_status()
-            rows = response.json().get("results", [])
-            return [{"title": row.get("title", ""), "url": row.get("url", ""), "snippet": row.get("content", ""), "provider": provider} for row in rows[:limit]]
-        if provider == "brave":
-            token = str(research.get("brave_api_key", ""))
-            if not token:
-                raise ValueError("尚未配置 Brave Search API Key")
-            response = await client.get("https://api.search.brave.com/res/v1/web/search", params={"q": query, "count": limit}, headers={"X-Subscription-Token": token})
-            response.raise_for_status()
-            rows = response.json().get("web", {}).get("results", [])
-            return [{"title": row.get("title", ""), "url": row.get("url", ""), "snippet": row.get("description", ""), "provider": provider} for row in rows[:limit]]
-        if provider == "wikipedia":
-            response = await client.get("https://zh.wikipedia.org/w/api.php", params={"action": "query", "list": "search", "srsearch": query, "format": "json", "utf8": 1, "srlimit": limit})
-            if response.status_code < 400:
-                rows = response.json().get("query", {}).get("search", [])
-                return [{"title": row.get("title", ""), "url": f"https://zh.wikipedia.org/wiki/{quote_plus(str(row.get('title', '')))}", "snippet": html_text(str(row.get("snippet", ""))), "provider": "wikipedia"} for row in rows[:limit]]
-        # Key-free fallback. RSS is intentionally parsed as data rather than
-        # rendered HTML, and final pages still pass the public-URL guard.
-        response = await client.get("https://www.bing.com/search", params={"q": query, "format": "rss"})
-        response.raise_for_status()
-        root = ElementTree.fromstring(response.text)
-        rows = root.findall(".//item")
-        return [{
-            "title": str(row.findtext("title") or ""),
-            "url": str(row.findtext("link") or ""),
-            "snippet": html_text(str(row.findtext("description") or "")),
-            "provider": "bing_rss",
-        } for row in rows[:limit]]
-
-
-async def fetch_public_source(url: str) -> dict[str, str]:
-    _public_url(url)
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers={"User-Agent": "InkForge-Research/1.0"}) as client:
-        response = await client.get(url)
-        response.raise_for_status()
-        for hop in [*response.history, response]:
-            _public_url(str(hop.url))
-        if len(response.content) > 3_000_000:
-            raise ValueError("资料页面过大，拒绝导入")
-        content_type = str(response.headers.get("content-type", "")).lower()
-        if not any(value in content_type for value in ("text/", "html", "xml", "json")):
-            raise ValueError("该地址不是可提取的文本资料")
-        return {"url": str(response.url), "text": html_text(response.text)[:120_000]}

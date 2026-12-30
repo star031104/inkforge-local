@@ -77,11 +77,6 @@ def default_project(project_id: str, title: str, now: str) -> dict[str, Any]:
             "lore_budget": 4500,
             "lore_recursion_steps": 2,
             "creative_freedom": "balanced",
-            "research": {
-                "provider": "bing_rss",
-                "searxng_url": "",
-                "brave_api_key": "",
-            },
         },
         "style": {
             "name": "默认文风",
@@ -435,11 +430,9 @@ def ensure_project_defaults(project: dict[str, Any]) -> dict[str, Any]:
     settings.setdefault("repeat_penalty", 1.08)
     settings.setdefault("enable_thinking", False)
     settings.setdefault("thinking_budget", 0)
+    # What older books kept here about a web search is left alone: a key in it is still hidden and can be cleared.
     if not isinstance(settings.get("research"), dict):
         settings["research"] = {}
-    settings["research"].setdefault("provider", "bing_rss")
-    settings["research"].setdefault("searxng_url", "")
-    settings["research"].setdefault("brave_api_key", "")
     if not isinstance(project.get("style"), dict):
         project["style"] = {}
     style = project["style"]

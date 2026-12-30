@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from typing import Any, Awaitable, Callable
 
-import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -11,7 +10,6 @@ from app.storage.project_store import ProjectStore
 from app.storage.schema.project import ensure_project_defaults
 from app.storage.project_service import ProjectConflictError
 from app.story.story_systems import (
-    SOURCE_TIERS,
     add_editorial_review,
     add_narrative_event,
     add_research_source,
@@ -21,23 +19,15 @@ from app.story.story_systems import (
     bump_authority,
     create_editorial_draft,
     create_revision_proposal,
-    fetch_public_source,
     finalize_editorial,
     governance_report,
     register_asset,
-    search_sources,
 )
 
 
 class Mutation(BaseModel):
     project: dict[str, Any]
     item: dict[str, Any] = Field(default_factory=dict)
-
-
-class SearchRequest(BaseModel):
-    project: dict[str, Any]
-    query: str = Field(min_length=2, max_length=500)
-    limit: int = Field(default=8, ge=1, le=20)
 
 
 class ExtractRequest(BaseModel):
@@ -98,27 +88,10 @@ def create_professional_router(store_provider: Callable[[], ProjectStore], compl
         )
         return {"item": asset, "project": save(body.project, "asset-register")}
 
-    @router.post("/api/research/search")
-    async def research_search(body: SearchRequest) -> dict[str, Any]:
-        try:
-            results = await search_sources(body.project.get("settings", {}), body.query, body.limit)
-        except (ValueError, httpx.HTTPError) as exc:
-            raise HTTPException(502, f"联网检索失败：{exc}") from exc
-        return {"query": body.query, "results": results, "source_tiers": SOURCE_TIERS}
-
     @router.post("/api/research/source")
     async def source_add(body: Mutation) -> dict[str, Any]:
         item = add_research_source(body.project, body.item)
         return {"item": item, "project": save(body.project, "research-source")}
-
-    @router.post("/api/research/fetch")
-    async def source_fetch(body: Mutation) -> dict[str, Any]:
-        try:
-            fetched = await fetch_public_source(str(body.item.get("url", "")))
-            item = add_research_source(body.project, {**body.item, **fetched})
-        except (ValueError, httpx.HTTPError) as exc:
-            raise HTTPException(502, f"资料抓取失败：{exc}") from exc
-        return {"item": item, "project": save(body.project, "research-fetch")}
 
     @router.post("/api/research/claims/extract")
     async def claims_extract(body: ExtractRequest) -> dict[str, Any]:

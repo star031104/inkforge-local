@@ -1,7 +1,7 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const uid = () => crypto.randomUUID();
-const REQUIRED_API_SCHEMA = 57;
+const REQUIRED_API_SCHEMA = 59;
 const asArray = value => Array.isArray(value) ? value : [];
 const asObject = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 let project = null;
@@ -72,7 +72,7 @@ function normalizeProject(raw) {
     lore_recursion_steps:Number.isFinite(+p.settings.lore_recursion_steps)?+p.settings.lore_recursion_steps:2,
     creative_freedom:["strict","balanced","exploratory"].includes(p.settings.creative_freedom)?p.settings.creative_freedom:"balanced"
   });
-  ["model_routing","reasoning_provider","reasoning_base_url","reasoning_api_key","reasoning_model","role_routes"].forEach(k=>delete p.settings[k]);p.settings.research=asObject(p.settings.research);p.settings.research.provider=p.settings.research.provider||"bing_rss";p.settings.research.searxng_url=p.settings.research.searxng_url||"";p.settings.research.brave_api_key=p.settings.research.brave_api_key||"";
+  ["model_routing","reasoning_provider","reasoning_base_url","reasoning_api_key","reasoning_model","role_routes"].forEach(k=>delete p.settings[k]);p.settings.research=asObject(p.settings.research);
   p.style=asObject(p.style);p.style.sample=p.style.sample||"";p.style.profile=p.style.profile||"";
   p.style.dos=asArray(p.style.dos);p.style.donts=asArray(p.style.donts);p.style.source_ids=asArray(p.style.source_ids);
   p.references=asArray(p.references).filter(x=>x&&typeof x==="object").map(x=>({...x,id:x.id||uid(),name:x.name||"未命名资料",kind:x.kind||"background",text:x.text||"",enabled:x.enabled!==false,user_verified:!!x.user_verified,source_work:x.source_work||"",notes:x.notes||""}));

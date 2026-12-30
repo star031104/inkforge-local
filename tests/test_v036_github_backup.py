@@ -151,7 +151,7 @@ def sample_project(store: ProjectStore, title: str = "雪夜：长歌/上*") -> 
     project["outline"] = "第一卷入门，第二卷复仇。"
     project["book_rules"] = "不得复活死者。"
     project["settings"]["api_key"] = "sk-" + "s" * 30
-    project["settings"]["research"]["brave_api_key"] = "brave-secret-value"
+    project["settings"]["research"] = {"brave_api_key": "brave-secret-value"}
     project["settings"]["custom_access_token"] = "tok-should-vanish"
     project["characters"] = [
         {"name": "沈青", "importance": "main", "personality": "冷静"},

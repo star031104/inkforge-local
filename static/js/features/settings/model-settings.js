@@ -1,7 +1,7 @@
 /* Settings: one OpenAI-compatible endpoint, connection test, model pick. */
 function settingsModal() {
   const s=project.settings;
-  const savedKey=String(s.api_key||""),savedBraveKey=String(s.research?.brave_api_key||"");
+  const savedKey=String(s.api_key||"");
   const caps=asObject(s.capabilities);
   let probe={ok:false,models:[],capabilities:caps.detected?caps:{},base_url:s.base_url||""};
   let tested=false;
@@ -13,6 +13,7 @@ function settingsModal() {
         <label class="span-two">API Key<input id="mKey" type="password" value="" placeholder="${savedKey?"已保存；输入新 Key 可替换":"本地服务可留空"}" autocomplete="new-password">${savedKey?'<span class="key-clear"><input id="mClearKey" type="checkbox">清除已保存 Key</span>':""}</label>
       </div>
       <div class="model-test-row"><button type="button" class="ghost" id="mTest">测试连通</button><button type="button" class="ghost" id="mPreset" title="按接口类型（本地 / DeepSeek / 其他云端）推荐上下文、输出与审校参数">应用推荐参数</button><div class="model-test-state" id="mTestState" data-state="idle"><span class="dot"></span><div><b>尚未测试</b><small>测试会读取服务的模型列表并识别服务类型</small></div></div></div>
+      <button type="button" class="wide hidden" id="mSaveNow">保存设置</button>
       <div class="model-caps" id="mCaps"></div>
       <div class="model-preset hidden" id="mPresetBox"></div>
     </section>
@@ -78,7 +79,6 @@ function settingsModal() {
     </div></section>
   </div></details>
   <details class="settings-section" id="usageSection"><summary>用量与成本 <small class="field-hint">本作品的调用次数、缓存命中率与费用</small></summary><div id="usageBody"></div></details>
-  <details class="settings-section"><summary>联网检索</summary><div class="form-grid compact-grid"><label>检索服务<select id="mResearchProvider"><option value="bing_rss" ${s.research?.provider==="bing_rss"?"selected":""}>Bing RSS（免密钥）</option><option value="wikipedia" ${s.research?.provider==="wikipedia"?"selected":""}>Wikipedia</option><option value="searxng" ${s.research?.provider==="searxng"?"selected":""}>自建 SearXNG</option><option value="brave" ${s.research?.provider==="brave"?"selected":""}>Brave Search</option></select></label><label>SearXNG 地址<input id="mSearx" value="${escapeHtml(s.research?.searxng_url||"")}"></label><label class="span-two">Brave Search Key<input id="mBraveKey" type="password" value="" placeholder="${savedBraveKey?"已保存；输入新 Key 可替换":"未配置"}" autocomplete="new-password">${savedBraveKey?'<span class="key-clear"><input id="mClearBraveKey" type="checkbox">清除已保存 Key</span>':""}</label></div></details>
   <p class="credential-note">Key 会在本机加密保存，不会写入作品、历史版本、备份或导出文件；也可以通过环境变量 INKFORGE_API_KEY 提供。</p><div class="settings-actions"><button class="ghost" id="mClearAllKeys" type="button">清除所有已保存 Key</button><button class="model-save" id="mSave" type="button">保存设置</button></div>`;
   $("#modal").showModal();
   inkforgeEffort.bind();
@@ -131,7 +131,12 @@ function settingsModal() {
       const result=await api("/api/models/test",{method:"POST",body:JSON.stringify({base_url:base,api_key:currentKey()})});
       probe=result;tested=!!result.ok;
       if(result.base_url&&result.base_url!==base)$("#mBase").value=result.base_url;
-      if(result.ok){setState("ok",`连通成功 · ${result.latency_ms} ms`,result.message||"");refreshSelects();suggestPreset()}
+      if(result.ok){
+        // 测试只看 Key 能不能用；以为测过就算存好，关掉窗口 Key 就没了。
+        const unsaved=!!$("#mKey").value.trim()||$("#mBase").value.trim().replace(/\/+$/,"")!==String(s.base_url||"").replace(/\/+$/,"");
+        setState("ok",unsaved?`连通成功，还没有保存 · ${result.latency_ms} ms`:`连通成功 · ${result.latency_ms} ms`,unsaved?"请点下面的“保存设置”，不保存关掉窗口就没了":result.message||"");
+        $("#mSaveNow").classList.toggle("hidden",!unsaved);
+        refreshSelects();suggestPreset()}
       else setState("error","连接失败",result.message||"未知错误");
       renderCaps();
     }catch(error){setState("error","连接失败",error.message||String(error))}
@@ -190,7 +195,8 @@ function settingsModal() {
   };
   const usageSection=$("#usageSection");
   usageSection.ontoggle=()=>{if(usageSection.open&&window.inkforgeUsage)window.inkforgeUsage.renderSummary($("#usageBody"),project?.id)};
-  $("#mClearAllKeys").onclick=()=>{clearAllRequested=true;$("#mKey").value="";$("#mBraveKey").value="";if($("#mClearKey"))$("#mClearKey").checked=true;if($("#mClearBraveKey"))$("#mClearBraveKey").checked=true;toast("已标记全部 Key；点击保存后生效",4500)};
+  $("#mClearAllKeys").onclick=()=>{clearAllRequested=true;$("#mKey").value="";if($("#mClearKey"))$("#mClearKey").checked=true;toast("已标记全部 Key；点击保存后生效",4500)};
+  $("#mSaveNow").onclick=()=>$("#mSave").click();
   $("#mSave").onclick=async()=>{
     const base=$("#mBase").value.trim(),model=readModel($("#mModelSelect"),$("#mModelManual"));
     const planning=$("#mSplit").checked?readModel($("#mPlanningSelect"),$("#mPlanningManual")):"";
@@ -205,7 +211,7 @@ function settingsModal() {
     project.governance.banned_phrases=$("#qBanned").value.split(/[,，\n]/).map(x=>x.trim()).filter(x=>x.length>=2);
     project.governance.term_allowlist=$("#qTermAllow").value.split(/[,，、\n]/).map(x=>x.trim()).filter(Boolean);
     {const pov=document.querySelector('input[name="qPovModern"]:checked')?.value||"auto";if(pov==="auto")delete project.governance.pov_modern_allowed;else project.governance.pov_modern_allowed=pov==="yes";}
-    s.research={provider:$("#mResearchProvider").value,searxng_url:$("#mSearx").value.trim(),brave_api_key:$("#mClearBraveKey")?.checked||clearAllRequested?"":$("#mBraveKey").value.trim()||savedBraveKey};
+    if(clearAllRequested&&s.research?.brave_api_key)s.research.brave_api_key="";
     await save("model-settings");$("#modal").close();
     if(clearAllRequested)toast("全部已保存 Key 已清除",5000);
     await checkModel();

@@ -425,11 +425,7 @@
     "repeat_penalty": 1.08,
     "enable_thinking": false,
     "thinking_budget": 0,
-    "research": {
-      "provider": "bing_rss",
-      "searxng_url": "",
-      "brave_api_key": ""
-    }
+    "research": {}
   },
   "style": {
     "name": "渡口灯 · 克制白描",
