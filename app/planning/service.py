@@ -42,6 +42,7 @@ from app.story.hook_ledger import evaluate_hook_admission
 from app.story.last_meeting import last_meeting
 from app.story.lead_names import lead_of
 from app.story.long_quiet import turn_to_answer
+from app.story.unexplained import why_nobody_spoke
 from app.story.matters import left_behind, render_reckoning, unsaid
 from app.story.minor_people import render_roster
 from app.story.names_apart import render_later_people
@@ -219,8 +220,9 @@ def build_planning_handlers(
         why = his_reason(project, index, route or chapter.get("route"))
         once_more = last_meeting(project, index)
         set_out = route or chapter.get("route") or {}
-        heard = heard_before(project, index, beat.get("event"), *(set_out.get(key) for key in ("goal", "conflict", "turning_point")))
-        owed = [line for line in (once_more, heard, hanging, turn, why, *unsaid(project, index, lead)) if line]
+        sets_out = (beat.get("event"), *(set_out.get(key) for key in ("goal", "conflict", "turning_point")))
+        heard, silent = heard_before(project, index, *sets_out), why_nobody_spoke(project, index, *sets_out)
+        owed = [line for line in (once_more, heard, hanging, turn, why, silent, *unsaid(project, index, lead)) if line]
         earlier = project.get("chapters", [])[: max(0, index - 4)]
         previous = project.get("chapters", [])[len(earlier) : index]
         recap = render_story_digest({**project, "chapters": earlier}, 1500 if local else 4000)

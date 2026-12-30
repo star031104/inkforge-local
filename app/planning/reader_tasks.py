@@ -37,6 +37,7 @@ from app.story.his_reason import HALF_SAID, HIS_REASON, most_said, reason_words
 from app.story.last_meeting import LAST_MEETING, met
 from app.story.long_quiet import LONG_ASKED
 from app.story.matters import LEFT_BEHIND, chapter_day
+from app.story.unexplained import ASKED, UNEXPLAINED, tells_why
 
 # A clause is on the page when this share of its pairs of characters is; the ones the critics
 # found missing had none to a sixth of them, and most of those they found had a third and more.
@@ -226,6 +227,8 @@ def _owed(project: dict[str, Any], line: str, names: list[str]) -> ReaderTask:
         return _his_reason(project, line)
     if what == TOLD_BEFORE:
         return _named(line, partial(takes_it_up, line))
+    if what.startswith(UNEXPLAINED):
+        return _named(line, partial(tells_why, project, enough=ASKED))
     return _aftermath(line, names) if what.startswith((LEFT_BEHIND, LONG_ASKED)) else _chore(line, what, asked)
 
 

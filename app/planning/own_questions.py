@@ -35,6 +35,10 @@ in the tenth are a slip of the author's.
 The eighth looks back from the day everything runs towards.  An emperor who cannot speak has to read a prayer himself, and when
 the princes will not have it read by another the chancellor turns up a clause in a book of rites.  No chapter had mentioned the
 book: what saves everybody in the last moment and was never heard of before has been put there by the author.
+
+The ninth is asked once, of a book that runs towards a day on which something will prove to be wrong that everybody goes by.
+The great tide comes every year on the same date, and the calendar was as wrong the year before: thirty chapters later a
+reader still wanted to know why nothing had happened then.
 """
 from __future__ import annotations
 
@@ -42,6 +46,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from app.planning.danger import greatest_danger, tells
 from app.planning.doubts import Row, chapter_of
 from app.planning.schedule import Finale
 from app.story.cast import names_of
@@ -76,6 +81,9 @@ _BROUGHT_OUT = re.compile(
     r"(?P<what>《[^《》]{2,24}》|[^，。；：“”《》]{1,14}?(?:条文|条例|旧例|旧礼|先例|手谕|遗诏|密诏|供词|口供|契书|律条|[律诏旨令契约典]))"
 )
 _TITLE = re.compile(r"[《》·•]+")
+# 去年那天人还没上塘, 往年差得少，没出过事: somebody says how it went off the last time.  历年都晚 is only the mistake once more.
+_LAST_TIME = re.compile(r"去年|前年|往年|历年|年年|头[几两]年|从前|上一?[回次届]|以往|头一[回次年]")
+_WENT_OFF = re.compile(r"没有?出(?:过)?事|平安|无事|侥幸|躲过|幸[亏好]|没有?人(?:在|去|上|到|伤)|散得早|改[了过期日到]|推迟|取消|停办|没有?办|死[了过伤]|伤了|淹了|差得[少小]|没有?当回事")
 # So much of what it is called stands in one line before: the reader has met it.
 MET = 0.6
 QUOTE, TORN, FORETOLD = 40, 110, 2
@@ -366,6 +374,21 @@ def growing(items: list[dict[str, Any]], table: str, last: str = "", before: lis
     return None
 
 
+def once_before(items: list[dict[str, Any]], danger: tuple[str, str, str]) -> Question | None:
+    """How the same mistake went off without harm the last time, asked in the first volume of a book that has one."""
+    _line, clause, direction = danger
+    row = next((item for item in items if clause and str(item.get("event", "") or "").strip() and tells(_told(item), clause, direction)), None)
+    if row is None or any(_LAST_TIME.search(said) and _WENT_OFF.search(said) for item in items for said in re.split(r"[。；！？\n]", _told(item))):
+        return None
+    return _about(
+        row, "once_before",
+        f"“{clause}”，这个错不是今天才有的：从前到了同样的日子，大家也是照着它办的，那几回怎么过来的？在场的人遇上了什么，为什么没有出事，后来又为什么没有人提？"
+        "真是头一回碰上，就写明为什么偏偏是这一回",
+        "读者一想就问：上一回怎么没事。写进头一回看出不对、翻旧账、或者问老人的那一章的“事件”，半句就够：旧账上的一行字，经过那一回的人一句话。"
+        "已经写明白的，settled 照抄那半句", here=False,
+    )
+
+
 def came(question: Question, said: str, edits: list[dict[str, str]], rows: list[Row]) -> bool:
     """Whether what happens from that chapter on tells that the thing he warned of came or stayed away.
 
@@ -407,7 +430,7 @@ def own_questions(
         before, behind = around(items) if items else ([], [])
         peak = finale.climax if finale else next((int(item["number"]) for item in items if item.get("climax")), 0)
         found = [
-            taken_for(items, crossing(project)),
+            taken_for(items, crossing(project)), None if before else once_before(items, greatest_danger(project)),
             awaited(items, finale) if finale else None, exposed(items, duties, people),
             left_out(items, last, lead, people) if last else None, aftermath(items, duties, people, reasons, last) if last else None,
             *foretold(items, day), remnant(items, [str(row.get("event", "") or "") for row in before], behind),

@@ -5,7 +5,7 @@ from typing import Any
 
 from app.storage.schema.project import ensure_project_defaults
 from app.core.clock import utc_now
-from app.planning.affair import SILENCE, silence_entry
+from app.planning.affair import silence_entry
 from app.planning.card_answers import NOT_CHECKED
 from app.planning.validation import (
     _director_volume_specs,
@@ -22,6 +22,7 @@ from app.planning.volume_agree import new_lines
 from app.llm.providers import is_local_endpoint
 from app.director.context import DirectorContext
 from app.story.scales import scales_entry
+from app.story.unexplained import SILENCE
 
 
 def install(ctx: DirectorContext) -> None:

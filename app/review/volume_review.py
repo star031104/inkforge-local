@@ -26,6 +26,8 @@ from typing import Any, Awaitable, Callable
 
 from app.review.editorial_workflow import enqueue_repair, ensure_repair_queue, issue_key
 from app.story.evidence import draft_hash
+from app.story.long_quiet import asked_aloud
+from app.story.unexplained import SILENCE, reason_untold
 from app.llm.providers import is_local_endpoint, settings_for_workload
 from app.llm.structured_output import CHECK, LONG_READ_TOKENS
 
@@ -43,6 +45,7 @@ DUPLICATE_RATIO = 0.75
 MAX_TASKS = 30
 # Lines of a finished volume's review that the next one is planned with.
 ADVICE = 4
+ASKED_LINES = 6
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -235,6 +238,14 @@ def _cast_lines(project: dict[str, Any]) -> str:
     return "\n".join(rows)
 
 
+def _asked_lines(project: dict[str, Any], last: int) -> str:
+    """What nobody misses unless he is asked for it by name: the questions the book has put itself, and a reason only its writers know."""
+    lines = [f"- 第{'、'.join(map(str, chapters))}章问过：{line}" for line, chapters in asked_aloud(project, last)]
+    if (why := reason_untold(project, last)):
+        lines.append(f"- 设定里写着，正文里没有找到：{SILENCE}。{why}")
+    return "\n".join(lines[:ASKED_LINES])
+
+
 def _clip_middle(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
@@ -259,6 +270,9 @@ def build_messages(
     cast = _cast_lines(project)
     if cast:
         head += f"\n\n【主要人物设定】\n{cast}"
+    asked = _asked_lines(project, max((number for number, _chapter in rows), default=0))
+    if asked:
+        head += f"\n\n【书里自己问过读者的，和只写在设定里的缘由（逐条在正文里找回答它的那一句；找不到的写进 unpaid_foreshadowing，在 repair_tasks 里挑一章补上两三句）】\n{asked}"
     overhead = len(VOLUME_REVIEW_PROMPT) + len(head) + 400
     budget = input_char_budget(settings, local=local, max_tokens=max_tokens, overhead=overhead)
     count = max(1, len(rows))

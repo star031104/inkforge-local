@@ -6,10 +6,11 @@ import json
 
 import pytest
 
-from app.planning.affair import SILENCE, affair_text, design_affair, doubts_about, silence_entry, with_affair
+from app.planning.affair import affair_text, design_affair, doubts_about, silence_entry, with_affair
 from app.planning.answers import check_answers, settle_answers, told_by_another, two_doers
 from app.planning.prompts import DIRECTOR_AFFAIR_PROMPT
 from app.planning.reveals import schedule_text
+from app.story.unexplained import SILENCE
 
 SPEC = (
     "宋九是在望潮台上被人推下来的。钟四娘三年前被逼着按了手印，认下是盐户偷工。那一年的潮簿缺了三页。"

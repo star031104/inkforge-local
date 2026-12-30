@@ -37,6 +37,7 @@ from app.planning.prompts import DIRECTOR_AFFAIR_PROMPT
 from app.planning.sides import cast_lines, cleared_lines, cleared_people
 from app.story.clauses import pairs
 from app.story.memory import lexical_similarity
+from app.story.unexplained import SILENCE
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
 
@@ -48,8 +49,7 @@ ONE_SCENE, NOTHING_NEW = 0.35, 0.65
 TAKEN_BACK = 3
 _HOW = re.compile(r"怎么办|怎么过|如何|怎样|能不能|能否|会不会")
 _REFUSED = re.compile(r"不[认肯信服从准许]|不答应|不让|拦|喝[令止问]|驳|质问|追问|反对|发难|哗然|压下|不算")
-# The world entry that tells why people who see an error every day have never spoken of it.
-SILENCE, SILENCE_LENGTH = "为什么一向没有人说破", (20, 200)
+SILENCE_LENGTH = (20, 200)
 _TEXT, _LINES = {"type": "string"}, {"type": "array", "items": {"type": "string"}}
 AFFAIR_SCHEMA = object_schema(
     {"past": _TEXT, "answers": ANSWERS_SCHEMA["properties"]["answers"], "signs": _LINES, "choice": _TEXT, "silence": _TEXT, "dropped": _LINES},
