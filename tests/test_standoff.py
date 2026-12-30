@@ -13,7 +13,7 @@ from app.planning.price import LEDGER, main_note, only_written_down
 from app.planning.reader_tasks import scene_lengths
 from app.planning.scenes import normalize_scenes
 from app.planning.standoff import (
-    BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, TURNED_IN_PUBLIC, argued_in, contested, course_for, own_moves,
+    BY_ANOTHER, COURSES, HEARD_SYSTEM, IN_PUBLIC, IN_PUBLIC_COURSE, KNOWN_SYSTEM, KNOWS, NEW_TO_HIM, QUIET, STANDOFF_SYSTEM, TELLS, TURNED_IN_PUBLIC, WHO_DECIDES, argued_in, contested, course_for, own_moves,
     _his_alone, _not_yet, _sent_by, _without_cause, rounds_note, settle_rounds, turned_by,
 )
 from app.storage.schema.project import ensure_project_defaults
@@ -40,7 +40,7 @@ MOVES = [
     {"who": "孟川", "does": "认下夹层里藏过东西，牌还攥着不放", "with": "铺盖已经翻散"},
 ]
 UNSAID = [{"kind": "心里的数", "who": "孟川", "before": "韩敬斋", "what": "他夜里在后檐量过潮，量到的是丑时七刻"}]
-SETTLED = {"scene": 1, "course": "亮得晚", "blocks": "韩敬斋", "unsaid": UNSAID, "moves": MOVES, "yields": "门外看的人越来越多，他不愿在祭典以前闹到知府跟前去"}
+SETTLED = {"scene": 1, "course": "亮得晚", "blocks": "韩敬斋", "unsaid": UNSAID, "moves": MOVES, "undone": "这块牌已经在复核的册子里", "yields": "门外看的人越来越多，他不愿在祭典以前闹到知府跟前去"}
 FREE = {"blocks": "没有人", "unsaid": [], "moves": [], "yields": ""}
 
 
@@ -587,3 +587,44 @@ def test_the_planner_works_it_out_unless_the_author_says_no():
 
     assert planned()["rounds"] == [SETTLED]
     assert "rounds" not in planned(standoffs=False) and asked.count(STANDOFF_SYSTEM) == 1
+
+
+# -- what he has no answer to --------------------------------------------------
+
+def _undone(**change) -> tuple[dict, str]:
+    """The exchange that stands in the end, and what was said against the first answer."""
+    plan, asked = _settle(_plan([SCENES[0], SCENES[2]]), {"scenes": [SETTLED | change]}, {"scenes": [SETTLED]})
+    return plan["rounds"][0], asked[0].get("fault", "")
+
+
+def test_he_gives_in_before_one_thing_he_has_no_answer_to():
+    """He waved one thing after the other away for five moves, and after the sixth he said 我认; the reader had not seen what broke him."""
+    kept, fault = _undone()
+    assert not fault and kept["undone"] == SETTLED["undone"]
+    for change, wrong in (
+        ({"undone": "无"}, "计划的结果里他让了步（“改口”），undone 没有写"),
+        ({"undone": ""}, "undone 没有写"),
+        ({"undone": "知府在门外听见了这句话"}, "不在双数的哪一手里"),
+        ({"undone": "牌账三年没有销"}, "不在双数的哪一手里"),
+        ({"yields": "他怕事情闹大，门外的人越来越多，祭典就在眼前，知府又要来问，牌也已经登记"}, "yields 里凑了好几条缘故"),
+    ):
+        kept, fault = _undone(**change)
+        assert wrong in fault and kept["undone"] == SETTLED["undone"], change
+    # What he has called worthless before cannot be what strikes him dumb.
+    waved = [*MOVES[:2], MOVES[2] | {"does": "说登记簿上写着这块牌在复核的册子里也不算数，叫塘丁翻铺盖"}, *MOVES[3:]]
+    assert "第 3 手里韩敬斋已经说过不算数了" in _undone(moves=waved)[1]
+
+
+def test_who_does_not_give_in_needs_no_such_thing():
+    held = SCENES[0] | {"outcome": "牌被韩敬斋收走，孟川空着手出来"}
+    row = {key: value for key, value in SETTLED.items() if key != "undone"}
+    plan, asked = _settle(_plan([held, SCENES[2]]), {"scenes": [row | {"undone": "无"}]})
+    assert plan["rounds"] == [row] and not asked[0].get("fault")
+    assert "回不" not in rounds_note(plan, 1) and "问住" not in rounds_note(plan, 1)
+
+
+def test_the_writer_gives_that_moment_a_passage_of_its_own():
+    note = rounds_note(_plan(rounds=[SETTLED]), 1)
+    assert "把韩敬斋问住的只有一样：“这块牌已经在复核的册子里”" in note and "这一刻单独写足一小段" in note
+    assert "把做主的人问住的只有一样" in rounds_note(_plan(rounds=[BEFORE_ALL | {"undone": "潮已经漫过石脚"}]), 1)
+    assert "undone 写做主的人亲眼看见、亲耳听见的哪一样" in WHO_DECIDES

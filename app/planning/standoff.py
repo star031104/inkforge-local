@@ -157,7 +157,7 @@ TURNED_IN_PUBLIC = "在场的另一个人替他把计划里的“转折”做出
 WHO_DECIDES = (
     "拦的人可以不止一个：blocks 把他们都写上，用顿号隔开，单数的手由他们分着来，一手一个人。做主的人就是“场合与裁决者”里定下来的那一个，"
     "没有另外的人裁决，就是拦的人里说话算数的那个。讲道理的手归管着这件事的人，听差跑腿的只动手、传话，不替上头讲道理。每一条“对手最强论点”都要有一手把它说出来，照那个人自己的立场说足，别的手不重复它；"
-    "两边只用这里写着的理由。yields 写做主的人这才定下来：照计划里的“结果”，他亲眼看见、亲耳听见的哪一样让他这样定，不是被谁说服；"
+    "两边只用这里写着的理由。undone 写做主的人亲眼看见、亲耳听见的哪一样让他照计划里的“结果”定下来，不是被谁说服，yields 写这一样碰着他自己的哪一处；"
     "结果是没有松口的，写他凭什么还挡得住"
 )
 # What a third one does and the chapter turns on is this move; so much of it stands there.
@@ -172,6 +172,10 @@ _BREAKS = re.compile(r"[撕砸摔烧剪]|扯[下破断开碎]|割[下破断开]|
 _BY_FORCE = re.compile(r"[夺抢抽拽扯揪扑搜掰]|[伸动]手")
 # He gives in there.  改口 alone may be another condition, and 说他自己认下 is what he wants of the other one.
 _GIVES_IN = re.compile(r"改口[^，。；]{0,4}[认放准停]|认了?数|松了?口|服软|让步|不再拦|放行")
+# 改口认了, 交了印, 点头: how the plan says of an outcome that somebody has given in.
+_GAVE_WAY = re.compile(rf"{_GIVES_IN.pattern}|改口|答应|应下|点头|肯了|让开|交印|作罢|罢手")
+# 银子断, 签正对自己, 证言待勘, 部文未到: four reasons at once are none, and the reader saw him refute them one by one and then say yes.
+UNDONE_CHARS, UNDONE_THERE, REASONS = (4, 24), 0.6, 4
 _NOT_SO = re.compile(r"(?:[不没未别休才逼要]|[叫让说令]他)[^，。；]{0,3}$")
 _WORDS = re.compile(r"\W+")
 # 他没有交, 还打算接着记: two things that somebody keeps back.
@@ -192,6 +196,7 @@ STANDOFF_SCHEMA = object_schema({"scenes": {"type": "array", "items": object_sch
         {"kind": {"type": "string", "enum": list(UNSAID_KINDS)}, "who": _TEXT, "before": _TEXT, "what": _TEXT},
     )},
     "moves": {"type": "array", "items": object_schema({"who": _TEXT, "does": _TEXT, "with": _TEXT})},
+    "undone": _TEXT,
     "yields": _TEXT,
 })}}, ["scenes"])
 TELLS, QUIET = "听得出", "听不出"
@@ -213,7 +218,9 @@ STANDOFF_SYSTEM = f"""你是长篇小说的场面设计。下面是一章的计�
 kind 照抄上面四个名称；who 谁；before 在场的谁，只写名字；what 不能说的是哪一件，照资料写具体，8 到 25 字。对方早就知道、已经当面说过的，不算；这一章正要他当面对这个人说破的，也不算。
 然后排 moves，单数是拦的人，双数是要过关的人或者帮他的人。这一场走输入里给的“走法”，它写了几手就排几手，每一手照它写的去排；它说的“受阻”“结果”“代价”，都是这一场自己写着的，不是别场的。
 每一手：who 谁；does 他做了什么，或者说的是什么意思，一句话 15 到 45 字，不写台词原话；with 他这一手凭的是什么：手里的东西、管着的事、知道的一件事、在场的哪个人，照资料里的叫法写。
-最后写 yields：拦的人为什么到这一步才停手：他怕什么、图什么，眼前还有什么更要紧，20 到 50 字。计划的结果是没有办成的，倒数第二手就把路堵死，末一手写他怎么收场，yields 写对方拿什么堵的。
+最后写 undone 和 yields：
+- undone：拦的人一路都有话回，只有一样他回不出来，就是它让他停了手。从双数的某一手里照抄，4 到 20 字。它多半不是又一条道理：是站到他跟前的一个人，是他自己从前写下的、说过的、做过的，是他一直绕开不看的那一样。他前面已经说过不算数的，不能又是它把他问住；双数的手里还没有这样的一样，就把它添进末一手。计划的结果是他没有让步的，写“无”；
+- yields：为什么偏偏对着这一样他回不出来：它碰着他自己的哪一处，他怕什么、顾着什么、从前做过什么，20 到 50 字。只写这一个缘故，不把几条凑在一起。计划的结果是没有办成的，倒数第二手就把路堵死，末一手写他怎么收场，yields 写对方拿什么堵的。
 排的时候守住这几条：
 - 拦的人每一手各凭各的，同一个理由说第二遍不算一手；写一笔、报上去也不算，那是以后的事，眼前谁也没有少什么。
 - 停在计划写好的“结果”上，结果不改。拦的人改口、认下来、放行，是末一手以后的事，只写进 yields；前面哪一手把他逼得最狠，写他手上、脸上一顿，不写他认了。
@@ -221,7 +228,7 @@ kind 照抄上面四个名称；who 谁；before 在场的谁，只写名字；w
 - 每一手都照 unsaid 查一遍：把不能说的说出了口，或者让人一听就猜得出来，就换一个说法、换一样东西。计划里写着他这样说的，也要换。
 - 只用资料里已经有的人、东西、规矩和事，不添新的人、新的东西、新的罪名、新的数目。东西是什么样子、怎么来的、放了多久，照资料写。谁还不知道的事，他不能拿来用；后面的章才发生的、不能说破的，碰都不碰。
 - 合各人的脾气。拦路的人有自己的难处，他的话要站得住。
-只输出严格 JSON：{{"scenes":[{{"scene":1,"blocks":"","unsaid":[{{"kind":"","who":"","before":"","what":""}}],"moves":[{{"who":"","does":"","with":""}}],"yields":""}}]}}"""
+只输出严格 JSON：{{"scenes":[{{"scene":1,"blocks":"","unsaid":[{{"kind":"","who":"","before":"","what":""}}],"moves":[{{"who":"","does":"","with":""}}],"undone":"","yields":""}}]}}"""
 
 HEARD_SYSTEM = f"""下面每一条是一场戏里的一手，和一件不能让在场的某个人知道的事。把自己当成在场的那个人：底细一概不知道，只听见、看见这一手。一条一条答。
 - hears：听了、看了这一手，他事后说得出来的是什么，照字面写，20 字以内；
@@ -530,9 +537,34 @@ def _blemishes(
             faults.append(f"“{move['does'][:24]}”里的“{slip['said']}”不对，照尺度表，{slip['fact']}")
         if told_there.get(LENGTHS) and (strange := MODERN.search(move["does"])):
             faults.append(f"“{move['does'][:24]}”里的“{strange[0]}”{told_there['to']}听不懂，照【时长换算】说，也不提原来的说法")
-    faults += [*_in_a_heap(moves, found, names), *_without_cause(moves, blocks)]
+    faults += [*_in_a_heap(moves, found, names), *_without_cause(moves, blocks), *_not_undone(row, scenes[row["scene"] - 1]["outcome"])]
     if not YIELDS_CHARS[0] <= len(row["yields"]) <= YIELDS_CHARS[1]:
         faults.append("yields 要写 20 到 50 个字")
+    return faults
+
+
+def _not_undone(row: dict[str, Any], outcome: str) -> list[str]:
+    """What is missing where he gives in, and nothing on the page is what he has no answer to.
+
+    He refuted one thing after the other for five moves, and after the sixth he said 我认.  What had made him was a list of
+    four reasons, three of which he had just called worthless; a reader wrote that the moment was missing in which he breaks.
+    """
+    said, blocks, faults = str(row.get("undone", "") or ""), row["blocks"], []
+    if not said:
+        gave = _GAVE_WAY.search(outcome)
+        return [
+            f"计划的结果里他让了步（“{gave[0]}”），undone 没有写：前面每一手他都有话回，哪一样他回不出来？从双数的某一手里照抄；还没有这样的一样，就添进末一手"
+        ] if gave else []
+    if not UNDONE_CHARS[0] <= len(said) <= UNDONE_CHARS[1]:
+        faults.append("undone 要写 4 到 20 个字")
+    there = [_share(said, f"{move['does']}，{move['with']}") >= UNDONE_THERE for move in row["moves"]]
+    laid = next((place for place, move in enumerate(row["moves"]) if there[place] and not _one_of(move["who"], blocks)), -1)
+    if laid < 0:
+        faults.append(f"undone“{said[:24]}”不在双数的哪一手里：照抄那一手里的原话，或者把它写进末一手，读者才看得见他是被什么问住的")
+    elif waved := next((place for place, move in enumerate(row["moves"][:laid], start=1) if there[place - 1] and _one_of(move["who"], blocks)), 0):
+        faults.append(f"undone“{said[:24]}”第 {waved} 手里{blocks}已经说过不算数了，不能又是它把他问住：换一样他没有话回的")
+    if len([part for part in _PARTS.findall(row["yields"].replace("、", "，")) if part.strip(" —")]) > REASONS:
+        faults.append(f"yields 里凑了好几条缘故（“{row['yields'][:40]}”）：只留他对着“{said[:24]}”回不出话来的那一条")
     return faults
 
 
@@ -705,7 +737,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
             number = numbers[0] if len(numbers) == len(given) == 1 else item.get("scene")
             if number not in numbers or number in settled:
                 continue
-            blocks, yields = (str(item.get(key, "") or "").strip() for key in ("blocks", "yields"))
+            blocks, yields, undone = (str(item.get(key, "") or "").strip() for key in ("blocks", "yields", "undone"))
             blocks = holder or blocks
             if not blocks or NOBODY in blocks:
                 settled[number] = {}
@@ -716,6 +748,7 @@ async def settle_rounds(project: dict[str, Any], index: int, plan: dict[str, Any
                     {**move, **{key: in_full(project, move[key]) for key in ("does", "with")}}
                     for move in _rows(item.get("moves"), ("who", "does", "with"), ("who", "does"))
                 ],
+                **({"undone": in_full(project, undone.strip("“”。；"))} if undone.strip("“”。；") not in ("", "无", "没有") else {}),
                 "yields": in_full(project, yields),
             }
             row["moves"] = _not_yet(_his_alone(row["moves"], blocks) if argued else row["moves"], blocks, names)
@@ -796,6 +829,16 @@ def goes_on_meanwhile(plan: dict[str, Any], number: int) -> bool:
     return bool(_round_of(plan, number).get("underway"))
 
 
+def _undone_note(row: dict[str, Any], in_public: bool) -> str:
+    """For the writer: the one thing he cannot answer has a moment to itself, before he gives in."""
+    said = str(row.get("undone", "") or "")
+    who = "做主的人" if in_public else row["blocks"]
+    return (
+        f"把{who}问住的只有一样：“{said}”。前面每一手都有人接得上话，到了它这里没有了。松口以前，这一刻单独写足一小段，"
+        "让在场的人都看得出他是被这一样、不是被别的问住的，然后才写他松口。\n"
+    ) if said else ""
+
+
 def rounds_note(plan: dict[str, Any], number: int) -> str:
     """For the writer of one scene: the exchange in its order, as something to be written and not to be copied."""
     row = _round_of(plan, number)
@@ -809,6 +852,7 @@ def rounds_note(plan: dict[str, Any], number: int) -> str:
     return (
         "这一场两边这样一手一手压下去，照这个先后写，后一手要让人觉得比前一手难过：\n"
         f"{moves}\n到这里{'做主的人才定下来' if in_public else row['blocks'] + '才停手'}：{row['yields']}\n"
+        + _undone_note(row, in_public)
         + ("让他定下来的那样东西，先写众人看见、听见，再写他开口；他一开口要是紧跟着末一手，看着就像是被那句话说动的。\n" if in_public else "")
         + underway_note(row)
         + "这里写的是意思，话和动作由你来写，不照抄。别写成一人一句排着队来：有的一手只是一个动作，有的话说到一半停住，当中留一处谁也没有接话。"
