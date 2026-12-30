@@ -11,7 +11,7 @@ async function contextReportModal(chapterId = activeChapterId) {
     if (!chapters.length) { $("#toolBody").innerHTML = '<p class="empty-state">还没有记录。写过一章之后就能在这里查看。</p>'; return; }
     const current = known.has(chapterId) ? chapterId : chapters.at(-1).id;
     const rows = items.filter(item => item.chapter_id === current);
-    const option = item => `<option value="${escapeAttr(item.id)}">${escapeHtml(new Date(item.created_at).toLocaleString())} · 约 ${(+item.estimated_tokens || 0).toLocaleString()} tokens</option>`;
+    const option = item => `<option value="${escapeAttr(item.id)}">${escapeHtml(shortTime(item.created_at))} · 约 ${(+item.estimated_tokens || 0).toLocaleString()} tokens</option>`;
     $("#toolBody").innerHTML = `<div class="form-grid compact-grid">
         <label>章节<select id="reportChapter" data-ui-only>${chapters.map(item => `<option value="${escapeAttr(item.id)}" ${item.id === current ? "selected" : ""}>第 ${item.number} 章 ${escapeHtml(item.title || "")}</option>`).join("")}</select></label>
         <label>哪一次生成<select id="reportRun" data-ui-only>${rows.map(option).join("")}</select></label>

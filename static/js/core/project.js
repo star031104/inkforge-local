@@ -197,7 +197,14 @@ function renderChapters() {
   });
   updateSelectedProjectOption();
   updateProjectStage();
+  renderBookHead();
   Inkforge.events.emit("chapters:rendered",{project});
+}
+/* the book on the desk: its cover, its name, how long it is */
+function renderBookHead(){
+  $("#bookCover").dataset.cover=coverOf(project.id);
+  $("#bookName").textContent=project.title||"未命名故事";
+  $("#bookSize").textContent=`${project.chapters.length} 章`;
 }
 function renderCurrent() {
   const c = chapter(); if (!c) return;

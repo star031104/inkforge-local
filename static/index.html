@@ -94,9 +94,9 @@
   <main>
     <aside class="left-panel" aria-label="作品与章节">
       <div class="book-head">
-        <textarea id="titleInput" class="book-title" rows="1" aria-label="书名" placeholder="给故事一个名字"></textarea>
+        <input id="titleInput" type="hidden">
         <details class="tool-menu book-menu" id="bookMenu">
-          <summary class="header-link" aria-label="作品菜单">换书</summary>
+          <summary title="换书、改名、新建"><i id="bookCover" aria-hidden="true"></i><span><b id="bookName"></b><small id="bookSize"></small></span></summary>
           <div class="tool-menu-pop" role="menu">
             <label>打开的作品<select id="projectSelect"></select></label>
             <button class="menu-item" id="newProjectBtn" type="button" role="menuitem"><b>新建作品</b></button>
@@ -328,6 +328,7 @@
   <script src="/assets/js/core/stream.js?v=0.38.1"></script>
   <script src="/assets/js/features/writing/generation.js?v=0.38.1"></script>
   <script src="/assets/js/features/settings/usage.js?v=0.38.1"></script>
+  <script src="/assets/js/core/sheet.js?v=0.38.1"></script>
   <script src="/assets/js/core/dialogs.js?v=0.38.1"></script>
   <script src="/assets/js/features/settings/effort.js?v=0.38.1"></script>
   <script src="/assets/js/features/settings/model-settings.js?v=0.38.1"></script>

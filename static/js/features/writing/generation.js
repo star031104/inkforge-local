@@ -42,7 +42,7 @@ async function preview() {
     const trace=`<div class="prompt-section"><b>检索与预算</b>${budgetTrace}<p><small>世界书：</small>${loreTrace}</p><p><small>长期记忆：</small>${memories.length?memories.map(x=>`<span class="badge memory" title="${escapeHtml(x.origin||"lexical")}">${escapeHtml(x.kind||"记忆")} · ${escapeHtml(x.title||x)}</span>`).join(" "):"没有检索到额外长期记忆"}</p><p><small>写作 Skills：</small>${skills.length?skills.map(x=>`<span class="badge">${escapeHtml(x.scope||"")} · ${escapeHtml(x.name||"")} · ${escapeHtml(x.activation_reason||"")} · ${x.injected===false?"未注入":"完整注入"}</span>`).join(" "):"没有额外 Skill"}</p><p class="warning-text">${escapeHtml(warnings.join("；"))}</p><div class="row"><button type="button" class="ghost" id="snapshotSaveBtn">冻结本次上下文</button><button type="button" class="ghost" id="snapshotHistoryBtn">查看快照历史</button></div></div>`;
     const statusText=s=>s.status==="omitted"?"已省略":s.status==="trimmed"?"已裁剪":"已发送";
     $("#modalBody").innerHTML=trace+(sections.map(s=>`<div class="prompt-section"><b>${escapeHtml(s.name||"未命名区块")} · P${escapeHtml(s.priority??"-")} · ${statusText(s)} · ${escapeHtml(s.tokens_before??s.tokens??"-")}→${escapeHtml(s.tokens_after??s.tokens??"-")} tokens</b>${s.reason?`<p class="muted">${escapeHtml(s.reason)}</p>`:""}${s.selected===false?'<pre class="muted">本区块未发送给模型</pre>':`<pre>${escapeHtml(s.content||"")}</pre>`}</div>`).join("") || "暂无提示词内容");
-    $("#tokenEstimate").textContent=`约 ${estimate.toLocaleString()} tokens`;
+    $("#tokenEstimate").textContent=`${estimate.toLocaleString()} tokens`;
     renderLore(lore.map(x=>typeof x==="string"?x:x.title||"")); renderMemories(memories.map(x=>typeof x==="string"?x:`${x.kind||"记忆"}:${x.title||""}`)); renderWarnings(warnings);
     renderSkills(skills.filter(x=>x.injected!==false).map(x=>`${x.scope||""}:${x.name||""}`));
     $("#snapshotSaveBtn").onclick=()=>saveContextSnapshot(body);
@@ -65,7 +65,7 @@ async function contextSnapshotHistory(){
   if(!$("#modal").open)$("#modal").showModal();
   try{
     const items=await api(`/api/projects/${encodeURIComponent(project.id)}/context-snapshots?limit=40`);
-    $("#modalBody").innerHTML=items.length?items.map(item=>`<div class="entry-card"><div class="row"><b>${escapeHtml(item.reason||"generation")}</b><span class="muted">${escapeHtml(new Date(item.created_at).toLocaleString())}</span></div><p>章节 ID：${escapeHtml(item.chapter_id||"-")} · 约 ${(item.estimated_tokens||0).toLocaleString()} tokens</p><p class="muted">提示词哈希：${escapeHtml(item.prompt_hash||"")}</p><button type="button" class="ghost snapshot-open" data-id="${escapeHtml(item.id)}">查看冻结内容</button></div>`).join(""):'<div class="empty-state">还没有上下文快照。生成正文时会自动保存，也可在提示词预览中手动冻结。</div>';
+    $("#modalBody").innerHTML=items.length?items.map(item=>`<div class="entry-card"><div class="row"><b>${escapeHtml(saveReason(item.reason||"generation"))}</b><span class="muted">${escapeHtml(shortTime(item.created_at))}</span></div><p>章节 ID：${escapeHtml(item.chapter_id||"-")} · 约 ${(item.estimated_tokens||0).toLocaleString()} tokens</p><p class="muted">提示词哈希：${escapeHtml(item.prompt_hash||"")}</p><button type="button" class="ghost snapshot-open" data-id="${escapeHtml(item.id)}">查看冻结内容</button></div>`).join(""):'<div class="empty-state">还没有上下文快照。生成正文时会自动保存，也可在提示词预览中手动冻结。</div>';
     $$(".snapshot-open").forEach(button=>button.onclick=()=>openContextSnapshot(button.dataset.id));
   }catch(e){$("#modalBody").innerHTML=`<div class="empty-state">${escapeHtml(e.message)}</div>`}
 }
@@ -75,7 +75,7 @@ async function openContextSnapshot(snapshotId){
     const item=await api(`/api/prompt/snapshots/${encodeURIComponent(snapshotId)}`);
     const diagnostics=asObject(item.diagnostics),memories=asArray(diagnostics.retrieved_memories),skills=asArray(diagnostics.activated_skills);
     $("#modalTitle").textContent=`上下文快照 · ${String(item.prompt_hash||"").slice(0,12)}`;
-    $("#modalBody").innerHTML=`<div class="prompt-section"><b>审计信息</b><p>创建：${escapeHtml(new Date(item.created_at).toLocaleString())} · 原因：${escapeHtml(item.reason||"")} · 约 ${(+diagnostics.estimated_tokens||0).toLocaleString()} tokens</p><p>记忆来源：${memories.map(x=>`<span class="badge memory">${escapeHtml(x.origin||"")} · ${escapeHtml(x.kind||"")} · ${escapeHtml(x.title||"")}</span>`).join(" ")||"无"}</p><p>Skills：${skills.map(x=>`<span class="badge">${escapeHtml(x.scope||"")} · ${escapeHtml(x.name||"")}</span>`).join(" ")||"无"}</p><button type="button" class="ghost" id="snapshotBackBtn">返回历史</button></div>${asArray(item.messages).map((message,index)=>`<div class="prompt-section"><b>${escapeHtml(message.role||"message")} 消息 ${index+1}</b><pre>${escapeHtml(message.content||"")}</pre></div>`).join("")}`;
+    $("#modalBody").innerHTML=`<div class="prompt-section"><b>审计信息</b><p>创建：${escapeHtml(shortTime(item.created_at))} · 原因：${escapeHtml(item.reason||"")} · 约 ${(+diagnostics.estimated_tokens||0).toLocaleString()} tokens</p><p>记忆来源：${memories.map(x=>`<span class="badge memory">${escapeHtml(x.origin||"")} · ${escapeHtml(x.kind||"")} · ${escapeHtml(x.title||"")}</span>`).join(" ")||"无"}</p><p>Skills：${skills.map(x=>`<span class="badge">${escapeHtml(x.scope||"")} · ${escapeHtml(x.name||"")}</span>`).join(" ")||"无"}</p><button type="button" class="ghost" id="snapshotBackBtn">返回历史</button></div>${asArray(item.messages).map((message,index)=>`<div class="prompt-section"><b>${escapeHtml(message.role||"message")} 消息 ${index+1}</b><pre>${escapeHtml(message.content||"")}</pre></div>`).join("")}`;
     $("#snapshotBackBtn").onclick=contextSnapshotHistory;
   }catch(e){$("#modalBody").innerHTML=`<div class="empty-state">${escapeHtml(e.message)}</div>`}
 }
@@ -113,7 +113,7 @@ async function generate() {
     if(!response.ok) throw new Error((await response.json()).detail || response.statusText);
     const finalDone=await consumeGenerationStream(response,event=>{
       if(event.type==="token"){ $("#draft").textContent+=event.text; $("#draft").scrollTop=$("#draft").scrollHeight; }
-      if(event.type==="meta"){ const estimate=+event.estimated_tokens||0;$("#tokenEstimate").textContent=`约 ${estimate.toLocaleString()} tokens`;renderLore(event.activated_lore);renderMemories(event.retrieved_memories);renderSkills(event.activated_skills);renderWarnings(event.budget_warnings);if(event.context_snapshot_id)$("#tokenEstimate").title=`已冻结上下文 ${event.context_snapshot_id}`; }
+      if(event.type==="meta"){ const estimate=+event.estimated_tokens||0;$("#tokenEstimate").textContent=`${estimate.toLocaleString()} tokens`;renderLore(event.activated_lore);renderMemories(event.retrieved_memories);renderSkills(event.activated_skills);renderWarnings(event.budget_warnings);if(event.context_snapshot_id)$("#tokenEstimate").title=`已冻结上下文 ${event.context_snapshot_id}`; }
       if(event.type==="replace"){ $("#draft").textContent=event.text; $("#draftState").textContent=`已局部改写 ${asArray(event.rewritten).length} 句套话（未重写整章）`; }
       if(event.type==="repair"){$("#draftState").textContent=event.reason==="short"?`首轮约 ${event.current_chars||0} 字，正在自动补足到约 ${event.target_chars||0} 字…`:`检测到疑似截断，正在自动续完句子…`;}
     });

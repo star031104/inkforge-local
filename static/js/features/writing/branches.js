@@ -41,7 +41,7 @@ function branchDirectionRows(directions = []) {
   return [0, 1, 2].map(i => {
     const item = asObject(directions[i]);
     return `<div class="branch-direction-row"><span class="branch-index">${i + 1}</span>
-      <input class="branch-label" maxlength="20" placeholder="${i === 2 ? "可选：第三个走向的短名" : "短名，如：当场翻脸"}" value="${escapeHtml(item.label || "")}">
+      <input class="branch-label" maxlength="20" placeholder="${i === 2 ? "可选" : "短名，如：当场翻脸"}" value="${escapeHtml(item.label || "")}">
       <textarea class="branch-direction" rows="2" maxlength="300" placeholder="${i === 0 ? "剧情走向，例如：李斯当场翻脸，命人拿下林砚" : i === 1 ? "另一种走向，例如：林砚选择沉默，把证据留到廷议" : "可留空"}">${escapeHtml(item.direction || "")}</textarea></div>`;
   }).join("");
 }

@@ -3,8 +3,93 @@
    sections, so a dialog reads like a page instead of a control panel. */
 dialog{width:min(1040px,94vw);border:0;background:var(--paper)}
 .modal-head{background:var(--paper);padding:30px 44px 12px}
-#modalBody{padding:10px 44px 44px;font-size:14px}
-#modalBody label{font-size:13px}
+#modalBody{padding:10px 44px 40px;font-size:15px}
+.modal-head .icon{width:40px;min-height:40px;margin-right:-10px;font-size:26px;color:var(--text)}
+
+/* words: nothing under 13px, secondary words still easy to read */
+dialog{--text-muted:var(--text-soft);--muted:var(--text-soft);--text-secondary:var(--text-soft);--line-soft:var(--line)}
+#modalBody :is(p,li,td,dd,summary,.entry-card,.contract-card,.repair-card,.branch-options,.branch-note,.audit-choice){font-size:14px}
+#modalBody :is(small,.muted,th,label,.badge,.compact-help,.eyebrow,.plan-state,.evidence-tag,.phrase-hint,.field-label,.director-event){font-size:13px}
+#modalBody :is(h3,h4):not([class*=hero] *){font-family:var(--font-serif);font-weight:600}
+#modalBody>h3{margin:32px 0 12px;font-size:20px}
+#modalBody>h3:first-child{margin-top:8px}
+#modalBody h4{font-size:16px}
+#modalBody .eyebrow{color:var(--text-soft)}
+
+/* fields: one edge, one height, room between them */
+#modalBody :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select){border-color:var(--tile-line);border-radius:var(--radius)}
+#modalBody :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select){height:44px}
+#modalBody :is(input,textarea,select):focus{border-color:var(--accent)}
+#modalBody label>:is(input:not([type=checkbox]):not([type=radio]),select,textarea){margin-top:6px}
+#modalBody .form-grid{gap:4px 20px}
+#modalBody .form-grid>:is(label,.named-field):not(:has(>input[type=checkbox])){margin:12px 0 5px}
+#modalBody label:has(>input:is([type=checkbox],[type=radio])):not(.safe-option,.audit-choice,.refine-scope label,.segmented label,.toggle-row){display:inline-flex;align-items:center;gap:8px;min-height:36px;margin:4px 20px 4px 0;color:var(--text);font-size:14px;cursor:pointer}
+#modalBody .entry-card .row{align-items:end;gap:16px}
+#modalBody .entry-card>*+:is(.row,label,textarea,input,details,button){margin-top:14px}
+#modalBody .entry-card details>*+:is(label,.row,.form-grid){margin-top:12px}
+#modalBody .named-field{display:block;margin:0}
+#modalBody .entry-card>.named-field{margin-top:14px}
+#modalBody .entry-card .row>label:not(:has(>input[type=checkbox])){margin:0}
+#modalBody .entry-card .row>:is(.icon,.badge,button){flex:none}
+#modalBody .entry-card .row>.icon{min-height:44px;width:44px;font-size:22px}
+#modalBody :is(.contract-grid){gap:12px;align-items:end}
+#modalBody .contract-grid label{margin:0}
+#modalBody .contract-grid button{height:44px}
+#modalBody .calib-human input{height:40px}
+#modalBody input[type=file]{height:auto;padding:12px;background:transparent}
+
+/* buttons: as wide as their words, the same edge as everywhere else */
+#modalBody .ghost{border-color:var(--tile-line);background:var(--tile)}
+#modalBody .ghost:hover{border-color:var(--accent)}
+#modalBody .wide{width:auto;min-width:180px;min-height:44px;margin:18px 12px 0 0}
+#modalBody :is(.auto-refine-launch,.director-launch){border:1px solid var(--action);background:var(--action);box-shadow:none;color:var(--on-action)}
+#modalBody :is(.auto-refine-launch,.director-launch):hover{background:var(--action-hover)}
+
+#modalBody .form-grid>.wide{width:100%;margin-right:0}
+#modalBody .wide+.compact-help{margin:12px 0 20px}
+#modalBody .entry-card.row{display:flex;align-items:center;justify-content:space-between;gap:16px}
+#modalBody .entry-card.row>button{flex:none;margin:0}
+#modalBody #governanceContent{margin-top:20px}
+#modalBody .refine-hero p{max-width:min(620px,66%)}
+#modalBody .planning-status.success{padding:0;border:0;background:transparent;font-size:14px}
+
+#modalBody label+button{margin-top:16px}
+#modalBody .settings-section>.entry-card{margin-inline:16px}
+
+/* explanations are plain words, not coloured strips */
+#modalBody :is(.workspace-intro,.planning-note,.workflow-note){margin:0 0 20px;padding:0;border:0;border-radius:0;background:transparent;color:var(--text-soft);font-size:14px;line-height:1.8}
+#modalBody :is(.workspace-intro,.planning-note,.workflow-note) b{color:var(--text)}
+
+/* things that unfold: a row with a chevron */
+#modalBody details>summary{display:flex;align-items:center;gap:12px;min-height:44px;margin:0;color:var(--text);font-weight:600;list-style:none}
+#modalBody summary::-webkit-details-marker{display:none}
+#modalBody details>summary:after{content:"";flex:none;width:8px;height:8px;margin:-4px 4px 0 auto;border:solid var(--text-soft);border-width:0 2px 2px 0;transform:rotate(45deg)}
+#modalBody details[open]>summary:after{margin-top:4px;transform:rotate(225deg)}
+#modalBody summary:hover{color:var(--accent)}
+#modalBody :is(.director-group,.debt-card)>summary>span{flex:1}
+#modalBody :is(.director-group,.debt-card)>summary:after{margin-left:0}
+#modalBody .entry-card details{margin-top:14px;padding-top:4px;border-top:1px solid var(--line)}
+#modalBody details.entry-card{padding-top:8px;padding-bottom:8px}
+
+/* where you are in a run of steps */
+#modalBody .workflow-steps{gap:12px;margin:4px 0 24px}
+#modalBody .workflow-steps span{padding:10px 0 0;border:0;border-top:3px solid var(--tile-line);border-radius:0;background:transparent;color:var(--text-soft);font-size:14px;text-align:left}
+#modalBody .workflow-steps span.done{border-color:var(--text);color:var(--text)}
+#modalBody .workflow-steps span.active{border-color:var(--accent);color:var(--accent);font-weight:600}
+
+/* one thing to deal with: words on the left, what to do on the right */
+#modalBody :is(.repair-card,.contract-card){margin:0;padding:18px 0;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent}
+#modalBody :is(.repair-card,.contract-card) .row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#modalBody :is(.repair-card,.contract-card) .row>:first-child{flex:1;min-width:240px}
+#modalBody .repair-card .row b{font-size:15px}
+#modalBody .repair-card.high .row b:before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--accent-solid)}
+#modalBody .repair-card p{margin:8px 0 4px;font-size:15px;line-height:1.7}
+#modalBody :is(.repair-card,.contract-card,.entry-card .row) button:not(.icon){min-height:36px;padding:0 14px;font-size:14px}
+#modalBody .badge{padding:3px 10px;border:1px solid var(--tile-line);background:transparent;color:var(--text-soft)}
+#modalBody .branch-index{margin-top:9px;border-color:var(--tile-line);background:transparent;color:var(--text)}
+#modalBody :is(.eval-card,.ec-card) small{font-size:13px}
+#modalBody :is(.ec-card,.ec-category,.ec-fix-form,.calib-summary,.calib-metrics div){border-color:var(--line);background:transparent}
+#modalBody .ec-count{background:var(--tile);color:var(--text)}
 #modalBody input:not([type=checkbox]):not([type=radio]):not([type=range]),#modalBody textarea,#modalBody select{font-size:15px}
 #modalBody textarea{line-height:1.75}
 .eyebrow{letter-spacing:0;text-transform:none;font-size:13px;font-weight:500}
@@ -18,20 +103,20 @@ dialog{width:min(1040px,94vw);border:0;background:var(--paper)}
 #modalBody :is(.scene-grid,.branch-grid) .entry-card{margin:0}
 
 /* notices: tinted, no side stripe */
-#modalBody :is(.planning-note,.route-source,.release-gate,.repair-card.high,.repair-card.medium,.idea-card){border-left-width:0}
-#modalBody :is(.planning-note,.route-source){padding:12px 16px;border-radius:var(--radius);line-height:1.8;font-size:13px}
+#modalBody :is(.route-source,.release-gate,.repair-card.high,.repair-card.medium,.idea-card){border-left-width:0}
+#modalBody .route-source{margin:0 0 20px;padding:14px 18px;border:1px solid var(--tile-line);border-radius:var(--radius-lg);background:var(--tile);line-height:1.8}
 
 /* figures on one line, large */
 #modalBody :is(.health-summary,.director-summary,.workspace-metrics){gap:0;border-top:2px solid var(--text);border-bottom:1px solid var(--line)}
 #modalBody :is(.health-summary,.director-summary)>div,#modalBody .workspace-metrics article{padding:14px 12px 14px 0;border:0;border-radius:0;background:transparent;text-align:left}
 #modalBody :is(.health-summary,.director-summary,.workspace-metrics) b{font:400 34px/1.2 var(--font-serif)}
 
-/* starting points */
-#modalBody .wizard-choice-card{border:0;border-top:2px solid var(--text);border-radius:0;background:transparent;box-shadow:none;padding:20px 12px 24px 0;white-space:normal}
-#modalBody .wizard-choice-card:hover{background:transparent;border-color:var(--accent);color:var(--accent)}
-#modalBody .wizard-choice-card.recommended{border-color:var(--accent)}
-#modalBody .wizard-choice-card b{font:600 22px/1.5 var(--font-serif)}
-#modalBody .welcome-grid,#modalBody .wizard-choice{gap:20px 36px}
+/* starting points: tiles, like every other thing that can be pressed */
+#modalBody .wizard-choice-card{padding:20px 22px;border:1px solid var(--tile-line);border-radius:var(--radius-lg);background:var(--tile);box-shadow:none;white-space:normal}
+#modalBody .wizard-choice-card:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--tile));color:var(--text)}
+#modalBody .wizard-choice-card.recommended{border-color:var(--accent-border);background:var(--accent-bg)}
+#modalBody .wizard-choice-card b{font:600 21px/1.5 var(--font-serif)}
+#modalBody :is(.welcome-grid,.wizard-choice){gap:14px}
 
 /* progress is a drop travelling along a line */
 #modalBody .director-progress{position:relative;height:3px;overflow:visible;background:var(--line);margin:22px 0 18px}

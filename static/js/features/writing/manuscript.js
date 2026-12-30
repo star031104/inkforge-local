@@ -16,7 +16,7 @@ function growField(el){
   if(page)page.scrollTop=top;
 }
 /* Called by renderWordCount(): every path that shows or edits prose ends there. */
-function fitManuscript(){fitTitle($("#chapterTitle"));fitTitle($("#titleInput"));renderDraftInk()}
+function fitManuscript(){fitTitle($("#chapterTitle"));renderDraftInk()}
 
 function renderDraftInk(){
   const draft=$("#draft"),editor=$("#editor");if(!draft||!editor)return;
@@ -55,7 +55,7 @@ function bindManuscript(){
     if(!text&&kept)dryInk(kept)
   }).observe(draft,{childList:true,characterData:true,subtree:true});
   new MutationObserver(()=>{nearEnd=true;renderDraftInk()}).observe($("#stopBtn"),{attributes:true,attributeFilter:["class"]});
-  for(const el of [$("#chapterTitle"),$("#titleInput")]){
+  for(const el of [$("#chapterTitle")]){
     el.addEventListener("input",()=>fitTitle(el));
     el.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();el.id==="chapterTitle"?$("#editor").focus():el.blur()}});
   }

@@ -131,10 +131,11 @@ function writingMethodsModal() {
   render(); $("#modal").showModal();
 }
 
+const WORKLOAD_NAMES = {prose:"正文", revision:"修订", writing:"写作", planning:"规划", critic:"审校", audit:"审计", extraction:"记忆提取", research:"资料研究", reasoning:"推理", incubation:"孵化"};
 async function telemetryModal() {
   const r = await api("/api/workspace/telemetry"), s = r.summary;
   $("#modalTitle").textContent = "模型调用记录";
-  $("#modalBody").innerHTML = `<p class="workspace-intro">${escapeHtml(r.note)}</p><div class="workspace-metrics"><article><b>${s.count || 0}</b><span>最近调用</span></article><article><b>${s.failed || 0}</b><span>未完成</span></article><article><b>${s.retries || 0}</b><span>重试次数</span></article><article><b>${s.seconds || 0}s</b><span>累计耗时</span></article></div><p class="muted">记录保存在本机，不包含正文、提示词或密钥；费用暂不估算。</p><div class="workspace-table"><table><thead><tr><th>模型 / 任务</th><th>用量</th><th>耗时</th><th>结果</th></tr></thead><tbody>${r.calls.map(c => `<tr><td>${escapeHtml(c.model)}<small>${escapeHtml(c.workload)}</small></td><td>${c.prompt_tokens ?? c.estimated_prompt_tokens} / ${c.completion_tokens ?? c.estimated_completion_tokens}<small>${["provider","usage"].includes(c.token_source) ? "供应商统计" : "本地估算"}</small></td><td>${c.duration_seconds}s</td><td>${c.status === "completed" ? "完成" : "未完成"}<small>${escapeHtml(c.error_type || c.finish_reason)}</small></td></tr>`).join("")}</tbody></table></div>`;
+  $("#modalBody").innerHTML = `<p class="workspace-intro">${escapeHtml(r.note)}</p><div class="workspace-metrics"><article><b>${s.count || 0}</b><span>最近调用</span></article><article><b>${s.failed || 0}</b><span>未完成</span></article><article><b>${s.retries || 0}</b><span>重试次数</span></article><article><b>${s.seconds || 0}s</b><span>累计耗时</span></article></div><p class="muted">记录保存在本机，不包含正文、提示词或密钥；费用暂不估算。</p><div class="workspace-table"><table><thead><tr><th>模型 / 任务</th><th>用量</th><th>耗时</th><th>结果</th></tr></thead><tbody>${r.calls.map(c => `<tr><td>${escapeHtml(c.model)}<small>${escapeHtml(WORKLOAD_NAMES[c.workload] || c.workload)}</small></td><td>${c.prompt_tokens ?? c.estimated_prompt_tokens} / ${c.completion_tokens ?? c.estimated_completion_tokens}<small>${["provider","usage"].includes(c.token_source) ? "供应商统计" : "本地估算"}</small></td><td>${c.duration_seconds}s</td><td>${c.status === "completed" ? "完成" : "未完成"}<small>${escapeHtml(c.error_type || {stop:"写完停下", length:"到字数上限"}[c.finish_reason] || c.finish_reason)}</small></td></tr>`).join("")}</tbody></table></div>`;
   $("#modal").showModal();
 }
 

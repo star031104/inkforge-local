@@ -1,7 +1,7 @@
 /* Project and chapter dialogs: create, rename and the destructive-action confirmations. */
 function newProjectModal(){
   $("#modalTitle").textContent="新建作品";
-  $("#modalBody").innerHTML=`<label>作品名称<input id="newProjectName" maxlength="120" value="未命名故事" placeholder="例如：诸子山河"></label><p class="muted">创建后仍可通过写作页左上角的书名修改。</p><button type="button" class="wide" id="createProjectConfirm">创建并打开</button>`;
+  $("#modalBody").innerHTML=`<label>作品名称<input id="newProjectName" maxlength="120" value="未命名故事" placeholder="例如：诸子山河"></label><p class="muted">以后想改名，点写作页左上角的书名。</p><button type="button" class="wide" id="createProjectConfirm">创建并打开</button>`;
   $("#modal").showModal();
   const input=$("#newProjectName"),button=$("#createProjectConfirm");
   input.select();
@@ -28,7 +28,7 @@ function renameProjectModal(){
   button.onclick=async()=>{
     const title=input.value.trim();
     if(!title)return toast("作品名称不能为空");
-    project.title=title;$("#titleInput").value=title;editVersion+=1;
+    project.title=title;$("#titleInput").value=title;renderBookHead();editVersion+=1;
     button.disabled=true;
     const saved=await save("rename-project");
     if(saved){$("#modal").close();updateSelectedProjectOption();toast(`已重命名为《${title}》`)}
