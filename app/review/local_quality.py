@@ -138,6 +138,14 @@ def told_twice(draft: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     return found
 
 
+def _speech_goes_on(rows: list[str], left: str, right: str) -> set[int]:
+    """Paragraphs of a speech that goes on in the next one: each opens anew, and only the last one closes."""
+    return {
+        place for place, (row, after) in enumerate(zip(rows, rows[1:], strict=False))
+        if row.startswith(left) and after.startswith(left) and row.count(left) == row.count(right) + 1
+    }
+
+
 def page_faults(draft: str) -> list[dict[str, Any]]:
     """What is wrong with a page whatever it tells, and stays wrong until somebody mends it: marks, headings, stumps."""
     issues: list[dict[str, Any]] = []
@@ -153,8 +161,13 @@ def page_faults(draft: str) -> list[dict[str, Any]]:
     # As many marks opened as closed, and the first speech of the paragraph has lost its beginning.
     beheaded = [line.strip() for line in draft.split("\n") if any(closes_first(line, *pair) for pair in PAIRS)]
     doubled = [line.strip() for line in draft.split("\n") if any(opens_twice(line, *pair) for pair in PAIRS)]
-    unbalanced = [(left, right) for left, right in (*PAIRS, ("【", "】")) if draft.count(left) != draft.count(right)]
-    lines = [line.strip() for line in draft.split("\n") if any(line.count(left) != line.count(right) for left, right in unbalanced)]
+    rows = [line.strip() for line in draft.split("\n") if line.strip()]
+    goes_on = {(left, right): _speech_goes_on(rows, left, right) for left, right in (*PAIRS, ("【", "】"))}
+    unbalanced = [pair for pair, open_yet in goes_on.items() if draft.count(pair[0]) - len(open_yet) != draft.count(pair[1])]
+    lines = [
+        row for place, row in enumerate(rows)
+        if any(row.count(pair[0]) != row.count(pair[1]) and place not in goes_on[pair] for pair in unbalanced)
+    ]
     # What is said more exactly below is not said here as well.
     if unbalanced and not (lines and set(lines) <= {*beheaded, *doubled}):
         issues.append(

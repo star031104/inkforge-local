@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.api import container
 from app.review.editorial_workflow import FOUND, ON_PURPOSE, enqueue_repair
+from app.review.local_quality import page_faults
 from app.review.look_again import HAD_ENOUGH, OTHERWISE, READ_BEFORE, look_again, put_on_the_list
 from app.review.repair_list import asked_for
 from app.review.said_again import OLD_MATTER_AGAIN
@@ -86,3 +87,10 @@ def test_the_health_report_shows_it_and_takes_what_is_ticked(monkeypatch, tmp_pa
         assert answer["added"] == 1 and answer["project"]["repair_queue"][0]["source"] == FOUND
         assert answer["project"]["chapters"][0]["content"] == LONE, "nothing is changed"
         assert client.post("/api/project/repairs/found", json={"project": saved, "keys": []}).status_code == 422
+
+
+def test_a_speech_of_several_paragraphs_closes_only_once():
+    letter = "他念道：\n\n“见字如面。家里都好，麦子收了。\n\n“你爹的腿也好些了，能拄着棍子走到井边。\n\n“别惦记。”\n\n他把信折起来。"
+    assert page_faults(letter) == []
+    lost, = page_faults(letter.replace("“别惦记。”", "“别惦记。"))
+    assert lost["category"] == "标点未闭合" and lost["evidence"] == [{"quote": "“别惦记。"}]
