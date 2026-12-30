@@ -56,6 +56,10 @@ dialog{--text-muted:var(--text-soft);--muted:var(--text-soft);--text-secondary:v
 #modalBody label+button{margin-top:16px}
 #modalBody .settings-section>.entry-card{margin-inline:16px}
 
+/* two or three views of the same thing: the open one is marked, not shouted */
+#modalBody>.row{display:flex;flex-wrap:wrap;gap:8px}
+#modalBody :is(#showContracts,#showRepairs):not(.ghost){border-color:var(--accent);background:var(--accent-bg);color:var(--accent-strong)}
+
 /* explanations are plain words, not coloured strips */
 #modalBody :is(.workspace-intro,.planning-note,.workflow-note){margin:0 0 20px;padding:0;border:0;border-radius:0;background:transparent;color:var(--text-soft);font-size:14px;line-height:1.8}
 #modalBody :is(.workspace-intro,.planning-note,.workflow-note) b{color:var(--text)}
