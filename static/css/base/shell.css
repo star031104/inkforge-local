@@ -124,14 +124,23 @@ button.outline-row:hover{background:transparent;color:var(--accent)}
 .plan-route section>p{margin:2px 0 14px;color:var(--text-muted);font-size:15px}
 .plan-route section>.ghost{margin-top:4px}
 .plan-route .outline-row{display:grid;grid-template-columns:26px minmax(90px,128px) 1fr 12px;align-items:center;min-height:54px;margin-bottom:6px;padding:0 14px;border:1px solid var(--tile-line);border-radius:var(--radius-lg);background:var(--tile)}
-.plan-route .outline-row:after{content:"";grid-row:1/span 2;grid-column:-2;justify-self:end;width:7px;height:7px;border:solid var(--text-soft);border-width:2px 2px 0 0;transform:rotate(45deg)}
+.plan-route .outline-row:after{content:"";grid-row:1;grid-column:-2;justify-self:end;width:7px;height:7px;border:solid var(--text-soft);border-width:2px 2px 0 0;transform:rotate(45deg)}
 .plan-route button.outline-row:hover{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--tile));color:var(--text)}
 .plan-route .outline-row b{font-weight:600;font-size:17px}
 .plan-route .outline-row.current{color:var(--text);border-color:var(--accent-border);background:var(--accent-bg)}
 .plan-route .outline-row span{min-width:0;padding-left:14px;color:var(--text-muted);font-size:14px;line-height:1.55;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.plan-actions{flex-wrap:wrap}
-.plan-actions .ghost,.room-buttons .ghost,.plan-route .ghost{border-color:var(--tile-line);background:var(--tile)}
-.plan-actions small{margin-left:8px;color:var(--text-muted);font-size:13px}
+/* one even row under the book, edge to edge with it */
+.plan-actions{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.plan-actions .tile{grid-template-columns:auto minmax(0,1fr);column-gap:10px;min-height:60px;padding:8px 8px 8px 9px}
+.plan-actions .tile:before{width:38px;height:38px;font-size:23px}
+.plan-actions .tile:after{display:none}
+.plan-actions .tile b{font-size:15px;white-space:nowrap}
+.plan-actions .tile small{overflow:hidden;font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.plan-actions .lead{border-color:var(--action);background:var(--action);color:var(--on-action)}
+.plan-actions .lead:hover{background:var(--action-hover);color:var(--on-action)}
+.plan-actions .lead small{color:inherit;opacity:.8}
+.plan-actions .lead:before{background:var(--accent-solid);color:var(--on-accent)}
+.room-buttons .ghost,.plan-route .ghost{border-color:var(--tile-line);background:var(--tile)}
 /* written, being written, not yet */
 .ink-drop{flex:none;width:10px;height:10px;border-radius:50%;background:var(--text)}
 .ink-drop.empty{background:transparent;border:1.5px solid var(--line-strong)}
@@ -297,6 +306,7 @@ button.mode.active{border-color:var(--accent);background:var(--accent-bg);color:
   .page{padding:32px 26px}
   .editor-nav #prevChapterBtn,.editor-nav #nextChapterBtn{display:none}
   .plan-route .outline-row{grid-template-columns:22px 1fr 12px;padding:8px 12px}
+  .plan-actions{grid-template-columns:repeat(3,minmax(0,1fr))}
   .plan-route .outline-row b{line-height:28px}
   .plan-route .outline-row span{grid-column:2;padding-left:0}
 }
