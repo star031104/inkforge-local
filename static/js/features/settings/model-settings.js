@@ -1,4 +1,9 @@
 /* Settings: one OpenAI-compatible endpoint, connection test, model pick. */
+/* 协议、主机和端口都一样才算同一个服务，与后端 endpoint_of 一致。 */
+function serverOf(address){
+  const text=String(address||"").trim();
+  try{return text?new URL(text.includes("://")?text:`http://${text}`).origin:""}catch{return text}
+}
 function settingsModal() {
   const s=project.settings;
   const savedKey=String(s.api_key||"");
@@ -10,7 +15,7 @@ function settingsModal() {
     <section class="model-step"><div class="model-step-head"><span class="model-step-no">1</span><div><b>模型接口</b><small>填写任意 OpenAI 兼容服务的地址：本地 llama.cpp、vLLM、Ollama 或云端服务均可</small></div></div>
       <div class="form-grid compact-grid">
         <label class="span-two">Base URL<input id="mBase" value="${escapeHtml(s.base_url||"")}" placeholder="例如 http://127.0.0.1:8080/v1 或 https://api.example.com/v1" spellcheck="false" autocomplete="off"></label>
-        <label class="span-two">API Key<input id="mKey" type="password" value="" placeholder="${savedKey?"已保存，所有书共用；输入新 Key 可替换":"本地服务可留空"}" autocomplete="new-password">${savedKey?'<span class="key-clear"><input id="mClearKey" type="checkbox">清除已保存 Key（所有书都不能再用）</span>':""}</label>
+        <label class="span-two">API Key<input id="mKey" type="password" value="" placeholder="${savedKey?"已保存，所有书共用；输入新 Key 可替换":"本地服务可留空"}" autocomplete="new-password">${savedKey?'<span class="key-clear" id="mKeyClear"><input id="mClearKey" type="checkbox">清除已保存 Key（所有书都不能再用）</span>':""}</label>
       </div>
       <div class="model-test-row"><button type="button" class="ghost" id="mTest">测试连通</button><button type="button" class="ghost" id="mPreset" title="按接口类型（本地 / DeepSeek / 其他云端）推荐上下文、输出与审校参数">应用推荐参数</button><div class="model-test-state" id="mTestState" data-state="idle"><span class="dot"></span><div><b>尚未测试</b><small>测试会读取服务的模型列表并识别服务类型</small></div></div></div>
       <button type="button" class="wide hidden" id="mSaveNow">保存设置</button>
@@ -85,7 +90,15 @@ function settingsModal() {
   let clearAllRequested=false;
   const MANUAL="__manual__";
   const keyCleared=()=>!!$("#mClearKey")?.checked||clearAllRequested;
-  const currentKey=()=>keyCleared()?$("#mKey").value.trim():$("#mKey").value.trim()||savedKey;
+  // 旧 Key 只属于它原来的地址；换了服务就不带过去，免得把一家的 Key 发给另一家。
+  const moved=()=>serverOf($("#mBase").value)!==serverOf(s.base_url);
+  const currentKey=()=>$("#mKey").value.trim()||(keyCleared()||moved()?"":savedKey);
+  const syncKey=()=>{
+    const away=moved();
+    $("#mKey").placeholder=away?"换了地址，原来的 Key 不会发过去；请填这家的 Key，以前存过的会自动用上":savedKey?"已保存，所有书共用；输入新 Key 可替换":"本地服务可留空";
+    if($("#mKeyClear"))$("#mKeyClear").classList.toggle("hidden",away);
+    if(away&&$("#mClearKey"))$("#mClearKey").checked=clearAllRequested;
+  };
   const modelIds=()=>asArray(probe.models).map(m=>typeof m==="string"?m:m?.id).filter(Boolean);
   const fillSelect=(select,manual,value,allowSame=false)=>{
     const ids=modelIds(),known=new Set(ids),options=[];
@@ -122,13 +135,13 @@ function settingsModal() {
   syncSplit();renderCaps();
   if(caps.detected&&s.base_url)setState("ok","上次测试已通过",`${serverNames[caps.server]||caps.server||""} · 修改地址后请重新测试`);
   $("#mSplit").onchange=syncSplit;
-  $("#mBase").oninput=()=>{tested=false;if(probe.ok||asObject(probe.capabilities).server){probe={...probe,ok:false,capabilities:{}};renderCaps()}setState("idle","地址已修改","请重新测试连通")};
+  $("#mBase").oninput=()=>{tested=false;syncKey();if(probe.ok||asObject(probe.capabilities).server){probe={...probe,ok:false,capabilities:{}};renderCaps()}setState("idle","地址已修改","请重新测试连通")};
   $("#mTest").onclick=async()=>{
     const base=$("#mBase").value.trim();
     if(!base){setState("error","请先填写 Base URL","例如 http://127.0.0.1:8080/v1");$("#mBase").focus();return}
     const button=$("#mTest");button.disabled=true;button.textContent="测试中…";setState("busy","正在连接…",base);
     try{
-      const result=await api("/api/models/test",{method:"POST",body:JSON.stringify({base_url:base,api_key:currentKey()})});
+      const result=await api("/api/models/test",{method:"POST",body:JSON.stringify({base_url:base,api_key:currentKey(),use_saved:!keyCleared()})});
       probe=result;tested=!!result.ok;
       if(result.base_url&&result.base_url!==base)$("#mBase").value=result.base_url;
       if(result.ok){

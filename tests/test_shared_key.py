@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from fastapi.testclient import TestClient
+
 from app.storage.project_store import CLEAR_ALL_KEYS, MODEL_SETTINGS, ProjectStore
 from app.storage.secret_store import SHARED_SCOPE
 
@@ -47,8 +49,39 @@ def test_a_key_never_goes_to_another_address(tmp_path):
     assert not _key(store, second)
     _set(store, second, B, "key-b")
     assert (_key(store, first), _key(store, second)) == ("key-a", "key-b")
-    # Moving to a known address with the old key still in the field takes that address's own key.
-    assert _set(store, first, B, "key-a")["settings"]["api_key"] == "key-b"
+    # Moving to a known address without typing a key takes that address's own, and keeps the old one for later.
+    assert _set(store, first, B, "")["settings"]["api_key"] == "key-b"
+    assert _set(store, first, A, "")["settings"]["api_key"] == "key-a"
+
+
+def test_a_restored_version_does_not_take_the_key_to_its_old_address(tmp_path):
+    store = _store(tmp_path)
+    book = store.create("书")["id"]
+    _set(store, book, B, "")
+    _set(store, book, A, "key-a")
+    revision = store.revisions(book)[0]["id"]
+    restored = store.restore(book, revision)["settings"]
+    assert (restored["base_url"], restored["api_key"]) == (B, "")
+    assert _set(store, book, A, "")["settings"]["api_key"] == "key-a"
+
+
+def test_the_connection_test_uses_the_key_saved_for_that_address_only(tmp_path, monkeypatch):
+    import app.main as main
+    from app.api.routers import system
+
+    store, sent = _store(tmp_path), []
+
+    async def probe(settings):
+        sent.append(settings["api_key"])
+        return {"ok": True}
+
+    monkeypatch.setattr(main.container, "store", store)
+    monkeypatch.setattr(system, "probe_endpoint", probe)
+    _set(store, store.create("书")["id"], A, "key-a")
+    with TestClient(main.app) as client:
+        for base, use_saved in ((A, True), (B, True), (A, False)):
+            client.post("/api/models/test", json={"base_url": base, "api_key": "", "use_saved": use_saved})
+    assert sent == ["key-a", "", ""]
 
 
 def test_a_new_key_replaces_the_old_one_and_an_ordinary_save_does_not_bring_it_back(tmp_path):

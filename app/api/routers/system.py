@@ -13,7 +13,7 @@ from app.core.config import API_SCHEMA_VERSION, APP_VERSION
 from app.storage.sqlite_schema import DATABASE_SCHEMA_VERSION
 from app.storage.project_store import ProjectStore
 from app.llm.client import ModelEndpointError, list_models, probe_endpoint
-from app.llm.providers import provider_summary
+from app.llm.providers import normalize_base_url, provider_summary
 
 
 def create_system_router(
@@ -66,12 +66,10 @@ def create_system_router(
     @router.post("/api/models/test")
     async def test_models(body: dict[str, Any]) -> dict[str, Any]:
         """Connection test for the settings dialog; never raises for bad endpoints."""
-        return await probe_endpoint(
-            {
-                "base_url": str(body.get("base_url") or ""),
-                "api_key": str(body.get("api_key") or ""),
-            }
-        )
+        base_url, key = normalize_base_url(body.get("base_url")), str(body.get("api_key") or "")
+        if not key and body.get("use_saved"):
+            key = store_provider().secret_store.shared_key(base_url)
+        return await probe_endpoint({"base_url": base_url, "api_key": key})
 
     @router.post("/api/provider/summary")
     async def provider_info(settings: dict[str, Any]) -> dict[str, Any]:

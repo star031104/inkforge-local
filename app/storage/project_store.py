@@ -108,21 +108,21 @@ class ProjectStore(
         Only the settings page speaks for all books.  Any other save carries
         whatever key was loaded with the book, which may be an old one by now.
         """
+        settings, before = project["settings"], existing["settings"]
+        address, key = settings.get("base_url"), submitted.get("settings.api_key", "")
+        moved = endpoint_of(address) != endpoint_of(before.get("base_url"))
+        if reason != MODEL_SETTINGS and moved and key and key == before.get("api_key"):
+            # A restored version may name another server; the key loaded with the book is not for it.
+            submitted = {name: value for name, value in submitted.items() if name != "settings.api_key"}
         self.secret_store.replace(project_id, submitted)
         if reason == CLEAR_ALL_KEYS:
             self.secret_store.clear_model_keys()
         if reason != MODEL_SETTINGS:
             return
-        settings, before = project["settings"], existing["settings"]
-        address, key = settings.get("base_url"), submitted.get("settings.api_key", "")
-        moved = endpoint_of(address) != endpoint_of(before.get("base_url"))
-        if key and moved and key == before.get("api_key") and self.secret_store.shared_key(address):
-            # Another address and no new key: the field still held the key of the address before.
-            self.secret_store.share({**settings, "api_key": ""})
-        else:
-            if before.get("api_key") and not key:
-                self._forget_key(before.get("base_url"))
-            self.secret_store.share({**settings, "api_key": key})
+        if before.get("api_key") and not key and not moved:
+            # Cleared.  No key for a new address leaves the one of the address before alone.
+            self._forget_key(address)
+        self.secret_store.share({**settings, "api_key": key})
 
     def _forget_key(self, address: Any) -> None:
         """The author cleared the key: no book at this address keeps it."""
