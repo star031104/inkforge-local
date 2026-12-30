@@ -10,6 +10,9 @@ passed as 赵五, with the line that says 孙贵 printed right below it.
 What a chapter tells of the days nobody wrote is a callback too.  In one the
 whistle could not be made out across the street, which drove him up the tower;
 the next said of the three nights in between that he had heard it well.
+
+And so is a line that is counted out on a paper the book has shown before: the
+fourth had half a 陈 left on it, and seven chapters later it reads 吴二狗.
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from app.story.cast import cast_names
 from app.story.evidence import split_draft_units
 from app.story.matters import chapter_day
 from app.story.memory import terms
+from app.story.on_paper import places, places_before
 
 _RECALL = re.compile(
     r"上回|上次|上一回|那回|那次|前回|头回|早先|先前|早前|前番|前几日|前些日子|前日|前天|昨日|昨天|昨夜|昨晚|前夜|那天|那日|那晚|那夜|"
@@ -78,20 +82,24 @@ def days_untold(project: dict[str, Any], index: int) -> re.Pattern[str] | None:
 
 def recall_sentences(
     draft: str, names: set[str], limit: int = MAX_RECALLS, days: Iterable[str] = (), untold: re.Pattern[str] | None = None,
+    counted: Iterable[str] = (),
 ) -> list[tuple[str, str]]:
-    """``(id, sentence)`` of the sentences that call an earlier scene back or tell of the days in between."""
-    days = tuple(days)
+    """``(id, sentence)`` of the sentences that call an earlier scene back or tell of the days in between.
+
+    ``counted`` are the places of written things, 第四行, that earlier chapters have named.
+    """
+    days, counted = tuple(days), set(counted)
 
     def meanwhile(sentence: str) -> bool:
         return bool(_MEANWHILE.search(sentence) or (untold and untold.search(sentence)))
 
     found = [
         (unit, sentence) for unit, _start, sentence in split_draft_units(draft)
-        if (_RECALL.search(sentence) or meanwhile(sentence) or any(day in sentence for day in days))
+        if (_RECALL.search(sentence) or meanwhile(sentence) or any(day in sentence for day in days) or counted & places(sentence))
         and not _QUESTION.search(sentence) and len(_words(sentence, names)) >= MIN_WORDS
     ]
-    # Something said to have been said or asked is what readers check first, then what went on in between.
-    found.sort(key=lambda row: 0 if _SAID.search(row[1]) else 1 if meanwhile(row[1]) else 2)
+    # Something said to have been said or asked is what readers check first, then what stands on a paper and what went on in between.
+    found.sort(key=lambda row: 0 if _SAID.search(row[1]) else 1 if counted & places(row[1]) or meanwhile(row[1]) else 2)
     return found[:limit]
 
 
@@ -135,7 +143,7 @@ def closest_passages(project: dict[str, Any], index: int, sentences: list[str]) 
 def render_recalls(project: dict[str, Any], index: int, draft: str) -> str:
     """Each callback of the draft, numbered R1, R2, with the closest earlier text under it."""
     rows = recall_sentences(
-        draft, cast_names(project), days=past_days(project, index), untold=days_untold(project, index),
+        draft, cast_names(project), days=past_days(project, index), untold=days_untold(project, index), counted=places_before(project, index),
     ) if index else []
     lines = []
     closest = closest_passages(project, index, [text for _unit, text in rows])

@@ -47,6 +47,7 @@ from app.story.matters import left_behind, render_reckoning, unsaid
 from app.story.minor_people import render_roster
 from app.story.names_apart import render_later_people
 from app.story.near_text import NEAR_TITLE, near_chapters, render_near
+from app.story.on_paper import as_it_was_written
 from app.story.own_plan import MARK, his_words
 from app.story.retrieval import render_memories, retrieve_memories
 from app.story.story_digest import render_story_digest
@@ -249,6 +250,7 @@ def build_planning_handlers(
             render_items(project, index, scene_text), render_injuries(project, index),
             crowded_items_note(project, index),
         ) if part)
+        on_paper = as_it_was_written(project, index, [*sets_out, *(set_out.get("must_keep") or [])], open_pages)
         author = author_block(project, project.get("production_spec", "") or project.get("premise", ""), 4000, 700, number=index + 1)
         context = f"""{author}
     【长期作者意图】
@@ -262,7 +264,7 @@ def build_planning_handlers(
     【已经用过的配角名字（同一个人照旧用；新的人另起名字，不能重名，也不能同姓又同一个字）】
     {render_roster(project, index) or '暂无记录。'}{render_later_people(project, index)}
     【东西现在在哪、伤好了没有】
-    {items or '暂无记录。'}
+    {items or '暂无记录。'}{f"{chr(10)}    【要再拿出来的纸，前面写着什么（哪一行是什么字、缺哪一处，都照它，不重新编）】{chr(10)}    {on_paper}" if on_paper else ''}
     【相关设定】
     {render_lore(project, scene_text, index, 1800 if local else 3600) or '没有触发的设定。'}
     【人物与读者知情边界】

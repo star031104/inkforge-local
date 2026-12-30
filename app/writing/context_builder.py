@@ -32,6 +32,7 @@ from app.story.history import render_story_date
 from app.story.matters import render_reckoning
 from app.story.minor_people import render_minor_people
 from app.story.near_text import NEAR_TITLE, near_chapters, render_near
+from app.story.on_paper import as_it_was_written, paper_lines
 from app.story.knowledge import render_knowledge_context
 from app.story.lore import activate_lore
 from app.review.manuscript_quality import prompt_repetition_guard
@@ -897,6 +898,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
     contract_lines = render_contract(current)
     continuity_state = render_continuity_state(project, current_index, contract_lines)
     reckoning = render_reckoning(project, current_index, contract_lines)
+    on_paper = as_it_was_written(project, current_index, [*paper_lines(current.get("plan")), instruction], word_for_word)
     # Needed while the opening is still being written; later the chapter's own
     # text is the anchor.  Local rewrites never need it.
     opening_open = len(current_content.strip()) < 800
@@ -970,6 +972,12 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             continuity_state,
             97,
             required=bool(continuity_state),
+        ),
+        PromptSection(
+            "纸上写着的字",
+            on_paper and f"这一章要再拿出来的纸，前面是这样写的：哪一行是什么字，缺的是哪一处，都照它；要比前面多认出一个字，就写明是怎么认出来的。\n{on_paper}",
+            97,
+            required=False,
         ),
         PromptSection(
             "日子与没办完的事",

@@ -145,7 +145,7 @@ CHECKER_SYSTEM = """你是长篇小说一致性审计组的成员。每次只负
 多类别合并审计时每个问题须用 checker 字段写明类别代号。若最后一条消息列出了带编号的章末钩子，用 hook_status 逐条给出 paid/advanced/ignored；没有钩子就省略。若最后一条消息的章节合同列出 C1、C2 等任务，用 contract_status 逐项回答 done/partial/missing，done 和 partial 要给出能证明的句子编号，partial 再用 lacks 写出缺的是哪一件；没有合同就省略。
 合同里列出 F1、F2 等不能写错的事实时，先用 fact_status 逐条核对：在正文里找到写到它的句子，把正文的说法（数目、日期、名字、东西在谁手里、放在哪）抄进 draft_says，再和这一条比。
 有一处说得不一样，正文又没有写出它是怎样变的，就是 broken，并给出句子编号；对得上，或者正文写出了变化的经过，是 kept；正文没有写到是 absent。broken 的不必在 issues 里再报一遍。
-“正文提到的往事”列出 R1、R2 等句子时，用 recall_status 逐条核对：正文说那时是谁、在哪、怎么做的、对谁说的、多少，抄进 draft_says；下面那几句前文原文里，同一件事是谁、在哪、怎么做的，抄进 source_says；然后比这两句。
+“正文提到的往事”列出 R1、R2 等句子时，用 recall_status 逐条核对：正文说那时是谁、在哪、怎么做的、对谁说的、多少，抄进 draft_says；下面那几句前文原文里，同一件事是谁、在哪、怎么做的，抄进 source_says；然后比这两句。句子数到纸上第几行、第几页的，比同一张纸的同一处写着什么、是全的还是残的；前文说的是另一张纸，是 unclear。
 有一样不同（换了人、换了动作、先后颠倒、数目或日子不对）就是 different；样样对得上是 same；那几句原文说的不是这件事是 unclear。前文已经写定，合同里照样写错了也算 different。different 的不必在 issues 里再报一遍。
 只输出 JSON：{"fact_status":[{"id":"F1","draft_says":"正文的说法，不超过20字","status":"kept/broken/absent","evidence_ids":["P3-S2"]}],"recall_status":[{"id":"R1","draft_says":"正文说谁做了什么，不超过20字","source_says":"前文里谁做了什么，不超过20字","status":"same/different/unclear"}],"issues":[{"checker":"类别代号（仅合并审计）","severity":"high/medium/low","message":"具体问题","suggestion":"最小修复建议","evidence_ids":["P3-S2"],"evidence":["可选摘录"],"authority_evidence":"对应设定或历史事实","transition":"无/过渡句","reason":"为何冲突"}],"hook_status":[{"id":"H1a2b3c4d","status":"paid/advanced/ignored"}],"contract_status":[{"id":"C1","status":"done/partial/missing","lacks":"partial 才写：没有写到的那一件","evidence_ids":["P3-S2"]}]}"""
 
