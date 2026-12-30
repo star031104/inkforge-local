@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from app.planning.awaited import awaited, falls_on
@@ -31,6 +32,7 @@ from app.story.cast import card_names, cast_names, names_of, on_stage
 from app.story.chapter_contract import still_to_learn
 from app.story.evidence import verify_quote
 from app.story.lead_names import lead_of
+from app.story.heard_before import TOLD_BEFORE, takes_it_up
 from app.story.his_reason import HALF_SAID, HIS_REASON, most_said, reason_words
 from app.story.last_meeting import LAST_MEETING, met
 from app.story.long_quiet import LONG_ASKED
@@ -222,6 +224,8 @@ def _owed(project: dict[str, Any], line: str, names: list[str]) -> ReaderTask:
         return ReaderTask(line, lambda text: met(line, text) >= 1, lambda beat: met(line, beat), staged=True)
     if what.startswith(HIS_REASON):
         return _his_reason(project, line)
+    if what == TOLD_BEFORE:
+        return _named(line, partial(takes_it_up, line))
     return _aftermath(line, names) if what.startswith((LEFT_BEHIND, LONG_ASKED)) else _chore(line, what, asked)
 
 

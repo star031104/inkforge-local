@@ -36,6 +36,7 @@ from app.story.chapter_moves import move_kind, render_recent_moves
 from app.story.continuity_state import crowded_items_note, render_items
 from app.story.core_facts import chapter_core_facts, render_core_facts
 from app.story.focus import active_guidance
+from app.story.heard_before import heard_before
 from app.story.his_reason import his_reason
 from app.story.hook_ledger import evaluate_hook_admission
 from app.story.last_meeting import last_meeting
@@ -217,7 +218,9 @@ def build_planning_handlers(
         turn = turn_to_answer(project, index, route or chapter.get("route"))
         why = his_reason(project, index, route or chapter.get("route"))
         once_more = last_meeting(project, index)
-        owed = [line for line in (once_more, hanging, turn, why, *unsaid(project, index, lead)) if line]
+        set_out = route or chapter.get("route") or {}
+        heard = heard_before(project, index, beat.get("event"), *(set_out.get(key) for key in ("goal", "conflict", "turning_point")))
+        owed = [line for line in (once_more, heard, hanging, turn, why, *unsaid(project, index, lead)) if line]
         earlier = project.get("chapters", [])[: max(0, index - 4)]
         previous = project.get("chapters", [])[len(earlier) : index]
         recap = render_story_digest({**project, "chapters": earlier}, 1500 if local else 4000)
@@ -298,7 +301,7 @@ def build_planning_handlers(
     【相关记忆】
     {bounded_excerpt(render_memories(memories), 5000)}
     【伏笔与暗线治理议程】
-    {bounded_excerpt(thread_agenda, 6000) or '当前没有必须处理的开放线索。'}{''.join(f"{chr(10)}    {line}。" for line in (once_more, turn, why) if line)}
+    {bounded_excerpt(thread_agenda, 6000) or '当前没有必须处理的开放线索。'}{''.join(f"{chr(10)}    {line}。" for line in (once_more, heard, turn, why) if line)}
     【动态关系状态】
     {render_relationships(project, scene_text, 2400) or '暂无记录。'}
     【待确认连续性备注】
