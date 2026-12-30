@@ -258,11 +258,11 @@ def anchor_task(item: dict[str, Any] | None) -> str:
     """The same as a task of the chapter's contract."""
     if item and item.get("side"):
         return (
-            f"他想起从前的日子，{item['side'].told}。一两句就够，写成他手上一顿、顺口一句或者眼前一晃，不讲来历，不说明白"
+            f"他想起从前的日子，{item['side'].told}。写成连着的三五句：眼前的什么让他想起来，那时候是什么光景，他心里是什么滋味，今天又怎么看；想完了就回到眼前的事"
             f"（{item['text']}：这一句读者早知道了，{_away(item)}，这回也不再说）"
         )
     return (
-        f"{item['text']}（{_away(item)}；用一个动作、一样东西或一句话带到，要正好碍着或帮上眼前这件事，不讲来历；"
+        f"{item['text']}（{_away(item)}；让他想到、说到或者碰上，一两句，要正好碍着或帮上眼前这件事，不讲来历；"
         f"照它今天的样子写，已经了结的就写它留下了什么{_stands(item)}）" if item else ""
     )
 
@@ -428,5 +428,5 @@ def past_task(project: dict[str, Any], index: int, plan: dict[str, Any]) -> str:
     )
     return (
         f"眼前的事让{name}想起自己的旧事{calls}他因此多犹豫一下，或者反而快一步；"
-        "一两句念头或一个动作就够；本章没有安排他说出来，就不对人说"
+        "在他心里停上几句：当时怎么回事，他到今天还放不下的是哪一点；本章没有安排他说出来，就不对人说"
     )

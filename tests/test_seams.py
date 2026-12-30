@@ -157,7 +157,7 @@ def test_whoever_writes_a_scene_first_thinks_of_who_holds_what():
     scenes = [{"purpose": f"第{number}场", "conflict": "对方不肯", "outcome": "他拿到了钥匙"} for number in (1, 2)]
     for number in (1, 2):
         assert HANDS_NOTE in scene_instruction("写这一章。", scenes, number, "他把钥匙挂回墙上。")
-    assert "用不着的收起、放下就不写" in HANDS_NOTE, "it is no call for more handling of things"
+    assert "拿起放下不必写" in HANDS_NOTE, "it is no call for more handling of things"
 
 
 def test_nobody_stands_up_and_tells_who_he_is():

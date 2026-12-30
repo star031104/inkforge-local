@@ -214,7 +214,7 @@ def render_contract(chapter: dict[str, Any]) -> str:
         ("reserved", "后面的章才发生，本章不能提前写到（人物身上带着相关的东西，也还没有发现）"),
         ("gone", "读完以后照要求从这一章删去的（没写到不算缺失，也不要换个地方补回来）"),
         ("defer", "可以留到后面（没写到不算缺失）"),
-        ("remind", "读者快忘了的事，合适时用一个动作、一样东西或一个念头带到（不解释设定；没写到不算缺失）"),
+        ("remind", "读者快忘了的事，合适时让人物想到、说到，一两句（不解释设定；没写到不算缺失）"),
     ):
         if contract[key]:
             lines.append(f"{label}：\n- " + "\n- ".join(contract[key]))

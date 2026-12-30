@@ -11,6 +11,8 @@ import re
 from collections import Counter
 from typing import Any
 
+from app.writing.measure import last_pages, short_of
+
 WINDOW = 3
 GESTURES = (
     "左手", "右手", "手指", "食指", "中指", "指节", "指腹", "指尖", "掌心", "掌根", "手背", "手腕",
@@ -84,7 +86,7 @@ def silences_so_far(written: str) -> str:
     count = silences_in(written)
     return (
         f"这一章前面几场里，已经有 {count} 处拿“没应声、没抬头、没动、没答”代替反应。这一场让人物把话说出来，把事做出来："
-        "答偏、反问、岔开、伸手去拿都行；非留白不可的，只留最要紧的一处。"
+        "答偏、反问、岔开都行；非留白不可的，只留最要紧的一处。"
     ) if count >= CHAPTER_SILENCES else ""
 
 
@@ -127,7 +129,7 @@ def worn_words_note(project: dict[str, Any], index: int) -> str:
     if silences:
         lines.append(
             f"最近几章用“没接话、没动、没抬头、沉默”之类代替反应 {silences} 次。本章让人物把话说出来，把事做出来："
-            "答偏、反问、岔开、讨价还价、伸手去拿都行，只在真正要紧的一处留白。"
+            "答偏、反问、岔开、讨价还价都行，只在真正要紧的一处留白。"
         )
     count, common = light_touches(project, index)
     if count:
@@ -135,4 +137,4 @@ def worn_words_note(project: dict[str, Any], index: int) -> str:
             f"最近几章垫场的小动作写了 {count} 次，比如“{'”“'.join(common)}”。对话中间、段落收尾处的这类动作，本章能删就删；"
             "留下来的要让事情变样：东西换了地方、话被打断、别人看出了什么。"
         )
-    return "\n".join(lines)
+    return "\n".join([*lines, *short_of(last_pages(project, index, WINDOW), "最近几章")])

@@ -200,7 +200,7 @@ def price_note(scene: dict[str, str]) -> str:
     the narrator, while nobody on the page has taken hold of anything.
     """
     return (
-        "这一场的代价要当场付出来：由对方的一个动作或一句话让读者看出来（拿走、拦下、说破、开出条件、转身就去告诉人），"
+        "这一场的代价要当场付出来：由对方的一个动作或一句话让读者看出来（拿走、说破、开出条件、收回答应过的事），"
         "或者写他手里真的少了那一样。旁白不出来归纳，计划里写代价的那句话不照抄进正文。"
     ) if price(scene) else ""
 

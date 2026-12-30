@@ -83,6 +83,7 @@ from app.review.weighing import Weighed, lately_weighed, show_what_it_costs
 from app.planning.danger import kept_in_mind
 from app.llm.errors import bounded_excerpt, planning_exception_detail, recoverable_model_error
 from app.writing.prose_recovery import receive_prose
+from app.writing.measure import short_of
 from app.writing.worn_words import another_end, silences_so_far
 from app.director.context import DirectorContext
 
@@ -139,7 +140,7 @@ def _said_again(written: str, scene: str) -> int:
 
 # Half of what a proof-reader finds is a thing in the wrong hand: pressed under a page here, taken out of a sleeve there.
 HANDS_NOTE = (
-    "动笔前先想清楚：这会儿谁站在哪里，谁手里拿着什么，要用的东西放在哪里。用不着的收起、放下就不写；写了就算数，下回用到时从那里拿。"
+    "动笔前先想清楚：这会儿谁站在哪里，谁手里拿着什么，要用的东西放在哪里。这是给你自己对账用的，对得上就行，拿起放下不必写；写了就算数，下回用到时从那里拿。"
     "写到数目、时辰，先和上文写过的对一遍、算一遍。他报得出一个结果，正文里就要有告诉他的那一样：看见的、听见的，或者谁的一句话。"
 )
 
@@ -152,7 +153,7 @@ def scene_instruction(
     lines = [
         instruction,
         f"本章分场写作，现在只写第 {number}/{len(scenes)} 场：{scene_beat({**scenes[number - 1], 'tells': ''})}",
-        "这一场必须让读者看到人物怎样选择，以及选择带来的结果；不要用概述带过。",
+        "这一场要让读者看到人物怎样选择、为什么这样选，以及选择带来的结果；这几处演出来，不用概述带过，去的路上、等的工夫、办过的手续，一两句讲过去。",
         HANDS_NOTE,
         main_note(scenes, plan or {}, number),
         price_note(scenes[number - 1]),
@@ -168,7 +169,7 @@ def scene_instruction(
             "不换个说法再来一遍；走开的人已经不在场，放下的东西已经不在手里。"
             "这一场计划里如果有一件上文已经写了，跳过它往下写。第一句写新的动作或话，不把上文最后一句换个说法再写一遍。"
         )
-        lines += [already_told(written), silences_so_far(written)]
+        lines += [already_told(written), silences_so_far(written), *short_of(written, "这一章前面几场")]
     if passed := time_passed(scenes, number):
         lines.append(passed)
     if number < len(scenes):

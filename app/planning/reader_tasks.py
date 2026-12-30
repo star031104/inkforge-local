@@ -349,7 +349,7 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
     if index and plan.get("past") and past:
         side = side_given(project, plan["past"])
         tasks.append(_named(
-            f"他想起自己的旧事：{side.what if side else past['text']}（一两句念头或一个动作，因此多犹豫一下，或者反而快一步）",
+            f"他想起自己的旧事：{side.what if side else past['text']}（在他心里连着停上几句：眼前的什么让他想起来，他到今天还放不下的是哪一点；因此多犹豫一下，或者反而快一步）",
             shows_side(project, index, side) if side else lambda text: touches(text, past, names),
         ))
     if explain := str(plan.get("explain", "") or ""):
@@ -371,9 +371,9 @@ def reader_tasks(project: dict[str, Any], index: int, chapter: dict[str, Any]) -
 
 def recall_line(anchor: dict[str, Any]) -> str:
     if anchor.get("side"):
-        return f"他想起从前的日子：{anchor['side'].what}（一两句就够，他手上一顿、顺口一句或者眼前一晃，不讲来历）"
+        return f"他想起从前的日子：{anchor['side'].what}（连着写三五句：眼前的什么让他想起来，那时候是什么光景，他心里是什么滋味；想完了回到眼前的事）"
     now = f"；如今是这样：{anchor['now']}" if anchor["now"] else ""
-    return f"{anchor['text']}（一个动作、一样东西或一句话带到{now}）"
+    return f"{anchor['text']}（让他想到，或者跟人说起，一两句{now}）"
 
 
 def _recalled(project: dict[str, Any], index: int, plan: dict[str, Any]) -> dict[str, Any] | None:
@@ -510,7 +510,7 @@ def reader_note(
         )
     if here or missed:
         lines.append(
-            "讲清楚靠他的一个念头、一句话或一个动作，不停下来讲解。他自己没有门路知道的，让知道的人当场说出口，"
+            "讲清楚靠他心里怎么想、跟人怎么说，话长就连着写几句，不停下来讲解设定。他自己没有门路知道的，让知道的人当场说出口，"
             "或者只写他看见的样子，叙述不抢着替他说破。"
         )
     return "\n".join(lines)
