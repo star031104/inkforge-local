@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from functools import lru_cache, partial
 from typing import Any, NamedTuple
 
 from app.story.cast import cast_names, names_of
@@ -360,20 +361,27 @@ class OldMatter(NamedTuple):
     speaks: Callable[[str], bool]
 
 
+def _speaks_of_it(words: tuple[str, ...], known: frozenset[str], sentence: str) -> bool:
+    return any(word in sentence for word in words) or len(_pairs(sentence) & known) >= PAST_SHARED
+
+
+@lru_cache(maxsize=1024)
+def _said_of_it(content: str, words: tuple[str, ...], known: frozenset[str]) -> tuple[str, ...]:
+    """The sentences of a chapter that speak of it; every later chapter asks for them again."""
+    return tuple(sentence.strip() for sentence in _SENTENCES.findall(content) if _speaks_of_it(words, known, sentence))
+
+
 def matter_read(project: dict[str, Any], index: int) -> OldMatter | None:
     """What the reader of chapter ``index + 1`` has read of it already; ``None`` when that is nothing."""
     if (past := lead_past(project)) is None:
         return None
-    known = {pair for pair in _pairs(past["text"]) if not any(pair in name for name in cast_names(project))}
-
-    def speaks(sentence: str) -> bool:
-        return any(word in sentence for word in past["words"]) or len(_pairs(sentence) & known) >= PAST_SHARED
-
+    names, words = cast_names(project), tuple(past["words"])
+    known = frozenset(pair for pair in _pairs(past["text"]) if not any(pair in name for name in names))
     rows = [
-        (number, sentence.strip()) for number, chapter in enumerate(project.get("chapters", [])[:index], start=1)
-        for sentence in _SENTENCES.findall(str(chapter.get("content", "") or "")) if speaks(sentence)
+        (number, sentence) for number, chapter in enumerate(project.get("chapters", [])[:index], start=1)
+        for sentence in _said_of_it(str(chapter.get("content", "") or ""), words, known)
     ]
-    return OldMatter(list(dict.fromkeys(number for number, _said in rows)), [said for _number, said in rows], speaks) if rows else None
+    return OldMatter(list(dict.fromkeys(number for number, _said in rows)), [said for _number, said in rows], partial(_speaks_of_it, words, known)) if rows else None
 
 
 def _asked_for(project: dict[str, Any], index: int, plan: Any, matter: OldMatter) -> bool:
