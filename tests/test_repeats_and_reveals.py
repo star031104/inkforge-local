@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app.llm import structured_output
-from app.llm.budget import validate_request_budget
+from app.llm.budget import request_budget, room_to_read, validate_request_budget
 from app.llm.completion import ModelOutputTruncatedError
 from app.llm.providers import PayloadOptions, build_chat_payload, context_window
 from app.planning.beats import saved_beats, unmet_newcomers, volume_duties
@@ -188,18 +188,17 @@ def test_a_book_that_fills_its_budget_still_leaves_room_to_reason():
     late = [{"role": "user", "content": "前" * 58000}]
     room = structured_output.thinking_room(DEEPSEEK, late, 4000, structured_output.CHECK, wanted)
     assert room == wanted, "the budget is for what the model has to read; it holds far more than that"
-    space = structured_output.with_space_to_think(DEEPSEEK, wanted)
-    validate_request_budget(space, late, 4000 + room)
-    assert DEEPSEEK["context_budget"] == 64000 and space["context_budget"] == 64000 + wanted
+    validate_request_budget(DEEPSEEK, late, 4000 + room)
+    # Nor does the answer take anything from the chapters before; where nobody knows what the model holds, it has to.
+    assert room_to_read(DEEPSEEK, 8000) == 64000 - 900 and room_to_read(ZHIPU, 8000) == 64000 - 900 - 8000
     with pytest.raises(ValueError, match="上下文预算不足"):  # what it has to read is still held to the budget
         structured_output.thinking_room(DEEPSEEK, [{"role": "user", "content": "前" * 99000}], 4000, structured_output.CHECK, wanted)
     # What a model holds is not guessed: there the reasoning has to fit into the budget.
     assert structured_output.thinking_room(ZHIPU, late, 4000, structured_output.CHECK, wanted) == 0
-    assert structured_output.with_space_to_think(ZHIPU, wanted) is ZHIPU
     saved = {**DEEPSEEK, "capabilities": {"detected": True, "server": "deepseek", "thinking_object": True}}
     assert context_window(saved) == context_window(DEEPSEEK) == 1_000_000 and context_window(ZHIPU) == 0
     unlimited = {**DEEPSEEK, "context_budget": 0}
-    assert structured_output.with_space_to_think(unlimited, wanted) is unlimited
+    assert request_budget(unlimited, late, wanted).fits and request_budget(unlimited, late, wanted).available_output_tokens is None
 
 
 def test_only_a_check_that_asks_for_it_reasons_first():

@@ -7,6 +7,8 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from app.llm.providers import context_window
+
 
 class ContextBudgetError(ValueError):
     """The immutable input and requested output do not fit the configured window."""
@@ -23,6 +25,28 @@ def estimate_tokens(text: str) -> int:
 
 def safety_margin(window: int) -> int:
     return min(900, max(300, window // 24)) if window else 0
+
+
+# A reminder, the answer that was refused, the page so far: they join a call that was full when it was put together.
+JOINS_LATER = 1.25
+
+
+def _holds_more(settings: dict[str, Any]) -> bool:
+    """Whether the model is known to hold more than the author's context budget.
+
+    The budget says how much a call may carry to be read, and every chapter of a long book
+    fills more of it.  What the model writes, its reasoning as well as its answer, comes on
+    top where there is space for it: a room kept free for them was taken out of the chapters
+    before and out of what has happened in the book so far, and reasoning that had to live
+    on what is left would be gone by the time there is most to remember.
+    """
+    return 0 < int(settings.get("context_budget", 0) or 0) < context_window(settings)
+
+
+def room_to_read(settings: dict[str, Any], output_tokens: int) -> int:
+    """Tokens of material a call may be put together with when it is to write ``output_tokens``."""
+    budget = max(1200, int(settings.get("context_budget", 24000)))
+    return budget - safety_margin(budget) - (0 if _holds_more(settings) else output_tokens)
 
 
 @dataclass(frozen=True)
@@ -43,14 +67,19 @@ def request_budget(settings: dict, messages: list, output_tokens: int) -> Reques
     input_tokens = estimate_tokens("\n".join(str(m.get("content", "")) for m in messages))
     input_tokens += 8 * len(messages)
     margin = safety_margin(window)
-    available = max(0, window - input_tokens - margin) if window else None
+    if _holds_more(settings):
+        available = context_window(settings) - input_tokens - margin
+        readable = input_tokens + margin <= window * JOINS_LATER
+    else:
+        available = window - input_tokens - margin
+        readable = available >= 0
     return RequestBudget(
         window,
         input_tokens,
         max(0, output_tokens),
         margin,
-        available,
-        available is None or input_tokens + margin + max(0, output_tokens) <= window,
+        (max(0, available) if readable else 0) if window else None,
+        not window or (readable and max(0, output_tokens) <= available),
     )
 
 

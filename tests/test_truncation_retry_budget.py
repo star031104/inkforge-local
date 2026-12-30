@@ -50,7 +50,8 @@ def test_a_refused_answer_goes_back_to_be_mended(monkeypatch, first, error, budg
             raise ValueError(error)
 
     monkeypatch.setattr(so, "chat_once", fake)
-    settings = {"base_url": "https://api.deepseek.com", "model": "deepseek-flash", "context_budget": budget}
+    # What this one holds nobody has said, so its answers have to fit into the budget as well.
+    settings = {"base_url": "https://api.example.com/v1", "model": "m", "context_budget": budget}
     result, _warnings = asyncio.run(so.structured_completion(
         settings, [{"role": "user", "content": "定一张表。" * 100}], max_tokens=1000, timeout_seconds=5, temperature=0.3, validate=validate,
     ))

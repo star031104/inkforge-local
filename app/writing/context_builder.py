@@ -23,7 +23,7 @@ from app.story.chapter_boundary import (
     previous_closing_state,
     previous_ending_text,
 )
-from app.llm.budget import estimate_tokens, safety_margin
+from app.llm.budget import estimate_tokens, room_to_read
 from app.llm.providers import is_local_endpoint
 from app.story.debate import render_debate_for_prompt
 from app.story.continuity_state import render_continuity_state
@@ -1139,12 +1139,10 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
         full_chapter_rewrite=bool(request.get("_full_chapter_rewrite", False)),
     )
     sections = [section for section in sections if section.content.strip()]
-    context_window = max(1200, int(settings.get("context_budget", 24000)))
     requested_output = max(256, int(settings.get("max_tokens", 3500)))
-    margin = safety_margin(context_window)
     # llama.cpp counts prompt and generated tokens in the same context window.
     # Reserving output space here avoids late HTTP 400 errors or truncated prose.
-    budget = max(800, context_window - requested_output - margin)
+    budget = max(800, room_to_read(settings, requested_output))
     heading_overhead = sum(
         estimate_tokens(section.name) + 6 for section in sections
     ) + 24
