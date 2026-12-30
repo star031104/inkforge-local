@@ -64,12 +64,14 @@ class Recital(NamedTuple):
 class Again(NamedTuple):
     """One thing that comes back: how it is put to the editor, and the number and wording of the sentences that say it.
 
-    ``told`` is how an earlier chapter has it, when that is where the reader knows it from.
+    ``told`` is how an earlier chapter has it, when that is where the reader knows it from.  Without ``alike`` the sentences
+    have a habit in common and not what they say.
     """
 
     line: str
     places: list[tuple[str, str]]
     told: str = ""
+    alike: bool = True
 
 
 def thought_twice(draft: str) -> list[tuple[tuple[int, str], tuple[int, str]]]:

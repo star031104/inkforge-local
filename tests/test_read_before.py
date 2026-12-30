@@ -69,6 +69,19 @@ def test_the_editor_and_the_second_reader_are_shown_where_it_stood():
         assert "前面的章写过、这里差不多原样又来一遍的" in system and "这一章没有安排他想起它的" in system
 
 
+def test_a_page_full_of_hands_is_laid_before_the_editor_sentence_by_sentence():
+    hands = "她把病历按在桌上，捏住一角，又往里推了推。\n\n他摸出笔，搁在碟边，又把笔帽扣上。"
+    page = "\n\n".join([hands, *(f"第{number}张床空着，她把被角掖进去，按平，摸了摸枕头底下。" for number in range(1, 20))])
+    completion, seen = _asked([{"from": "P1-S1", "to": "P1-S1", "why": "没有变样", "text": "她把病历按在桌上。"}], _shorter)
+    better = asyncio.run(tighten("夜班", page, settings={}, completion=completion))
+    assert "手上的小动作写得太密，每千字" in seen[0]["user"] and "P1-S1“她把病历按在桌上" in seen[0]["user"]
+    assert "又往里推了推" not in better.draft and "别处还写着" not in seen[1]["user"], "the others say something else"
+    quiet = "\n\n".join(f"第{number}张床空着，被子叠得好好的，她知道那个人昨天夜里就走了，也知道没有人来领他的东西。" for number in range(1, 20))
+    completion, seen = _asked([], _shorter)
+    asyncio.run(tighten("夜班", quiet, settings={}, completion=completion))
+    assert "手上的小动作写得太密，每千字" not in seen[0]["user"]
+
+
 HURT = "他想起老梁，想起晚报的那二十分钟。"
 
 

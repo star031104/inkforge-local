@@ -54,6 +54,7 @@ from app.review.chapter_edits import _splice, apply_edits
 from app.review.said_again import Again, said_again
 from app.review.stumps import stump_note, stumps
 from app.story.anchors import _pairs
+from app.writing.measure import FEWEST_CHARS, HANDS_MOST, HUMAN, busiest, measure
 from app.story.evidence import number_draft, split_draft_units
 
 Completion = Callable[..., Awaitable[tuple[dict[str, Any], list[str]]]]
@@ -100,7 +101,7 @@ _STAYS = """不能删的：
 - 有多险、人物押上了什么、办不成会怎样。隔得远了，到要紧处再提一遍，不算重复；
 - 有人动身、上去、下来、走开、走到跟前，把东西递出去、收起来：删了，人和东西就到不了下一句写的地方；
 - 答话。问的可以是人，也可以是人物心里刚起的疑问；
-- 他自己掂量轻重的心里话：这件事对他意味着什么、往后会怎样、怕的是哪一样。旁白替他把刚做完的动作再解释一遍，才算说破；
+- 他自己掂量轻重的心里话：这件事对他意味着什么、往后会怎样、怕的是哪一样，他怎么想到这一步、为什么这样选。旁白替他把刚做完的动作再解释一遍，才算说破；
 - 后文有人回答、有人照着做、又提起来的话和东西。动手以前往后读到底，看有没有哪一句接着它说；
 - 看着没有用、往后的章可能用到的东西；
 - 查到了、对上了、认出来了的那一下，要紧的一刻前后的停顿，各人说话的口气，一个人对另一个人的心意，全章最有劲的话。
@@ -116,7 +117,8 @@ CUT_SYSTEM = f"""你是长篇小说的责任编辑，手里只有一支删字的
 - 同一组数报了几回：全章至多留两处。头一回量出来、数出来、讲定的那一处写全；后来真有人拿它办事、跟它争的那一处，留用得着的数。中间只是再报一遍、再写一遍、心里再过一遍的，删到只剩动作，或者整句删；
 - 每一处都多说了一件新事的，才不动。
 - 前面的章写过、这里差不多原样又来一遍的：读者读过了，会跳过去。整句删掉，或者只留它这一回才有的那半句；有意让人想起那一回、拿两回对照的，才不动；
-- 他的旧事，这一章没有安排他想起它的：删掉，前后接上就好；他正是因为它才改了主意的那一处，只留一个提头。
+- 他的旧事，这一章没有安排他想起它的：删掉，前后接上就好；他正是因为它才改了主意的那一处，只留一个提头；
+- 手上的小动作写得太密的：局面没有因为它变样的，整句删掉；几个动作连在一起的，只留变了样的那一个。东西到了谁手里、放到了哪里，后文用得上的留着。
 从头读到尾，找这几种：
 1. 讲了两遍的。同一段旧事、同一个道理、同一道算式、同一样东西的样子，这一章前面已经讲过，后面又讲一遍。头一回留着，后一回删到只剩一个提头，或者整句删掉；头一回只是顺口一提，后一回才接着眼前的事、更有劲，就删头一回。
 2. 替读者说破的。动作和对话已经让人看明白了，旁白又解释一句这是什么意思、他图的是什么。
@@ -288,6 +290,20 @@ async def marked_cuts(
     return max(reversed(outcome), key=len, default=[])
 
 
+def _busy_hands(draft: str) -> list[Again]:
+    """The sentences that tell of little but hands, on a page that is full of them.
+
+    To ask for fewer in the next chapter has never taken one off this page.
+    """
+    if (page := measure(draft)).chars < FEWEST_CHARS or page.hands < HANDS_MOST:
+        return []
+    places = busiest((unit, text) for unit, _start, text in split_draft_units(draft))
+    return [Again(
+        f"手上的小动作写得太密，每千字 {page.hands:.0f} 处，人写的小说只有 {HUMAN['hands'][0]} 到 {HUMAN['hands'][1]} 处，最满的是这几句："
+        + "；".join(f"{unit}“{_short(text)}”" for unit, text in places), places, alike=False,
+    )] if places else []
+
+
 def _with_gaps(draft: str, rows: list[dict[str, Any]]) -> str:
     text, position = "", 0
     for number, row in enumerate(rows, start=1):
@@ -317,7 +333,7 @@ def _both_ways(draft: str, rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
 def _elsewhere(draft: str, row: dict[str, Any], again: Sequence[Again]) -> str:
     """The other sentences that say what is cut here, as the program found them, in this chapter and in those before it."""
     span = {unit for unit, _start, _text in split_draft_units(draft)[row["first"]:row["last"] + 1]}
-    meant = [item for item in again if any(unit in span for unit, _text in item.places)]
+    meant = [item for item in again if item.alike and any(unit in span for unit, _text in item.places)]
     here = "".join(f"“{_short(text)}”" for text in dict.fromkeys(text for item in meant for unit, text in item.places if unit not in span))
     before = "；".join(dict.fromkeys(item.told for item in meant if item.told))
     return "；".join([*([f"这一章别处还写着：{here}"] if here else []), *([f"前面的章写过，读者读过了：{before}"] if before else [])])
@@ -393,7 +409,7 @@ async def tighten(
         return [*said_again(text, people), *(known(text) if known else [])]
 
     read = partial(_pass, title, settings=settings, completion=completion, contract=contract, least=least, mind=mind)
-    first = await read(draft, found(draft))
+    first = await read(draft, [*found(draft), *_busy_hands(draft)])
     if not (left := found(first.draft)):
         return first
     second = await read(first.draft, left, first.refused)

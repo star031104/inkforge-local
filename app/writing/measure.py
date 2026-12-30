@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Iterable
 from statistics import mean
 from typing import Any, NamedTuple
 
@@ -50,6 +51,8 @@ SENTENCE_LEAST, LONG_SPEECH, LONG_LEAST = 17.0, 30, 0.08
 # Fewer characters than this say nothing about a habit, and fewer speeches.
 FEWEST_CHARS, FEWEST_SPEECHES = 400, 12
 SHOWN = 4
+# 他把香摸出来，捏在手里: two of them in a sentence, or one in a sentence that has room for nothing else.
+BUSY, CROWDED, BUSIEST = 2, 18, 8
 
 
 class Measure(NamedTuple):
@@ -82,6 +85,16 @@ def measure(text: str) -> Measure:
 def hands_in(sentence: str) -> int:
     """How many small movements of the hands a sentence tells of, outside what is said aloud."""
     return len(_HAND.findall(_NO_HAND.sub("〇", _SPOKEN.sub("。", sentence))))
+
+
+def busiest(sentences: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Of ``(number, sentence)`` those that tell of little but hands, the fullest of them, in the order of the page."""
+    found = []
+    for number, (unit, sentence) in enumerate(sentences):
+        told = _SPOKEN.sub("", sentence)
+        if (hands := hands_in(sentence)) and told.strip() == sentence.strip() and (hands >= BUSY or _size(told) <= CROWDED):
+            found.append((-hands / max(CROWDED // 2, _size(told)), number, unit, sentence))
+    return [(unit, sentence) for _full, _number, unit, sentence in sorted(sorted(found)[:BUSIEST], key=lambda row: row[1])]
 
 
 def short_of(text: str, what: str) -> list[str]:
