@@ -23,6 +23,7 @@ LONE = "他在急诊干了十四年。"
 def test_what_is_left_alone_between_two_speakers_is_found():
     assert stumps(BEFORE, CUT) == [LONE] == out_of_nowhere(CUT)
     assert stumps(BEFORE, BEFORE) == [] == out_of_nowhere(BEFORE)
+    assert out_of_nowhere(CUT.replace(LONE, "第八回　十四年辛苦终成泡影")) == [], "that is a heading"
 
 
 @pytest.mark.parametrize("after", [

@@ -103,6 +103,14 @@ def test_the_narration_asks_aloud_and_a_question_put_once_in_the_notes_is_only_a
     assert asked_aloud(project, 5) == []
 
 
+@pytest.mark.parametrize("line", [
+    "难道她就这样在这间病房里住上一辈子吗？", "他为什么要拿自己的前程去换这一张单子？", "是当面认下这件事呢，还是再瞒他几天呢？", "我到底图的是什么，守着这么一口破钟？",
+])
+def test_what_somebody_turns_over_in_his_mind_is_no_question_of_the_book(line):
+    """Eleven of the twenty a novel of 1932 seemed to have left open began with 难道."""
+    assert asked_aloud(_project(line), 5) == []
+
+
 def test_a_question_with_a_chapter_of_its_own_and_one_that_was_answered_rest():
     project = _asked()
     project["planning"] = {"master": {"mystery_answers": [{"question": "站上的钟慢十分钟，是谁动了手脚，还是年年都慢？", "reveal_chapter": 18}]}}

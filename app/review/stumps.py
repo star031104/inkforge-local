@@ -21,6 +21,8 @@ GONE = 0.4
 _LITTLE = re.compile(r"[不了的地得着过我你他她它这那从把被在是有也就再来去上下里外一]")
 _ENDS = re.compile(r"[。！？!?]")
 _SPOKEN = re.compile(r"[“”「」『』]")
+# 第八回　辛苦四年经终成泡影 is a heading.
+_WHOLE = re.compile(r"[。！？!?…]$")
 # What he was for fourteen years, what used to be: it explains something, or it hangs in the air.
 _LONG_AGO = re.compile(r"[一二三四五六七八九十百几两\d]+(?:年|个月|辈子)|从前|原本|当年|那年|早年|打小|自小|小时候|年轻时|本来是|向来|一向")
 
@@ -47,7 +49,7 @@ def out_of_nowhere(text: str) -> list[str]:
     rows = _paragraphs(text)
     return [
         rows[place] for place in range(1, len(rows) - 1)
-        if _LONG_AGO.search(rows[place]) and _SPOKEN.search(rows[place - 1]) and _SPOKEN.search(rows[place + 1]) and _lone(rows, place)
+        if _WHOLE.search(rows[place]) and _LONG_AGO.search(rows[place]) and _SPOKEN.search(rows[place - 1]) and _SPOKEN.search(rows[place + 1]) and _lone(rows, place)
     ]
 
 

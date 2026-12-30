@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from app.review.focused_critics import _recalls_to_check
-from app.story.on_paper import as_it_was_written, paper_lines, places
+from app.story.on_paper import as_it_was_written, paper_lines, places, read_off, written_otherwise
 from app.story.recalls import render_recalls
 from app.writing.context_builder import build_prompt
 
@@ -56,3 +56,12 @@ def test_a_line_that_is_counted_out_is_held_against_the_same_line_of_before():
     ((unit, passages),) = _recalls_to_check({"recalls": note}).values()
     assert unit == "P1-S2" and "只剩一个“艹”字头" in passages[0]
     assert render_recalls(_project(FOUND, QUIET), 2, LATER.replace("第三行", "第七行")) == "", "a line nobody has read before"
+
+
+def test_a_word_belongs_to_the_line_named_last_before_it():
+    several = "第九行全，第十行全，第十一行缺了半个字，她念出前头一个“孙”。"
+    assert [read_off(several, place) for place in ("第九行", "第十行", "第十一行")] == ["", "", "孙"]
+    assert read_off("“第十一行有，剔了。”", "第十一行") == "" and read_off("“第九行那个李阿六，是你兄弟不是？”", "第九行") == "李阿六"
+    assert read_off("“第三行，赵大柱。”第三结。", "第三行") == "赵大柱"
+    assert read_off("“第三行，李阿……”他停住，“这行是李阿什么，末一个字看不清。”", "第三行") == "李阿"
+    assert not written_otherwise([several, "“第九行那个李阿六，是你兄弟不是？”她又往下看。“第十一行有，剔了。”"])

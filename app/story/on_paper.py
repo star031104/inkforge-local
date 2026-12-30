@@ -42,6 +42,8 @@ SAME_PAPER, FEW, ENOUGH = 3, 3, 7.0
 CHAPTERS, SENTENCES, LONGEST = 2, 6, 80
 # 吴二狗, 陈阿四家: what somebody reads aloud from one line; a longer one is told and not read.
 LONGEST_LINE = 12
+# “第十一行有，剔了。” does not say what stands there.
+_TELLS_OF_IT = re.compile(r"(?:没?有|无|[全缺空在对错]|不对|也是|看不|认不|念|抄|划|改|漏|少|多|怎么|呢|[，。？！])")
 
 
 def places(text: Any) -> set[str]:
@@ -56,14 +58,15 @@ def places_before(project: dict[str, Any], index: int) -> set[str]:
 def read_off(sentence: str, place: str) -> str:
     """What is written in ``place``, as a sentence tells it: 陈 in 录到第四行……半个“陈”字; ``""`` when it does not say."""
     before, _, after = sentence.partition(place)
-    if quoted := re.search(r"[“「]([^”」\n]+)", after):
-        said = quoted[1]
-    elif before.count("“") > before.count("”"):
-        said = after.lstrip("，：、 是写着")
+    after = _PLACE.split(after)[0]  # 第九行全，第十一行缺了半个字，前头一个“孙”: that is not the ninth
+    aloud = re.sub(r"^[，：、 是写着]*(?:[那这]个)?", "", after)
+    if before.count("“") > before.count("”") and not aloud.startswith("“"):
+        said = "" if _TELLS_OF_IT.match(aloud) else aloud
     else:
-        return ""
+        quoted = re.search(r"[“「]([^”」\n]+)", after)
+        said = quoted[1] if quoted else ""
     said = re.split(r"[，。；！？…”」：]", said)[0].strip()
-    return said if 0 < len(said) <= LONGEST_LINE and not _PLACE.search(said) else ""
+    return said if 0 < len(said) <= LONGEST_LINE else ""
 
 
 def written_otherwise(texts: Iterable[str]) -> list[tuple[str, tuple[int, str, str], tuple[int, str, str]]]:

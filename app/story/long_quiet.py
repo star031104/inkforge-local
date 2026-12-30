@@ -44,7 +44,9 @@ _LITTLE = re.compile(r"[不了的地得着过我你他她它这那从把被在�
 _SPOKEN = re.compile(r"“[^“”]*”|「[^「」]*」")
 _QUESTION = re.compile(r"[^。！？?\n]+[？?]")
 # 是孤例还是年年如此, 为什么一直没有人管: something that is so or not so.  会如何处置, 何时能到 is what the next chapters are there for.
-_IS_IT_SO = re.compile(r"是[^。；！？\n]{1,24}还是|是不是|为何|为什么|怎么会|究竟|到底|难道")
+_IS_IT_SO = re.compile(r"是[^。；！？\n]{1,24}还是|是不是|为何|为什么|怎么会|究竟|到底")
+# 难道她就这样疯上一辈子吗, 我为什么恋恋于她, 是承认呢还是否认呢: somebody turns his own affairs over, and nobody is to tell him.
+_TO_HIMSELF = re.compile(r"难道|岂|何必|何苦|何妨|何尝|[我你您咱]|自己|呢[，、]?还是")
 _TO_COME = re.compile(r"会不会|会如何|会怎|如何处置|怎么处置|何时|什么时候|能否|能不能|来不来|办不办")
 _ASKS = re.compile(r"为何|为什么|为啥|怎么会|凭什么|图什么|想(?:干|做)什么|是何|什么(?:打算|用意|缘故)|[？?]$")
 _OPENS_UP = r"[^。；！？\n]{0,16}?(?:说出|说破|说明|讲出|道出|开口|坦白|承认|认下|交底|吐露|告诉|供出|招认|松口|作证|亲口)"
@@ -86,7 +88,9 @@ def asked_aloud(project: dict[str, Any], index: int) -> list[tuple[str, list[int
     ]
     for number, chapter in enumerate(project.get("chapters", [])[:index], start=1):
         noted = [(str(line).strip(), False) for line in (chapter.get("settlement") or {}).get("open_questions") or []]
-        aloud = [(line.strip(), True) for line in _QUESTION.findall(_SPOKEN.sub("", str(chapter.get("content", "") or "")))]
+        aloud = [
+            (line.strip(), True) for line in _QUESTION.findall(_SPOKEN.sub("", str(chapter.get("content", "") or ""))) if not _TO_HIMSELF.search(line)
+        ]
         for line, by_the_book in [*noted, *aloud]:
             words = bare(line)
             if len(line) < SHORTEST or not _IS_IT_SO.search(line) or _TO_COME.search(line):
