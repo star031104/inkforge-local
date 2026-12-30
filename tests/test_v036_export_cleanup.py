@@ -275,3 +275,10 @@ def test_first_character_swaps_of_two_char_names_are_not_reported():
     text = "老篙撑船。老篙笑了。竹篙插进水里。斤二米。沈二来了，沈二走了。"
     chapters = [(1, {"id": "c1", "title": "一", "content": text})]
     assert name_variants(project, chapters) == []
+
+
+def test_words_built_on_the_same_character_as_a_title_are_not_typos():
+    project = {"characters": [{"name": "塘丁", "aliases": []}, {"name": "林砚", "aliases": []}]}
+    text = "塘丁来了。" * 9 + "塘坡很滑。塘埂塌了。塘桩歪了。塘坡上有人。林砚走了。林砚回头。林砚坐下。林岩愣住。"
+    chapters = [(1, {"id": "c1", "title": "一", "content": text})]
+    assert [item["variant"] for item in ec.name_variants(project, chapters)] == ["林岩"]

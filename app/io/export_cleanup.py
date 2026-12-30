@@ -87,6 +87,10 @@ COMMON_TEXT = (
     "啦嘛吧呗哦嗯唉哎呃喔么噢咦哟着过们"
 )
 COMMON_CHARS = set(COMMON_TEXT)
+# A slip of the pen gives a name one wrong spelling, perhaps two.  When this
+# many different words differ from it in the same place, what they share is an
+# ordinary word (塘坡 / 塘埂 / 塘桩 next to 塘丁), and none of them is a typo.
+ORDINARY_WORD_SPELLINGS = 3
 # The few hundred most frequent characters: a two-character repeat made only of
 # these is usually a word boundary rather than a distinctive word.
 VERY_COMMON_CHARS = set(COMMON_TEXT[:300])
@@ -728,10 +732,14 @@ def name_variants(project: dict[str, Any], chapters: list[tuple[int, dict[str, A
                 "count": count,
                 "name_count": form_count,
                 "homophone": homophone,
+                "shared": (form, position),
                 "message": f"“{gram}”疑似“{form}”的错写（{gram} {count} 次 / {form} {form_count} 次）",
             }
+    spellings = Counter(item["shared"] for item in variants.values() if not item["homophone"])
     results = []
     for gram, item in variants.items():
+        if spellings[item.pop("shared")] >= ORDINARY_WORD_SPELLINGS and not item["homophone"]:
+            continue
         locations = []
         for number, chapter, text, masked in masked_texts:
             hits = [match.start() for match in re.finditer(re.escape(gram), masked)]
