@@ -408,7 +408,8 @@ def old_matter_note(project: dict[str, Any], index: int, plan: Any) -> str:
     else:
         rule = "这一章没有安排他想起它：不写，也不拿它来解释他为什么停一停、为什么再核一遍。"
     said = [text if len(text) <= PAST_SENTENCE else f"{text[:PAST_SENTENCE]}……" for text in dict.fromkeys(matter.said[-PAST_SHOWN:])]
-    return f"{rule}\n第{'、'.join(map(str, matter.chapters))}章写过，读者读到的是：\n" + "\n".join(f"- {text}" for text in said)
+    # Without the numbers of the chapters: whoever is told them puts them on the page.
+    return f"{rule}\n前面有 {len(matter.chapters)} 章写过它，读者读到的是：\n" + "\n".join(f"- {text}" for text in said)
 
 
 def shows_side(project: dict[str, Any], index: int, side: Side) -> Callable[[str], bool]:

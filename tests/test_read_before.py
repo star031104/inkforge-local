@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 import pytest
 
@@ -92,7 +93,8 @@ def test_a_chapter_that_has_no_use_for_what_weighs_on_him_is_told_so():
     matter = out_of_place(project, 6, chapter["plan"])
     assert matter.chapters == [1, 4] and matter.said[-1].endswith("老梁没能撤下来")
     note = old_matter_note(project, 6, chapter["plan"])
-    assert "没有安排他想起它：不写" in note and "第1、4章写过" in note and "- 他想起老梁，想起晚报的那二十分钟" in note
+    assert "没有安排他想起它：不写" in note and "前面有 2 章写过它" in note and "- 他想起老梁，想起晚报的那二十分钟" in note
+    assert not re.search(r"第[\d、]+章", note), "a number of a chapter that the writer is told ends up on the page"
     told, = out_of_season(f"他停了一停。{HURT}“老梁是谁？”豆子问。他没有说。", matter)
     assert "读者在第1、4章读过，这一章没有安排他想起它：" in told.line and [text for _unit, text in told.places] == [HURT] and told.told.startswith("第4章“")
     assert out_of_season("他停了一停，把册子放回去。", matter) == [] == out_of_season(HURT, None)
