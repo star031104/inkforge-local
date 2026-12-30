@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from app.story.anchors import his_own_eyes, old_matter_note
 from app.story.authority_text import goal_line
 from app.story.canon import render_canon_context
 from app.story.cast import names_of, on_stage
@@ -882,7 +883,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
     if request.get("scene_id"):
         task += "\n" + scene_context(current, str(request["scene_id"]),
                                       request.get("selection", "") if mode in {"rewrite", "expand"} else None)
-    task += "".join(f"\n{line}" for line in (naming_line(project, current_index, current_content), strangers_line(project)) if line)
+    task += "".join(f"\n{line}" for line in (naming_line(project, current_index, current_content), strangers_line(project), "" if selection else his_own_eyes(project)) if line)
     if instruction:
         task += f"\n作者本次要求：{instruction}"
     if selection:
@@ -979,6 +980,7 @@ def build_prompt(project: dict[str, Any], request: dict[str, Any]) -> PromptBuil
             97,
             required=False,
         ),
+        PromptSection("主角的旧事写到哪里了", old_matter_note(project, current_index, current.get("plan")), 96, required=False),
         PromptSection(
             "日子与没办完的事",
             reckoning and f"天数由程序按日期算好，写到还剩几天、几天前、第几夜、活计办到哪里时照它，不要自己另算。\n{reckoning}",

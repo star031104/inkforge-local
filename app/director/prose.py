@@ -26,7 +26,7 @@ from app.planning.scenes import normalize_scenes, scene_beat
 from app.planning.confided import confided_note
 from app.planning.found_out import found_note
 from app.planning.standoff import rounds_note
-from app.story.anchors import sides_given
+from app.story.anchors import out_of_place, sides_given
 from app.story.authority_text import people_named
 from app.story.calendar import proper_days
 from app.story.cast import names_of
@@ -78,6 +78,7 @@ from app.review.chapter_edits import ChapterEdit, edit_chapter
 from app.story.chapter_contract import build_contract, plan_itself, render_contract
 from app.story.hook_ledger import render_hook_debts_for_prompt
 from app.review.memory_settlement import _chapter_number
+from app.review.said_again import out_of_season, read_again
 from app.review.tightening import Tighter, tighten
 from app.review.weighing import Weighed, lately_weighed, show_what_it_costs
 from app.planning.danger import kept_in_mind
@@ -1019,12 +1020,15 @@ def install(ctx: DirectorContext) -> None:
             return Tighter(draft)
         weighed = str((chapter.get("plan") or {}).get("weighed", "") or "")
         told = [*([weighed] if weighed and weighed in draft else []), *sides_given(project, chapter)]
+        earlier, people = told_so_far(project, chapter), cast_names(project)
+        untimely = out_of_place(project, len(earlier), chapter.get("plan"))
         try:
             return await tighten(
                 str(chapter.get("title", "")), draft, settings=settings, completion=run_structured_completion,
-                contract=render_contract(chapter), least=int(SHORTEST * target_chars), names=cast_names(project),
+                contract=render_contract(chapter), least=int(SHORTEST * target_chars), names=people,
                 # The line that shows what his choice costs him looks like one that explains it.
-                mind=[*kept_in_mind(project), *({"text": line, "words": []} for line in told)],
+                mind=[*kept_in_mind(project, untimely is None), *({"text": line, "words": []} for line in told)],
+                known=lambda text: [*out_of_season(text, untimely), *read_again(text, earlier, people)],
             )
         except Exception as exc:  # noqa: BLE001 - the chapter passes without it
             if not recoverable_model_error(exc):

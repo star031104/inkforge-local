@@ -39,6 +39,10 @@ book: what saves everybody in the last moment and was never heard of before has 
 The ninth is asked once, of a book that runs towards a day on which something will prove to be wrong that everybody goes by.
 The great tide comes every year on the same date, and the calendar was as wrong the year before: thirty chapters later a
 reader still wanted to know why nothing had happened then.
+
+The tenth is for a book whose lead comes from another life.  In thirty chapters he had been an observer at a tide station in
+one line of the first, and what was left of it afterwards was the friend he had lost: whoever opens such a book wants to see
+what somebody from over there makes of this place, and where he goes wrong in it.
 """
 from __future__ import annotations
 
@@ -49,6 +53,7 @@ from typing import Any
 from app.planning.danger import greatest_danger, tells
 from app.planning.doubts import Row, chapter_of
 from app.planning.schedule import Finale
+from app.story.anchors import former_life, lead_past
 from app.story.cast import names_of
 from app.story.crossing import crossing, waking
 from app.story.daily import gaps_on
@@ -84,6 +89,10 @@ _TITLE = re.compile(r"[《》·•]+")
 # 去年那天人还没上塘, 往年差得少，没出过事: somebody says how it went off the last time.  历年都晚 is only the mistake once more.
 _LAST_TIME = re.compile(r"去年|前年|往年|历年|年年|头[几两]年|从前|上一?[回次届]|以往|头一[回次年]")
 _WENT_OFF = re.compile(r"没有?出(?:过)?事|平安|无事|侥幸|躲过|幸[亏好]|没有?人(?:在|去|上|到|伤)|散得早|改[了过期日到]|推迟|取消|停办|没有?办|死[了过伤]|伤了|淹了|差得[少小]|没有?当回事")
+# 照从前的法子, 原来那边, 老本行: something of the other life at work.  Two pairs of characters of what his card tells of it
+# say so too, and a volume with two such chapters is not asked.
+_BROUGHT = re.compile(r"从前|上辈子|前世|原来那(?:边|里|个)|那边(?:的|管|叫)|后世|现代|老本行|[他她]那一行")
+OF_HIS_LIFE, AT_WORK = 2, 2
 # So much of what it is called stands in one line before: the reader has met it.
 MET = 0.6
 QUOTE, TORN, FORETOLD = 40, 110, 2
@@ -389,6 +398,33 @@ def once_before(items: list[dict[str, Any]], danger: tuple[str, str, str]) -> Qu
     )
 
 
+def other_life(items: list[dict[str, Any]], project: dict[str, Any]) -> Question | None:
+    """What he makes of this place with what he was before, in a volume in which nothing of it is at work but his grief."""
+    crossed, life, grief = crossing(project), former_life(project), (lead_past(project) or {"words": []})["words"]
+    if not crossed or not life:
+        return None
+    own = {life[place:place + 2] for place in range(len(life) - 1)}
+
+    def at_work(row: dict[str, Any]) -> bool:
+        return any(
+            _BROUGHT.search(clause) or len({clause[place:place + 2] for place in range(len(clause) - 1)} & own) >= OF_HIS_LIFE
+            for clause in _CLAUSE.findall(_told(row)) if not any(word in clause for word in grief)
+        )
+
+    rows = [item for item in items if str(item.get("event", "") or "").strip() and not (int(item["number"]) == 1 and waking(item))]
+    if not rows or sum(map(at_work, rows)) >= AT_WORK:
+        return None
+    name = crossed["lead"]
+    return _about(
+        rows[0], "other_life",
+        f"{name}从前是另一个人（{life[:TORN]}），这一卷里他从前那一行却没有派上过用场。哪一章，他凭从前做事的法子、见过的事，看出了在场的人都没看出的一点？"
+        "又有哪一章，他照从前想当然去办，在这里偏偏行不通，吃了亏才改？",
+        f"读者翻开这样的书，就是要看从那边来的一个人在这里怎么看、怎么想、怎么出错；只剩一桩伤心事，{name}就和这里的人没有两样了。"
+        "两样各挑一章，写进那一章的“事件”，半句就够，要具体到一样东西、一个动作或者一句说漏的话；不靠它一下子办成大事，也不让他造出这里没有的东西。"
+        "已经写到的，settled 照抄那半句", here=False,
+    )
+
+
 def came(question: Question, said: str, edits: list[dict[str, str]], rows: list[Row]) -> bool:
     """Whether what happens from that chapter on tells that the thing he warned of came or stayed away.
 
@@ -430,7 +466,7 @@ def own_questions(
         before, behind = around(items) if items else ([], [])
         peak = finale.climax if finale else next((int(item["number"]) for item in items if item.get("climax")), 0)
         found = [
-            taken_for(items, crossing(project)), None if before else once_before(items, greatest_danger(project)),
+            taken_for(items, crossing(project)), None if before else once_before(items, greatest_danger(project)), other_life(items, project),
             awaited(items, finale) if finale else None, exposed(items, duties, people),
             left_out(items, last, lead, people) if last else None, aftermath(items, duties, people, reasons, last) if last else None,
             *foretold(items, day), remnant(items, [str(row.get("event", "") or "") for row in before], behind),

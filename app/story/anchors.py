@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.story.cast import cast_names, names_of
 from app.story.core_facts import told_in
@@ -54,6 +54,10 @@ FORMER_LIFE_AFTER = 3
 # A chapter that was asked for it and told it in words nobody can look for leaves the next ones in peace.
 PAST_AFTER = 4
 PAST_ASKED = 2
+# He who has read of it four times needs it less often than he who has read of it once: every time it stays away for longer.
+PAST_LONGER, PAST_LONGEST = 2, 10
+# So many of the sentences he has had are shown to whoever writes of it again, and so much of each.
+PAST_SHOWN, PAST_SENTENCE = 4, 90
 # Before it is due the planner may use it, for a chapter in which he has to decide the very thing he once decided wrongly.
 PAST_OFFERED = 2
 PAST_BY = 2
@@ -204,6 +208,18 @@ def former_life(project: dict[str, Any]) -> str:
     ) if crossed else ""
 
 
+def his_own_eyes(project: dict[str, Any]) -> str:
+    """A word to the writer of a lead who comes from another life: it is he who looks at things here; ``""`` for anybody else."""
+    crossed, life = crossing(project), former_life(project)
+    if not crossed or not life or str((project.get("narrative") or {}).get("pov", "")) == "omniscient":
+        return ""
+    return (
+        f"{crossed['lead']}骨子里还是从前那个人（{life[:PAST_CHARS]}），不是{crossed['name']}：看东西、算账、打比方、着急的时候，先冒出来的是从前那一套，"
+        "说出口以前才换成这里的话。这一章他的心里话，至少有一处只有他这样的人才会这么想：拿从前见惯的什么一比，看出这里哪里不同；"
+        "或者照从前想当然，马上碰了壁。每一章换一样，要具体；不报从前的年头和职务，也不借机讲他的旧事。"
+    )
+
+
 def _today(project: dict[str, Any], index: int) -> str:
     """What chapter ``index + 1`` is about, as far as the route and the beat say."""
     chapters = project.get("chapters", [])
@@ -320,13 +336,79 @@ def _past_open(project: dict[str, Any], index: int) -> dict[str, Any] | None:
     return past
 
 
-def _last_touched(project: dict[str, Any], index: int, past: dict[str, Any]) -> int:
-    """The last chapter before ``index + 1`` that came back to it, or 0."""
+def _touched(project: dict[str, Any], index: int, past: dict[str, Any]) -> list[int]:
+    """The chapters before ``index + 1`` that came back to it."""
     names = cast_names(project)
-    return max((
+    return [
         number for number, chapter in enumerate(project.get("chapters", [])[:index], start=1)
         if given_in(chapter, "past") or touches(str(chapter.get("content", "") or ""), past, names)
-    ), default=0)
+    ]
+
+
+# What a plan says happens in its chapter; the rest are facts to go by, things to keep back and notes of its checks.
+_HAPPENS = (
+    "event", "scene", "gain", "reader_learns", "goal", "conflict", "must_keep", "turning_point", "opening_beat", "key_choice", "scenes",
+    "emotional_turn", "ending_hook", "exit_state", "duties",
+)
+
+
+class OldMatter(NamedTuple):
+    """What weighs on the lead, as far as the reader has had it: in which chapters, in what words, and how to know it on a page."""
+
+    chapters: list[int]
+    said: list[str]
+    speaks: Callable[[str], bool]
+
+
+def matter_read(project: dict[str, Any], index: int) -> OldMatter | None:
+    """What the reader of chapter ``index + 1`` has read of it already; ``None`` when that is nothing."""
+    if (past := lead_past(project)) is None:
+        return None
+    known = {pair for pair in _pairs(past["text"]) if not any(pair in name for name in cast_names(project))}
+
+    def speaks(sentence: str) -> bool:
+        return any(word in sentence for word in past["words"]) or len(_pairs(sentence) & known) >= PAST_SHARED
+
+    rows = [
+        (number, sentence.strip()) for number, chapter in enumerate(project.get("chapters", [])[:index], start=1)
+        for sentence in _SENTENCES.findall(str(chapter.get("content", "") or "")) if speaks(sentence)
+    ]
+    return OldMatter(list(dict.fromkeys(number for number, _said in rows)), [said for _number, said in rows], speaks) if rows else None
+
+
+def _asked_for(project: dict[str, Any], index: int, plan: Any, matter: OldMatter) -> bool:
+    """Whether anybody has planned that chapter ``index + 1`` comes back to it: what is only to be kept from the reader plans nothing."""
+    plan, chapters = plan if isinstance(plan, dict) else {}, project.get("chapters", [])
+    route = chapters[index].get("route") if index < len(chapters) else None
+    told = "。".join(
+        str(row[key]) for row in (plan, route, *_planned_rows(project, index + 1, index + 1)) if isinstance(row, dict)
+        for key in _HAPPENS if row.get(key)
+    )
+    return bool(plan.get("past")) or any(map(matter.speaks, _SENTENCES.findall(told)))
+
+
+def out_of_place(project: dict[str, Any], index: int, plan: Any) -> OldMatter | None:
+    """What the reader has had of it, for a chapter that has no use for it.
+
+    A man who has stopped for a moment thinks of the one thing his card says of him: in five chapters of thirty he did, in
+    two of them because somebody had asked for it.
+    """
+    matter = matter_read(project, index)
+    return None if matter is None or _asked_for(project, index, plan, matter) else matter
+
+
+def old_matter_note(project: dict[str, Any], index: int, plan: Any) -> str:
+    """For whoever writes chapter ``index + 1``: how the reader has it already, and what becomes of it here."""
+    if (matter := matter_read(project, index)) is None:
+        return ""
+    if isinstance(plan, dict) and plan.get("past"):
+        rule = "这一章要写到它，换一面写：那一天还有什么没有说过，他今天又怎么看。数目和名字点一个就够，下面的句子一句也不重样。"
+    elif _asked_for(project, index, plan, matter):
+        rule = "这一章的计划提到它：点到就够，来龙去脉不再讲一遍；要是说给人听，说出来的里面要有一样读者还没有听过的，下面的句子不照搬。"
+    else:
+        rule = "这一章没有安排他想起它：不写，也不拿它来解释他为什么停一停、为什么再核一遍。"
+    said = [text if len(text) <= PAST_SENTENCE else f"{text[:PAST_SENTENCE]}……" for text in dict.fromkeys(matter.said[-PAST_SHOWN:])]
+    return f"{rule}\n第{'、'.join(map(str, matter.chapters))}章写过，读者读到的是：\n" + "\n".join(f"- {text}" for text in said)
 
 
 def shows_side(project: dict[str, Any], index: int, side: Side) -> Callable[[str], bool]:
@@ -356,9 +438,10 @@ def past_due(project: dict[str, Any], index: int) -> dict[str, Any] | None:
     past = _past_open(project, index)
     if past is None:
         return None
-    last = _last_touched(project, index, past)
+    before = _touched(project, index, past)
+    last = before[-1] if before else 0
     away = index - last if last else 0
-    waited = away >= PAST_AFTER if last else index >= PAST_BY
+    waited = away >= min(PAST_AFTER + PAST_LONGER * (len(before) - 1), PAST_LONGEST) if last else index >= PAST_BY
     return {"text": past["text"], "chapters": away, "side": another_side(project, index, OLD_MATTER) if last else None} if waited else None
 
 
@@ -389,8 +472,9 @@ def _past_offer(project: dict[str, Any], index: int) -> str:
     a whole chapter was about nothing else, and he did not think of it.
     """
     past = _past_open(project, index)
-    last = _last_touched(project, index, past) if past else 0
-    if not last or index - last < PAST_OFFERED:
+    before = _touched(project, index, past) if past else []
+    last = before[-1] if before else 0
+    if not last or index - last < PAST_OFFERED + len(before) - 1:
         return ""
     return (
         f"上一次碰到是第 {last} 章：{past['text']}。\n本章要是有一场，他正要在很像的事上拿主意，就让那一次影响这个选择，"

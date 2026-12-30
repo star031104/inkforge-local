@@ -253,7 +253,7 @@ def test_the_narrator_does_not_say_it_before_he_opens_his_mouth():
 def test_three_figures_told_for_the_third_time_are_a_report():
     found, = recitals(REPORTED)
     assert set(found.figures) == {"申时五刻", "酉时正刻", "七刻", "两刻"} and len(found.places) == 4
-    (line, _places), = said_again(REPORTED)
+    line = said_again(REPORTED)[0].line
     assert line.startswith("同一组数（申时五刻、酉时正刻、七刻、两刻）报了 4 回：P1-S1“") and "P7-S1“纸上落下一行：申时五刻，差七刻。”" in line
     assert recitals(REPORTED.split("“申时五刻，官历")[0]) == [], "told twice it may be needed"
     owed = f"他还欠廖三四十贯，六月三十到期。\n{BETWEEN}\n"

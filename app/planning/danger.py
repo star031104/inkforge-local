@@ -119,14 +119,17 @@ def danger_passage(project: dict[str, Any]) -> str:
     return line
 
 
-def kept_in_mind(project: dict[str, Any]) -> list[dict[str, Any]]:
+def kept_in_mind(project: dict[str, Any], past_too: bool = True) -> list[dict[str, Any]]:
     """What no cut may take off a page: the reader's anchors, what weighs on the lead, who will stand in the way of the danger.
 
     Every item has its ``text``, and the ``words`` one of which is enough to
     call it to mind; the danger has none, there every part of it counts.
+    Without ``past_too`` the page belongs to a chapter that had no use for what weighs on him.
     """
     kept, past, passage = reader_anchors(project, cast_names(project)), lead_past(project), danger_passage(project)
-    if past and (same := next((item for item in kept if set(item["words"]) & set(past["words"])), None)):
+    if past and not past_too:
+        kept = [item for item in kept if not set(item["words"]) & set(past["words"])]
+    elif past and (same := next((item for item in kept if set(item["words"]) & set(past["words"])), None)):
         same["words"] = list(dict.fromkeys([*same["words"], *past["words"]]))
     elif past and past["words"]:
         kept.append(past)

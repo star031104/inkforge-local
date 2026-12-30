@@ -47,7 +47,7 @@ def _shorter(text: str) -> dict:
     """Prefers the shorter wording of every place, wherever it stands."""
     places = []
     for number, block in enumerate(text.split(" 处】\nA：\n")[1:], start=1):
-        first, _, second = block.split("\n\n【第 ")[0].split("\n\n（这一章别处还写着")[0].partition("\n\nB：\n")
+        first, _, second = block.split("\n\n【第 ")[0].split("\n\n（")[0].partition("\n\nB：\n")
         places.append({"n": number, "lost": "没有", "seam": "通", "better": "A" if len(first) < len(second) else "B"})
     return {"places": places}
 

@@ -115,6 +115,8 @@ CUT_SYSTEM = f"""你是长篇小说的责任编辑，手里只有一支删字的
 - 同一个意思说了两回：留跟眼前这件事贴得最紧的那一处，另一处删掉，或者只留它自己才有的那半句；
 - 同一组数报了几回：全章至多留两处。头一回量出来、数出来、讲定的那一处写全；后来真有人拿它办事、跟它争的那一处，留用得着的数。中间只是再报一遍、再写一遍、心里再过一遍的，删到只剩动作，或者整句删；
 - 每一处都多说了一件新事的，才不动。
+- 前面的章写过、这里差不多原样又来一遍的：读者读过了，会跳过去。整句删掉，或者只留它这一回才有的那半句；有意让人想起那一回、拿两回对照的，才不动；
+- 他的旧事，这一章没有安排他想起它的：删掉，前后接上就好；他正是因为它才改了主意的那一处，只留一个提头。
 从头读到尾，找这几种：
 1. 讲了两遍的。同一段旧事、同一个道理、同一道算式、同一样东西的样子，这一章前面已经讲过，后面又讲一遍。头一回留着，后一回删到只剩一个提头，或者整句删掉；头一回只是顺口一提，后一回才接着眼前的事、更有劲，就删头一回。
 2. 替读者说破的。动作和对话已经让人看明白了，旁白又解释一句这是什么意思、他图的是什么。
@@ -129,6 +131,8 @@ AGAIN_SYSTEM = f"""你是长篇小说的责任编辑，手里只有一支删字�
 程序在这一章里数出了几样不止说了一回的东西，列在【程序数出来的】里。读者头一回记住了，到第二回就跳过去。一样一样定：留哪一处，另外的怎么收。
 - 同一个意思说了两回：留跟眼前这件事贴得最紧的那一处；另一处整句删掉，或者只留它自己才有的那半句，旧事只留一个提头。
 - 同一组数报了几回：头一回量出来、数出来、讲定的那一处写全；后来真有人拿它办事、跟它争的那一处，留用得着的那个数；中间又记一遍、又念一遍、心里又过一遍的，删到只剩那个动作。
+- 前面的章写过、这里差不多原样又来一遍的：整句删掉，或者只留它这一回才有的那半句。
+- 他的旧事，这一章没有安排他想起它的：整句删掉；他正是因为它才改了主意的那一处，只留一个提头。
 - 只圈说重了的那一句，前后的话一个字也不动。
 - 给了【没有采用的删法】，就看清楚为什么没有采用：圈得再小一点，多留半句，或者改动另一处。
 - 每一处都多说了一件别处没有的事，才都不动。
@@ -138,7 +142,7 @@ AGAIN_SYSTEM = f"""你是长篇小说的责任编辑，手里只有一支删字�
 只返回 JSON：{{"cuts":[{{"n":1,"from":"P3-S2","to":"P3-S2","why":"","text":""}}]}}"""
 
 CHOOSE_SYSTEM = """你是严格的小说主编。一章小说里有几处，每一处有两种写法，多半一长一短，都带着前后各一两句，看得见接缝。谁排在前面是随手定的，和好坏没有关系。先把全章读一遍，再一处一处比。每一处先写两条，再定：
-- lost：长的比短的多说了哪一件事。谁动了身、到了哪里，东西到了谁手里，头一回出现的去处和东西，有多险、办不成会怎样，答的是哪一句问话或哪一个疑问，谁对谁的心意，他自己掂量往后会怎样，都算。同一件事就在近处写过的不算，写出是哪一句。真的什么都没有多说，写“没有”。
+- lost：长的比短的多说了哪一件事。谁动了身、到了哪里，东西到了谁手里，头一回出现的去处和东西，有多险、办不成会怎样，答的是哪一句问话或哪一个疑问，谁对谁的心意，他自己掂量往后会怎样，都算。同一件事就在近处写过的不算，写出是哪一句；括号里注明前面的章写过的，读者读过了，也不算。真的什么都没有多说，写“没有”。
 - seam：把短的那一种照字面从前一句读到后一句。“他、她、这、那、可、也”指的是谁、转的是什么？人是怎么到那里的？话是谁说的？说“念完了、数到了、收起来”的，念的、数的、收的是哪一样，前面还在不在？都清楚写“通”，不清楚写明断在哪里。
 - better：长的多说了一件事，或者短的断了，就是长的好。多出来的只是把说过的再说一遍、把看明白了的再解释一遍、没有事的空镜头，就是短的好。分不出高下写“一样”。
 只输出 JSON，每一处一条：{"places":[{"n":1,"lost":"40字以内","seam":"20字以内","better":"A 或 B 或 一样"}]}"""
@@ -311,12 +315,12 @@ def _both_ways(draft: str, rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
 
 
 def _elsewhere(draft: str, row: dict[str, Any], again: Sequence[Again]) -> str:
-    """The other sentences that say what is cut here, as the program found them."""
+    """The other sentences that say what is cut here, as the program found them, in this chapter and in those before it."""
     span = {unit for unit, _start, _text in split_draft_units(draft)[row["first"]:row["last"] + 1]}
-    others = [
-        text for item in again if any(unit in span for unit, _text in item.places) for unit, text in item.places if unit not in span
-    ]
-    return "".join(f"“{_short(text)}”" for text in dict.fromkeys(others))
+    meant = [item for item in again if any(unit in span for unit, _text in item.places)]
+    here = "".join(f"“{_short(text)}”" for text in dict.fromkeys(text for item in meant for unit, text in item.places if unit not in span))
+    before = "；".join(dict.fromkeys(item.told for item in meant if item.told))
+    return "；".join([*([f"这一章别处还写着：{here}"] if here else []), *([f"前面的章写过，读者读过了：{before}"] if before else [])])
 
 
 async def preferred(
@@ -325,7 +329,7 @@ async def preferred(
     """``(places whose new wording was preferred both times, what was said against the others)``, counted from 0."""
     head = f"【章节】{title}\n\n【全章，要比的几处空着】\n{_with_gaps(draft, rows)}"
     both = _both_ways(draft, rows)
-    also = [f"\n\n（这一章别处还写着：{said}）" if (said := _elsewhere(draft, row, again)) else "" for row in rows]
+    also = [f"\n\n（{said}）" if (said := _elsewhere(draft, row, again)) else "" for row in rows]
 
     async def ask(turn: int) -> tuple[dict[str, Any], list[str]]:
         pairs = []
@@ -375,18 +379,22 @@ async def _pass(
 
 async def tighten(
     title: str, draft: str, *, settings: dict[str, Any], completion: Completion, contract: str = "", least: int = 0,
-    mind: Sequence[dict[str, Any]] = (), names: Iterable[str] = (),
+    mind: Sequence[dict[str, Any]] = (), names: Iterable[str] = (), known: Callable[[str], list[Again]] | None = None,
 ) -> Tighter:
     """The chapter without what it says twice, as far as a blind reader prefers it so; never shorter than ``least`` characters.
 
     ``mind`` holds what the whole book has to remember, every item with its ``text`` and the ``words`` that show it;
-    ``names`` are those of its people, which may look like figures.  What the program still finds told again after the
-    first pass is asked for once more, by itself.
+    ``names`` are those of its people, which may look like figures; ``known`` finds what the reader has had in an earlier
+    chapter.  What the program still finds told again after the first pass is asked for once more, by itself.
     """
     people = list(names)
+
+    def found(text: str) -> list[Again]:
+        return [*said_again(text, people), *(known(text) if known else [])]
+
     read = partial(_pass, title, settings=settings, completion=completion, contract=contract, least=least, mind=mind)
-    first = await read(draft, said_again(draft, people))
-    if not (left := said_again(first.draft, people)):
+    first = await read(draft, found(draft))
+    if not (left := found(first.draft)):
         return first
     second = await read(first.draft, left, first.refused)
     return Tighter(second.draft, [*first.kept, *second.kept], [*first.refused, *second.refused])

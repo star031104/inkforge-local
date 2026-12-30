@@ -345,8 +345,9 @@ def test_the_lead_s_own_past_comes_back_after_some_chapters():
     assert due["chapters"] == 4 and "已经 4 章没有碰到：六年前" in past_note(_with_past(5, (1,)), 5)
     assert past_due(_with_past(5, (1, 4)), 5) is None and past_note(_with_past(5, (1, 4)), 5) == ""
     # Not due yet, but a day may be so like that one that only the planner can see it.
-    offered = past_note(_with_past(5, (1, 3)), 5)
-    assert past_due(_with_past(5, (1, 3)), 5) is None and offered.startswith("上一次碰到是第 3 章：六年前") and "没有这样的一场就不写" in offered
+    offered = past_note(_with_past(5, (3,)), 5)
+    assert past_note(_with_past(5, (1, 3)), 5) == "", "whoever has read of it twice is left alone for longer"
+    assert past_due(_with_past(5, (3,)), 5) is None and offered.startswith("上一次碰到是第 3 章：六年前") and "没有这样的一场就不写" in offered
     # Never told at all: the reader has to meet it once.
     assert past_due(_with_past(5), 1) is None and "还没有写到过" in past_note(_with_past(5), 2)
     # It is told in other words as well.
