@@ -40,6 +40,8 @@ _CLAUSES = re.compile(r"[。；！？\n]")
 # passage speak of the same paper.
 SAME_PAPER, FEW, ENOUGH = 3, 3, 7.0
 CHAPTERS, SENTENCES, LONGEST = 2, 6, 80
+# 吴二狗, 陈阿四家: what somebody reads aloud from one line; a longer one is told and not read.
+LONGEST_LINE = 12
 
 
 def places(text: Any) -> set[str]:
@@ -49,6 +51,35 @@ def places(text: Any) -> set[str]:
 
 def places_before(project: dict[str, Any], index: int) -> set[str]:
     return set().union(*(places(chapter.get("content")) for chapter in project.get("chapters", [])[:index]))
+
+
+def read_off(sentence: str, place: str) -> str:
+    """What is written in ``place``, as a sentence tells it: 陈 in 录到第四行……半个“陈”字; ``""`` when it does not say."""
+    before, _, after = sentence.partition(place)
+    if quoted := re.search(r"[“「]([^”」\n]+)", after):
+        said = quoted[1]
+    elif before.count("“") > before.count("”"):
+        said = after.lstrip("，：、 是写着")
+    else:
+        return ""
+    said = re.split(r"[，。；！？…”」：]", said)[0].strip()
+    return said if 0 < len(said) <= LONGEST_LINE and not _PLACE.search(said) else ""
+
+
+def written_otherwise(texts: Iterable[str]) -> list[tuple[str, tuple[int, str, str], tuple[int, str, str]]]:
+    """``(第四行, (chapter, what stands there, the sentence), the same in a later chapter)`` where the two have nothing in common."""
+    found, known = [], {}
+    for number, text in enumerate(texts, start=1):
+        here: dict[str, tuple[int, str, str]] = {}
+        for _unit, _start, sentence in split_draft_units(str(text or "")):
+            for place in places(sentence):
+                if said := read_off(sentence, place):
+                    here.setdefault(place, (number, said, sentence.strip()))
+        for place, row in here.items():
+            before = known.setdefault(place, row)
+            if before is not row and not set(before[1]) & set(row[1]):
+                found.append((place, before, row))
+    return found
 
 
 def _reads(sentence: str) -> bool:

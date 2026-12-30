@@ -21,6 +21,7 @@ from app.review.editorial_workflow import (
     reset_from_stage,
 )
 from app.story.evidence import draft_hash
+from app.review.look_again import look_again, put_on_the_list
 from app.review.manuscript_quality import manuscript_health_report
 from app.review.thread_repair import repair_plot_threads, summarize_thread_repair
 from app.story.memory_integrity import (
@@ -52,6 +53,7 @@ from app.review.requests import (
     MemoryCommitStatusRequest,
     ProjectRequest,
     RepairAddRequest,
+    RepairFoundRequest,
     RepairStatusRequest,
     WorkflowStageRequest,
 )
@@ -288,6 +290,15 @@ def install_memory_routes(ctx: Any) -> None:
         return {"project": project, "task": item, "persisted": persisted}
 
 
+    @router.post("/api/project/repairs/found")
+    async def project_repairs_found(body: RepairFoundRequest) -> dict[str, Any]:
+        """What the author ticked of the things the program found in written chapters, for their next refinement."""
+        project = ensure_project_defaults(body.project)
+        added = put_on_the_list(project, set(body.keys))
+        project, persisted = _persist_managed_project(project, "repairs-found")
+        return {"project": project, "added": added, "persisted": persisted}
+
+
     @router.post("/api/project/repairs/status")
     async def project_repair_status(body: RepairStatusRequest) -> dict[str, Any]:
         project = ensure_project_defaults(body.project)
@@ -434,7 +445,8 @@ def install_memory_state_routes(ctx: Any) -> None:
     @router.post("/api/project/manuscript-health")
     async def project_manuscript_health(body: ManuscriptHealthRequest) -> dict[str, Any]:
         """Deterministic whole-book checks; no model call and safe for unsaved projects."""
-        return manuscript_health_report(ensure_project_defaults(body.project))
+        project = ensure_project_defaults(body.project)
+        return {**manuscript_health_report(project), "look_again": look_again(project)}
 
     @router.post("/api/project/threads/repair")
     async def project_threads_repair(body: ProjectRequest) -> dict[str, Any]:

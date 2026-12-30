@@ -138,6 +138,78 @@ def told_twice(draft: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     return found
 
 
+def page_faults(draft: str) -> list[dict[str, Any]]:
+    """What is wrong with a page whatever it tells, and stays wrong until somebody mends it: marks, headings, stumps."""
+    issues: list[dict[str, Any]] = []
+    if re.search(r"(?:^|\n)\s*(?:```|#{1,6}\s|(?:本章|总结|写作说明)[:：])", draft):
+        issues.append(
+            {
+                "severity": "high",
+                "category": "非正文格式",
+                "message": "草稿中出现代码围栏、Markdown 标题或写作说明，不是可直接使用的小说正文。",
+            }
+        )
+
+    # As many marks opened as closed, and the first speech of the paragraph has lost its beginning.
+    beheaded = [line.strip() for line in draft.split("\n") if any(closes_first(line, *pair) for pair in PAIRS)]
+    doubled = [line.strip() for line in draft.split("\n") if any(opens_twice(line, *pair) for pair in PAIRS)]
+    unbalanced = [(left, right) for left, right in (*PAIRS, ("【", "】")) if draft.count(left) != draft.count(right)]
+    lines = [line.strip() for line in draft.split("\n") if any(line.count(left) != line.count(right) for left, right in unbalanced)]
+    # What is said more exactly below is not said here as well.
+    if unbalanced and not (lines and set(lines) <= {*beheaded, *doubled}):
+        issues.append(
+            {
+                "severity": "high",
+                "category": "标点未闭合",
+                "message": "检测到未闭合的引号或括号：" + "、".join(left + right for left, right in unbalanced),
+                "evidence": [{"quote": line[:60]} for line in lines[:4]],
+            }
+        )
+    if beheaded:
+        issues.append(
+            {
+                "severity": "high",
+                "category": "标点未闭合",
+                "message": "这一段先出现后引号，再出现前引号：开头那句话少了前引号，读起来成了叙述",
+                "suggestion": "把前引号补在说出口的那句话前面，别的字不动。",
+                "evidence": [{"quote": line[:60]} for line in beheaded[:4]],
+            }
+        )
+
+    if doubled:
+        issues.append(
+            {
+                "severity": "high",
+                "category": "标点未闭合",
+                "message": "这一段一句话还没有收后引号，又开了一个前引号，分不清是谁在说",
+                "suggestion": "同一个人接着说的，删掉多出来的引号；换了人说的，把前一句的后引号补上。别的字不动。",
+                "evidence": [{"quote": line[:60]} for line in doubled[:4]],
+            }
+        )
+
+    if hanging := out_of_nowhere(draft):
+        issues.append(
+            {
+                "severity": "medium",
+                "category": "孤零零的一句",
+                "message": f"“{hanging[0]}”夹在两个人的对话中间，前面没有引它的话，后面也没有接它的话，多半是删改时剩下的",
+                "suggestion": "删掉这一句；真要用它，就写明眼前的什么让他想起来，想完了怎样。",
+                "evidence": [{"quote": line[:60]} for line in hanging[:3]],
+            }
+        )
+
+    stripped = draft.rstrip()
+    if stripped and stripped[-1] in "，、；：—（【“‘":
+        issues.append(
+            {
+                "severity": "high",
+                "category": "疑似截断",
+                "message": "草稿结尾停在逗号、冒号、破折号或未闭合标点处，模型输出可能被截断。",
+            }
+        )
+    return issues
+
+
 def local_quality_check(
     draft: str,
     source_tail: str = "",
@@ -507,68 +579,7 @@ def local_quality_check(
                 }
             )
 
-    if re.search(r"(?:^|\n)\s*(?:```|#{1,6}\s|(?:本章|总结|写作说明)[:：])", draft):
-        issues.append(
-            {
-                "severity": "high",
-                "category": "非正文格式",
-                "message": "草稿中出现代码围栏、Markdown 标题或写作说明，不是可直接使用的小说正文。",
-            }
-        )
-
-    unbalanced = [left + right for left, right in (*PAIRS, ("【", "】")) if draft.count(left) != draft.count(right)]
-    if unbalanced:
-        issues.append(
-            {
-                "severity": "high",
-                "category": "标点未闭合",
-                "message": "检测到未闭合的引号或括号：" + "、".join(unbalanced),
-            }
-        )
-    # As many marks opened as closed, and the first speech of the paragraph has lost its beginning.
-    beheaded = [line.strip() for line in draft.split("\n") if any(closes_first(line, *pair) for pair in PAIRS)]
-    if beheaded:
-        issues.append(
-            {
-                "severity": "high",
-                "category": "标点未闭合",
-                "message": "这一段先出现后引号，再出现前引号：开头那句话少了前引号，读起来成了叙述",
-                "suggestion": "把前引号补在说出口的那句话前面，别的字不动。",
-                "evidence": [{"quote": line[:60]} for line in beheaded[:4]],
-            }
-        )
-
-    if doubled := [line.strip() for line in draft.split("\n") if any(opens_twice(line, *pair) for pair in PAIRS)]:
-        issues.append(
-            {
-                "severity": "high",
-                "category": "标点未闭合",
-                "message": "这一段一句话还没有收后引号，又开了一个前引号，分不清是谁在说",
-                "suggestion": "同一个人接着说的，删掉多出来的引号；换了人说的，把前一句的后引号补上。别的字不动。",
-                "evidence": [{"quote": line[:60]} for line in doubled[:4]],
-            }
-        )
-
-    if hanging := out_of_nowhere(draft):
-        issues.append(
-            {
-                "severity": "medium",
-                "category": "孤零零的一句",
-                "message": f"“{hanging[0]}”夹在两个人的对话中间，前面没有引它的话，后面也没有接它的话，多半是删改时剩下的",
-                "suggestion": "删掉这一句；真要用它，就写明眼前的什么让他想起来，想完了怎样。",
-                "evidence": [{"quote": line[:60]} for line in hanging[:3]],
-            }
-        )
-
-    stripped = draft.rstrip()
-    if stripped and stripped[-1] in "，、；：—（【“‘":
-        issues.append(
-            {
-                "severity": "high",
-                "category": "疑似截断",
-                "message": "草稿结尾停在逗号、冒号、破折号或未闭合标点处，模型输出可能被截断。",
-            }
-        )
+    issues += page_faults(draft)
 
     raw_paragraphs = [item.strip() for item in re.split(r"\n+", draft) if item.strip()]
     oversized = sum(1 for item in raw_paragraphs if len(normalize(item)) > 600)

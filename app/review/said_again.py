@@ -48,6 +48,7 @@ FIGURES, TELLINGS = 3, 3
 MOST_THOUGHTS, MOST_RECITALS, MOST_SHOWN, QUOTED = 3, 2, 6, 60
 # Of what the reader has had in an earlier chapter, so many sentences are laid before the editor, the nearest to it first.
 MOST_READ = 4
+OLD_MATTER_AGAIN = "旧事提得太勤"
 # What is said out loud: so many pairs of characters that name something, and this share of them in what was told since
 # anybody spoke last, so near to it.  Once in two hundred and twenty-nine chapters, and there it was the line that mattered.
 SAID_PAIRS, SAID_SHARE, NEAR = 4, 0.6, 110

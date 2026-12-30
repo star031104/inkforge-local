@@ -237,8 +237,10 @@ def enqueue_repair(
 
 # What the author wrote down while reading.
 READER = "读后意见"
+# What the program found in a chapter that was written long ago, and the author wants mended.
+FOUND = "程序查出来的"
 # Entries somebody made on purpose, for chapters that have long passed.  They leave the list when they are done.
-ON_PURPOSE = frozenset({READER, "整卷回顾", "质量债", "前一章改过了"})
+ON_PURPOSE = frozenset({READER, "整卷回顾", "质量债", "前一章改过了", FOUND})
 MEMORY_REPAIR_CATEGORY = "记忆回灌"
 MEMORY_REPAIR_SOURCE = "memory_repair"
 
