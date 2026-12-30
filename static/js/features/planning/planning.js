@@ -330,9 +330,9 @@ function planModal(){
   $("#pSave").onclick=()=>{const beats=splitLines($("#pBeats").value);if(beats.join("\n")!==asArray(p.scene_beats).join("\n")){if(asArray(p.scenes).length)p.scenes=inkforgeOwnPlan.scenesOf(beats,asArray(p.scene_beats),p.scenes);p.rounds=[];p.things=[];p.confided=[];p.found={};p.arrival={};p.penalty={};p.answer_scene=0}inkforgeOwnPlan.mark(p,project.chapters,c.id,{edited:true});Object.assign(p,{chapter_type:$("#pType").value,pov_character:$("#pPov").value,time_location:$("#pTimeLocation").value,goal:$("#pGoal").value,conflict:$("#pConflict").value,opening_beat:$("#pOpening").value,scene_beats:beats,must_keep:splitLines($("#pKeep").value),must_avoid:splitLines($("#pAvoid").value),turning_point:$("#pTurn").value,emotional_turn:$("#pEmotionTurn").value,thread_actions:splitLines($("#pThreads").value),exit_state:$("#pExit").value,ending_type:$("#pEndingType").value,ending_hook:$("#pHook").value});c.scene_goal=p.goal||c.scene_goal;$("#sceneGoal").value=c.scene_goal;renderPlanStrip();dirty();$("#modal").close();toast("本章计划已保存")};
 }
 async function planChapter(){
-  collect();const targetChapterId=activeChapterId,targetProjectId=project.id;$("#planBtn").disabled=true;$("#planBtn").textContent="规划中…";
+  collect();const targetChapterId=activeChapterId,targetProjectId=project.id;$("#planBtn").disabled=true;$("#planBtn b").textContent="规划中…";
   try{const p=await api("/api/chapter/plan",{method:"POST",body:JSON.stringify({project,chapter_id:targetChapterId,instruction:$("#instruction").value})});if(project.id!==targetProjectId)return;const target=chapterById(targetChapterId);if(!target)return;target.plan=p.fallback?p:inkforgeOwnPlan.mark(p,project.chapters,targetChapterId,{wish:$("#instruction").value});target.scene_goal=p.goal;if(activeChapterId===targetChapterId){$("#sceneGoal").value=p.goal;renderPlanStrip();}await save("chapter-plan");if(activeChapterId===targetChapterId)planModal();else toast(`《${target.title}》计划已生成，请切回该章查看`,5000);if(p.fallback)toast("AI未完成，已将章节路线转换为可编辑执行计划",8000);else if(asArray(p.warnings).length)toast("首次输出不完整，系统已自动重试并成功生成",6000);}
-  catch(e){toast(e.message)}finally{$("#planBtn").disabled=false;$("#planBtn").textContent="AI 细化本章"}
+  catch(e){toast(e.message)}finally{$("#planBtn").disabled=false;$("#planBtn b").textContent="AI 细化本章"}
 }
 function chapterPlanReady(c){
   const p=asObject(c?.plan);
@@ -342,11 +342,11 @@ async function autoPlanAndWriteChapter(){
   collect();
   const targetChapterId=activeChapterId,targetProjectId=project.id,target=chapter();
   if(!target)return;
-  const button=$("#autoChapterBtn"),oldText=button.textContent;
+  const button=$("#autoChapterBtn"),label=$("#autoChapterBtn b"),oldText=label.textContent;
   button.disabled=true;
   try{
     if(!chapterPlanReady(target)){
-      button.textContent="AI 正在细化本章…";
+      label.textContent="AI 正在细化本章…";
       const plan=await api("/api/chapter/plan",{method:"POST",body:JSON.stringify({project:JSON.parse(JSON.stringify(project)),chapter_id:targetChapterId,instruction:$("#instruction").value})});
       if(project.id!==targetProjectId||activeChapterId!==targetChapterId)return toast("章节已切换，自动创作结果未写入",5000);
       target.plan=plan.fallback?plan:inkforgeOwnPlan.mark(plan,project.chapters,targetChapterId,{wish:$("#instruction").value});target.scene_goal=plan.goal||target.scene_goal;
@@ -361,10 +361,10 @@ async function autoPlanAndWriteChapter(){
         ?"严格承接正文最后一句，执行本章计划中尚未完成的部分；不总结前文，不跳到下一章。"
         :"严格执行本章计划，从一个具体可感的场景起笔，完成目标、冲突与转折；不要写提纲、解释或章节总结。";
     }
-    updateModeHelp();button.textContent="AI 正在写本章…";
+    updateModeHelp();label.textContent="AI 正在写本章…";
     await generate();
   }catch(e){toast(e.message,7000)}
-  finally{button.disabled=false;button.textContent=oldText}
+  finally{button.disabled=false;label.textContent=oldText}
 }
 
 Inkforge.register("planning", {

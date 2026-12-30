@@ -25,6 +25,9 @@
   --line-soft:#e4e7ea;
   --line:#d8dce0;
   --line-strong:#aab0b7;
+  /* anything that can be pressed: a raised tile with a visible edge */
+  --tile:#f1f3f5;--tile-desk:#ffffff;--tile-line:#c3c9d0;--tile-mark:#131417;--tile-mark-text:#ffffff;--text-soft:#4b5056;
+  --rail-tool:#24272c;--rail-tool-line:#3c4148;--rail-label:#d3d7dc;
   /* the ink-dark rail, and the bundled covers with the ink of their titles */
   --rail:#131417;--rail-active:#2a2d32;--rail-text:#b4b9c0;--rail-strong:#ffffff;
   --cover-1:url("/assets/img/cover-1.webp");--cover-2:url("/assets/img/cover-2.webp");--cover-3:url("/assets/img/cover-3.webp");
@@ -110,7 +113,7 @@
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]){
     color-scheme:dark;
-    --rail:#0b0c0e;--rail-active:#24272c;--bg:#131418;--surface:#1d1f24;--paper:#1c1e22;--surface-sunken:#22252a;--surface-hover:#282b31;
+    --tile:#292c32;--tile-desk:#24272d;--tile-line:#4c525b;--tile-mark:#0b0c0e;--tile-mark-text:#ff9257;--text-soft:#b7bdc6;--rail-tool:#1c1f23;--rail-tool-line:#3a3f46;--rail:#0b0c0e;--rail-active:#24272c;--bg:#131418;--surface:#1d1f24;--paper:#1c1e22;--surface-sunken:#22252a;--surface-hover:#282b31;
     --line-soft:#23262b;--line:#32363d;--line-strong:#5b616b;
     --text:#e9ebee;--text-secondary:#c6cad0;--text-muted:#9ba1aa;--text-faint:#7d838d;--ink-solid:#1d2025;--on-accent:#ffffff;
     --action:#eceef1;--action-hover:#ffffff;--on-action:#111215;
@@ -126,7 +129,7 @@
 }
 :root[data-theme="dark"]{
   color-scheme:dark;
-  --rail:#0b0c0e;--rail-active:#24272c;--bg:#131418;--surface:#1d1f24;--paper:#1c1e22;--surface-sunken:#22252a;--surface-hover:#282b31;
+  --tile:#292c32;--tile-desk:#24272d;--tile-line:#4c525b;--tile-mark:#0b0c0e;--tile-mark-text:#ff9257;--text-soft:#b7bdc6;--rail-tool:#1c1f23;--rail-tool-line:#3a3f46;--rail:#0b0c0e;--rail-active:#24272c;--bg:#131418;--surface:#1d1f24;--paper:#1c1e22;--surface-sunken:#22252a;--surface-hover:#282b31;
     --line-soft:#23262b;--line:#32363d;--line-strong:#5b616b;
     --text:#e9ebee;--text-secondary:#c6cad0;--text-muted:#9ba1aa;--text-faint:#7d838d;--ink-solid:#1d2025;--on-accent:#ffffff;
     --action:#eceef1;--action-hover:#ffffff;--on-action:#111215;

@@ -119,7 +119,7 @@
       <div id="chapterListSummary" class="chapter-list-summary"></div>
       <div id="chapterList" class="chapter-list"></div>
       <div class="chapter-list-actions">
-        <button class="quiet" id="addChapterBtn" type="button">新建章节</button>
+        <button class="ghost" id="addChapterBtn" type="button">新建章节</button>
         <button class="quiet" id="deleteChapterBtn" type="button">删除当前章节</button>
       </div>
       <section id="onboardingChecklist" class="onboarding-checklist hidden" aria-label="快速上手"></section>
@@ -131,9 +131,9 @@
           <span id="wordCount">0 字</span>
           <span id="chapterQualityBadge" class="quality-pill neutral">未审计</span>
           <div class="editor-nav">
-            <button class="quiet" id="prevChapterBtn" type="button">上一章</button>
-            <button class="quiet" id="nextChapterBtn" type="button">下一章</button>
-            <button class="quiet" id="focusModeBtn" type="button">专注写作</button>
+            <button class="ghost" id="prevChapterBtn" type="button">上一章</button>
+            <button class="ghost" id="nextChapterBtn" type="button">下一章</button>
+            <button class="ghost" id="focusModeBtn" type="button">专注写作</button>
           </div>
         </div>
         <textarea id="chapterTitle" class="chapter-title" rows="1" aria-label="章节标题">第一章</textarea>
@@ -167,10 +167,10 @@
           <button class="ghost" id="acceptMemoryBtn" type="button">留下并更新记忆</button>
           <button class="quiet" id="discardBtn" type="button">不要</button>
           <div class="draft-more">
-            <button class="quiet" id="auditBtn" type="button">连续性审计</button>
-            <button class="quiet" id="canonAuditBtn" type="button">同人/OOC审校</button>
-            <button class="quiet" id="compareDraftBtn" type="button">对比原文</button>
-            <button class="quiet" id="selectiveDiffBtn" type="button">逐项选改</button>
+            <button class="ghost" id="auditBtn" type="button">连续性审计</button>
+            <button class="ghost" id="canonAuditBtn" type="button">同人/OOC审校</button>
+            <button class="ghost" id="compareDraftBtn" type="button">对比原文</button>
+            <button class="ghost" id="selectiveDiffBtn" type="button">逐项选改</button>
           </div>
         </div>
       </section>
@@ -190,13 +190,15 @@
           <label>约<input id="targetWords" type="number" min="100" max="10000" value="1200" aria-label="目标字数">字</label>
         </div>
         <p class="compact-help" id="modeHelp">空白新章可直接使用“AI 自动规划并写本章”；已有正文时，“续写”会从最后一句自然接下去。</p>
-        <button class="room-row" id="autoChapterBtn" type="button" title="若本章尚未细化，AI 会先生成执行计划，再直接写出候选草稿"><b>AI 自动规划并写本章</b></button>
-        <button class="room-row" id="planBtn" type="button"><b>AI 细化本章</b></button>
-        <button class="room-row" id="ideasBtn" type="button" title="对章节路线不满意、剧情卡住或想比较其他走向时使用"><b>卡住了，给我几个方向</b></button>
+        <div class="tiles">
+        <button class="tile" data-mark="写" id="autoChapterBtn" type="button" title="若本章尚未细化，AI 会先生成执行计划，再直接写出候选草稿"><b>AI 自动规划并写本章</b><small>先排计划，再写成草稿</small></button>
+        <button class="tile" data-mark="细" id="planBtn" type="button"><b>AI 细化本章</b><small>只出计划，看过再写</small></button>
+        <button class="tile" data-mark="问" id="ideasBtn" type="button" title="对章节路线不满意、剧情卡住或想比较其他走向时使用"><b>卡住了，给我几个方向</b><small>比较几种不同的走法</small></button>
+        </div>
       </section>
-      <div class="next-action-card" id="nextActionCard"><b id="nextActionText">完善本章计划</b><button type="button" class="quiet" id="nextActionBtn">去处理</button></div>
+      <div class="next-action-card" id="nextActionCard"><b id="nextActionText">完善本章计划</b><button type="button" class="ghost" id="nextActionBtn">去处理</button></div>
       <details class="context-card">
-        <summary>这次会带上的资料 <span id="tokenEstimate"></span></summary>
+        <summary><b>这次会带上的资料</b><span id="tokenEstimate"></span></summary>
         <div id="loreBadges" class="badges"><span class="muted">世界书条目会按正文关键词自动激活</span></div>
         <div id="memoryBadges" class="badges"></div>
         <div id="skillBadges" class="badges"></div>
@@ -248,21 +250,21 @@
         <button class="ghost" id="incubatorBtn" type="button" title="一句灵感就够，AI 给出两套可以开写的方案">灵感孵化</button>
         <button class="ghost" id="plotPathsBtn" type="button" title="比较接下来几章的走法">剧情推演</button>
         <button class="ghost" id="bookIdeasBtn" type="button" title="结合已有设定给出几个不同方向">推荐主题与核心冲突</button>
-        <button class="quiet" id="writingMethodsBtn" type="button" title="决定节奏和结构，不改动事实">叙事策略与作者偏好</button>
+        <button class="ghost" id="writingMethodsBtn" type="button" title="决定节奏和结构，不改动事实">叙事策略与作者偏好</button>
       </div>
     </section>
     <section class="tab-page" id="tab-resources" aria-label="资料">
       <div class="spread">
       <div class="page room-side">
         <h1>资料</h1>
-        <div class="room-rows">
-          <button class="room-row" id="charactersBtn" type="button"><b>人物卡</b><small>性格、目标、秘密和说话方式</small><span id="characterCount">0</span></button>
-          <button class="room-row" id="worldBtn" type="button"><b>世界书</b><small>地点、规则、器物，写到时自动带上</small><span id="worldCount">0</span></button>
-          <button class="room-row" id="storyGraphBtn" type="button"><b>关系图与时间线</b><small>谁和谁，什么时候</small></button>
-          <button class="room-row" id="knowledgeBtn" type="button"><b>知识图谱</b><small>已确认的事实和关系</small><span id="knowledgeCount">0</span></button>
-          <button class="room-row" id="referencesBtn" type="button"><b>参考资料库</b><small>背景资料与样文</small><span id="referenceCount">0</span></button>
-          <button class="room-row" id="fanficBtn" type="button"><b>同人正典锁</b><small>原作人物不走样</small><span id="fanficCount">0</span></button>
-          <button class="room-row" id="skillsBtn" type="button"><b>写作 Skills</b><small>可以反复使用的写法</small><span id="skillCount">0</span></button>
+        <div class="tiles">
+          <button class="tile" data-mark="人" id="charactersBtn" type="button"><b>人物卡</b><small>性格、目标、秘密和说话方式</small><span id="characterCount">0</span></button>
+          <button class="tile" data-mark="界" id="worldBtn" type="button"><b>世界书</b><small>地点、规则、器物，写到时自动带上</small><span id="worldCount">0</span></button>
+          <button class="tile" data-mark="缘" id="storyGraphBtn" type="button"><b>关系图与时间线</b><small>谁和谁，什么时候</small></button>
+          <button class="tile" data-mark="识" id="knowledgeBtn" type="button"><b>知识图谱</b><small>已确认的事实和关系</small><span id="knowledgeCount">0</span></button>
+          <button class="tile" data-mark="典" id="referencesBtn" type="button"><b>参考资料库</b><small>背景资料与样文</small><span id="referenceCount">0</span></button>
+          <button class="tile" data-mark="锁" id="fanficBtn" type="button"><b>同人正典锁</b><small>原作人物不走样</small><span id="fanficCount">0</span></button>
+          <button class="tile" data-mark="技" id="skillsBtn" type="button"><b>写作 Skills</b><small>可以反复使用的写法</small><span id="skillCount">0</span></button>
         </div>
       </div>
       <div class="page room-main">
@@ -283,27 +285,27 @@
       <div class="spread">
       <div class="page room-side">
         <h1>审校</h1>
-        <div class="room-rows">
-          <button class="room-row strong" id="autoRefineBtn" type="button"><b>AI 自动精修</b><small>逐章审校和修订，通过后锁定正文并更新记忆</small></button>
-          <button class="room-row" id="repairsBtn" type="button"><b>精修任务队列</b><small>等着改的地方</small><span id="repairCount">0</span></button>
-          <button class="room-row" id="smallIssuesBtn" type="button"><b>质量债清单</b><small>不急，但别忘了</small></button>
-          <button class="room-row" id="versionsBtn" type="button"><b>历史版本</b><small>找回以前的稿子</small></button>
+        <div class="tiles">
+          <button class="tile strong" data-mark="修" id="autoRefineBtn" type="button"><b>AI 自动精修</b><small>逐章审校和修订，通过后锁定正文并更新记忆</small></button>
+          <button class="tile" data-mark="候" id="repairsBtn" type="button"><b>精修任务队列</b><small>等着改的地方</small><span id="repairCount">0</span></button>
+          <button class="tile" data-mark="债" id="smallIssuesBtn" type="button"><b>质量债清单</b><small>不急，但别忘了</small></button>
+          <button class="tile" data-mark="旧" id="versionsBtn" type="button"><b>历史版本</b><small>找回以前的稿子</small></button>
         </div>
       </div>
       <div class="page room-main">
         <section><h2>记忆与伏笔</h2>
-          <div class="room-rows">
-          <button class="room-row" id="memoryBtn" type="button"><b>故事记忆</b><small>事实、线索、时间线</small><span id="memoryCount">0</span></button>
-          <button class="room-row" id="threadBoardBtn" type="button"><b>伏笔面板</b><small>埋下的和该收的</small></button>
-          <button class="room-row" id="impactBtn" type="button"><b>设定变更影响</b><small>改了设定，哪些章节要跟着改</small><span id="impactCount">0</span></button>
+          <div class="tiles">
+          <button class="tile" data-mark="忆" id="memoryBtn" type="button"><b>故事记忆</b><small>事实、线索、时间线</small><span id="memoryCount">0</span></button>
+          <button class="tile" data-mark="伏" id="threadBoardBtn" type="button"><b>伏笔面板</b><small>埋下的和该收的</small></button>
+          <button class="tile" data-mark="变" id="impactBtn" type="button"><b>设定变更影响</b><small>改了设定，哪些章节要跟着改</small><span id="impactCount">0</span></button>
           </div>
         </section>
         <section><h2>标准</h2>
-          <div class="room-rows">
-          <button class="room-row" id="contractsBtn" type="button"><b>硬契约与门禁</b><small>不满足就不放行</small><span id="contractCount">0</span></button>
-          <button class="room-row" id="qualityEvalBtn" type="button"><b>质量评测</b><small>整本书的写作质量</small></button>
-          <button class="room-row" id="calibrationBtn" type="button"><b>评分校准</b><small>让 AI 的分数贴近你的判断</small></button>
-          <button class="room-row" id="professionalBtn" type="button"><b>专业工作台</b><small>考据、人物声音与定稿记录</small><span id="professionalCount">0</span></button>
+          <div class="tiles">
+          <button class="tile" data-mark="契" id="contractsBtn" type="button"><b>硬契约与门禁</b><small>不满足就不放行</small><span id="contractCount">0</span></button>
+          <button class="tile" data-mark="评" id="qualityEvalBtn" type="button"><b>质量评测</b><small>整本书的写作质量</small></button>
+          <button class="tile" data-mark="准" id="calibrationBtn" type="button"><b>评分校准</b><small>让 AI 的分数贴近你的判断</small></button>
+          <button class="tile" data-mark="匠" id="professionalBtn" type="button"><b>专业工作台</b><small>考据、人物声音与定稿记录</small><span id="professionalCount">0</span></button>
           </div>
         </section>
       </div>

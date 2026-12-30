@@ -233,6 +233,7 @@ function moveChapter(offset){
 }
 function updateModeHelp(){
   const hasProse=!!($("#editor")?.value||"").trim();
+  document.body.classList.toggle("blank-chapter",!hasProse);
   const help={
     continue:hasProse?"从当前正文最后一句直接往下续写，适合同一场景或连续动作。":"当前章还是空白。可直接点“AI 自动规划并写本章”；若想先审核小规划，再点“AI 细化本章”。",
     instruction:"按右侧要求写一段新正文。适合空白新章、跳到新场景或有明确事件要求；想全部交给 AI，可用下方自动规划按钮。",
