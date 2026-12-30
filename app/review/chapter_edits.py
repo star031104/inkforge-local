@@ -24,6 +24,7 @@ from app.llm.structured_output import CHECK
 from app.review.bystanders import quieter
 from app.review.moved import moved
 from app.review.page_reading import PROOF
+from app.review.stumps import stump_note, stumps
 from app.story.chapter_boundary import opens_on
 from app.story.chapter_contract import unfinished_items
 from app.story.evidence import number_draft, split_draft_units, told_before
@@ -713,6 +714,7 @@ async def edit_findings(
             f"{row['name']} 开头的“{when}”是告诉读者换到了什么时候的，写错了就换成对的时辰，不能删掉"
             for row in applied if (when := _lost_hour(draft, row))
         ]
+        problems += map(stump_note, stumps(draft, text))
         kept = {
             number: why for number, why in reasons.items()
             if isinstance(number, int) and 0 < number <= len(findings) and number not in done and why

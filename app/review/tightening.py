@@ -52,6 +52,7 @@ from app.llm.structured_output import CHECK
 from app.llm.together import all_answers
 from app.review.chapter_edits import _splice, apply_edits
 from app.review.said_again import Again, said_again
+from app.review.stumps import stump_note, stumps
 from app.story.anchors import _pairs
 from app.story.evidence import number_draft, split_draft_units
 
@@ -247,6 +248,9 @@ async def marked_cuts(
                 continue
             if wrong := _wrong(old, row["text"]):
                 problems.append(f"{row['name']}：{wrong}")
+                continue
+            if left := stumps(draft, f"{draft[:row['start']]}{row['text']}{draft[row['end']:]}"):
+                problems.append(f"{row['name']}：{stump_note(left[0])}")
                 continue
             if _forgotten(old, row["text"], mind):
                 if named:

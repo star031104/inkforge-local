@@ -9,6 +9,7 @@ from typing import Any
 from app.writing.prose import PAIRS, closes_first, opens_twice
 from app.writing.style_engine import style_stats
 from app.review.manuscript_quality import cross_chapter_reuse, jargon_hits
+from app.review.stumps import out_of_nowhere
 from app.story.echoes import PLAYED_TWICE, played_twice
 from app.story.told_often import CIRCLING, IN_CIRCLES, sentences_with, told_often
 
@@ -545,6 +546,17 @@ def local_quality_check(
                 "message": "这一段一句话还没有收后引号，又开了一个前引号，分不清是谁在说",
                 "suggestion": "同一个人接着说的，删掉多出来的引号；换了人说的，把前一句的后引号补上。别的字不动。",
                 "evidence": [{"quote": line[:60]} for line in doubled[:4]],
+            }
+        )
+
+    if hanging := out_of_nowhere(draft):
+        issues.append(
+            {
+                "severity": "medium",
+                "category": "孤零零的一句",
+                "message": f"“{hanging[0]}”夹在两个人的对话中间，前面没有引它的话，后面也没有接它的话，多半是删改时剩下的",
+                "suggestion": "删掉这一句；真要用它，就写明眼前的什么让他想起来，想完了怎样。",
+                "evidence": [{"quote": line[:60]} for line in hanging[:3]],
             }
         )
 
